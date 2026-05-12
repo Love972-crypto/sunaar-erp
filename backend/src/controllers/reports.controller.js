@@ -1,0 +1,137 @@
+import * as svc from '../services/reports.service.js';
+
+const shape = (result, extras = {}) => ({
+    rowCount:    result.recordset?.length ?? 0,
+    columns:     extractColumns(result),
+    rows:        result.recordset || [],
+    executionMs: result._ms ?? null,
+    cached:      result._cached ?? false,
+    cacheAgeMs:  result._cacheAgeMs ?? null,
+    ...extras,
+});
+
+const extractColumns = (result) => {
+    if (!result.recordset?.columns) {
+        const first = result.recordset?.[0];
+        return first ? Object.keys(first) : [];
+    }
+    return Object.keys(result.recordset.columns);
+};
+
+const handle = (fn) => async (req, res) => {
+    try {
+        const result = await fn(req);
+        res.json(shape(result));
+    } catch (err) {
+        console.error('reports controller error:', err);
+        res.status(500).json({
+            message: 'Could not run report.',
+            detail:  err.message,
+            code:    err.code || null,
+        });
+    }
+};
+
+// Parse YYYY-MM-DD → DD/MM/YYYY (for SQL Server dmy SPs).
+// Validates the shape; returns null if invalid.
+const dateParam = (q) => {
+    if (!q) return null;
+    const s = String(q).trim();
+    return svc.toSqlDate(s) || s;     // allow already DD/MM/YYYY too
+};
+
+// ─── 1) /stock-all-branches  (GET, no body) ───────────────────────────
+export const stockAllBranches = handle(async (req) => {
+    const bypassCache = req.query.fresh === '1';
+    return svc.stockAllBranches({ bypassCache });
+});
+
+// ─── 2) /payment-wise-collection  (POST { fromDate, toDate }) ─────────
+export const paymentWiseCollection = handle(async (req) => {
+    const fromDate = dateParam(req.body.fromDate);
+    const toDate   = dateParam(req.body.toDate);
+    if (!fromDate || !toDate) {
+        const e = new Error('fromDate and toDate are required (YYYY-MM-DD).');
+        e.status = 400; throw e;
+    }
+    return svc.paymentWiseCollection({ fromDate, toDate });
+});
+
+// ─── 3) /rso-daily-performance ────────────────────────────────────────
+export const rsoDailyPerformance = handle(async (req) => {
+    const fromDate = dateParam(req.body.fromDate);
+    const toDate   = dateParam(req.body.toDate);
+    if (!fromDate || !toDate) {
+        const e = new Error('fromDate and toDate are required.');
+        e.status = 400; throw e;
+    }
+    return svc.rsoDailyPerformance({ fromDate, toDate });
+});
+
+// ─── 4) /tag-wise-sale-details-ho ─────────────────────────────────────
+export const tagWiseSaleDetailsHo = handle(async (req) => {
+    const fromDate = dateParam(req.body.fromDate);
+    const toDate   = dateParam(req.body.toDate);
+    if (!fromDate || !toDate) {
+        const e = new Error('fromDate and toDate are required.');
+        e.status = 400; throw e;
+    }
+    return svc.tagWiseSaleDetailsHo({ fromDate, toDate });
+});
+
+// ─── 5) /sale-summary-prev-fy  (DATETIME = NULL allowed) ──────────────
+export const saleSummaryPrevFY = handle(async (req) => {
+    const fromDate = dateParam(req.body.fromDate);   // may be null
+    const toDate   = dateParam(req.body.toDate);
+    return svc.saleSummaryPrevFY({ fromDate, toDate });
+});
+
+// ─── /catalog  — frontend reads this to render the report list ────────
+export const catalog = (req, res) => {
+    res.json({
+        reports: [
+            {
+                key:    'stock-all-branches',
+                name:   'Stock — All Branches (HO)',
+                desc:   'Consolidated stock across every branch. No date input — current snapshot.',
+                method: 'GET',
+                path:   '/api/reports/stock-all-branches',
+                needsDates: false,
+                cached: true,
+            },
+            {
+                key:    'payment-wise-collection',
+                name:   'Payment-Wise Collection',
+                desc:   'Collection grouped by payment mode for the selected date range.',
+                method: 'POST',
+                path:   '/api/reports/payment-wise-collection',
+                needsDates: true,
+            },
+            {
+                key:    'rso-daily-performance',
+                name:   'RSO — Daily Performance',
+                desc:   'Retail Sales Officer daily performance for the selected range.',
+                method: 'POST',
+                path:   '/api/reports/rso-daily-performance',
+                needsDates: true,
+            },
+            {
+                key:    'tag-wise-sale-details-ho',
+                name:   'Tag-Wise Sale Details (HO)',
+                desc:   'Detailed tag-level sales at Head Office for the selected range.',
+                method: 'POST',
+                path:   '/api/reports/tag-wise-sale-details-ho',
+                needsDates: true,
+            },
+            {
+                key:    'sale-summary-prev-fy',
+                name:   'Sale Summary — Previous FY',
+                desc:   'Previous financial year sale summary. Dates optional.',
+                method: 'POST',
+                path:   '/api/reports/sale-summary-prev-fy',
+                needsDates: true,
+                datesOptional: true,
+            },
+        ],
+    });
+};

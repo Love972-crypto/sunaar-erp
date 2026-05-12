@@ -1,0 +1,14 @@
+{
+  "appId": "com.anvatrix.sunaar",
+  "appName": "Sunaar — The Jeweller",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "android": {
+    "backgroundColor": "#0B0908",
+    "allowMixedContent": true
+  }
+}

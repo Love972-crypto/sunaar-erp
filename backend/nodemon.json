@@ -1,0 +1,19 @@
+{
+  "watch": [
+    "server.js",
+    "src",
+    "db",
+    ".env"
+  ],
+  "ext": "js,mjs,json,sql",
+  "ignore": [
+    "node_modules",
+    "logs",
+    "*.test.js"
+  ],
+  "delay": 400,
+  "legacyWatch": true,
+  "verbose": false,
+  "signal": "SIGTERM",
+  "exec": "node server.js"
+}

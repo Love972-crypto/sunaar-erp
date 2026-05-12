@@ -1,0 +1,10 @@
+{
+  "name": "Sunaar — The Jeweller",
+  "short_name": "Sunaar",
+  "description": "Heritage ERP for jewellery houses.",
+  "start_url": "/login",
+  "display": "standalone",
+  "background_color": "#0B0908",
+  "theme_color": "#C9A961",
+  "orientation": "portrait"
+}

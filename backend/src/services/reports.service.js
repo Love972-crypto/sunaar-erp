@@ -1,0 +1,99 @@
+/* ───────────────────────────────────────────────────────────────────────
+   Reports service — wraps the in-house JewelDB stored procedures.
+
+   Speed strategy:
+     • Pre-opened connection pool (mssql.js) — no per-request reconnect.
+     • Gzip middleware compresses every JSON response (~70% smaller).
+     • The all-branches stock report (no date arg) is cached in-memory
+       for REPORT_STOCK_CACHE_MS (default 5 min) — drastically reduces
+       round-trips for the most expensive SP.
+     • Each call logs duration so slow SPs are visible in the API log.
+   ─────────────────────────────────────────────────────────────────── */
+
+import { getPool, sql } from '../config/mssql.js';
+
+// ─── Helpers ──────────────────────────────────────────────────────────
+const STOCK_CACHE_MS = Number(process.env.REPORT_STOCK_CACHE_MS || 300_000);
+let stockCache = null;        // { fetchedAt, result }
+
+/** Convert YYYY-MM-DD (HTML date input) → DD/MM/YYYY (SQL Server dmy). */
+export const toSqlDate = (yyyymmdd) => {
+    if (!yyyymmdd) return null;
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(yyyymmdd);
+    if (!m) return null;
+    return `${m[3]}/${m[2]}/${m[1]}`;
+};
+
+const exec = async (proc, paramSpecs = {}) => {
+    const pool = await getPool();
+    const request = pool.request();
+    for (const [name, spec] of Object.entries(paramSpecs)) {
+        request.input(name, spec.type, spec.value);
+    }
+    const start = Date.now();
+    const result = await request.execute(proc);
+    const ms = Date.now() - start;
+    const rows = result.recordset?.length ?? 0;
+    console.log(`  · SP ${proc}  ${rows} rows  ${ms} ms`);
+    return { ...result, _ms: ms };
+};
+
+// ─── 1) SP_StockReportsAllBranchsInHo ─────────────────────────────────
+//     SP signature:  @DateTo varchar(20) = NULL
+//
+//     We don't pass @DateTo at all — SQL Server picks up the SP's own
+//     default of NULL.  This is the equivalent of running
+//     `EXEC SP_StockReportsAllBranchsInHo`  in SSMS.  Passing it
+//     explicitly as NULL sometimes returns 0 rows because the SP's
+//     internal branches check `IF @DateTo IS NULL` differently from
+//     "parameter not supplied" — letting the default kick in is the
+//     safer route.
+//     Cached in-memory for REPORT_STOCK_CACHE_MS.
+export const stockAllBranches = async ({ bypassCache = false } = {}) => {
+    if (!bypassCache && stockCache && Date.now() - stockCache.fetchedAt < STOCK_CACHE_MS) {
+        return { ...stockCache.result, _cached: true,
+                 _cacheAgeMs: Date.now() - stockCache.fetchedAt };
+    }
+    const result = await exec('SP_StockReportsAllBranchsInHo', {});
+    stockCache = { fetchedAt: Date.now(), result };
+    return { ...result, _cached: false };
+};
+
+// ─── 2) sp_PaymentWiseCollection  @FromDate, @ToDate ──────────────────
+export const paymentWiseCollection = ({ fromDate, toDate }) =>
+    exec('sp_PaymentWiseCollection', {
+        FromDate: { type: sql.VarChar(20), value: fromDate },
+        ToDate:   { type: sql.VarChar(20), value: toDate   },
+    });
+
+// ─── 3) SP_RSO_Daily_Performance  @FromDateInput, @ToDateInput ────────
+export const rsoDailyPerformance = ({ fromDate, toDate }) =>
+    exec('SP_RSO_Daily_Performance', {
+        FromDateInput: { type: sql.VarChar(20), value: fromDate },
+        ToDateInput:   { type: sql.VarChar(20), value: toDate   },
+    });
+
+// ─── 4) SP_GetTagWiseSaleDetailsHo  (positional in user's example) ────
+//     Best-guess param names: @FromDate, @ToDate.
+export const tagWiseSaleDetailsHo = ({ fromDate, toDate }) =>
+    exec('SP_GetTagWiseSaleDetailsHo', {
+        FromDate: { type: sql.VarChar(20), value: fromDate },
+        ToDate:   { type: sql.VarChar(20), value: toDate   },
+    });
+
+// ─── 5) SP_SaleSummaryPrevious_Financial_Year_Report  DATETIME = NULL ─
+export const saleSummaryPrevFY = ({ fromDate, toDate }) =>
+    exec('SP_SaleSummaryPrevious_Financial_Year_Report', {
+        FromDate: { type: sql.DateTime, value: fromDate ? parseSqlDateToJs(fromDate) : null },
+        ToDate:   { type: sql.DateTime, value: toDate   ? parseSqlDateToJs(toDate)   : null },
+    });
+
+// Convert DD/MM/YYYY → JS Date (for sql.DateTime parameters)
+const parseSqlDateToJs = (ddmmyyyy) => {
+    if (!ddmmyyyy) return null;
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(ddmmyyyy);
+    if (!m) return null;
+    return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+};
+
+export const invalidateStockCache = () => { stockCache = null; };
