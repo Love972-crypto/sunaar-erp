@@ -1,74 +1,74 @@
-/* ═══════════════════════════════════════════════════════════════════════
-   Sunaar The Jeweller   |   "Pearl Atelier" — light Figma-style tokens
-   ═══════════════════════════════════════════════════════════════════════
-   Warm pearl / ivory canvas with soft peach + gold gradient orbs.
-   Glass cards: white-translucent with heavy iOS blur, hairline borders.
-   Deep warm-brown text. Antique-gold accents only.
-   Oswald everywhere.
-   ════════════════════════════════════════════════════════════════════ */
+@font-face {
+    font-family: 'Oswald';
+    src: url('/fonts/oswald/Oswald-VariableFont_wght.ttf') format('truetype');
+    font-weight: 200 700;
+    font-style: normal;
+    font-display: swap;
+}
 
 :root {
-    /* ─── Surface (warm light canvas) ────────────────────────────────── */
-    --bg:        #f4ece0;          /* warm pearl ivory                 */
-    --bg-soft:   #fbf6ec;          /* lifted highlight pocket          */
-    --bg-deep:   #ead9c1;          /* shadow pocket / hairline base    */
+    --bg: #f4f6f1;
+    --bg-soft: #fffdf8;
+    --bg-deep: #e5e2d8;
 
-    /* ─── Glass (iOS frosted on a warm light bg) ─────────────────────── */
-    --glass-fill:        rgba(255, 255, 255, 0.55);
-    --glass-fill-strong: rgba(255, 255, 255, 0.72);
-    --glass-fill-soft:   rgba(255, 255, 255, 0.40);
-    --glass-border:      rgba(255, 255, 255, 0.85);
-    --glass-border-hi:   rgba(255, 255, 255, 1.00);
-    --glass-rim-top:     rgba(255, 255, 255, 0.95);
-    --glass-rim-bot:     rgba(184, 147, 90, 0.10);
-    --glass-blur:        36px;
-    --glass-sat:         200%;
+    --surface: #fffdf8;
+    --surface-2: #f7f1e3;
+    --surface-3: #edf6f1;
 
-    /* ─── Text (deep warm browns) ────────────────────────────────────── */
-    --text:        #2a1d10;
-    --text-soft:   rgba(42, 29, 16, 0.78);
-    --text-muted:  rgba(42, 29, 16, 0.55);
-    --text-faint:  rgba(42, 29, 16, 0.32);
-    --text-inv:    #fffaf2;        /* on dark / on-gold                */
+    --glass-fill: rgba(255, 253, 248, 0.82);
+    --glass-fill-strong: rgba(255, 253, 248, 0.96);
+    --glass-fill-soft: rgba(255, 253, 248, 0.68);
+    --glass-border: rgba(39, 32, 24, 0.12);
+    --glass-border-hi: rgba(200, 161, 90, 0.44);
+    --glass-rim-top: rgba(255, 255, 255, 0.92);
+    --glass-rim-bot: rgba(39, 32, 24, 0.05);
+    --glass-blur: 20px;
+    --glass-sat: 150%;
 
-    /* ─── Accent (antique gold + soft rose) ──────────────────────────── */
-    --gold:        #b8935a;
-    --gold-soft:   #d4b46a;
-    --gold-deep:   #8a6a36;
-    --gold-glow:   rgba(184, 147, 90, 0.30);
+    --ink: #141311;
+    --ink-2: #24221e;
+    --ink-3: #373127;
+    --text: #24221e;
+    --text-soft: rgba(36, 34, 30, 0.74);
+    --text-muted: rgba(36, 34, 30, 0.56);
+    --text-faint: rgba(36, 34, 30, 0.34);
+    --text-inv: #fffaf0;
 
-    --rose:        #d49b8a;        /* very soft, secondary accent       */
-    --sage:        #8aa68a;        /* tertiary, optional                */
+    --gold: #c8a15a;
+    --gold-soft: #ead39a;
+    --gold-deep: #8d6528;
+    --gold-glow: rgba(200, 161, 90, 0.24);
+    --line: #ded8ca;
 
-    /* ─── Semantics ──────────────────────────────────────────────────── */
-    --danger:  #c25a55;
-    --success: #4f8a6a;
-    --info:    #5a83a8;
+    --emerald: #11745f;
+    --emerald-soft: #dff1ea;
+    --ruby: #a8463f;
+    --sapphire: #275a82;
 
-    /* ─── Type ───────────────────────────────────────────────────────── */
-    --font: 'Oswald', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+    --danger: #b84b43;
+    --success: #237858;
+    --info: #315f86;
 
-    /* ─── Motion ─────────────────────────────────────────────────────── */
+    --font: 'Oswald', 'Segoe UI', sans-serif;
+    --font-display: 'Oswald', 'Segoe UI', sans-serif;
+    --font-condensed: 'Oswald', 'Segoe UI', sans-serif;
+    --font-mono: 'SF Mono', Consolas, monospace;
+
     --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
+    --ease-lux: cubic-bezier(0.2, 0.8, 0.2, 1);
 
-    /* ─── Radii ──────────────────────────────────────────────────────── */
-    --r-sm: 10px;
-    --r-md: 14px;
-    --r-lg: 20px;
-    --r-xl: 26px;
-
-    /* ─── Shadows (soft, layered — Figma-style) ──────────────────────── */
-    --shadow-glass:
-        inset 0 1px 0 var(--glass-rim-top),
-        inset 0 -1px 0 var(--glass-rim-bot),
-        0 28px 60px -22px rgba(120, 80, 30, 0.22),
-        0 10px 28px -10px rgba(60, 40, 15, 0.14);
+    --r-sm: 6px;
+    --r-md: 8px;
+    --r-lg: 8px;
+    --r-xl: 8px;
 
     --shadow-card:
-        0 1px 2px rgba(60, 40, 15, 0.06),
-        0 12px 30px -12px rgba(120, 80, 30, 0.18);
-
+        0 1px 1px rgba(20, 19, 17, 0.04),
+        0 14px 40px -26px rgba(20, 19, 17, 0.36);
+    --shadow-glass:
+        inset 0 1px 0 rgba(255, 255, 255, 0.82),
+        0 20px 55px -32px rgba(20, 19, 17, 0.44);
     --shadow-pop:
-        0 14px 38px -14px var(--gold-glow),
-        inset 0 1px 0 rgba(255, 255, 255, 0.55);
+        0 24px 70px -30px rgba(20, 19, 17, 0.48),
+        inset 0 1px 0 rgba(255, 255, 255, 0.72);
 }

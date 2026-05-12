@@ -17,12 +17,12 @@ router.post(
     '/login',
     loginLimiter,
     [
-        body('identifier')
-            .isString().withMessage('Email or employee code required.')
-            .trim().notEmpty().withMessage('Email or employee code required.')
+        body('email')
+            .isEmail().withMessage('Valid email required.')
+            .normalizeEmail({ gmail_remove_dots: false })
             .isLength({ max: 180 }),
         body('password')
-            .isString().isLength({ min: 6 }).withMessage('Password must be at least 6 characters.'),
+            .isString().isLength({ min: 6, max: 128 }).withMessage('Password must be 6–128 characters.'),
     ],
     login,
 );

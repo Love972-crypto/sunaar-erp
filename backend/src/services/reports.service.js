@@ -11,6 +11,7 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import { getPool, sql } from '../config/mssql.js';
+import { saveStockSnapshot } from './stockStorage.service.js';
 
 // ─── Helpers ──────────────────────────────────────────────────────────
 const STOCK_CACHE_MS = Number(process.env.REPORT_STOCK_CACHE_MS || 300_000);
@@ -49,13 +50,27 @@ const exec = async (proc, paramSpecs = {}) => {
 //     "parameter not supplied" — letting the default kick in is the
 //     safer route.
 //     Cached in-memory for REPORT_STOCK_CACHE_MS.
-export const stockAllBranches = async ({ bypassCache = false } = {}) => {
+export const stockAllBranches = async ({ bypassCache = false, source = 'manual' } = {}) => {
     if (!bypassCache && stockCache && Date.now() - stockCache.fetchedAt < STOCK_CACHE_MS) {
         return { ...stockCache.result, _cached: true,
                  _cacheAgeMs: Date.now() - stockCache.fetchedAt };
     }
     const result = await exec('SP_StockReportsAllBranchsInHo', {});
     stockCache = { fetchedAt: Date.now(), result };
+
+    // Persist the snapshot into Hostinger PostgreSQL (dedup by date + tag_id).
+    // Failure to persist must NOT break the report — log and continue.
+    if (result.recordset?.length) {
+        try {
+            const saved = await saveStockSnapshot(result.recordset, { source });
+            console.log(`  · stock-store  inserted=${saved.inserted}  filtered=${saved.filtered ?? 0}  skipped=${saved.skipped}/${saved.total}  ${saved.durationMs}ms  source=${source}`);
+            result._storage = saved;
+        } catch (err) {
+            console.error('  · stock-store FAILED:', err.message);
+            result._storage = { error: err.message };
+        }
+    }
+
     return { ...result, _cached: false };
 };
 
@@ -73,12 +88,11 @@ export const rsoDailyPerformance = ({ fromDate, toDate }) =>
         ToDateInput:   { type: sql.VarChar(20), value: toDate   },
     });
 
-// ─── 4) SP_GetTagWiseSaleDetailsHo  (positional in user's example) ────
-//     Best-guess param names: @FromDate, @ToDate.
+// ─── 4) SP_GetTagWiseSaleDetailsHo  @DateFrom, @DateTo ───────────────
 export const tagWiseSaleDetailsHo = ({ fromDate, toDate }) =>
     exec('SP_GetTagWiseSaleDetailsHo', {
-        FromDate: { type: sql.VarChar(20), value: fromDate },
-        ToDate:   { type: sql.VarChar(20), value: toDate   },
+        DateFrom: { type: sql.VarChar(20), value: fromDate },
+        DateTo:   { type: sql.VarChar(20), value: toDate   },
     });
 
 // ─── 5) SP_SaleSummaryPrevious_Financial_Year_Report  DATETIME = NULL ─

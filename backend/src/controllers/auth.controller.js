@@ -6,7 +6,7 @@ import { signToken, verifyToken } from '../utils/jwt.js';
 import { generateOtp, hashOtp, compareOtp } from '../utils/otp.js';
 import { sendOtpEmail } from '../services/email.service.js';
 import {
-    findAccountByIdentifier, findAccountByEmail, findAccountById,
+    findAccountByEmail, findAccountById,
     updatePassword, markLastLogin, serializeAccount,
 } from '../services/account.service.js';
 
@@ -32,32 +32,33 @@ const auditLogin = (req, identifier, success, account = null) =>
     ).catch(() => {});
 
 // ─── POST /api/auth/login ─────────────────────────────────────────────
-//   Body: { identifier, password }   identifier = email OR emp_code
+//   Body: { email, password }
+//   Email-only login.  Looks up admins first, then employees.
 export const login = async (req, res) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) return badRequest(res, errors.array());
 
-    const { identifier, password } = req.body;
+    const { email, password } = req.body;
 
-    const account = await findAccountByIdentifier(identifier);
+    const account = await findAccountByEmail(email);
 
     if (!account) {
-        await auditLogin(req, identifier, false);
-        return res.status(401).json({ message: 'Invalid credentials.' });
+        await auditLogin(req, email, false);
+        return res.status(401).json({ message: 'Invalid email or password.' });
     }
     if (!account.is_active) {
-        await auditLogin(req, identifier, false, account);
+        await auditLogin(req, email, false, account);
         return res.status(403).json({ message: 'Your account is disabled. Contact your administrator.' });
     }
 
     const ok = await bcrypt.compare(password, account.password_hash);
     if (!ok) {
-        await auditLogin(req, identifier, false, account);
-        return res.status(401).json({ message: 'Invalid credentials.' });
+        await auditLogin(req, email, false, account);
+        return res.status(401).json({ message: 'Invalid email or password.' });
     }
 
     await markLastLogin(account.account_type, account.id);
-    await auditLogin(req, identifier, true, account);
+    await auditLogin(req, email, true, account);
 
     const token = signToken({
         sub:          account.id,

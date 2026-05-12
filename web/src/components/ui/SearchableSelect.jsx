@@ -1,0 +1,230 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { IconChevD, IconSearch, IconX, IconCheck } from './Icons.jsx';
+
+/**
+ * Searchable dropdown - single OR multi select.
+ *
+ * Multi-select trigger shows "N selected" only (no pills) so the
+ * trigger height never changes when items are added/removed.  The panel
+ * stays open across clicks in multi mode - only closes on outside click
+ * or Escape.
+ */
+export const SearchableSelect = ({
+    multi = false,
+    value, onChange,
+    options = [],
+    placeholder = 'Select...',
+    disabled = false,
+    allowClear = true,
+    error,
+}) => {
+    const [open, setOpen]           = useState(false);
+    const [q, setQ]                 = useState('');
+    const [highlight, setHighlight] = useState(0);
+    const wrapRef  = useRef(null);
+    const inputRef = useRef(null);
+    const listRef  = useRef(null);
+
+    const arrVal       = multi ? (Array.isArray(value) ? value : []) : null;
+    const arrValSet    = useMemo(() => new Set(arrVal || []), [arrVal]);
+    const single       = !multi ? options.find((o) => o.value === value) : null;
+    const selectedCount = multi ? selectedCountOf(options, arrValSet) : 0;
+    const singleSelected = multi
+        ? (selectedCount === 1 ? options.find((o) => arrValSet.has(o.value)) : null)
+        : null;
+
+    const filtered = useMemo(() => {
+        if (!q) return options;
+        const t = q.toLowerCase();
+        return options.filter((o) =>
+            (o.label || '').toLowerCase().includes(t) ||
+            (o.hint  || '').toLowerCase().includes(t) ||
+            String(o.value).toLowerCase().includes(t),
+        );
+    }, [options, q]);
+
+    /* ─── Outside-click closes the panel (only depends on `open`) ──── */
+    useEffect(() => {
+        if (!open) return;
+        const onDown = (e) => {
+            if (wrapRef.current && !wrapRef.current.contains(e.target)) {
+                setOpen(false);
+                setQ('');
+            }
+        };
+        document.addEventListener('mousedown', onDown);
+        return () => document.removeEventListener('mousedown', onDown);
+    }, [open]);
+
+    /* ─── Keyboard nav (Esc / Arrow / Enter) ──────────────────────── */
+    useEffect(() => {
+        if (!open) return;
+        const onKey = (e) => {
+            if (e.key === 'Escape') { setOpen(false); setQ(''); }
+            else if (e.key === 'ArrowDown') { e.preventDefault(); setHighlight((h) => Math.min(filtered.length - 1, h + 1)); }
+            else if (e.key === 'ArrowUp')   { e.preventDefault(); setHighlight((h) => Math.max(0, h - 1)); }
+            else if (e.key === 'Enter')     { e.preventDefault(); if (filtered[highlight]) choose(filtered[highlight]); }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [open, filtered, highlight]); // eslint-disable-line
+
+    /* ─── Focus on open + scroll highlight into view ──────────────── */
+    useEffect(() => {
+        if (open) {
+            setTimeout(() => inputRef.current?.focus(), 0);
+            const idx = !multi
+                ? filtered.findIndex((o) => o.value === value)
+                : -1;
+            setHighlight(Math.max(0, idx));
+        }
+    }, [open]); // eslint-disable-line
+
+    useEffect(() => {
+        if (!open || !listRef.current) return;
+        const el = listRef.current.querySelector(`[data-idx="${highlight}"]`);
+        el?.scrollIntoView({ block: 'nearest' });
+    }, [highlight, open]);
+
+    const choose = (opt) => {
+        if (multi) {
+            const next = new Set(arrVal);
+            if (next.has(opt.value)) next.delete(opt.value);
+            else                     next.add(opt.value);
+            onChange?.([...next]);
+            // Multi-mode: stay open, refocus the search.  Outside click closes.
+        } else {
+            onChange?.(opt.value);
+            setOpen(false);
+            setQ('');
+        }
+    };
+
+    const clearAll = (e) => {
+        e?.stopPropagation();
+        onChange?.(multi ? [] : '');
+    };
+
+    const hasSelection = multi ? selectedCount > 0 : !!single;
+
+    return (
+        <div className={`ss ${multi ? 'is-multi' : ''} ${open ? 'is-open' : ''} ${disabled ? 'is-disabled' : ''} ${error ? 'is-err' : ''}`}
+             ref={wrapRef}>
+            <button type="button" className="ss-trigger"
+                    onClick={() => !disabled && setOpen((o) => !o)}
+                    disabled={disabled}>
+                {multi ? (
+                    selectedCount === 0
+                        ? <span className="ss-placeholder">{placeholder}</span>
+                        : selectedCount === 1
+                            ? <span className="ss-val">{singleSelected?.label || '1 selected'}</span>
+                            : <span className="ss-val">{selectedCount} selected</span>
+                ) : (
+                    single
+                        ? <span className="ss-val">{single.label}</span>
+                        : <span className="ss-placeholder">{placeholder}</span>
+                )}
+
+                {allowClear && hasSelection && !disabled && (
+                    <span className="ss-clear" onClick={clearAll}
+                          role="button"
+                          title={multi ? 'Clear all' : 'Clear'}>
+                        <IconX size={12}/>
+                    </span>
+                )}
+                <IconChevD size={12} />
+            </button>
+
+            {open && (
+                /* stopPropagation: when SS is rendered inside a <label>,
+                   bubbled clicks would otherwise reach the label and the
+                   browser would re-dispatch them to the trigger button -
+                   which would toggle the panel closed. */
+                <div className="ss-panel"
+                     onClick={(e) => e.stopPropagation()}
+                     onMouseDown={(e) => e.stopPropagation()}>
+                    <div className="ss-search">
+                        <IconSearch size={12} />
+                        <input
+                            ref={inputRef}
+                            type="text"
+                            value={q}
+                            onChange={(e) => { setQ(e.target.value); setHighlight(0); }}
+                            placeholder="Type to search..."
+                        />
+                        {q && (
+                            <button type="button" className="ss-search-clear"
+                                    onClick={() => setQ('')} aria-label="Clear search">
+                                <IconX size={12}/>
+                            </button>
+                        )}
+                    </div>
+
+                    {multi && (
+                        <div className="ss-multi-foot">
+                            <span>
+                                {selectedCount > 0
+                                    ? `${selectedCount} selected`
+                                    : `${filtered.length} available`}
+                            </span>
+                            <div style={{ display: 'inline-flex', gap: 4 }}>
+                                {filtered.length > 0 && (
+                                    <button type="button" className="ss-clear-all"
+                                            style={{ color: 'var(--text)' }}
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                // Select all currently filtered options
+                                                const next = new Set(arrVal);
+                                                for (const o of filtered) next.add(o.value);
+                                                onChange?.([...next]);
+                                            }}>
+                                        <IconCheck size={11}/> Select {q ? 'filtered' : 'all'}
+                                    </button>
+                                )}
+                                {selectedCount > 0 && (
+                                    <button type="button" className="ss-clear-all" onClick={clearAll}>
+                                        <IconX size={11}/> Clear
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
+                    <ul className="ss-list" ref={listRef}>
+                        {filtered.length === 0 && <li className="ss-empty">No matches.</li>}
+                        {filtered.map((o, i) => {
+                            const sel = multi ? arrValSet.has(o.value) : (o.value === value);
+                            return (
+                                <li key={String(o.value)}
+                                    data-idx={i}
+                                    className={`ss-opt ${i === highlight ? 'is-hl' : ''} ${sel ? 'is-sel' : ''}`}
+                                    onMouseEnter={() => setHighlight(i)}
+                                    onClick={() => choose(o)}>
+                                    {multi && (
+                                        <span className={`ss-tick ${sel ? 'is-on' : ''}`}>
+                                            {sel && <IconCheck size={10}/>}
+                                        </span>
+                                    )}
+                                    <span className="ss-opt-label">
+                                        {o.label}
+                                        {o.hint && <span className="ss-opt-hint">{o.hint}</span>}
+                                    </span>
+                                    {!multi && sel && <IconCheck size={12} />}
+                                </li>
+                            );
+                        })}
+                    </ul>
+                </div>
+            )}
+            {error && <em className="ss-error">{error}</em>}
+        </div>
+    );
+};
+
+const selectedCountOf = (options, set) => {
+    let n = 0;
+    for (const o of options) if (set.has(o.value)) n++;
+    return n;
+};
+
+export default SearchableSelect;

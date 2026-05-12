@@ -22,7 +22,7 @@ const config = {
         encrypt:                process.env.SQL_ENCRYPT === 'true',
         trustServerCertificate: process.env.SQL_TRUST_CERT !== 'false',
         enableArithAbort:       true,
-        requestTimeout:         Number(process.env.SQL_REQUEST_TIMEOUT_MS || 120_000),
+        requestTimeout:         Number(process.env.SQL_REQUEST_TIMEOUT_MS || 600_000),
     },
 };
 

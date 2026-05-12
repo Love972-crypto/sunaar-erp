@@ -5,7 +5,9 @@ import toast from 'react-hot-toast';
 import { AuthLayout } from '../components/AuthLayout.jsx';
 import { Field } from '../components/ui/Field.jsx';
 import { OtpInput } from '../components/ui/OtpInput.jsx';
+import { IconSend, IconCheck, IconKey, IconArrowL, IconRotate } from '../components/ui/Icons.jsx';
 import { authApi } from '../api/auth.js';
+import { getApiErrorMessage } from '../utils/errorText.js';
 
 const STAGES = { EMAIL: 0, OTP: 1, RESET: 2 };
 
@@ -18,9 +20,9 @@ const validatePassword = (pwd) => {
 };
 
 const COPY = {
-    [STAGES.EMAIL]: { title: 'Reset password', sub: 'Hum aapke registered email pe ek 6-digit code bhejenge.' },
-    [STAGES.OTP]:   { title: 'Enter OTP',      sub: null /* dynamic */ },
-    [STAGES.RESET]: { title: 'New password',   sub: 'Naya password kam-se-kam 8 characters ka rakhna.' },
+    [STAGES.EMAIL]: { title: 'Reset password', sub: 'We will send a 6-digit code to your registered email.' },
+    [STAGES.OTP]:   { title: 'Enter OTP',      sub: null },
+    [STAGES.RESET]: { title: 'New password',   sub: 'Use a new password with at least 8 characters.' },
 };
 
 export const ForgotPassword = () => {
@@ -54,7 +56,7 @@ export const ForgotPassword = () => {
             setStage(STAGES.OTP);
             setCooldown(45);
         } catch (err) {
-            toast.error(err.response?.data?.message || 'Could not send OTP.');
+            toast.error(getApiErrorMessage(err, 'Could not send OTP.'));
         } finally { setBusy(false); }
     };
 
@@ -66,7 +68,7 @@ export const ForgotPassword = () => {
             toast.success('A fresh OTP has been sent.');
             setCooldown(45);
         } catch (err) {
-            toast.error(err.response?.data?.message || 'Could not resend OTP.');
+            toast.error(getApiErrorMessage(err, 'Could not resend OTP.'));
         } finally { setBusy(false); }
     };
 
@@ -80,7 +82,7 @@ export const ForgotPassword = () => {
             setStage(STAGES.RESET);
             toast.success('OTP verified.');
         } catch (err) {
-            toast.error(err.response?.data?.message || 'Invalid OTP.');
+            toast.error(getApiErrorMessage(err, 'Invalid OTP.'));
         } finally { setBusy(false); }
     };
 
@@ -99,13 +101,13 @@ export const ForgotPassword = () => {
             toast.success('Password updated. Please sign in.');
             navigate('/login', { replace: true });
         } catch (err) {
-            toast.error(err.response?.data?.message || 'Reset failed.');
+            toast.error(getApiErrorMessage(err, 'Reset failed.'));
         } finally { setBusy(false); }
     };
 
     const sub =
         stage === STAGES.OTP
-            ? <>OTP sent to <span style={{ color: 'var(--gold-soft)' }}>{email}</span></>
+            ? <>OTP sent to <span style={{ color: 'var(--text)' }}>{email}</span></>
             : COPY[stage].sub;
 
     return (
@@ -113,9 +115,8 @@ export const ForgotPassword = () => {
             eyebrow={`Step ${stage + 1} of 3`}
             title={COPY[stage].title}
             sub={sub}
-            footer={<Link to="/login">← Back to sign-in</Link>}
+            footer={<Link to="/login" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><IconArrowL size={12}/> Back to sign-in</Link>}
         >
-            {/* ── stage 1: email ─────────────────────────── */}
             {stage === STAGES.EMAIL && (
                 <form onSubmit={submitEmail} noValidate>
                     <Field
@@ -132,12 +133,11 @@ export const ForgotPassword = () => {
                     <button type="submit" className="btn btn-primary"
                             disabled={busy}
                             style={{ width: '100%', marginTop: 22 }}>
-                        {busy ? 'Sending OTP…' : 'Send OTP'}
+                        <IconSend /> {busy ? 'Sending OTP...' : 'Send OTP'}
                     </button>
                 </form>
             )}
 
-            {/* ── stage 2: otp ───────────────────────────── */}
             {stage === STAGES.OTP && (
                 <form onSubmit={submitOtp} noValidate>
                     <div className="field" style={{ marginBottom: 6 }}>
@@ -147,26 +147,27 @@ export const ForgotPassword = () => {
                     </div>
 
                     <div style={{ display: 'flex', justifyContent: 'space-between',
-                                  alignItems: 'center', marginTop: 18 }}>
-                        <button type="button" onClick={() => setStage(STAGES.EMAIL)} className="btn-text">
-                            Change email
+                                  alignItems: 'center', marginTop: 18, gap: 14, flexWrap: 'wrap' }}>
+                        <button type="button" onClick={() => setStage(STAGES.EMAIL)} className="btn-text"
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <IconArrowL size={12}/> Change email
                         </button>
                         <button type="button" onClick={resendOtp}
                                 disabled={cooldown > 0 || busy}
-                                className="btn-text">
-                            {cooldown ? `Resend in ${cooldown}s` : 'Resend OTP'}
+                                className="btn-text"
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <IconRotate size={12}/> {cooldown ? `Resend in ${cooldown}s` : 'Resend OTP'}
                         </button>
                     </div>
 
                     <button type="submit" className="btn btn-primary"
                             disabled={busy || otp.length < 6}
                             style={{ width: '100%', marginTop: 22 }}>
-                        {busy ? 'Verifying…' : 'Verify OTP'}
+                        <IconCheck /> {busy ? 'Verifying...' : 'Verify OTP'}
                     </button>
                 </form>
             )}
 
-            {/* ── stage 3: reset ─────────────────────────── */}
             {stage === STAGES.RESET && (
                 <form onSubmit={submitReset} noValidate>
                     <div style={{ display: 'grid', gap: 16 }}>
@@ -193,7 +194,7 @@ export const ForgotPassword = () => {
                     <button type="submit" className="btn btn-primary"
                             disabled={busy}
                             style={{ width: '100%', marginTop: 22 }}>
-                        {busy ? 'Updating…' : 'Update password'}
+                        <IconKey /> {busy ? 'Updating...' : 'Update password'}
                     </button>
                 </form>
             )}

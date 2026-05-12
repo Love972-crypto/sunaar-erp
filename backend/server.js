@@ -7,6 +7,9 @@ import compression from 'compression';
 
 import authRoutes    from './src/routes/auth.routes.js';
 import reportsRoutes from './src/routes/reports.routes.js';
+import stockRoutes   from './src/routes/stock.routes.js';
+import orgRoutes     from './src/routes/org.routes.js';
+import { startStockCron } from './src/cron/stockDaily.js';
 
 const app = express();
 
@@ -35,6 +38,8 @@ app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'Sunaar 
 
 app.use('/api/auth',    authRoutes);
 app.use('/api/reports', reportsRoutes);
+app.use('/api/stock',   stockRoutes);
+app.use('/api/org',     orgRoutes);
 
 // 404
 app.use((req, res) => res.status(404).json({ message: 'Route not found.' }));
@@ -49,6 +54,16 @@ const PORT = Number(process.env.PORT || 5000);
 const server = app.listen(PORT, () => {
     console.log(`\n  ⟡ Sunaar — The Jeweller  •  API on http://localhost:${PORT}\n`);
 });
+
+// Allow long-running SP reports (up to 10 minutes).  Node's default timeout
+// would otherwise kill slow queries mid-flight.
+server.requestTimeout = 0;                  // no per-request timeout
+server.headersTimeout = 605 * 1000;
+server.keepAliveTimeout = 600 * 1000;
+server.setTimeout(10 * 60 * 1000);
+
+// Start the daily stock snapshot cron (00:00 Asia/Kolkata).
+startStockCron();
 
 // Graceful shutdown — so nodemon restarts (or Ctrl+C) release the port
 // immediately instead of leaving it in TIME_WAIT, which causes the next

@@ -32,6 +32,31 @@ INSERT INTO branches (code, name, city) VALUES
     ('BR2', 'Bandra Showroom',  'Mumbai')
 ON CONFLICT (code) DO NOTHING;
 
+-- Additional showroom fields (per Organisation > Branches form)
+ALTER TABLE branches ADD COLUMN IF NOT EXISTS is_active  BOOLEAN     NOT NULL DEFAULT TRUE;
+ALTER TABLE branches ADD COLUMN IF NOT EXISTS location   VARCHAR(200);
+ALTER TABLE branches ADD COLUMN IF NOT EXISTS address    TEXT;
+ALTER TABLE branches ADD COLUMN IF NOT EXISTS state      VARCHAR(80);
+ALTER TABLE branches ADD COLUMN IF NOT EXISTS gmap_link  TEXT;
+ALTER TABLE branches ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+-- Name was a required column in v1; the Excel sheet doesn't carry one.
+-- Drop the NOT NULL so we can default it to `location` when absent.
+ALTER TABLE branches ALTER COLUMN name DROP NOT NULL;
+
+-- ─── CATEGORIES ─────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS categories (
+    id            SERIAL PRIMARY KEY,
+    main_category VARCHAR(40)  NOT NULL
+                  CHECK (main_category IN ('gold-plain', 'diamond-jewellery', 'pjws', 'others')),
+    category_name VARCHAR(120) NOT NULL,
+    is_active     BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    UNIQUE (main_category, category_name)
+);
+CREATE INDEX IF NOT EXISTS idx_categories_main ON categories (main_category);
+CREATE INDEX IF NOT EXISTS idx_categories_name ON categories (LOWER(category_name));
+
 -- ─── ADMINS  (super_admin, admin) ───────────────────────────────────────
 CREATE TABLE IF NOT EXISTS admins (
     id            SERIAL PRIMARY KEY,
@@ -68,6 +93,17 @@ CREATE INDEX IF NOT EXISTS idx_employees_email_lc    ON employees (LOWER(email))
 CREATE INDEX IF NOT EXISTS idx_employees_emp_code_uc ON employees (UPPER(emp_code));
 CREATE INDEX IF NOT EXISTS idx_employees_branch      ON employees (branch_id);
 
+-- Multi-branch access: every employee carries a normalized array of branches.
+-- For manager / user / single-branch staff it'll have one element.
+-- For branch_manager it can carry many.  The single `branch_id` column is the
+-- "primary" — first element of branch_ids — kept for back-compat & quick joins.
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS branch_ids INTEGER[] NOT NULL DEFAULT '{}';
+CREATE INDEX IF NOT EXISTS idx_employees_branch_ids ON employees USING GIN (branch_ids);
+
+-- Backfill branch_ids = [branch_id] for any pre-existing rows.
+UPDATE employees SET branch_ids = ARRAY[branch_id]
+ WHERE branch_id IS NOT NULL AND (branch_ids IS NULL OR cardinality(branch_ids) = 0);
+
 -- ─── Password-reset OTPs (cross-table) ──────────────────────────────────
 --   Tracks which table the account lives in so we can route the reset back.
 CREATE TABLE IF NOT EXISTS password_resets (
@@ -98,3 +134,173 @@ CREATE TABLE IF NOT EXISTS login_audit (
 
 CREATE INDEX IF NOT EXISTS idx_login_audit_id_time
     ON login_audit (LOWER(identifier), created_at DESC);
+
+-- ─── Stock snapshots (day-wise dedup, dynamic schema) ──────────────────
+--   This is the "base" table.  The SP_StockReportsAllBranchsInHo
+--   recordset columns (e.g. "TagId", "BranchCode", "GrossWt",
+--   "NetWt", "Amount", etc.) are added dynamically the FIRST time the
+--   refresh runs — see stockStorage.service.js.  After auto-evolution
+--   the table mirrors the MSSQL recordset 1:1.
+--
+--   System / helper columns are prefixed with underscore so they never
+--   collide with SP column names.
+DROP TABLE IF EXISTS stock_snapshot_runs CASCADE;
+DROP TABLE IF EXISTS stock_snapshots     CASCADE;
+
+CREATE TABLE stock_snapshots (
+    id            BIGSERIAL PRIMARY KEY,
+    snapshot_date DATE         NOT NULL,
+    source        VARCHAR(20)  NOT NULL DEFAULT 'manual',  -- 'manual' | 'cron'
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+
+    -- Helper columns extracted from the SP row (always populated).
+    _tag_id       VARCHAR(120) NOT NULL,
+    _branch_code  VARCHAR(120),
+    _category     VARCHAR(120),
+
+    -- SP columns get appended dynamically via ALTER TABLE ADD COLUMN.
+
+    UNIQUE (snapshot_date, _tag_id)
+);
+
+CREATE INDEX idx_stock_date_desc   ON stock_snapshots (snapshot_date DESC);
+CREATE INDEX idx_stock_date_cat    ON stock_snapshots (snapshot_date DESC, _category);
+CREATE INDEX idx_stock_date_branch ON stock_snapshots (snapshot_date DESC, _branch_code);
+CREATE INDEX idx_stock_tag         ON stock_snapshots (_tag_id);
+
+-- ─── Stock helper columns: link each row to its branch + main_category ─
+-- _branch_id      :  branches.id where branches.code matches the SP's
+--                    LOCATION field (e.g., LOCATION 'CHK' → branches.id of CHK)
+-- _main_category  :  one of 'gold-plain' | 'diamond-jewellery' | 'pjws' |
+--                    'others', looked up via categories.category_name
+--                    matched against the SP's CATEGORY value.
+ALTER TABLE stock_snapshots ADD COLUMN IF NOT EXISTS _branch_id     INTEGER;
+ALTER TABLE stock_snapshots ADD COLUMN IF NOT EXISTS _main_category VARCHAR(80);
+CREATE INDEX IF NOT EXISTS idx_stock_branch_id     ON stock_snapshots (snapshot_date DESC, _branch_id);
+CREATE INDEX IF NOT EXISTS idx_stock_main_category ON stock_snapshots (snapshot_date DESC, _main_category);
+
+-- Backfill _category from any SP column whose name looks like a category
+-- (handles typo "Categary", different cases, etc.).  Dynamic lookup
+-- because the SP-derived columns are created on-the-fly.
+DO $$
+DECLARE
+    cat_col TEXT;
+BEGIN
+    SELECT column_name INTO cat_col
+      FROM information_schema.columns
+     WHERE table_schema = current_schema()
+       AND table_name   = 'stock_snapshots'
+       AND column_name ~* '^(item|stock|product|main|sub)?_?categ[a-z]*ry$'
+     ORDER BY length(column_name)
+     LIMIT 1;
+    IF cat_col IS NOT NULL THEN
+        EXECUTE format(
+            'UPDATE stock_snapshots SET _category = %I::text
+               WHERE _category IS NULL AND %I IS NOT NULL', cat_col, cat_col);
+        RAISE NOTICE 'Backfilled stock_snapshots._category from column "%"', cat_col;
+    END IF;
+END $$;
+
+-- _branch_id link
+UPDATE stock_snapshots ss
+   SET _branch_id = b.id
+  FROM branches b
+ WHERE ss._branch_id IS NULL
+   AND ss._branch_code IS NOT NULL
+   AND UPPER(b.code) = UPPER(ss._branch_code);
+
+-- _main_category exact match against categories table
+UPDATE stock_snapshots ss
+   SET _main_category = c.main_category
+  FROM categories c
+ WHERE ss._main_category IS NULL
+   AND ss._category IS NOT NULL
+   AND UPPER(c.category_name) = UPPER(ss._category);
+
+-- Fuzzy fallback: catch common cases without explicit category mapping.
+UPDATE stock_snapshots
+   SET _main_category =
+       CASE
+           WHEN UPPER(_category) LIKE '%GOLD PLAIN%'      THEN 'gold-plain'
+           WHEN UPPER(_category) LIKE '%PLAIN GOLD%'      THEN 'gold-plain'
+           WHEN UPPER(_category) LIKE '%DIAMOND%'         THEN 'diamond-jewellery'
+           WHEN UPPER(_category) LIKE '%PJWS%'            THEN 'pjws'
+           WHEN UPPER(_category) LIKE '%PRECIOUS JEWEL%'  THEN 'pjws'
+       END
+ WHERE _main_category IS NULL
+   AND _category IS NOT NULL;
+
+-- Snapshot runs audit (records each refresh: how many inserted vs skipped)
+CREATE TABLE IF NOT EXISTS stock_snapshot_runs (
+    id            BIGSERIAL PRIMARY KEY,
+    snapshot_date DATE NOT NULL,
+    source        VARCHAR(20) NOT NULL,
+    total_rows    INTEGER NOT NULL DEFAULT 0,
+    inserted      INTEGER NOT NULL DEFAULT 0,
+    skipped       INTEGER NOT NULL DEFAULT 0,
+    duration_ms   INTEGER,
+    error         TEXT,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_stock_runs_date ON stock_snapshot_runs (snapshot_date DESC, created_at DESC);
+
+-- ─── STOCK NORMS ───────────────────────────────────────────────────────
+-- Admin manually sets target piece counts per (product × weight-slab ×
+-- branch).  Actuals come later from stock_snapshots by bucketing each
+-- stock row's NW into the right slab.
+--
+-- Hierarchy:
+--   stock_norm_products  →  stock_norm_slabs  →  stock_norm_values
+-- ─────────────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS stock_norm_products (
+    id            SERIAL PRIMARY KEY,
+    main_category VARCHAR(40)  NOT NULL,
+    name          VARCHAR(120) NOT NULL,
+    is_active     BOOLEAN      NOT NULL DEFAULT TRUE,
+    sort_order    INTEGER      NOT NULL DEFAULT 0,
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    UNIQUE (main_category, name)
+);
+CREATE INDEX IF NOT EXISTS idx_norm_products_main ON stock_norm_products (main_category, sort_order, id);
+
+CREATE TABLE IF NOT EXISTS stock_norm_slabs (
+    id          SERIAL PRIMARY KEY,
+    product_id  INTEGER       NOT NULL REFERENCES stock_norm_products(id) ON DELETE CASCADE,
+    min_weight  NUMERIC(12,3) NOT NULL,
+    max_weight  NUMERIC(12,3) NOT NULL,
+    sort_order  INTEGER       NOT NULL DEFAULT 0,
+    created_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CHECK (max_weight >= min_weight)
+);
+CREATE INDEX IF NOT EXISTS idx_norm_slabs_product ON stock_norm_slabs (product_id, sort_order, min_weight);
+
+CREATE TABLE IF NOT EXISTS stock_norm_values (
+    id          SERIAL PRIMARY KEY,
+    slab_id     INTEGER       NOT NULL REFERENCES stock_norm_slabs(id) ON DELETE CASCADE,
+    branch_id   INTEGER       NOT NULL REFERENCES branches(id)         ON DELETE CASCADE,
+    norm_pcs    INTEGER       NOT NULL DEFAULT 0,
+    updated_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    UNIQUE (slab_id, branch_id)
+);
+CREATE INDEX IF NOT EXISTS idx_norm_values_slab   ON stock_norm_values (slab_id);
+CREATE INDEX IF NOT EXISTS idx_norm_values_branch ON stock_norm_values (branch_id);
+
+-- ─── Category-level norms (per product × branch, in weight/carat) ───
+-- Separate from stock_norm_values which is slab-based piece counts.
+-- This is the "Diamond Norms" / "Gold Plain Norms" matrix - a single
+-- norm value (in carat for Diamond, grams for everything else) per
+-- (product, branch). Actuals come from SUM of stock_snapshots weights.
+CREATE TABLE IF NOT EXISTS stock_cat_norm_values (
+    id          SERIAL PRIMARY KEY,
+    product_id  INTEGER       NOT NULL REFERENCES stock_norm_products(id) ON DELETE CASCADE,
+    branch_id   INTEGER       NOT NULL REFERENCES branches(id)            ON DELETE CASCADE,
+    norm_value  NUMERIC(14,3) NOT NULL DEFAULT 0,
+    created_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    UNIQUE (product_id, branch_id)
+);
+CREATE INDEX IF NOT EXISTS idx_cat_norm_values_product ON stock_cat_norm_values (product_id);
+CREATE INDEX IF NOT EXISTS idx_cat_norm_values_branch  ON stock_cat_norm_values (branch_id);

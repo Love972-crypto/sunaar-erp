@@ -1,0 +1,470 @@
+import multer from 'multer';
+import { pool } from '../config/db.js';
+import { pagination, paged } from '../utils/pagination.js';
+import { parseSheet, rowsToCsv } from '../services/bulkImport.service.js';
+import * as branchSvc   from '../services/branch.service.js';
+import * as categorySvc from '../services/category.service.js';
+import * as userSvc     from '../services/user.service.js';
+import { relinkStockHelpers } from '../services/stockStorage.service.js';
+import * as normSvc from '../services/norm.service.js';
+
+const reLinkStock = () => relinkStockHelpers().catch((e) =>
+    console.warn('[stock relink] failed:', e.message));
+
+export const uploader = multer({
+    storage: multer.memoryStorage(),
+    limits:  { fileSize: 8 * 1024 * 1024 },          // 8 MB
+});
+
+const ok   = (res, body) => res.json(body);
+const fail = (res, err) => {
+    console.error('org.controller error:', err);
+    const status = err.status || 500;
+    res.status(status).json({ message: err.message || 'Server error.', errors: err.errors });
+};
+
+// ═══════════════════════════════════════════════════════════════════════
+//   Dashboard
+// ═══════════════════════════════════════════════════════════════════════
+export const dashboard = async (req, res) => {
+    try {
+        const [b, u, a, c, rec, byRole] = await Promise.all([
+            pool.query(`SELECT COUNT(*)::int AS c FROM branches`),
+            // Total / Active users count ONLY employees (admins & super_admins are hidden everywhere).
+            pool.query(`SELECT COUNT(*)::int AS c FROM employees`),
+            pool.query(`SELECT COUNT(*)::int AS c FROM employees WHERE is_active = true`),
+            pool.query(`SELECT COUNT(*)::int AS c FROM categories`),
+            pool.query(`
+                SELECT 'employee'::text AS account_type,
+                       id, full_name, email, role, created_at, last_login_at
+                  FROM employees
+                 ORDER BY COALESCE(last_login_at, created_at) DESC NULLS LAST
+                 LIMIT 8
+            `),
+            pool.query(`
+                SELECT role, COUNT(*)::int AS c FROM employees
+                 GROUP BY role
+            `),
+        ]);
+
+        const categoriesByMain = await pool.query(
+            `SELECT main_category, COUNT(*)::int AS c FROM categories
+              GROUP BY main_category ORDER BY c DESC`,
+        );
+
+        ok(res, {
+            kpis: {
+                branches:        b.rows[0].c,
+                users:           u.rows[0].c,
+                active_users:    a.rows[0].c,
+                categories:      c.rows[0].c,
+            },
+            recent_activities: rec.rows,
+            users_by_role:     byRole.rows,
+            categories_by_main: categoriesByMain.rows,
+        });
+    } catch (err) { fail(res, err); }
+};
+
+// ═══════════════════════════════════════════════════════════════════════
+//   Branches
+// ═══════════════════════════════════════════════════════════════════════
+export const listBranches = async (req, res) => {
+    try {
+        const { page, perPage, limit, offset } = pagination(req.query);
+        const { rows, total } = await branchSvc.listBranches({
+            q:        req.query.q        || '',
+            code:     req.query.code     || '',
+            location: req.query.location || '',
+            state:    req.query.state    || '',
+            limit, offset,
+        });
+        ok(res, paged(rows, total, { page, perPage }));
+    } catch (err) { fail(res, err); }
+};
+
+export const lookupBranches = async (_req, res) => {
+    try { ok(res, { branches: await branchSvc.listAllBranches() }); }
+    catch (err) { fail(res, err); }
+};
+
+export const branchFacets = async (_req, res) => {
+    try { ok(res, await branchSvc.branchFacets()); }
+    catch (err) { fail(res, err); }
+};
+
+const validateBranch = (b) => {
+    const e = [];
+    if (!b.code     || !String(b.code).trim())     e.push('Showroom Code is required.');
+    if (!b.location || !String(b.location).trim()) e.push('Location is required.');
+    if (!b.city     || !String(b.city).trim())     e.push('City is required.');
+    if (!b.address  || !String(b.address).trim())  e.push('Address is required.');
+    if (!b.state    || !String(b.state).trim())    e.push('State is required.');
+    if (!b.gmap_link|| !String(b.gmap_link).trim())e.push('Google Map Link is required.');
+    return e;
+};
+
+export const createBranch = async (req, res) => {
+    try {
+        const errors = validateBranch(req.body);
+        if (errors.length) return res.status(422).json({ message: errors.join(' '), errors });
+        const r = await branchSvc.createBranch(req.body);
+        reLinkStock();
+        ok(res, r);
+    } catch (err) {
+        if (err.code === '23505') return res.status(409).json({ message: 'A branch with this Showroom Code already exists.' });
+        fail(res, err);
+    }
+};
+
+export const updateBranch = async (req, res) => {
+    try {
+        const errors = validateBranch(req.body);
+        if (errors.length) return res.status(422).json({ message: errors.join(' '), errors });
+        const row = await branchSvc.updateBranch(req.params.id, req.body);
+        if (!row) return res.status(404).json({ message: 'Branch not found.' });
+        reLinkStock();
+        ok(res, row);
+    } catch (err) {
+        if (err.code === '23505') return res.status(409).json({ message: 'A branch with this Showroom Code already exists.' });
+        fail(res, err);
+    }
+};
+
+export const deleteBranch = async (req, res) => {
+    try {
+        const okDel = await branchSvc.deleteBranch(req.params.id);
+        if (!okDel) return res.status(404).json({ message: 'Branch not found.' });
+        reLinkStock();
+        ok(res, { ok: true });
+    } catch (err) { fail(res, err); }
+};
+
+export const bulkBranches = async (req, res) => {
+    try {
+        if (!req.file) return res.status(400).json({ message: 'File required.' });
+        const rows = parseSheet(req.file.buffer, req.file.originalname);
+        const result = await branchSvc.bulkUpsertBranches(rows);
+        reLinkStock();
+        ok(res, { ...result, total: rows.length });
+    } catch (err) { fail(res, err); }
+};
+
+const sendCsv = (res, filename, body) => {
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(body);
+};
+
+export const branchTemplate = (_req, res) => {
+    const csv =
+        `Showroom Code,Location,City,Address,State,Google Map Link\r\n` +
+        `CHK,Sector 22,Chandigarh,"Jewellery Market, Scf 22, Sector 22D",Chandigarh,https://maps.app.goo.gl/example\r\n`;
+    sendCsv(res, 'branches-template.csv', csv);
+};
+
+export const exportBranches = async (_req, res) => {
+    try {
+        const { rows } = await branchSvc.listBranches({ q: '', limit: 100000, offset: 0 });
+        const csv = rowsToCsv(rows, [
+            { key: 'code',       header: 'Showroom Code' },
+            { key: 'location',   header: 'Location' },
+            { key: 'city',       header: 'City' },
+            { key: 'address',    header: 'Address' },
+            { key: 'state',      header: 'State' },
+            { key: 'gmap_link',  header: 'Google Map Link' },
+            { key: 'is_active',  header: 'Active' },
+            { key: 'created_at', header: 'Created' },
+        ]);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="branches-${new Date().toISOString().slice(0,10)}.csv"`);
+        res.send(csv);
+    } catch (err) { fail(res, err); }
+};
+
+// ═══════════════════════════════════════════════════════════════════════
+//   Categories
+// ═══════════════════════════════════════════════════════════════════════
+export const listCategories = async (req, res) => {
+    try {
+        const { page, perPage, limit, offset } = pagination(req.query);
+        const { rows, total } = await categorySvc.listCategories({
+            q: req.query.q || '',  main: req.query.main || '',  limit, offset,
+        });
+        ok(res, paged(rows, total, { page, perPage }));
+    } catch (err) { fail(res, err); }
+};
+
+export const createCategory = async (req, res) => {
+    try {
+        const r = await categorySvc.createCategory(req.body);
+        reLinkStock();           // relink stock rows whose CATEGORY matches the new category_name
+        ok(res, r);
+    } catch (err) {
+        if (err.code === '23505') return res.status(409).json({ message: 'This category already exists in the selected main category.' });
+        fail(res, err);
+    }
+};
+
+export const updateCategory = async (req, res) => {
+    try {
+        const row = await categorySvc.updateCategory(req.params.id, req.body);
+        if (!row) return res.status(404).json({ message: 'Category not found.' });
+        reLinkStock();
+        ok(res, row);
+    } catch (err) {
+        if (err.code === '23505') return res.status(409).json({ message: 'This category already exists.' });
+        fail(res, err);
+    }
+};
+
+export const deleteCategory = async (req, res) => {
+    try {
+        const okDel = await categorySvc.deleteCategory(req.params.id);
+        if (!okDel) return res.status(404).json({ message: 'Category not found.' });
+        reLinkStock();
+        ok(res, { ok: true });
+    } catch (err) { fail(res, err); }
+};
+
+export const bulkCategories = async (req, res) => {
+    try {
+        if (!req.file) return res.status(400).json({ message: 'File required.' });
+        const rows = parseSheet(req.file.buffer, req.file.originalname);
+        const result = await categorySvc.bulkUpsertCategories(rows);
+        reLinkStock();
+        ok(res, { ...result, total: rows.length });
+    } catch (err) { fail(res, err); }
+};
+
+export const categoryTemplate = (_req, res) => {
+    const csv =
+        `Main Category,Category Name\r\n` +
+        `gold-plain,22K Bangle\r\n` +
+        `diamond-jewellery,Solitaire Ring\r\n` +
+        `pjws,Emerald Necklace\r\n` +
+        `others,Coin\r\n`;
+    sendCsv(res, 'categories-template.csv', csv);
+};
+
+export const exportCategories = async (_req, res) => {
+    try {
+        const { rows } = await categorySvc.listCategories({ limit: 100000, offset: 0 });
+        const csv = rowsToCsv(rows, [
+            { key: 'main_category', header: 'Main Category' },
+            { key: 'category_name', header: 'Category Name' },
+            { key: 'is_active',     header: 'Active' },
+            { key: 'created_at',    header: 'Created' },
+        ]);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="categories-${new Date().toISOString().slice(0,10)}.csv"`);
+        res.send(csv);
+    } catch (err) { fail(res, err); }
+};
+
+// ═══════════════════════════════════════════════════════════════════════
+//   Users
+// ═══════════════════════════════════════════════════════════════════════
+export const listUsers = async (req, res) => {
+    try {
+        const { page, perPage, limit, offset } = pagination(req.query);
+        // Only Super Admin may opt-in to see other admins / super_admins.
+        const include_admins =
+            req.query.include_admins === '1' && req.user.role === 'super_admin';
+        const { rows, total } = await userSvc.listUsers({
+            q:         req.query.q || '',
+            role:      req.query.role || '',
+            branch_id: req.query.branch_id || '',
+            is_active: req.query.is_active || '',
+            include_admins,
+            limit, offset,
+        });
+        ok(res, paged(rows, total, { page, perPage }));
+    } catch (err) { fail(res, err); }
+};
+
+// Guard: only Super Admin can create / promote-to / demote-from super_admin.
+const guardSuperAdminMutation = (req, res, body) => {
+    if (body?.role === 'super_admin' && req.user.role !== 'super_admin') {
+        res.status(403).json({ message: 'Only a Super Admin can create or assign the Super Admin role.' });
+        return false;
+    }
+    return true;
+};
+
+export const createUser = async (req, res) => {
+    try {
+        if (!guardSuperAdminMutation(req, res, req.body)) return;
+        ok(res, await userSvc.createUser(req.body));
+    } catch (err) {
+        if (err.code === '23505') return res.status(409).json({ message: 'A user with this email or emp code already exists.' });
+        fail(res, err);
+    }
+};
+
+export const updateUser = async (req, res) => {
+    try {
+        const acct = req.params.accountType;
+        if (acct !== 'admin' && acct !== 'employee')
+            return res.status(400).json({ message: 'Invalid account type.' });
+        if (!guardSuperAdminMutation(req, res, req.body)) return;
+        const row = await userSvc.updateUser(acct, req.params.id, req.body);
+        if (!row) return res.status(404).json({ message: 'User not found.' });
+        ok(res, row);
+    } catch (err) {
+        if (err.code === '23505') return res.status(409).json({ message: 'A user with this email or emp code already exists.' });
+        fail(res, err);
+    }
+};
+
+export const deleteUser = async (req, res) => {
+    try {
+        const acct = req.params.accountType;
+        if (acct !== 'admin' && acct !== 'employee')
+            return res.status(400).json({ message: 'Invalid account type.' });
+        const okDel = await userSvc.deleteUser(acct, req.params.id);
+        if (!okDel) return res.status(404).json({ message: 'User not found.' });
+        ok(res, { ok: true });
+    } catch (err) { fail(res, err); }
+};
+
+export const bulkUsers = async (req, res) => {
+    try {
+        if (!req.file) return res.status(400).json({ message: 'File required.' });
+        const rows = parseSheet(req.file.buffer, req.file.originalname);
+        const result = await userSvc.bulkInsertUsers(rows);
+        ok(res, { ...result, total: rows.length });
+    } catch (err) { fail(res, err); }
+};
+
+export const userTemplate = (_req, res) => {
+    // Slim template — only the core identity fields.  Role + Branch are
+    // assigned later by editing each user (they land Inactive on import).
+    const csv =
+        `Employee Code,Name,Email,Password\r\n` +
+        `EMP010,Rohit Kumar,rohit@example.com,***REDACTED***\r\n` +
+        `EMP011,Priya Sharma,priya@example.com,***REDACTED***\r\n`;
+    sendCsv(res, 'users-template.csv', csv);
+};
+
+export const exportUsers = async (_req, res) => {
+    try {
+        const { rows } = await userSvc.listUsers({ limit: 100000, offset: 0 });
+        const csv = rowsToCsv(rows, [
+            { key: 'emp_code',      header: 'Employee Code' },
+            { key: 'full_name',     header: 'Name' },
+            { key: 'email',         header: 'Email' },
+            { key: 'role',          header: 'Role' },
+            { key: 'branch_code',   header: 'Branch' },
+            { key: 'is_active',     header: 'Active' },
+            { key: 'last_login_at', header: 'Last Login' },
+            { key: 'created_at',    header: 'Created' },
+        ]);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="users-${new Date().toISOString().slice(0,10)}.csv"`);
+        res.send(csv);
+    } catch (err) { fail(res, err); }
+};
+
+// ═══════════════════════════════════════════════════════════════════════
+//   Stock Norms — product × weight-slab × branch target piece counts
+// ═══════════════════════════════════════════════════════════════════════
+export const listNormProducts = async (req, res) => {
+    try {
+        const main = req.query.main_category || 'gold-plain';
+        ok(res, { products: await normSvc.listProducts({ main_category: main }) });
+    } catch (err) { fail(res, err); }
+};
+
+export const createNormProduct = async (req, res) => {
+    try { ok(res, await normSvc.createProduct(req.body)); }
+    catch (err) {
+        if (err.code === '23505') return res.status(409).json({ message: 'A product with this name already exists in this category.' });
+        fail(res, err);
+    }
+};
+
+export const bulkCreateNormProducts = async (req, res) => {
+    try { ok(res, await normSvc.bulkCreateProducts(req.body)); }
+    catch (err) { fail(res, err); }
+};
+
+export const listNormProductSuggestions = async (req, res) => {
+    try {
+        const main = req.query.main_category || 'gold-plain';
+        ok(res, await normSvc.listProductSuggestions(main));
+    } catch (err) { fail(res, err); }
+};
+
+export const updateNormProduct = async (req, res) => {
+    try {
+        const row = await normSvc.updateProduct(req.params.id, req.body);
+        if (!row) return res.status(404).json({ message: 'Product not found.' });
+        ok(res, row);
+    } catch (err) { fail(res, err); }
+};
+
+export const deleteNormProduct = async (req, res) => {
+    try {
+        const okDel = await normSvc.deleteProduct(req.params.id);
+        if (!okDel) return res.status(404).json({ message: 'Product not found.' });
+        ok(res, { ok: true });
+    } catch (err) { fail(res, err); }
+};
+
+export const getNormGrid = async (req, res) => {
+    try {
+        const grid = await normSvc.getProductGrid(req.params.id);
+        if (!grid) return res.status(404).json({ message: 'Product not found.' });
+        ok(res, grid);
+    } catch (err) { fail(res, err); }
+};
+
+export const createNormSlab = async (req, res) => {
+    try {
+        ok(res, await normSvc.createSlab({
+            product_id: Number(req.params.productId),
+            ...req.body,
+        }));
+    } catch (err) { fail(res, err); }
+};
+
+export const updateNormSlab = async (req, res) => {
+    try {
+        const row = await normSvc.updateSlab(req.params.id, req.body);
+        if (!row) return res.status(404).json({ message: 'Slab not found.' });
+        ok(res, row);
+    } catch (err) { fail(res, err); }
+};
+
+export const deleteNormSlab = async (req, res) => {
+    try {
+        const okDel = await normSvc.deleteSlab(req.params.id);
+        if (!okDel) return res.status(404).json({ message: 'Slab not found.' });
+        ok(res, { ok: true });
+    } catch (err) { fail(res, err); }
+};
+
+export const saveNormValues = async (req, res) => {
+    try {
+        const items = Array.isArray(req.body) ? req.body : req.body?.values;
+        const r = await normSvc.upsertValues(items || []);
+        ok(res, r);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── Category-level norms (weight/carat per product × branch) ─────────
+export const getCategoryNormGrid = async (req, res) => {
+    try {
+        const grid = await normSvc.getCategoryGrid(req.params.main);
+        ok(res, grid);
+    } catch (err) { fail(res, err); }
+};
+
+export const saveCategoryNormValues = async (req, res) => {
+    try {
+        const items = Array.isArray(req.body) ? req.body : req.body?.values;
+        const r = await normSvc.saveCategoryValues(items || []);
+        ok(res, r);
+    } catch (err) { fail(res, err); }
+};

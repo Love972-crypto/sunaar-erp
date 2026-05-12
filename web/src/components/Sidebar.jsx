@@ -1,0 +1,222 @@
+import { useEffect, useMemo, useState } from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
+
+import {
+    IconGrid, IconBox, IconLayers, IconGem, IconRing, IconCircle,
+    IconChevR, IconChevD, IconReports, IconShield,
+} from './ui/Icons.jsx';
+
+const NAV = [
+    {
+        type: 'item',
+        to: '/dashboard',
+        label: 'Dashboard',
+        icon: IconGrid,
+    },
+    {
+        type: 'group',
+        label: 'Organization',
+        icon: IconShield,
+        match: '/org',
+        rolesOnly: ['super_admin', 'admin'],
+        children: [
+            { to: '/org/dashboard',  label: 'Organization Dashboard', icon: IconLayers },
+            { to: '/org/branches',   label: 'Branch',                 icon: IconCircle },
+            { to: '/org/users',      label: 'Users',                  icon: IconRing   },
+            { to: '/org/categories', label: 'Categories',             icon: IconBox    },
+        ],
+    },
+    {
+        type: 'group',
+        label: 'Stock',
+        icon: IconBox,
+        match: '/stock',
+        children: [
+            { type: 'item', to: '/stock/dashboard', label: 'Stock Dashboard', icon: IconLayers },
+            {
+                type: 'group',
+                label: 'Gold Plain',
+                icon:  IconRing,
+                match: ['/stock/gold-plain', '/stock/norms/gold-plain', '/stock/cat-norms/gold-plain'],
+                children: [
+                    { to: '/stock/gold-plain',            label: 'Gold Plain Dashboard',     icon: IconLayers },
+                    { to: '/stock/norms/gold-plain',      label: 'Gold Plain Product Norms', icon: IconRing   },
+                    { to: '/stock/cat-norms/gold-plain',  label: 'Gold Plain Norms',         icon: IconLayers },
+                ],
+            },
+            {
+                type: 'group',
+                label: 'Diamond',
+                icon:  IconGem,
+                match: ['/stock/diamond', '/stock/norms/diamond-jewellery', '/stock/cat-norms/diamond-jewellery'],
+                children: [
+                    { to: '/stock/diamond',                       label: 'Diamond Dashboard',     icon: IconLayers },
+                    { to: '/stock/norms/diamond-jewellery',       label: 'Diamond Product Norms', icon: IconGem    },
+                    { to: '/stock/cat-norms/diamond-jewellery',   label: 'Diamond Norms',         icon: IconLayers },
+                ],
+            },
+            {
+                type: 'group',
+                label: 'PJWS',
+                icon:  IconCircle,
+                match: ['/stock/pjws', '/stock/norms/pjws', '/stock/cat-norms/pjws'],
+                children: [
+                    { to: '/stock/pjws',            label: 'PJWS Dashboard',     icon: IconLayers },
+                    { to: '/stock/norms/pjws',      label: 'PJWS Product Norms', icon: IconCircle },
+                    { to: '/stock/cat-norms/pjws',  label: 'PJWS Norms',         icon: IconLayers },
+                ],
+            },
+            {
+                type: 'group',
+                label: 'Others',
+                icon:  IconBox,
+                match: ['/stock/other', '/stock/norms/others', '/stock/cat-norms/others'],
+                children: [
+                    { to: '/stock/other',             label: 'Others Dashboard',     icon: IconLayers },
+                    { to: '/stock/norms/others',      label: 'Others Product Norms', icon: IconBox    },
+                    { to: '/stock/cat-norms/others',  label: 'Others Norms',         icon: IconLayers },
+                ],
+            },
+        ],
+    },
+    {
+        type: 'item',
+        to: '/reports',
+        label: 'Reports',
+        icon: IconReports,
+        rolesOnly: ['super_admin', 'admin'],
+    },
+];
+
+// Does the current path match a group's `match` (string OR array of strings)?
+const matchesGroup = (pathname, match) => {
+    if (!match) return false;
+    const arr = Array.isArray(match) ? match : [match];
+    return arr.some((m) => pathname === m || pathname.startsWith(m + '/') || pathname === m);
+};
+
+// Walk the NAV tree, returning a flat map of { label: true } for groups
+// that should be auto-expanded because the current route lives inside them.
+const computeRouteOpen = (nav, pathname, parentPath = []) => {
+    const out = {};
+    for (const n of nav) {
+        if (n.type !== 'group') continue;
+        if (matchesGroup(pathname, n.match)) {
+            for (const lbl of parentPath) out[lbl] = true;
+            out[n.label] = true;
+        }
+        if (n.children?.length) {
+            Object.assign(out, computeRouteOpen(n.children, pathname, [...parentPath, n.label]));
+        }
+    }
+    return out;
+};
+
+export const Sidebar = ({ open, onClose, onToggle, user }) => {
+    const loc = useLocation();
+    const routeGroups = useMemo(
+        () => computeRouteOpen(NAV, loc.pathname),
+        [loc.pathname],
+    );
+
+    const [openGroups, setOpenGroups] = useState(routeGroups);
+
+    useEffect(() => {
+        setOpenGroups((s) => ({ ...s, ...routeGroups }));
+    }, [routeGroups]);
+
+    const toggle = (label) => setOpenGroups((s) => ({ ...s, [label]: !s[label] }));
+    const closeOnMobile = () => {
+        if (typeof window !== 'undefined' && window.innerWidth <= 1024) onClose?.();
+    };
+
+    const isAllowed = (n) => !n.rolesOnly || n.rolesOnly.includes(user?.role);
+
+    /** Render any nav node — item OR group — possibly nested. */
+    const renderNode = (n, depth = 0) => {
+        if (!isAllowed(n)) return null;
+
+        if (n.type === 'item' || (!n.type && n.to)) {
+            const Icon = n.icon;
+            return (
+                <NavLink
+                    key={n.to}
+                    to={n.to}
+                    end
+                    onClick={closeOnMobile}
+                    title={n.label}
+                    className={({ isActive }) =>
+                        `${depth > 0 ? 'sb-sublink' : 'sb-link'} ${isActive ? 'is-active' : ''}`
+                    }
+                >
+                    {Icon && <Icon size={depth > 0 ? 14 : 16} />}
+                    <span>{n.label}</span>
+                </NavLink>
+            );
+        }
+
+        // group
+        const Icon = n.icon;
+        const expanded = !!openGroups[n.label];
+        return (
+            <div key={n.label}
+                 className={`sb-group ${expanded ? 'is-open' : ''} ${depth > 0 ? 'sb-group-nested' : ''}`}>
+                <button type="button"
+                        className={depth > 0 ? 'sb-subgroup-head' : 'sb-group-head'}
+                        onClick={() => open ? toggle(n.label) : onToggle?.()}
+                        title={n.label}
+                        aria-expanded={expanded}>
+                    {Icon && <Icon size={depth > 0 ? 14 : 16} />}
+                    <span>{n.label}</span>
+                    <span className="sb-chev">
+                        {expanded ? <IconChevD size={depth > 0 ? 12 : 14}/> : <IconChevR size={depth > 0 ? 12 : 14}/>}
+                    </span>
+                </button>
+
+                {expanded && (
+                    <div className="sb-children">
+                        {n.children.map((c) => renderNode(c, depth + 1))}
+                    </div>
+                )}
+            </div>
+        );
+    };
+
+    return (
+        <>
+            {/* Mobile scrim */}
+            <div className={`sb-scrim ${open ? 'is-open' : ''}`} onClick={onClose} aria-hidden />
+
+            <aside className={`sb ${open ? 'is-open' : ''}`} aria-label="Primary navigation">
+                <div className="sb-head">
+                    <div className="brand sb-brand">
+                        <div className="brand-line">Sunaar The Jeweller</div>
+                        <div className="brand-rule" aria-hidden />
+                    </div>
+                    <button
+                        className={`sb-toggle ${open ? 'is-collapse' : 'is-expand'}`}
+                        onClick={onToggle || onClose}
+                        aria-label={open ? 'Collapse sidebar' : 'Expand sidebar'}
+                        title={open ? 'Collapse sidebar' : 'Expand sidebar'}
+                    >
+                        <span className="sb-toggle-rail" aria-hidden />
+                        <span className="sb-toggle-gem" aria-hidden>
+                            <IconChevR size={15} />
+                        </span>
+                    </button>
+                </div>
+
+                <nav className="sb-nav">
+                    {NAV.map((n) => renderNode(n, 0))}
+                </nav>
+
+                <div className="sb-foot">
+                    <div className="sb-user">
+                        <div className="sb-user-name">{user?.full_name}</div>
+                        <div className="sb-user-role">{user?.role_display}</div>
+                    </div>
+                </div>
+            </aside>
+        </>
+    );
+};

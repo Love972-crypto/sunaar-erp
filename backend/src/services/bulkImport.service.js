@@ -1,0 +1,50 @@
+/* ───────────────────────────────────────────────────────────────────────
+   Bulk import helper — parses an uploaded Excel/CSV file into rows of
+   objects keyed by the header row.  Handles .xlsx, .xls and .csv via
+   the `xlsx` package (it auto-detects format from the buffer).
+   ─────────────────────────────────────────────────────────────────── */
+
+import xlsx from 'xlsx';
+
+const NORMALISE_KEY = (k) =>
+    String(k).trim().toLowerCase().replace(/[\s\-]+/g, '_').replace(/[^a-z0-9_]/g, '');
+
+/**
+ * Parse a multer-style buffer into rows.
+ *
+ * @param {Buffer} buffer
+ * @param {string} filename   — used only to detect CSV vs Excel
+ * @returns {Array<object>}   — array of rows, keys lowercased+snake_cased
+ */
+export const parseSheet = (buffer, filename = '') => {
+    const wb = xlsx.read(buffer, { type: 'buffer', cellDates: true });
+    const sheetName = wb.SheetNames[0];
+    if (!sheetName) return [];
+    const ws = wb.Sheets[sheetName];
+    const rawRows = xlsx.utils.sheet_to_json(ws, { defval: '', raw: true });
+
+    return rawRows.map((row) => {
+        const out = {};
+        for (const k of Object.keys(row)) {
+            const nk = NORMALISE_KEY(k);
+            if (!nk) continue;
+            let v = row[k];
+            if (typeof v === 'string') v = v.trim();
+            out[nk] = v;
+        }
+        return out;
+    });
+};
+
+/** Generate a CSV string from rows + columns config. */
+export const rowsToCsv = (rows, columns) => {
+    const escape = (v) => {
+        if (v === null || v === undefined) return '';
+        const s = String(v);
+        if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+        return s;
+    };
+    const header = columns.map((c) => escape(c.header || c.key)).join(',');
+    const body   = rows.map((r) => columns.map((c) => escape(r[c.key])).join(',')).join('\r\n');
+    return header + '\r\n' + body;
+};

@@ -5,61 +5,75 @@ import ForgotPassword  from './pages/ForgotPassword.jsx';
 import Dashboard       from './pages/Dashboard.jsx';
 import Reports         from './pages/Reports.jsx';
 import Unauthorized    from './pages/Unauthorized.jsx';
+
+import StockDashboard      from './pages/stock/StockDashboard.jsx';
+import StockCategory       from './pages/stock/StockCategory.jsx';
+import StockNorms          from './pages/stock/StockNorms.jsx';
+import StockCategoryNorms  from './pages/stock/StockCategoryNorms.jsx';
+
+import OrgDashboard    from './pages/org/OrgDashboard.jsx';
+import BranchesList    from './pages/org/BranchesList.jsx';
+import UsersList       from './pages/org/UsersList.jsx';
+import CategoriesList  from './pages/org/CategoriesList.jsx';
+
+import { AppShell }       from './components/AppShell.jsx';
 import { ProtectedRoute } from './components/ProtectedRoute.jsx';
+
+const ALL_ROLES    = ['super_admin', 'admin', 'branch_manager', 'manager', 'user'];
+const PRIV_ROLES   = ['super_admin', 'admin'];
 
 export default function App() {
     return (
         <Routes>
+            {/* Public — auth pages stand on their own (no shell) */}
             <Route path="/"                element={<Navigate to="/login" replace />} />
             <Route path="/login"           element={<Login />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="/unauthorized"    element={<Unauthorized />} />
 
-            {/* Any logged-in user lands here — dashboard adapts to their role */}
-            <Route
-                path="/dashboard"
-                element={
-                    <ProtectedRoute roles={['super_admin', 'admin', 'branch_manager', 'manager', 'user']}>
-                        <Dashboard />
-                    </ProtectedRoute>
-                }
-            />
+            {/* Everything below requires auth — sidebar shell wraps them */}
+            <Route element={
+                <ProtectedRoute roles={ALL_ROLES}>
+                    <AppShell />
+                </ProtectedRoute>
+            }>
+                <Route path="/dashboard"        element={<Dashboard />} />
 
-            {/* Reports — currently restricted to Super Admin (widen as needed) */}
-            <Route
-                path="/reports"
-                element={
-                    <ProtectedRoute roles={['super_admin']}>
-                        <Reports />
-                    </ProtectedRoute>
-                }
-            />
+                <Route path="/stock"            element={<Navigate to="/stock/dashboard" replace />} />
+                <Route path="/stock/dashboard"  element={
+                    <ProtectedRoute roles={PRIV_ROLES}><StockDashboard /></ProtectedRoute>
+                }/>
+                <Route path="/stock/norms"            element={<Navigate to="/stock/norms/gold-plain" replace />} />
+                <Route path="/stock/norms/:main"      element={
+                    <ProtectedRoute roles={PRIV_ROLES}><StockNorms /></ProtectedRoute>
+                }/>
+                <Route path="/stock/cat-norms"        element={<Navigate to="/stock/cat-norms/gold-plain" replace />} />
+                <Route path="/stock/cat-norms/:main"  element={
+                    <ProtectedRoute roles={PRIV_ROLES}><StockCategoryNorms /></ProtectedRoute>
+                }/>
+                <Route path="/stock/:cat"       element={
+                    <ProtectedRoute roles={PRIV_ROLES}><StockCategory /></ProtectedRoute>
+                }/>
 
-            {/* Role-gated stubs — extend later with real screens */}
-            <Route
-                path="/super-admin"
-                element={
-                    <ProtectedRoute roles={['super_admin']}>
-                        <Dashboard />
-                    </ProtectedRoute>
-                }
-            />
-            <Route
-                path="/admin"
-                element={
-                    <ProtectedRoute roles={['super_admin', 'admin']}>
-                        <Dashboard />
-                    </ProtectedRoute>
-                }
-            />
-            <Route
-                path="/branch"
-                element={
-                    <ProtectedRoute roles={['super_admin', 'admin', 'branch_manager']}>
-                        <Dashboard />
-                    </ProtectedRoute>
-                }
-            />
+                {/* Organisation — Super Admin + Admin only */}
+                <Route path="/org"             element={<Navigate to="/org/dashboard" replace />} />
+                <Route path="/org/dashboard"   element={
+                    <ProtectedRoute roles={PRIV_ROLES}><OrgDashboard /></ProtectedRoute>
+                }/>
+                <Route path="/org/branches"    element={
+                    <ProtectedRoute roles={PRIV_ROLES}><BranchesList /></ProtectedRoute>
+                }/>
+                <Route path="/org/users"       element={
+                    <ProtectedRoute roles={PRIV_ROLES}><UsersList /></ProtectedRoute>
+                }/>
+                <Route path="/org/categories"  element={
+                    <ProtectedRoute roles={PRIV_ROLES}><CategoriesList /></ProtectedRoute>
+                }/>
+
+                <Route path="/reports"          element={
+                    <ProtectedRoute roles={['super_admin']}><Reports /></ProtectedRoute>
+                }/>
+            </Route>
 
             <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
