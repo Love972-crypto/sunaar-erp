@@ -2345,7 +2345,46 @@ a:hover { color: var(--gold); }
     margin: 4px 0 0; font-family: var(--font); font-weight: 300;
     font-size: 12px; color: var(--text-muted);
 }
-.norms-main-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.norms-main-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+/* "Actual as of" date picker - sits inline with Save/Reload buttons */
+.norms-date-picker {
+    display: inline-flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 10px 5px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.55);
+    border: 1px solid rgba(54, 69, 79, 0.14);
+}
+.norms-date-picker > span {
+    font-family: var(--font);
+    font-weight: 600;
+    font-size: 9px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    line-height: 1;
+}
+.norms-date-picker input[type="date"] {
+    appearance: none;
+    background: transparent;
+    border: 0;
+    padding: 2px 0 0;
+    font-family: var(--font);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+    outline: 0;
+    min-width: 130px;
+}
+.stock-norms-page .norms-date-picker {
+    background: #fffefa;
+    border-color: rgba(39, 32, 24, 0.14);
+}
+.stock-norms-page .norms-date-picker input[type="date"] {
+    color: var(--ink);
+}
 
 .norms-empty {
     padding: 36px 16px;

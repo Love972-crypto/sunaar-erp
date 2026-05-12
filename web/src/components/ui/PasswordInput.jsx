@@ -19,9 +19,8 @@ export const PasswordInput = ({ value, onChange, placeholder, autoComplete }) =>
             <button type="button"
                     className="pwd-eye"
                     onClick={() => setShow((s) => !s)}
-                    tabIndex={-1}
                     aria-label={show ? 'Hide password' : 'Show password'}>
-                {show ? <IconEyeOff size={14}/> : <IconEye size={14}/>}
+                {show ? <IconEyeOff size={14}/> : <IconEye size={14}/>} 
             </button>
         </div>
     );

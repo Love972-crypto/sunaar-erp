@@ -87,7 +87,8 @@ export const BranchesList = () => {
     const close = () => { if (!saving) setDrawer({ open: false, editing: null }); };
 
     const onChange = (k) => (e) => {
-        setForm((f) => ({ ...f, [k]: e.target.value }));
+        const value = k === 'code' ? e.target.value.toUpperCase() : e.target.value;
+        setForm((f) => ({ ...f, [k]: value }));
         if (errors[k]) setErrors((er) => ({ ...er, [k]: undefined }));
     };
 

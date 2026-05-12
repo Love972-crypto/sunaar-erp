@@ -6,12 +6,15 @@ export const pagination = (q = {}, { defaultPerPage = 20, max = 100 } = {}) => {
 };
 
 /** Build a `{ data, pagination: {...} }` envelope. */
-export const paged = (rows, totalCount, { page, perPage }) => ({
-    data: rows,
-    pagination: {
-        page,
-        perPage,
-        total:    Number(totalCount),
-        pages:    Math.max(1, Math.ceil(Number(totalCount) / perPage)),
-    },
-});
+export const paged = (rows, totalCount, { page, perPage }) => {
+    const sanitizedTotal = Number.isFinite(Number(totalCount)) ? Number(totalCount) : 0;
+    return {
+        data: rows,
+        pagination: {
+            page,
+            perPage,
+            total:    sanitizedTotal,
+            pages:    Math.max(1, Math.ceil(sanitizedTotal / perPage)),
+        },
+    };
+};

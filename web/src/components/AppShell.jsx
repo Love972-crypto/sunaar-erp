@@ -8,7 +8,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { IconLogout } from './ui/Icons.jsx';
 
 const DESKTOP_BP = 1024;
-const isDesktop = () => window.innerWidth > DESKTOP_BP;
+const isDesktop = () => typeof window !== 'undefined' && window.innerWidth > DESKTOP_BP;
 
 export const AppShell = () => {
     const { user, logout } = useAuth();

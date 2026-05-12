@@ -92,7 +92,7 @@ const NAV = [
 const matchesGroup = (pathname, match) => {
     if (!match) return false;
     const arr = Array.isArray(match) ? match : [match];
-    return arr.some((m) => pathname === m || pathname.startsWith(m + '/') || pathname === m);
+    return arr.some((m) => pathname === m || pathname.startsWith(m + '/'));
 };
 
 // Walk the NAV tree, returning a flat map of { label: true } for groups

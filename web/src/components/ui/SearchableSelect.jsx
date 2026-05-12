@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { IconChevD, IconSearch, IconX, IconCheck } from './Icons.jsx';
 
 /**
@@ -43,6 +43,27 @@ export const SearchableSelect = ({
         );
     }, [options, q]);
 
+    /* ─── Dev-only: detect duplicate primitive values ──────────────── */
+    useEffect(() => {
+        if (process.env.NODE_ENV === 'development' && options.length > 0) {
+            const seen = new Map();
+            options.forEach((opt, idx) => {
+                const val = opt.value;
+                const key = typeof val === 'object' ? null : String(val);
+                if (key !== null) {
+                    if (seen.has(key)) {
+                        console.warn(
+                            `SearchableSelect: Duplicate option value "${key}" at indices ${seen.get(key)} and ${idx}. ` +
+                            `This may cause unexpected behavior with React keys.`
+                        );
+                    } else {
+                        seen.set(key, idx);
+                    }
+                }
+            });
+        }
+    }, [options]);
+
     /* ─── Outside-click closes the panel (only depends on `open`) ──── */
     useEffect(() => {
         if (!open) return;
@@ -67,7 +88,7 @@ export const SearchableSelect = ({
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [open, filtered, highlight]); // eslint-disable-line
+    }, [open, filtered, highlight, choose]);
 
     /* ─── Focus on open + scroll highlight into view ──────────────── */
     useEffect(() => {
@@ -86,7 +107,7 @@ export const SearchableSelect = ({
         el?.scrollIntoView({ block: 'nearest' });
     }, [highlight, open]);
 
-    const choose = (opt) => {
+    const choose = useCallback((opt) => {
         if (multi) {
             const next = new Set(arrVal);
             if (next.has(opt.value)) next.delete(opt.value);
@@ -98,7 +119,7 @@ export const SearchableSelect = ({
             setOpen(false);
             setQ('');
         }
-    };
+    }, [multi, arrVal, onChange]);
 
     const clearAll = (e) => {
         e?.stopPropagation();
@@ -107,12 +128,20 @@ export const SearchableSelect = ({
 
     const hasSelection = multi ? selectedCount > 0 : !!single;
 
+    const highlightedOptId = open && filtered[highlight] ? `ss-opt-${String(filtered[highlight].value)}` : undefined;
+
     return (
         <div className={`ss ${multi ? 'is-multi' : ''} ${open ? 'is-open' : ''} ${disabled ? 'is-disabled' : ''} ${error ? 'is-err' : ''}`}
              ref={wrapRef}>
             <button type="button" className="ss-trigger"
                     onClick={() => !disabled && setOpen((o) => !o)}
-                    disabled={disabled}>
+                    disabled={disabled}
+                    role="combobox"
+                    aria-expanded={open}
+                    aria-haspopup="listbox"
+                    aria-controls="ss-listbox"
+                    aria-label={`Select option${hasSelection ? ` (${multi ? selectedCount + ' selected' : single?.label || 'selected'})` : ''}`}
+                    aria-activedescendant={highlightedOptId}>
                 {multi ? (
                     selectedCount === 0
                         ? <span className="ss-placeholder">{placeholder}</span>
@@ -190,12 +219,15 @@ export const SearchableSelect = ({
                         </div>
                     )}
 
-                    <ul className="ss-list" ref={listRef}>
+                    <ul className="ss-list" ref={listRef} role="listbox" id="ss-listbox">
                         {filtered.length === 0 && <li className="ss-empty">No matches.</li>}
                         {filtered.map((o, i) => {
                             const sel = multi ? arrValSet.has(o.value) : (o.value === value);
                             return (
-                                <li key={String(o.value)}
+                                <li key={`${i}-${o.value}`}
+                                    id={`ss-opt-${String(o.value)}`}
+                                    role="option"
+                                    aria-selected={sel}
                                     data-idx={i}
                                     className={`ss-opt ${i === highlight ? 'is-hl' : ''} ${sel ? 'is-sel' : ''}`}
                                     onMouseEnter={() => setHighlight(i)}

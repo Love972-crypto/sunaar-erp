@@ -61,6 +61,8 @@ export const StockNorms = () => {
     const [busyGrid, setBusyGrid] = useState(false);
     const [dirty, setDirty]     = useState({});
     const [saving, setSaving]   = useState(false);
+    // Default = TODAY (local). YYYY-MM-DD.
+    const [asOfDate, setAsOfDate] = useState(() => new Date().toISOString().slice(0, 10));
 
     const [productDrawer, setProductDrawer] = useState({ open: false, editing: null });
     const [productForm, setProductForm]     = useState({ name: '', selected: [] });
@@ -113,13 +115,13 @@ export const StockNorms = () => {
         setBusyGrid(true);
         setDirty({});
         try {
-            const g = await orgApi.normsGrid(activeId);
+            const g = await orgApi.normsGrid(activeId, asOfDate);
             setGrid(g);
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not load grid.'));
         } finally { setBusyGrid(false); }
     };
-    useEffect(() => { loadGrid(); /* eslint-disable-line */ }, [activeId]);
+    useEffect(() => { loadGrid(); /* eslint-disable-line */ }, [activeId, asOfDate]);
 
     const getCell = (slabId, branchId) => {
         const k = `${slabId}-${branchId}`;
@@ -455,6 +457,13 @@ export const StockNorms = () => {
                                     <p>{grid?.slabs?.length || 0} weight slab{(grid?.slabs?.length === 1) ? '' : 's'} - {grid?.branches?.length || 0} branches</p>
                                 </div>
                                 <div className="norms-main-actions">
+                                    <label className="norms-date-picker" title="Stock date for actuals">
+                                        <span>Actual as of</span>
+                                        <input type="date"
+                                               value={asOfDate}
+                                               max={new Date().toISOString().slice(0, 10)}
+                                               onChange={(e) => setAsOfDate(e.target.value || new Date().toISOString().slice(0, 10))} />
+                                    </label>
                                     <button className="btn btn-ghost" onClick={openAddSlab}
                                             style={{ padding: '9px 14px', fontSize: 11 }}>
                                         <IconPlus size={12}/> Add Slab
@@ -785,8 +794,8 @@ export const StockNorms = () => {
                                 color: 'var(--text-muted)',
                                 lineHeight: 1.5,
                             }}>
-                                Tip: jab tum next row add karte ho, uska <b>Min</b>
-                                {' '}auto-fill ho jata hai previous row ke <b>Max</b> se. e.g. 0-5, 5-10, 10-15.
+                                Tip: when you add the next row, its <b>Min</b>
+                                {' '}will auto-fill from the previous row's <b>Max</b>. e.g. 0-5, 5-10, 10-15.
                             </p>
                         </>
                     )}

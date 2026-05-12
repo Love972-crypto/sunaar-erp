@@ -1,5 +1,5 @@
 @font-face {
-    font-family: 'Oswald';
+    font-family: Oswald;
     src: url('/fonts/oswald/Oswald-VariableFont_wght.ttf') format('truetype');
     font-weight: 200 700;
     font-style: normal;
@@ -49,10 +49,10 @@
     --success: #237858;
     --info: #315f86;
 
-    --font: 'Oswald', 'Segoe UI', sans-serif;
-    --font-display: 'Oswald', 'Segoe UI', sans-serif;
-    --font-condensed: 'Oswald', 'Segoe UI', sans-serif;
-    --font-mono: 'SF Mono', Consolas, monospace;
+    --font: Oswald, 'Segoe UI', sans-serif;
+    --font-display: Oswald, 'Segoe UI', sans-serif;
+    --font-condensed: Oswald, 'Segoe UI', sans-serif;
+    --font-mono: 'SF Mono', consolas, monospace;
 
     --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
     --ease-lux: cubic-bezier(0.2, 0.8, 0.2, 1);

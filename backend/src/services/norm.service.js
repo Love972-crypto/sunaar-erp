@@ -309,7 +309,30 @@ export const deleteSlab = async (id) => {
  *   - all slabs for the product
  *   - all norm values keyed by (slab_id, branch_id)
  */
-export const getProductGrid = async (productId) => {
+/** Resolve which snapshot_date to use for actuals.
+ *  - If caller passed a YYYY-MM-DD, use it verbatim.
+ *  - Else prefer TODAY (CURRENT_DATE) so the page is "today by default".
+ *  - If today has no snapshot yet, fall back to MAX(snapshot_date).
+ *  Returns ISO date string (YYYY-MM-DD) or null if no data at all.
+ */
+const resolveSnapshotDate = async (requested) => {
+    if (requested) {
+        // accept Date objects or ISO strings
+        const d = new Date(requested);
+        if (!isNaN(d.getTime())) {
+            return d.toISOString().slice(0, 10);
+        }
+    }
+    const { rows } = await pool.query(
+        `SELECT
+           (SELECT MAX(snapshot_date)::text FROM stock_snapshots
+             WHERE snapshot_date = CURRENT_DATE) AS today,
+           (SELECT MAX(snapshot_date)::text FROM stock_snapshots)        AS latest`,
+    );
+    return rows[0]?.today || rows[0]?.latest || null;
+};
+
+export const getProductGrid = async (productId, requestedDate) => {
     const [{ rows: productRows }, { rows: branches }, { rows: slabs }, { rows: values }] = await Promise.all([
         pool.query(
             `SELECT id, main_category, name, is_active, sort_order
@@ -366,11 +389,8 @@ export const getProductGrid = async (productId) => {
         ]);
 
         if (productColumn && weightColumn && slabs.length) {
-            // Latest snapshot date — actuals reflect "today's stock"
-            const { rows: dateRows } = await pool.query(
-                `SELECT MAX(snapshot_date) AS d FROM stock_snapshots`,
-            );
-            snapshotDate = dateRows[0]?.d || null;
+            // Resolve target date: prefer caller's date, else today, else latest.
+            snapshotDate = await resolveSnapshotDate(requestedDate);
 
             const sql = `
                 SELECT s.id AS slab_id,
@@ -481,7 +501,7 @@ export const upsertValues = async (items = []) => {
  *     for that product × branch on the latest snapshot.
  *   - meta          : { unit, productColumn, weightColumn, snapshotDate }
  */
-export const getCategoryGrid = async (main_category) => {
+export const getCategoryGrid = async (main_category, requestedDate) => {
     const main = normalizeMainCategory(main_category);
     const isDiamond = main.toLowerCase().includes('diamond');
     const unit = isDiamond ? 'ct' : 'g';
@@ -525,10 +545,8 @@ export const getCategoryGrid = async (main_category) => {
         ]);
 
         if (productColumn && weightColumn && products.length) {
-            const { rows: dateRows } = await pool.query(
-                `SELECT MAX(snapshot_date) AS d FROM stock_snapshots`,
-            );
-            snapshotDate = dateRows[0]?.d || null;
+            // Prefer caller's date, else today, else latest snapshot.
+            snapshotDate = await resolveSnapshotDate(requestedDate);
 
             const sql = `
                 SELECT p.id AS product_id,

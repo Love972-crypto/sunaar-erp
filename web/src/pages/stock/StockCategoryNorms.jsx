@@ -34,18 +34,20 @@ export const StockCategoryNorms = () => {
     const [busy, setBusy]     = useState(false);
     const [saving, setSaving] = useState(false);
     const [dirty, setDirty]   = useState({});  // key "productId-branchId" -> typed string
+    // Default = TODAY (local). YYYY-MM-DD.
+    const [asOfDate, setAsOfDate] = useState(() => new Date().toISOString().slice(0, 10));
 
     const load = async () => {
         setBusy(true);
         setDirty({});
         try {
-            const g = await orgApi.catNormsGrid(main);
+            const g = await orgApi.catNormsGrid(main, asOfDate);
             setGrid(g);
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not load grid.'));
         } finally { setBusy(false); }
     };
-    useEffect(() => { load(); /* eslint-disable-line */ }, [main]);
+    useEffect(() => { load(); /* eslint-disable-line */ }, [main, asOfDate]);
 
     const getNorm = (productId, branchId) => {
         const k = `${productId}-${branchId}`;
@@ -140,6 +142,13 @@ export const StockCategoryNorms = () => {
                             </p>
                         </div>
                         <div className="norms-main-actions">
+                            <label className="norms-date-picker" title="Stock date for actuals">
+                                <span>Actual as of</span>
+                                <input type="date"
+                                       value={asOfDate}
+                                       max={new Date().toISOString().slice(0, 10)}
+                                       onChange={(e) => setAsOfDate(e.target.value || new Date().toISOString().slice(0, 10))} />
+                            </label>
                             <button className="btn btn-ghost" onClick={load} disabled={busy}
                                     style={{ padding: '9px 14px', fontSize: 11 }}>
                                 <IconRotate size={12}/> Reload

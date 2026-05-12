@@ -154,7 +154,7 @@ const validateUserInput = (data, { isUpdate = false } = {}) => {
     if (!data.full_name || !String(data.full_name).trim()) errors.push('Name is required.');
     if (!data.email   || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) errors.push('Valid email is required.');
     if (!validRole(data.role)) errors.push('Role is invalid.');
-    if (!isUpdate && (!data.password || data.password.length < 8))     errors.push('Password must be at least 8 characters.');
+    if ((!isUpdate && !data.password) || (data.password && data.password.length < 8))     errors.push('Password must be at least 8 characters.');
     if (data.password && !/[A-Z]/.test(data.password))                 errors.push('Password must include an uppercase letter.');
     if (data.password && !/[a-z]/.test(data.password))                 errors.push('Password must include a lowercase letter.');
     if (data.password && !/[0-9]/.test(data.password))                 errors.push('Password must include a number.');
@@ -290,7 +290,7 @@ export const bulkInsertUsers = async (rows) => {
                 await client.query(
                     `INSERT INTO employees
                          (emp_code, full_name, email, password_hash, role, branch_id, branch_ids, is_active)
-                     VALUES (UPPER($1), $2, LOWER($3), $4, 'user', NULL, '{}'::int[], FALSE)
+                     VALUES (UPPER($1), $2, LOWER($3), $4, 'user', 1, '{1}'::int[], FALSE)
                      ON CONFLICT (email) DO NOTHING`,
                     [data.emp_code, data.full_name, data.email, hash],
                 );

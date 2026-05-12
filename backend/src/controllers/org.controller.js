@@ -20,7 +20,35 @@ const ok   = (res, body) => res.json(body);
 const fail = (res, err) => {
     console.error('org.controller error:', err);
     const status = err.status || 500;
-    res.status(status).json({ message: err.message || 'Server error.', errors: err.errors });
+    const isDev = process.env.NODE_ENV === 'development';
+    
+    // Sanitize message for production
+    let message = err.message || 'Server error.';
+    let errors = err.errors;
+    
+    if (!isDev) {
+        // Map known error types to safe messages, keep all others generic
+        if (status === 422 || status === 400) {
+            // Validation errors: safe to send (user input validation feedback)
+            message = err.message || 'Invalid input provided.';
+        } else if (status === 404) {
+            // Not found: safe to send
+            message = err.message || 'Resource not found.';
+        } else if (status === 409) {
+            // Conflict: safe to send (e.g., duplicate entry)
+            message = err.message || 'This resource already exists.';
+        } else if (status === 403 || status === 401) {
+            // Auth errors: safe to send
+            message = err.message || 'Access denied.';
+        } else {
+            // 5xx and other errors: generic message to avoid info leak
+            message = 'An unexpected error occurred. Please contact support.';
+        }
+        // Omit errors array in production
+        errors = undefined;
+    }
+    
+    res.status(status).json({ message, ...(errors ? { errors } : {}) });
 };
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -414,7 +442,7 @@ export const deleteNormProduct = async (req, res) => {
 
 export const getNormGrid = async (req, res) => {
     try {
-        const grid = await normSvc.getProductGrid(req.params.id);
+        const grid = await normSvc.getProductGrid(req.params.id, req.query.date);
         if (!grid) return res.status(404).json({ message: 'Product not found.' });
         ok(res, grid);
     } catch (err) { fail(res, err); }
@@ -456,7 +484,7 @@ export const saveNormValues = async (req, res) => {
 // ─── Category-level norms (weight/carat per product × branch) ─────────
 export const getCategoryNormGrid = async (req, res) => {
     try {
-        const grid = await normSvc.getCategoryGrid(req.params.main);
+        const grid = await normSvc.getCategoryGrid(req.params.main, req.query.date);
         ok(res, grid);
     } catch (err) { fail(res, err); }
 };

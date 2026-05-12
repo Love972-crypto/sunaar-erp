@@ -59,19 +59,19 @@ export const orgApi = {
 
     // ─── Stock Norms ─────────────────────────────────────────────────
     normsListProducts: (main_category = 'gold-plain') =>
-        api.get(`/org/norms/products${main_category ? `?main_category=${main_category}` : ''}`).then(r => r.data.products),
+        api.get(`/org/norms/products${main_category ? `?main_category=${encodeURIComponent(main_category)}` : ''}`).then(r => r.data.products),
     normsCreateProduct: (body)        => api.post('/org/norms/products', body).then(r => r.data),
     normsBulkCreateProducts: (body)   => api.post('/org/norms/products/bulk', body).then(r => r.data),
     normsProductSuggestions: (main)   => api.get(`/org/norms/product-suggestions?main_category=${encodeURIComponent(main)}`).then(r => r.data),
     normsUpdateProduct: (id, body)    => api.put(`/org/norms/products/${id}`, body).then(r => r.data),
     normsDeleteProduct: (id)          => api.delete(`/org/norms/products/${id}`).then(r => r.data),
-    normsGrid:          (productId)   => api.get(`/org/norms/products/${productId}/grid`).then(r => r.data),
+    normsGrid:          (productId, date) => api.get(`/org/norms/products/${productId}/grid${date ? `?date=${date}` : ''}`).then(r => r.data),
     normsCreateSlab:    (productId, body) => api.post(`/org/norms/products/${productId}/slabs`, body).then(r => r.data),
     normsUpdateSlab:    (id, body)    => api.put(`/org/norms/slabs/${id}`, body).then(r => r.data),
     normsDeleteSlab:    (id)          => api.delete(`/org/norms/slabs/${id}`).then(r => r.data),
     normsSaveValues:    (items)       => api.put('/org/norms/values', { values: items }).then(r => r.data),
 
     // ─── Category-level Norms (per product × branch in weight/carat) ─
-    catNormsGrid:       (main)        => api.get(`/org/cat-norms/${main}`).then(r => r.data),
+    catNormsGrid:       (main, date)  => api.get(`/org/cat-norms/${main}${date ? `?date=${date}` : ''}`).then(r => r.data),
     catNormsSave:       (items)       => api.put('/org/cat-norms/values', { values: items }).then(r => r.data),
 };
