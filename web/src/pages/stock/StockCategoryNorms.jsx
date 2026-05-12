@@ -34,17 +34,24 @@ export const StockCategoryNorms = () => {
     const [busy, setBusy]     = useState(false);
     const [saving, setSaving] = useState(false);
     const [dirty, setDirty]   = useState({});  // key "productId-branchId" -> typed string
-    // Default = TODAY (local). YYYY-MM-DD.
-    const [asOfDate, setAsOfDate] = useState(() => new Date().toISOString().slice(0, 10));
+    const [loadErr, setLoadErr] = useState(null);
+    // Default = TODAY (local timezone). YYYY-MM-DD.
+    const [asOfDate, setAsOfDate] = useState(() => {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    });
 
     const load = async () => {
         setBusy(true);
         setDirty({});
+        setLoadErr(null);
         try {
             const g = await orgApi.catNormsGrid(main, asOfDate);
             setGrid(g);
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load grid.'));
+            const msg = getApiErrorMessage(err, 'Could not load grid.');
+            setLoadErr(msg);
+            toast.error(msg);
         } finally { setBusy(false); }
     };
     useEffect(() => { load(); /* eslint-disable-line */ }, [main, asOfDate]);
@@ -162,6 +169,21 @@ export const StockCategoryNorms = () => {
                     </header>
 
                     {busy && !grid && <div className="np-empty">Loading grid...</div>}
+
+                    {!busy && loadErr && (
+                        <div className="norms-empty">
+                            <p><b>Could not load the grid.</b></p>
+                            <p style={{ color: 'var(--text-muted)', marginTop: 6 }}>{loadErr}</p>
+                            <p style={{ marginTop: 12, fontSize: 12 }}>
+                                Check that the backend is running and the DB migration has been applied
+                                (<code>npm run migrate</code> from the backend folder).
+                            </p>
+                            <button className="btn btn-ghost" onClick={load}
+                                    style={{ marginTop: 12, padding: '9px 16px', fontSize: 11 }}>
+                                <IconRotate size={12}/> Retry
+                            </button>
+                        </div>
+                    )}
 
                     {grid && grid.products.length === 0 && (
                         <div className="norms-empty">

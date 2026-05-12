@@ -77,6 +77,22 @@ export const SearchableSelect = ({
         return () => document.removeEventListener('mousedown', onDown);
     }, [open]);
 
+    /* `choose` must be declared BEFORE the keyboard-nav effect below
+       references it in its deps array — otherwise TDZ throws on render. */
+    const choose = useCallback((opt) => {
+        if (multi) {
+            const next = new Set(arrVal);
+            if (next.has(opt.value)) next.delete(opt.value);
+            else                     next.add(opt.value);
+            onChange?.([...next]);
+            // Multi-mode: stay open, refocus the search.  Outside click closes.
+        } else {
+            onChange?.(opt.value);
+            setOpen(false);
+            setQ('');
+        }
+    }, [multi, arrVal, onChange]);
+
     /* ─── Keyboard nav (Esc / Arrow / Enter) ──────────────────────── */
     useEffect(() => {
         if (!open) return;
@@ -106,20 +122,6 @@ export const SearchableSelect = ({
         const el = listRef.current.querySelector(`[data-idx="${highlight}"]`);
         el?.scrollIntoView({ block: 'nearest' });
     }, [highlight, open]);
-
-    const choose = useCallback((opt) => {
-        if (multi) {
-            const next = new Set(arrVal);
-            if (next.has(opt.value)) next.delete(opt.value);
-            else                     next.add(opt.value);
-            onChange?.([...next]);
-            // Multi-mode: stay open, refocus the search.  Outside click closes.
-        } else {
-            onChange?.(opt.value);
-            setOpen(false);
-            setQ('');
-        }
-    }, [multi, arrVal, onChange]);
 
     const clearAll = (e) => {
         e?.stopPropagation();

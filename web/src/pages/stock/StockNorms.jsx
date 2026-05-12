@@ -61,8 +61,11 @@ export const StockNorms = () => {
     const [busyGrid, setBusyGrid] = useState(false);
     const [dirty, setDirty]     = useState({});
     const [saving, setSaving]   = useState(false);
-    // Default = TODAY (local). YYYY-MM-DD.
-    const [asOfDate, setAsOfDate] = useState(() => new Date().toISOString().slice(0, 10));
+    // Default = TODAY (local timezone, not UTC). YYYY-MM-DD.
+    const [asOfDate, setAsOfDate] = useState(() => {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    });
 
     const [productDrawer, setProductDrawer] = useState({ open: false, editing: null });
     const [productForm, setProductForm]     = useState({ name: '', selected: [] });

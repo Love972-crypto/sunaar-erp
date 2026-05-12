@@ -506,6 +506,22 @@ export const getCategoryGrid = async (main_category, requestedDate) => {
     const isDiamond = main.toLowerCase().includes('diamond');
     const unit = isDiamond ? 'ct' : 'g';
 
+    /* Auto-create the category norm table if a previous migrate wasn't
+       run. Idempotent (IF NOT EXISTS) - safe on every call. */
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS stock_cat_norm_values (
+            id          SERIAL PRIMARY KEY,
+            product_id  INTEGER       NOT NULL REFERENCES stock_norm_products(id) ON DELETE CASCADE,
+            branch_id   INTEGER       NOT NULL REFERENCES branches(id)            ON DELETE CASCADE,
+            norm_value  NUMERIC(14,3) NOT NULL DEFAULT 0,
+            created_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+            updated_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+            UNIQUE (product_id, branch_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_cat_norm_values_product ON stock_cat_norm_values (product_id);
+        CREATE INDEX IF NOT EXISTS idx_cat_norm_values_branch  ON stock_cat_norm_values (branch_id);
+    `);
+
     const [{ rows: products }, { rows: branches }, { rows: normRows }] = await Promise.all([
         pool.query(
             `SELECT id, name FROM stock_norm_products
