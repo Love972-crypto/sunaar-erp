@@ -11,9 +11,8 @@ router.use(requireAuth);
 router.get('/catalog', ctrl.catalog);
 
 // ─── The 5 SP-backed reports ──────────────────────────────────────────
-// Currently gated to super_admin only (so you can verify what's coming
-// back).  Widen the role list per report as you go.
-const allowReports = requireRole('super_admin');
+// Gated to super_admin + admin — anyone else gets 403.
+const allowReports = requireRole('super_admin', 'admin');
 
 router.get ('/stock-all-branches',       allowReports, ctrl.stockAllBranches);
 router.post('/payment-wise-collection',  allowReports, ctrl.paymentWiseCollection);

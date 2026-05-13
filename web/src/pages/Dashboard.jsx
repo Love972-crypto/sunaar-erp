@@ -52,7 +52,7 @@ export const Dashboard = () => {
                             <IconLayers size={14}/> Stock Dashboard
                         </Link>
                     )}
-                    {user?.role === 'super_admin' && (
+                    {['super_admin', 'admin'].includes(user?.role) && (
                         <Link to="/reports" className="btn btn-ghost">
                             <IconReports size={14}/> Open Reports
                         </Link>

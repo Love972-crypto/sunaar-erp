@@ -2,6 +2,10 @@
    MS SQL Server connection pool — used for the in-house reports DB
    (JewelDB).  Pre-opened, reused across requests — this is what makes
    the SP calls fast.
+
+   Resilience:
+     - Pool auto-reinitialises if it errors / closes.
+     - getPool() detects a dead pool and rebuilds it transparently.
    ─────────────────────────────────────────────────────────────────── */
 
 import sql from 'mssql';
@@ -28,21 +32,54 @@ const config = {
 
 let poolPromise = null;
 
-export const getPool = () => {
-    if (!poolPromise) {
-        poolPromise = new sql.ConnectionPool(config).connect()
-            .then((pool) => {
-                console.log(`✓ MSSQL pool ready  (${config.server}/${config.database})`);
-                pool.on('error', (err) => console.error('MSSQL pool error:', err.message));
-                return pool;
-            })
-            .catch((err) => {
-                console.error('✗ MSSQL connect failed:', err.message);
-                poolPromise = null;        // allow next request to retry
-                throw err;
-            });
+const buildPool = () => new sql.ConnectionPool(config).connect()
+    .then((pool) => {
+        console.log(`✓ MSSQL pool ready  (${config.server}/${config.database})`);
+        pool.on('error', (err) => {
+            console.error('MSSQL pool error:', err.message);
+            /* Mark pool as dead so the next getPool() rebuilds it.
+               Without this we keep trying to use a broken socket. */
+            poolPromise = null;
+        });
+        pool.on('close', () => {
+            console.warn('MSSQL pool closed — will rebuild on next request.');
+            poolPromise = null;
+        });
+        return pool;
+    })
+    .catch((err) => {
+        console.error('✗ MSSQL connect failed:', err.message);
+        poolPromise = null;        // allow next request to retry
+        throw err;
+    });
+
+export const getPool = async () => {
+    if (!poolPromise) poolPromise = buildPool();
+    try {
+        const pool = await poolPromise;
+        /* If the pool reports itself as disconnected (e.g., remote killed
+           the socket while idle), drop it and rebuild. */
+        if (!pool.connected || pool.healthy?.() === false) {
+            poolPromise = buildPool();
+            return await poolPromise;
+        }
+        return pool;
+    } catch (err) {
+        /* getPool resolution failed — reset the cached promise so the
+           next caller doesn't get the same rejected promise. */
+        poolPromise = null;
+        throw err;
     }
-    return poolPromise;
+};
+
+/** Force a fresh pool on the next request. Call after a transient
+ *  network/connection error so subsequent retries don't reuse a
+ *  broken socket. */
+export const resetPool = () => {
+    if (poolPromise) {
+        poolPromise.then((p) => p?.close?.().catch(() => {})).catch(() => {});
+    }
+    poolPromise = null;
 };
 
 export { sql };

@@ -18,16 +18,36 @@ const extractColumns = (result) => {
     return Object.keys(result.recordset.columns);
 };
 
+/* Classify report errors for the client:
+   - validation (missing dates)   → 400
+   - transient connection drops    → 503 (client may retry)
+   - SP / SQL data errors          → 500 (real bug)            */
+const classifyErr = (err) => {
+    if (err?.status) return err.status;
+    const code = err?.code || err?.originalError?.code || '';
+    if (['ESOCKET','ECONNCLOSED','ECONNRESET','ETIMEOUT','ETIMEDOUT','EPIPE','EAI_AGAIN'].includes(code)) {
+        return 503;
+    }
+    return 500;
+};
+
+const friendlyMessage = (status) => {
+    if (status === 400) return 'Invalid input.';
+    if (status === 503) return 'Database is temporarily unreachable. Please retry.';
+    return 'Could not run report.';
+};
+
 const handle = (fn) => async (req, res) => {
     try {
         const result = await fn(req);
         res.json(shape(result));
     } catch (err) {
-        console.error('reports controller error:', err);
-        res.status(500).json({
-            message: 'Could not run report.',
+        const status = classifyErr(err);
+        console.error(`reports controller error (HTTP ${status}):`, err.message);
+        res.status(status).json({
+            message: friendlyMessage(status),
             detail:  err.message,
-            code:    err.code || null,
+            code:    err.code || err.originalError?.code || null,
         });
     }
 };

@@ -10,7 +10,7 @@
      • Each call logs duration so slow SPs are visible in the API log.
    ─────────────────────────────────────────────────────────────────── */
 
-import { getPool, sql } from '../config/mssql.js';
+import { getPool, resetPool, sql } from '../config/mssql.js';
 import { saveStockSnapshot } from './stockStorage.service.js';
 
 // ─── Helpers ──────────────────────────────────────────────────────────
@@ -25,14 +25,56 @@ export const toSqlDate = (yyyymmdd) => {
     return `${m[3]}/${m[2]}/${m[1]}`;
 };
 
-const exec = async (proc, paramSpecs = {}) => {
+/* Transient errors we should retry once.  These come from socket
+   drops, idle-killed connections (common on VPN/Tailscale tunnels),
+   or pool acquire timeouts. */
+const TRANSIENT_CODES = new Set([
+    'ESOCKET', 'ECONNCLOSED', 'ECONNRESET', 'ETIMEOUT', 'ETIMEDOUT',
+    'EPIPE', 'EAI_AGAIN', 'ENOTOPEN', 'EALREADYCONNECTED',
+]);
+
+const isTransient = (err) => {
+    if (!err) return false;
+    if (TRANSIENT_CODES.has(err.code)) return true;
+    if (TRANSIENT_CODES.has(err.originalError?.code)) return true;
+    const msg = String(err.message || '').toLowerCase();
+    return msg.includes('socket') || msg.includes('connection is closed')
+        || msg.includes('connection lost') || msg.includes('connection reset')
+        || msg.includes('not connected');
+};
+
+const runOnce = async (proc, paramSpecs) => {
     const pool = await getPool();
     const request = pool.request();
     for (const [name, spec] of Object.entries(paramSpecs)) {
         request.input(name, spec.type, spec.value);
     }
+    return request.execute(proc);
+};
+
+/** Execute an SP with one automatic retry on transient connection errors.
+ *  - Logs duration so slow SPs are visible.
+ *  - Rebuilds the pool between retries (Tailscale drops the socket → next
+ *    request fails until we reconnect). */
+const exec = async (proc, paramSpecs = {}) => {
     const start = Date.now();
-    const result = await request.execute(proc);
+    let result;
+    try {
+        result = await runOnce(proc, paramSpecs);
+    } catch (err) {
+        if (!isTransient(err)) {
+            console.error(`  · SP ${proc}  FAILED (${err.code || 'err'}): ${err.message}`);
+            throw err;
+        }
+        console.warn(`  · SP ${proc}  transient (${err.code || 'err'}): ${err.message} — retrying once`);
+        resetPool();
+        try {
+            result = await runOnce(proc, paramSpecs);
+        } catch (err2) {
+            console.error(`  · SP ${proc}  retry FAILED (${err2.code || 'err'}): ${err2.message}`);
+            throw err2;
+        }
+    }
     const ms = Date.now() - start;
     const rows = result.recordset?.length ?? 0;
     console.log(`  · SP ${proc}  ${rows} rows  ${ms} ms`);
@@ -50,7 +92,11 @@ const exec = async (proc, paramSpecs = {}) => {
 //     "parameter not supplied" — letting the default kick in is the
 //     safer route.
 //     Cached in-memory for REPORT_STOCK_CACHE_MS.
-export const stockAllBranches = async ({ bypassCache = false, source = 'manual' } = {}) => {
+export const stockAllBranches = async ({
+    bypassCache = false,
+    source = 'manual',
+    awaitStorage = false,    // cron uses true so it knows the save succeeded
+} = {}) => {
     if (!bypassCache && stockCache && Date.now() - stockCache.fetchedAt < STOCK_CACHE_MS) {
         return { ...stockCache.result, _cached: true,
                  _cacheAgeMs: Date.now() - stockCache.fetchedAt };
@@ -58,16 +104,25 @@ export const stockAllBranches = async ({ bypassCache = false, source = 'manual' 
     const result = await exec('SP_StockReportsAllBranchsInHo', {});
     stockCache = { fetchedAt: Date.now(), result };
 
-    // Persist the snapshot into Hostinger PostgreSQL (dedup by date + tag_id).
-    // Failure to persist must NOT break the report — log and continue.
+    /* Persist the snapshot into Hostinger PostgreSQL (dedup by date + tag_id).
+       For interactive callers (awaitStorage=false), fire-and-forget so the
+       user gets the report instantly. For the cron (awaitStorage=true), we
+       wait so the caller can confirm the save and retry on failure. */
     if (result.recordset?.length) {
-        try {
-            const saved = await saveStockSnapshot(result.recordset, { source });
-            console.log(`  · stock-store  inserted=${saved.inserted}  filtered=${saved.filtered ?? 0}  skipped=${saved.skipped}/${saved.total}  ${saved.durationMs}ms  source=${source}`);
-            result._storage = saved;
-        } catch (err) {
-            console.error('  · stock-store FAILED:', err.message);
-            result._storage = { error: err.message };
+        const savePromise = saveStockSnapshot(result.recordset, { source })
+            .then((saved) => {
+                console.log(`  · stock-store  inserted=${saved.inserted}  filtered=${saved.filtered ?? 0}  skipped=${saved.skipped}/${saved.total}  ${saved.durationMs}ms  source=${source}`);
+                return saved;
+            });
+        if (awaitStorage) {
+            try {
+                result._storage = await savePromise;
+            } catch (err) {
+                console.error('  · stock-store FAILED:', err.message);
+                throw err;          // bubble up so cron retries
+            }
+        } else {
+            savePromise.catch((err) => console.error('  · stock-store FAILED:', err.message));
         }
     }
 

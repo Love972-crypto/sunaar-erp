@@ -71,7 +71,7 @@ export default function App() {
                 }/>
 
                 <Route path="/reports"          element={
-                    <ProtectedRoute roles={['super_admin']}><Reports /></ProtectedRoute>
+                    <ProtectedRoute roles={PRIV_ROLES}><Reports /></ProtectedRoute>
                 }/>
             </Route>
 
