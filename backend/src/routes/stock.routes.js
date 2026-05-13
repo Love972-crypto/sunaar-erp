@@ -11,8 +11,17 @@ router.use(requireAuth);
 const allow = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
 
 router.get('/summary',            allow, ctrl.summary);
+router.get('/overview-insights',  allow, ctrl.overview);
+router.get('/overview/branches',  allow, ctrl.overviewBranches);
+router.get('/overview/vendors',   allow, ctrl.overviewVendors);
 router.get('/columns',            allow, ctrl.columns);
 router.get('/by-category/:cat',   allow, ctrl.byCategory);
+router.get('/insights/:cat',      allow, ctrl.insights);
+router.get('/karats/:cat',        allow, ctrl.karats);
+router.get('/products/:cat',      allow, ctrl.products);
+router.get('/vendors/:cat',       allow, ctrl.vendors);
+router.get('/showrooms/:cat',     allow, ctrl.showrooms);
+router.get('/dead-stock/:cat',    allow, ctrl.deadStock);
 router.get('/history/:tagId',     allow, ctrl.tagHistory);
 router.get('/runs',               allow, ctrl.runs);
 

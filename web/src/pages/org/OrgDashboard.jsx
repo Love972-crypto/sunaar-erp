@@ -42,7 +42,7 @@ export const OrgDashboard = () => {
     const k = data?.kpis;
 
     return (
-        <div className="page">
+        <div className="page org-dashboard-page">
             <section className="greet rise d1">
                 <div className="label">Organisation</div>
                 <h1 className="name">Org Dashboard</h1>
@@ -56,12 +56,11 @@ export const OrgDashboard = () => {
                 <KpiCard label="Total Categories"  value={k?.categories}   hint="Across 4 main groups"         to="/org/categories" />
             </section>
 
-            <section className="rise d3" style={{ display: 'grid', gap: 18,
-                                                  gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))' }}>
+            <section className="rise d3 org-dashboard-panels">
                 <div className="panel">
                     <h3>Users by role</h3>
                     <p>Branch Manager, Manager and User distribution across the org.</p>
-                    <div className="bar-list" style={{ marginTop: 14 }}>
+                    <div className="bar-list org-bar-list">
                         {(() => {
                             // Hide admin + super_admin from the chart.
                             const visible = (data?.users_by_role || [])
@@ -73,7 +72,7 @@ export const OrgDashboard = () => {
                                     const pct = Math.round((r.c / total) * 100);
                                     const pill = ROLE_PILL[r.role] || { label: r.role, cls: 'pill-light' };
                                     return (
-                                        <div key={r.role} className="bar-row">
+                                        <div key={r.role} className="bar-row org-bar-row">
                                             <span className={`pill ${pill.cls}`}>{pill.label}</span>
                                             <div className="bar-track"><div className="bar-fill" style={{ width: `${pct}%` }} /></div>
                                             <span className="bar-num">{fmtN(r.c)}</span>
@@ -87,12 +86,12 @@ export const OrgDashboard = () => {
                 <div className="panel">
                     <h3>Categories by main</h3>
                     <p>Master category buckets and their sub-category counts.</p>
-                    <div className="bar-list" style={{ marginTop: 14 }}>
+                    <div className="bar-list org-bar-list">
                         {(data?.categories_by_main || []).map((c) => {
                             const total = (data?.categories_by_main || []).reduce((s, x) => s + x.c, 0) || 1;
                             const pct = Math.round((c.c / total) * 100);
                             return (
-                                <div key={c.main_category} className="bar-row">
+                                <div key={c.main_category} className="bar-row org-bar-row">
                                     <span className="pill pill-mid">{MAIN_PILL[c.main_category] || c.main_category}</span>
                                     <div className="bar-track"><div className="bar-fill" style={{ width: `${pct}%` }} /></div>
                                     <span className="bar-num">{fmtN(c.c)}</span>

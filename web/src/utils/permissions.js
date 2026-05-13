@@ -13,6 +13,11 @@ export const ROLES = {
 export const canEditNorms = (user) =>
     !!user && [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.BRANCH_MANAGER].includes(user.role);
 
+/** Can download stock dashboard reports (Vendor / Showroom / Dead Stock CSV).
+ *  Allowed for every role EXCEPT the bottom-tier 'user'. */
+export const canExportStock = (user) =>
+    !!user && user.role !== ROLES.USER;
+
 /** Sees all branches (vs. only own assigned branches). */
 export const seesAllBranches = (user) =>
     !!user && [ROLES.SUPER_ADMIN, ROLES.ADMIN].includes(user.role);

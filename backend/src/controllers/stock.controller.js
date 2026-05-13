@@ -9,6 +9,11 @@
 
 import { pool } from '../config/db.js';
 import { recentSnapshotRuns } from '../services/stockStorage.service.js';
+import {
+    categoryInsights, deadStockList, vendorList, showroomList,
+    karatProfile, productList, overviewInsights,
+    overviewBranchList, overviewVendorList,
+} from '../services/insights.service.js';
 
 const SYS_COL_SET = new Set([
     'id', 'snapshot_date', 'source', 'created_at',
@@ -24,7 +29,10 @@ const BUCKET_TO_MAIN = {
     'other':      'others',
 };
 
-const todayYMD = () => new Date().toISOString().slice(0, 10);
+/* "Today" must be the IST calendar date — not UTC, which lags by 5.5h.
+ *  Using en-CA gives YYYY-MM-DD format directly. */
+const todayYMD = () =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
 /** Branch scope filter for non-admin users.
  *  - super_admin / admin → no filter (sees everything).
@@ -295,6 +303,182 @@ export const columns = async (_req, res) => {
     } catch (err) {
         console.error('stock columns error:', err);
         res.status(500).json({ message: 'Could not load columns.', detail: err.message });
+    }
+};
+
+// ─── GET /api/stock/insights/:cat?date=YYYY-MM-DD ───────────────────
+//     CEO-grade analytics for a main category bucket (gold-plain /
+//     diamond / pjws / other).  Returns headline KPIs, age buckets,
+//     vendor performance, branch scorecard, dead-stock action list,
+//     and smart alerts.  Scoped to req.user.branch_ids for non-admins.
+export const insights = async (req, res) => {
+    try {
+        const date = req.query.date || todayYMD();
+        const cat  = String(req.params.cat || '').toLowerCase();
+        if (!['gold-plain', 'diamond', 'pjws', 'other'].includes(cat)) {
+            return res.status(400).json({ message: 'Unknown category.' });
+        }
+        const data = await categoryInsights({ user: req.user, cat, date });
+        res.json(data);
+    } catch (err) {
+        console.error('stock insights error:', err);
+        res.status(500).json({ message: 'Could not load insights.', detail: err.message });
+    }
+};
+
+/** Shared validator for paginated insight endpoints. */
+const parsePaginatedParams = (req, defaultSort = 'weight') => {
+    const date    = req.query.date || todayYMD();
+    const cat     = String(req.params.cat || '').toLowerCase();
+    const page    = Math.max(1, Number(req.query.page) || 1);
+    const perPage = Math.min(Math.max(1, Number(req.query.perPage) || 20), 100);
+    const q       = (req.query.q || '').trim();
+    const sortBy  = ['weight', 'age', 'age_ho'].includes(req.query.sortBy)
+        ? req.query.sortBy : defaultSort;
+    return { date, cat, page, perPage, q, sortBy };
+};
+
+/** Paginated params for overview endpoints — no :cat path param. */
+const parseOverviewPaginated = (req, defaultSort = 'pieces') => {
+    const date    = req.query.date || todayYMD();
+    const page    = Math.max(1, Number(req.query.page) || 1);
+    const perPage = Math.min(Math.max(1, Number(req.query.perPage) || 20), 100);
+    const q       = (req.query.q || '').trim();
+    const sortBy  = ['pieces', 'age', 'age_ho', 'dead'].includes(req.query.sortBy)
+        ? req.query.sortBy : defaultSort;
+    return { date, page, perPage, q, sortBy };
+};
+
+// ─── GET /api/stock/overview/branches ────────────────────────────────
+export const overviewBranches = async (req, res) => {
+    try {
+        const { date, page, perPage, q, sortBy } = parseOverviewPaginated(req);
+        const data = await overviewBranchList({
+            user: req.user, date, page, perPage, q, sortBy,
+        });
+        res.json(data);
+    } catch (err) {
+        console.error('stock overview branches error:', err);
+        res.status(500).json({ message: 'Could not load showrooms.', detail: err.message });
+    }
+};
+
+// ─── GET /api/stock/overview/vendors ─────────────────────────────────
+export const overviewVendors = async (req, res) => {
+    try {
+        const { date, page, perPage, q, sortBy } = parseOverviewPaginated(req);
+        const data = await overviewVendorList({
+            user: req.user, date, page, perPage, q, sortBy,
+        });
+        res.json(data);
+    } catch (err) {
+        console.error('stock overview vendors error:', err);
+        res.status(500).json({ message: 'Could not load vendors.', detail: err.message });
+    }
+};
+
+// ─── GET /api/stock/overview-insights?date= ──────────────────────────
+//     Company-wide overview across ALL categories for the Stock Dashboard.
+export const overview = async (req, res) => {
+    try {
+        const date = req.query.date || todayYMD();
+        const data = await overviewInsights({ user: req.user, date });
+        res.json(data);
+    } catch (err) {
+        console.error('stock overview error:', err);
+        res.status(500).json({ message: 'Could not load overview.', detail: err.message });
+    }
+};
+
+// ─── GET /api/stock/karats/:cat?date= ────────────────────────────────
+export const karats = async (req, res) => {
+    try {
+        const date = req.query.date || todayYMD();
+        const cat  = String(req.params.cat || '').toLowerCase();
+        if (!['gold-plain', 'diamond', 'pjws', 'other'].includes(cat)) {
+            return res.status(400).json({ message: 'Unknown category.' });
+        }
+        const data = await karatProfile({ user: req.user, cat, date });
+        res.json(data);
+    } catch (err) {
+        console.error('stock karats error:', err);
+        res.status(500).json({ message: 'Could not load karat profile.', detail: err.message });
+    }
+};
+
+// ─── GET /api/stock/products/:cat ────────────────────────────────────
+export const products = async (req, res) => {
+    try {
+        const { date, cat, page, perPage, q, sortBy } = parsePaginatedParams(req);
+        if (!['gold-plain', 'diamond', 'pjws', 'other'].includes(cat)) {
+            return res.status(400).json({ message: 'Unknown category.' });
+        }
+        const data = await productList({
+            user: req.user, cat, date, page, perPage, q, sortBy,
+        });
+        res.json(data);
+    } catch (err) {
+        console.error('stock products error:', err);
+        res.status(500).json({ message: 'Could not load product analysis.', detail: err.message });
+    }
+};
+
+// ─── GET /api/stock/vendors/:cat ────────────────────────────────────
+export const vendors = async (req, res) => {
+    try {
+        const { date, cat, page, perPage, q, sortBy } = parsePaginatedParams(req);
+        if (!['gold-plain', 'diamond', 'pjws', 'other'].includes(cat)) {
+            return res.status(400).json({ message: 'Unknown category.' });
+        }
+        const data = await vendorList({
+            user: req.user, cat, date, page, perPage, q, sortBy,
+        });
+        res.json(data);
+    } catch (err) {
+        console.error('stock vendors error:', err);
+        res.status(500).json({ message: 'Could not load vendors.', detail: err.message });
+    }
+};
+
+// ─── GET /api/stock/showrooms/:cat ──────────────────────────────────
+export const showrooms = async (req, res) => {
+    try {
+        const { date, cat, page, perPage, q, sortBy } = parsePaginatedParams(req);
+        if (!['gold-plain', 'diamond', 'pjws', 'other'].includes(cat)) {
+            return res.status(400).json({ message: 'Unknown category.' });
+        }
+        const data = await showroomList({
+            user: req.user, cat, date, page, perPage, q, sortBy,
+        });
+        res.json(data);
+    } catch (err) {
+        console.error('stock showrooms error:', err);
+        res.status(500).json({ message: 'Could not load showrooms.', detail: err.message });
+    }
+};
+
+// ─── GET /api/stock/dead-stock/:cat?date=&page=&perPage=&q=&sortBy=  ─
+//     Paginated dead-stock (> 180 days) list for the action table.
+//     sortBy = 'age' (default — days in showroom) or 'age_ho' (days at HO).
+//     Scoped to req.user.branch_ids for non-admins.
+export const deadStock = async (req, res) => {
+    try {
+        const date    = req.query.date || todayYMD();
+        const cat     = String(req.params.cat || '').toLowerCase();
+        const page    = Math.max(1, Number(req.query.page) || 1);
+        const perPage = Math.min(Math.max(1, Number(req.query.perPage) || 20), 100);
+        const q       = (req.query.q || '').trim();
+        const sortBy  = req.query.sortBy === 'age_ho' ? 'age_ho' : 'age';
+        if (!['gold-plain', 'diamond', 'pjws', 'other'].includes(cat)) {
+            return res.status(400).json({ message: 'Unknown category.' });
+        }
+        const data = await deadStockList({
+            user: req.user, cat, date, page, perPage, q, sortBy,
+        });
+        res.json(data);
+    } catch (err) {
+        console.error('stock dead-stock error:', err);
+        res.status(500).json({ message: 'Could not load dead stock list.', detail: err.message });
     }
 };
 
