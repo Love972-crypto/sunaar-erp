@@ -59,7 +59,7 @@ export const getPool = async () => {
         const pool = await poolPromise;
         /* If the pool reports itself as disconnected (e.g., remote killed
            the socket while idle), drop it and rebuild. */
-        if (!pool.connected || pool.healthy?.() === false) {
+        if (!pool.connected) {
             poolPromise = buildPool();
             return await poolPromise;
         }
