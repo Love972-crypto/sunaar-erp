@@ -78,7 +78,6 @@ export const AppShell = () => {
                     </button>
                     <div className="topbar-identity hide-sm">
                         <BrandMini />
-                        <span>{user?.branch_name || 'Executive ERP'}</span>
                     </div>
                     <div className="topbar-spacer" />
                     <span className="role-chip hide-sm">

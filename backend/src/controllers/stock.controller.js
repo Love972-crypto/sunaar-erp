@@ -26,6 +26,36 @@ const BUCKET_TO_MAIN = {
 
 const todayYMD = () => new Date().toISOString().slice(0, 10);
 
+/** Branch scope filter for non-admin users.
+ *  - super_admin / admin → no filter (sees everything).
+ *  - others              → restrict to ss._branch_id ∈ user.branch_ids.
+ *                          If they have NO branches assigned, returns
+ *                          `AND 1=0` so they see nothing instead of all.
+ */
+const buildBranchScope = (user, startParamIdx) => {
+    if (!user || ['super_admin', 'admin'].includes(user.role)) {
+        return { sql: '', params: [], nextIdx: startParamIdx };
+    }
+    const ids = Array.isArray(user.branch_ids)
+        ? user.branch_ids.map(Number).filter(Boolean)
+        : [];
+    if (!ids.length) {
+        return { sql: 'AND 1=0', params: [], nextIdx: startParamIdx };
+    }
+    return {
+        sql: `AND ss._branch_id = ANY($${startParamIdx}::int[])`,
+        params: [ids],
+        nextIdx: startParamIdx + 1,
+    };
+};
+
+/** Same shape but for queries that don't alias the table (e.g. summary's
+ *  raw FROM stock_snapshots). */
+const buildBranchScopeRaw = (user, startParamIdx) => {
+    const s = buildBranchScope(user, startParamIdx);
+    return { ...s, sql: s.sql.replace(/ss\._branch_id/g, '_branch_id') };
+};
+
 const buildCategoryFilter = (cat, startParamIdx) => {
     let p = startParamIdx;
     const main = BUCKET_TO_MAIN[cat];
@@ -62,48 +92,51 @@ const fetchSpColumns = async () => {
 export const summary = async (req, res) => {
     try {
         const date = req.query.date || todayYMD();
+        const scope = buildBranchScopeRaw(req.user, 2);   // $1 = date
 
         const overall = await pool.query(
             `SELECT COUNT(*)                       AS total_count,
                     COUNT(DISTINCT _branch_code)   AS branch_count,
                     COUNT(DISTINCT _category)      AS category_count
                FROM stock_snapshots
-              WHERE snapshot_date = $1`,
-            [date],
+              WHERE snapshot_date = $1 ${scope.sql}`,
+            [date, ...scope.params],
         );
 
         const byCategory = await pool.query(
             `SELECT COALESCE(_category, '— uncategorized —') AS category,
                     COUNT(*) AS count
                FROM stock_snapshots
-              WHERE snapshot_date = $1
+              WHERE snapshot_date = $1 ${scope.sql}
               GROUP BY COALESCE(_category, '— uncategorized —')
               ORDER BY count DESC`,
-            [date],
+            [date, ...scope.params],
         );
 
         // Always resolve current branch info via _branch_id FK so renames
         // in the Branches page reflect immediately.  Fall back to the
         // stored _branch_code only if no FK link exists.
+        const scopeSs = buildBranchScope(req.user, 2);    // uses ss._branch_id
         const byBranch = await pool.query(
             `SELECT COALESCE(b.code, ss._branch_code, '—') AS branch_code,
                     COALESCE(b.name, '')                    AS branch_name,
                     COUNT(*)                                 AS count
                FROM stock_snapshots ss
           LEFT JOIN branches b ON b.id = ss._branch_id
-              WHERE ss.snapshot_date = $1
+              WHERE ss.snapshot_date = $1 ${scopeSs.sql}
               GROUP BY COALESCE(b.code, ss._branch_code, '—'), b.name
               ORDER BY count DESC`,
-            [date],
+            [date, ...scopeSs.params],
         );
 
         const buckets = {};
         for (const key of ['gold-plain', 'diamond', 'pjws', 'other']) {
             const f = buildCategoryFilter(key, 2);
+            const scopeB = buildBranchScopeRaw(req.user, f.nextIdx);
             const q = await pool.query(
                 `SELECT COUNT(*)::int AS c FROM stock_snapshots
-                  WHERE snapshot_date = $1 ${f.sql}`,
-                [date, ...f.params],
+                  WHERE snapshot_date = $1 ${f.sql} ${scopeB.sql}`,
+                [date, ...f.params, ...scopeB.params],
             );
             buckets[key] = q.rows[0].c;
         }
@@ -118,12 +151,15 @@ export const summary = async (req, res) => {
             [date],
         );
 
+        const recentDaysScope = buildBranchScopeRaw(req.user, 1);
         const recentDays = await pool.query(
             `SELECT snapshot_date, COUNT(*)::int AS count
                FROM stock_snapshots
+              WHERE 1=1 ${recentDaysScope.sql}
               GROUP BY snapshot_date
               ORDER BY snapshot_date DESC
               LIMIT 30`,
+            recentDaysScope.params,
         );
 
         res.json({
@@ -172,6 +208,14 @@ export const byCategory = async (req, res) => {
             params.push(`%${q}%`);
             nextIdx += 1;
         }
+
+        /* Scope to user's branches. Builds against raw _branch_id (unaliased)
+           — totals query uses no alias; the rows query also has unambiguous
+           _branch_id since branches table doesn't carry that column. */
+        const scope = buildBranchScopeRaw(req.user, nextIdx);
+        whereSql += ' ' + scope.sql;
+        params.push(...scope.params);
+        nextIdx = scope.nextIdx;
 
         const totals = await pool.query(
             `SELECT COUNT(*) AS total, COUNT(DISTINCT _branch_code) AS branches

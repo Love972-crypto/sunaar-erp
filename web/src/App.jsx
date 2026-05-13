@@ -39,20 +39,22 @@ export default function App() {
             }>
                 <Route path="/dashboard"        element={<Dashboard />} />
 
+                {/* Stock — everyone authenticated; data is filtered by user.branch_ids
+                   (super_admin/admin see ALL, others only their assigned branches). */}
                 <Route path="/stock"            element={<Navigate to="/stock/dashboard" replace />} />
                 <Route path="/stock/dashboard"  element={
-                    <ProtectedRoute roles={PRIV_ROLES}><StockDashboard /></ProtectedRoute>
+                    <ProtectedRoute roles={ALL_ROLES}><StockDashboard /></ProtectedRoute>
                 }/>
                 <Route path="/stock/norms"            element={<Navigate to="/stock/norms/gold-plain" replace />} />
                 <Route path="/stock/norms/:main"      element={
-                    <ProtectedRoute roles={PRIV_ROLES}><StockNorms /></ProtectedRoute>
+                    <ProtectedRoute roles={ALL_ROLES}><StockNorms /></ProtectedRoute>
                 }/>
                 <Route path="/stock/cat-norms"        element={<Navigate to="/stock/cat-norms/gold-plain" replace />} />
                 <Route path="/stock/cat-norms/:main"  element={
-                    <ProtectedRoute roles={PRIV_ROLES}><StockCategoryNorms /></ProtectedRoute>
+                    <ProtectedRoute roles={ALL_ROLES}><StockCategoryNorms /></ProtectedRoute>
                 }/>
                 <Route path="/stock/:cat"       element={
-                    <ProtectedRoute roles={PRIV_ROLES}><StockCategory /></ProtectedRoute>
+                    <ProtectedRoute roles={ALL_ROLES}><StockCategory /></ProtectedRoute>
                 }/>
 
                 {/* Organisation — Super Admin + Admin only */}

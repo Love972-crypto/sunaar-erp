@@ -4,10 +4,11 @@ import * as ctrl from '../controllers/stock.controller.js';
 
 const router = Router();
 
-// All stock endpoints require login.  Currently gated to super_admin —
-// widen as you onboard other roles to the stock module.
+// All stock endpoints require login.  Any authenticated role can view —
+// controllers scope the data to req.user.branch_ids for non-admin roles
+// so a branch_manager / manager / user sees only their branches.
 router.use(requireAuth);
-const allow = requireRole('super_admin', 'admin');
+const allow = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
 
 router.get('/summary',            allow, ctrl.summary);
 router.get('/columns',            allow, ctrl.columns);

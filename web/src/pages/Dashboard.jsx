@@ -47,7 +47,7 @@ export const Dashboard = () => {
                 <p className="tag">{ROLE_GREETING[user?.role] || 'Your console is ready.'}</p>
 
                 <div style={{ display: 'flex', gap: 10, marginTop: 22, flexWrap: 'wrap' }}>
-                    {['super_admin', 'admin'].includes(user?.role) && (
+                    {user && (
                         <Link to="/stock/dashboard" className="btn btn-primary">
                             <IconLayers size={14}/> Stock Dashboard
                         </Link>
