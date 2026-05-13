@@ -306,6 +306,13 @@ export const saveStockSnapshot = async (rows, { source = 'manual' } = {}) => {
     const runId = await recordRun({ today, source, total: rows.length, inserted, skipped,
                                     duration, error: null });
 
+    /* New stock written → invalidate norm discovery cache so the next
+       grid load picks up any new Product / MFG-Type values. */
+    try {
+        const { invalidateDiscoveryCache } = await import('./norm.service.js');
+        invalidateDiscoveryCache();
+    } catch { /* norm service not loadable in this context — ignore */ }
+
     return {
         inserted, skipped, filtered, total: rows.length, source, durationMs: duration, runId,
         columnsTracked: dataCols.length,

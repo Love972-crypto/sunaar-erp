@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { IconSearch, IconX } from './Icons.jsx';
+import { IconChevD, IconSearch, IconX } from './Icons.jsx';
 import { Pagination } from './Pagination.jsx';
 
 /**
@@ -28,6 +28,10 @@ export const DataTable = ({
     title, subtitle,
 }) => {
     const [q, setQ] = useState(searchValue);
+    const [toolsOpen, setToolsOpen] = useState(false);
+    const mobileTitleColumn = columns[0];
+    const mobileMetaColumn = columns[1];
+    const mobileDetailColumns = columns.length > 2 ? columns.slice(2) : [];
 
     // Live debounced search - fires onSearch ~250ms after typing stops,
     // so user never has to press Enter.
@@ -68,9 +72,24 @@ export const DataTable = ({
                             )}
                         </div>
                     )}
-                    {rightSlot}
+                    {rightSlot && <div className="dt-tools-desktop">{rightSlot}</div>}
+                    {rightSlot && (
+                        <button
+                            type="button"
+                            className={`dt-tools-toggle ${toolsOpen ? 'is-open' : ''}`}
+                            onClick={() => setToolsOpen((v) => !v)}
+                            aria-expanded={toolsOpen}
+                        >
+                            Filters & actions <IconChevD size={12} />
+                        </button>
+                    )}
                 </div>
             </div>
+            {rightSlot && (
+                <div className={`dt-tools-mobile ${toolsOpen ? 'is-open' : ''}`}>
+                    {rightSlot}
+                </div>
+            )}
 
             {/* Desktop / tablet table */}
             <div className="dt-wrap">
@@ -119,10 +138,26 @@ export const DataTable = ({
                 {!loading && rows.length === 0 && <div className="dt-state">{emptyText}</div>}
                 {!loading && rows.map((row, i) => (
                     <div key={row.id ?? row._key ?? i} className="dt-card">
-                        {columns.map((c) => (
+                        {mobileTitleColumn && (
+                            <div className="dt-card-top">
+                                <div className="dt-card-title">
+                                    {mobileTitleColumn.render
+                                        ? mobileTitleColumn.render(row)
+                                        : (row[mobileTitleColumn.key] ?? '-')}
+                                </div>
+                                {mobileMetaColumn && (
+                                    <div className="dt-card-meta">
+                                        {mobileMetaColumn.render
+                                            ? mobileMetaColumn.render(row)
+                                            : (row[mobileMetaColumn.key] ?? '-')}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                        {mobileDetailColumns.map((c) => (
                             <div key={c.key} className="dt-card-row">
                                 <span className="dt-card-key">{c.header}</span>
-                                <span className="dt-card-val" style={{ textAlign: c.align || 'left' }}>
+                                <span className="dt-card-val">
                                     {c.render ? c.render(row) : (row[c.key] ?? '-')}
                                 </span>
                             </div>

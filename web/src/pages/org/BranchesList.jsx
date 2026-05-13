@@ -144,10 +144,7 @@ export const BranchesList = () => {
         { key: 'city',     header: 'City' },
         { key: 'state',    header: 'State' },
         { key: 'address',  header: 'Address',
-            render: (r) => <span title={r.address} style={{
-                display: 'inline-block', maxWidth: 320, overflow: 'hidden',
-                textOverflow: 'ellipsis', whiteSpace: 'nowrap', verticalAlign: 'middle',
-            }}>{r.address || '-'}</span> },
+            render: (r) => <span className="cell-truncate cell-address" title={r.address}>{r.address || '-'}</span> },
         { key: 'gmap_link', header: 'Map',
             render: (r) => r.gmap_link ? <a href={r.gmap_link} target="_blank" rel="noreferrer">Open</a> : '-' },
     ];

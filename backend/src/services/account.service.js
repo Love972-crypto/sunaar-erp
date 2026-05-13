@@ -21,11 +21,12 @@ const ADMIN_SELECT = `
            password_hash,
            role,
            is_active,
-           NULL::int  AS branch_id,
-           NULL::text AS branch_code,
-           NULL::text AS branch_name,
-           NULL::text AS emp_code,
-           'admin'    AS account_type
+           NULL::int       AS branch_id,
+           NULL::int[]     AS branch_ids,
+           NULL::text      AS branch_code,
+           NULL::text      AS branch_name,
+           NULL::text      AS emp_code,
+           'admin'         AS account_type
       FROM admins`;
 
 const EMPLOYEE_SELECT = `
@@ -36,6 +37,7 @@ const EMPLOYEE_SELECT = `
            em.role,
            em.is_active,
            em.branch_id,
+           COALESCE(em.branch_ids, ARRAY[]::int[]) AS branch_ids,
            b.code AS branch_code,
            b.name AS branch_name,
            em.emp_code,

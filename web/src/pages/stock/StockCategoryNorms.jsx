@@ -3,11 +3,15 @@ import { useParams, Navigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { orgApi } from '../../api/org.js';
+import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
 import {
     IconCheck, IconRotate,
     IconRing, IconGem, IconCircle,
 } from '../../components/ui/Icons.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { canEditNorms, filterAllowedBranches } from '../../utils/permissions.js';
+import { IconEye, IconEyeOff } from '../../components/ui/Icons.jsx';
 
 /* Same shape as StockNorms — reuse the .stock-norms-page styling. */
 const CAT_META = {
@@ -23,6 +27,7 @@ const fmt = (n, dp = 3) => {
 };
 const diffClass = (d) => d > 0 ? 'is-pos' : (d < 0 ? 'is-neg' : 'is-zero');
 const diffFmt   = (d, dp = 3) => (d > 0 ? '+' : '') + fmt(d, dp);
+const ALL_BRANCHES = '__all__';
 
 export const StockCategoryNorms = () => {
     const { main } = useParams();
@@ -30,11 +35,18 @@ export const StockCategoryNorms = () => {
     const meta = CAT_META[main];
     const Icon = meta.icon;
 
+    const { user } = useAuth();
+    const canEdit  = canEditNorms(user);
+
     const [grid, setGrid]     = useState(null);
     const [busy, setBusy]     = useState(false);
     const [saving, setSaving] = useState(false);
     const [dirty, setDirty]   = useState({});  // key "productId-branchId" -> typed string
     const [loadErr, setLoadErr] = useState(null);
+    const [mobileBranchId, setMobileBranchId] = useState('');
+    const [showHidden, setShowHidden] = useState(false);  // panel toggle
+    // Tab: 'product' (default) | 'mfg_type' — switches rows in the matrix
+    const [normType, setNormType] = useState('product');
     // Default = TODAY (local timezone). YYYY-MM-DD.
     const [asOfDate, setAsOfDate] = useState(() => {
         const d = new Date();
@@ -46,7 +58,8 @@ export const StockCategoryNorms = () => {
         setDirty({});
         setLoadErr(null);
         try {
-            const g = await orgApi.catNormsGrid(main, asOfDate);
+            const g = await orgApi.catNormsGrid(main, asOfDate, normType);
+            g.branches = filterAllowedBranches(user, g.branches);
             setGrid(g);
         } catch (err) {
             const msg = getApiErrorMessage(err, 'Could not load grid.');
@@ -54,7 +67,7 @@ export const StockCategoryNorms = () => {
             toast.error(msg);
         } finally { setBusy(false); }
     };
-    useEffect(() => { load(); /* eslint-disable-line */ }, [main, asOfDate]);
+    useEffect(() => { load(); /* eslint-disable-line */ }, [main, asOfDate, normType]);
 
     const getNorm = (productId, branchId) => {
         const k = `${productId}-${branchId}`;
@@ -80,6 +93,16 @@ export const StockCategoryNorms = () => {
     const getActual = (productId, branchId) =>
         Number(grid?.actuals?.[productId]?.[branchId] || 0);
 
+    // Split products into visible (matrix shows) and hidden (panel shows)
+    const visibleProducts = useMemo(
+        () => (grid?.products || []).filter((p) => !p.is_hidden),
+        [grid],
+    );
+    const hiddenProducts = useMemo(
+        () => (grid?.products || []).filter((p) => p.is_hidden),
+        [grid],
+    );
+
     const totals = useMemo(() => {
         if (!grid) return {
             norm:   { byBranch: {}, byProd: {}, grand: 0 },
@@ -88,7 +111,8 @@ export const StockCategoryNorms = () => {
         const nByBranch = {}, nByProd = {};
         const aByBranch = {}, aByProd = {};
         let nGrand = 0, aGrand = 0;
-        for (const p of grid.products) {
+        // Totals exclude hidden products
+        for (const p of visibleProducts) {
             let nRow = 0, aRow = 0;
             for (const b of grid.branches) {
                 const n = numericNorm(p.id, b.id);
@@ -107,9 +131,58 @@ export const StockCategoryNorms = () => {
             actual: { byBranch: aByBranch, byProd: aByProd, grand: aGrand },
         };
         // eslint-disable-next-line
-    }, [grid, dirty]);
+    }, [grid, dirty, visibleProducts]);
 
     const dirtyCount = Object.keys(dirty).length;
+
+    useEffect(() => {
+        const branches = grid?.branches || [];
+        if (!branches.length) {
+            setMobileBranchId('');
+            return;
+        }
+        setMobileBranchId((current) =>
+            current === ALL_BRANCHES || branches.some((b) => String(b.id) === String(current))
+                ? current
+                : ALL_BRANCHES,
+        );
+    }, [grid]);
+
+    const mobileBranch = useMemo(
+        () => grid?.branches?.find((b) => String(b.id) === String(mobileBranchId)) || null,
+        [grid, mobileBranchId],
+    );
+    const mobileBranches = useMemo(() => {
+        const branches = grid?.branches || [];
+        if (!branches.length) return [];
+        if (mobileBranchId === ALL_BRANCHES) return branches;
+        return mobileBranch ? [mobileBranch] : branches;
+    }, [grid, mobileBranch, mobileBranchId]);
+    const mobileBranchOptions = useMemo(() => [
+        { value: ALL_BRANCHES, label: 'All showrooms', hint: 'Select all branches' },
+        ...(grid?.branches || []).map((b) => ({
+            value: String(b.id),
+            label: `${b.code} - ${b.name}`,
+            hint: 'Showroom',
+        })),
+    ], [grid]);
+
+    const toggleHide = async (product) => {
+        if (!canEdit) return;
+        try {
+            await orgApi.normsUpdateProduct(product.id, { is_hidden: !product.is_hidden });
+            // Optimistically flip locally for snappy UX, then refetch.
+            setGrid((g) => g ? ({
+                ...g,
+                products: g.products.map((p) =>
+                    p.id === product.id ? { ...p, is_hidden: !p.is_hidden } : p,
+                ),
+            }) : g);
+            toast.success(product.is_hidden ? `${product.name} unhidden.` : `${product.name} hidden.`);
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Could not toggle hide.'));
+        }
+    };
 
     const onSave = async () => {
         if (!dirtyCount) return;
@@ -143,10 +216,23 @@ export const StockCategoryNorms = () => {
                         <div>
                             <h3>{meta.label} Norm Matrix</h3>
                             <p>
-                                {grid?.products?.length || 0} products · {grid?.branches?.length || 0} branches · unit <b>{meta.unit}</b>
+                                {grid?.products?.length || 0} {normType === 'mfg_type' ? 'MFG types' : 'products'}
+                                {' '}· {grid?.branches?.length || 0} branches · unit <b>{meta.unit}</b>
                                 {grid?.meta?.snapshotDate &&
                                     <> · actuals as of {new Date(grid.meta.snapshotDate).toLocaleDateString('en-IN')}</>}
                             </p>
+                            <div className="norm-type-tabs" style={{ marginTop: 10 }}>
+                                <button type="button"
+                                        className={`norm-type-tab ${normType === 'product' ? 'is-active' : ''}`}
+                                        onClick={() => setNormType('product')}>
+                                    Product Norms
+                                </button>
+                                <button type="button"
+                                        className={`norm-type-tab ${normType === 'mfg_type' ? 'is-active' : ''}`}
+                                        onClick={() => setNormType('mfg_type')}>
+                                    MFG Type Norms
+                                </button>
+                            </div>
                         </div>
                         <div className="norms-main-actions">
                             <label className="norms-date-picker" title="Stock date for actuals">
@@ -156,15 +242,31 @@ export const StockCategoryNorms = () => {
                                        max={new Date().toISOString().slice(0, 10)}
                                        onChange={(e) => setAsOfDate(e.target.value || new Date().toISOString().slice(0, 10))} />
                             </label>
-                            <button className="btn btn-ghost" onClick={load} disabled={busy}
+                            <button className="btn btn-ghost norm-icon-action"
+                                    onClick={() => setShowHidden((s) => !s)}
+                                    aria-label={showHidden ? 'Hide hidden products panel' : `Show hidden products (${hiddenProducts.length})`}
+                                    title={showHidden ? 'Hide hidden products panel' : `Hidden (${hiddenProducts.length})`}
+                                    style={{ padding: '9px 14px', fontSize: 11 }}
+                            >
+                                {showHidden ? <IconEyeOff size={12}/> : <IconEye size={12}/>}
+                                <span className="norm-action-text">{showHidden ? 'Hide panel' : `Hidden (${hiddenProducts.length})`}</span>
+                                {!!hiddenProducts.length && <span className="norm-action-badge">{hiddenProducts.length}</span>}
+                            </button>
+                            <button className="btn btn-ghost norm-icon-action" onClick={load} disabled={busy}
+                                    aria-label="Reload norms" title="Reload"
                                     style={{ padding: '9px 14px', fontSize: 11 }}>
-                                <IconRotate size={12}/> Reload
+                                <IconRotate size={12}/> <span className="norm-action-text">Reload</span>
                             </button>
-                            <button className="btn btn-primary" onClick={onSave}
-                                    disabled={!dirtyCount || saving}
-                                    style={{ padding: '9px 16px', fontSize: 11 }}>
-                                <IconCheck size={12}/> {saving ? 'Saving...' : `Save${dirtyCount ? ` (${dirtyCount})` : ''}`}
-                            </button>
+                            {canEdit && (
+                                <button className="btn btn-primary norm-icon-action" onClick={onSave}
+                                        disabled={!dirtyCount || saving}
+                                        aria-label={saving ? 'Saving norms' : `Save norms${dirtyCount ? ` (${dirtyCount})` : ''}`}
+                                        title={saving ? 'Saving...' : `Save${dirtyCount ? ` (${dirtyCount})` : ''}`}
+                                        style={{ padding: '9px 16px', fontSize: 11 }}>
+                                    <IconCheck size={12}/> <span className="norm-action-text">{saving ? 'Saving...' : `Save${dirtyCount ? ` (${dirtyCount})` : ''}`}</span>
+                                    {!!dirtyCount && <span className="norm-action-badge">{dirtyCount}</span>}
+                                </button>
+                            )}
                         </div>
                     </header>
 
@@ -187,8 +289,17 @@ export const StockCategoryNorms = () => {
 
                     {grid && grid.products.length === 0 && (
                         <div className="norms-empty">
-                            <p>No products yet for <b>{meta.label}</b>.</p>
-                            <p>Add some on the <b>{meta.label} Product Norms</b> page first.</p>
+                            {normType === 'mfg_type' ? (
+                                <>
+                                    <p>No MFG types yet for <b>{meta.label}</b>.</p>
+                                    <p>Open any product in <b>{meta.label} Product Norms</b> page → switch to <b>MFG Type Norms</b> tab → Add.</p>
+                                </>
+                            ) : (
+                                <>
+                                    <p>No products yet for <b>{meta.label}</b>.</p>
+                                    <p>Add some on the <b>{meta.label} Product Norms</b> page first.</p>
+                                </>
+                            )}
                         </div>
                     )}
 
@@ -205,6 +316,115 @@ export const StockCategoryNorms = () => {
                                     Actuals not available - run the Stock report at least once.
                                 </div>
                             )}
+
+                            {showHidden && (
+                                <div className="cn-hidden-panel">
+                                    <div className="cn-hidden-head">
+                                        <strong>Hidden products ({hiddenProducts.length})</strong>
+                                        <small>Excluded from the matrix and totals. Click <IconEye size={11}/> to unhide.</small>
+                                    </div>
+                                    {hiddenProducts.length === 0 ? (
+                                        <div className="cn-hidden-empty">No hidden products.</div>
+                                    ) : (
+                                        <div className="cn-hidden-list">
+                                            {hiddenProducts.map((p) => (
+                                                <div key={p.id} className="cn-hidden-row">
+                                                    <span>{p.name}</span>
+                                                    {canEdit && (
+                                                        <button type="button"
+                                                                className="cn-unhide-btn"
+                                                                onClick={() => toggleHide(p)}
+                                                                title="Unhide - show in matrix">
+                                                            <IconEye size={12}/> Unhide
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            <div className="norms-mobile-view">
+                                {mobileBranches.length > 0 && (
+                                    <>
+                                        <div className="mobile-branch-switch">
+                                            <label htmlFor="category-norm-branch">Showroom</label>
+                                            <SearchableSelect
+                                                value={mobileBranchId || ALL_BRANCHES}
+                                                onChange={(v) => setMobileBranchId(v || ALL_BRANCHES)}
+                                                options={mobileBranchOptions}
+                                                placeholder="Search showroom..."
+                                                allowClear={false}
+                                            />
+                                        </div>
+                                        <div className="mobile-norm-total">
+                                            <span><em>Norm</em>{fmt(mobileBranchId === ALL_BRANCHES ? totals.norm.grand : (totals.norm.byBranch[mobileBranches[0].id] || 0))}</span>
+                                            <span><em>Actual</em>{fmt(mobileBranchId === ALL_BRANCHES ? totals.actual.grand : (totals.actual.byBranch[mobileBranches[0].id] || 0))}</span>
+                                            <span className={diffClass((mobileBranchId === ALL_BRANCHES ? totals.actual.grand : (totals.actual.byBranch[mobileBranches[0].id] || 0)) - (mobileBranchId === ALL_BRANCHES ? totals.norm.grand : (totals.norm.byBranch[mobileBranches[0].id] || 0)))}>
+                                                <em>Diff</em>{diffFmt((mobileBranchId === ALL_BRANCHES ? totals.actual.grand : (totals.actual.byBranch[mobileBranches[0].id] || 0)) - (mobileBranchId === ALL_BRANCHES ? totals.norm.grand : (totals.norm.byBranch[mobileBranches[0].id] || 0)))}
+                                            </span>
+                                        </div>
+                                        <div className="mobile-branch-groups">
+                                            {mobileBranches.map((branch) => {
+                                                const bNorm = totals.norm.byBranch[branch.id] || 0;
+                                                const bAct = totals.actual.byBranch[branch.id] || 0;
+                                                const bDiff = bAct - bNorm;
+                                                return (
+                                                    <section key={branch.id} className="mobile-branch-group">
+                                                        <header className="mobile-branch-group-head">
+                                                            <div>
+                                                                <span>Branch</span>
+                                                                <strong>{branch.code} - {branch.name}</strong>
+                                                            </div>
+                                                            <div className={`mobile-branch-diff ${diffClass(bDiff)}`}>{diffFmt(bDiff)}</div>
+                                                        </header>
+                                                        <div className="mobile-norm-total is-branch">
+                                                            <span><em>Norm</em>{fmt(bNorm)}</span>
+                                                            <span><em>Actual</em>{fmt(bAct)}</span>
+                                                            <span className={diffClass(bDiff)}><em>Diff</em>{diffFmt(bDiff)}</span>
+                                                        </div>
+                                                        <div className="mobile-norm-list">
+                                                            {visibleProducts.map((p) => {
+                                                                const key = `${p.id}-${branch.id}`;
+                                                                const isDirty = dirty[key] !== undefined;
+                                                                const normV = numericNorm(p.id, branch.id);
+                                                                const actV = getActual(p.id, branch.id);
+                                                                const diffV = actV - normV;
+                                                                return (
+                                                                    <article key={p.id} className={`mobile-norm-card ${isDirty ? 'is-dirty' : ''}`}>
+                                                                        <div className="mobile-norm-card-head">
+                                                                            <div>
+                                                                                <span className="mobile-norm-kicker">Product</span>
+                                                                                <strong>{p.name}</strong>
+                                                                            </div>
+                                                                        </div>
+                                                                        <div className="mobile-norm-metrics">
+                                                                            <label>
+                                                                                <span>Norm ({meta.unit})</span>
+                                                                                <input
+                                                                                    type="text"
+                                                                                    inputMode="decimal"
+                                                                                    value={String(getNorm(p.id, branch.id))}
+                                                                                    onChange={(e) => canEdit && setNorm(p.id, branch.id, e.target.value)}
+                                                                                    onFocus={(e) => e.target.select()}
+                                                                                    readOnly={!canEdit}
+                                                                                />
+                                                                            </label>
+                                                                            <span><em>Actual</em>{fmt(actV)}</span>
+                                                                            <span className={diffClass(diffV)}><em>Diff</em>{diffFmt(diffV)}</span>
+                                                                        </div>
+                                                                    </article>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    </section>
+                                                );
+                                            })}
+                                        </div>
+                                    </>
+                                )}
+                            </div>
 
                             <table className="norms-grid">
                                 <thead>
@@ -223,14 +443,26 @@ export const StockCategoryNorms = () => {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {grid.products.map((p) => {
+                                    {visibleProducts.map((p) => {
                                         const rN = totals.norm.byProd[p.id]   || 0;
                                         const rA = totals.actual.byProd[p.id] || 0;
                                         const rD = rA - rN;
                                         return (
                                         <tr key={p.id}>
                                             <td className="ng-slab">
-                                                <span className="ng-slab-range">{p.name}</span>
+                                                <div className="cn-prod-row">
+                                                    <span className="ng-slab-range">
+                                                        {p.name}
+                                                    </span>
+                                                    {canEdit && (
+                                                        <button type="button"
+                                                                className="cn-hide-btn"
+                                                                onClick={() => toggleHide(p)}
+                                                                title="Hide from matrix (kept in 'Show hidden' panel)">
+                                                            <IconEyeOff size={11}/>
+                                                        </button>
+                                                    )}
+                                                </div>
                                             </td>
                                             {grid.branches.map((b) => {
                                                 const key = `${p.id}-${b.id}`;
@@ -239,16 +471,17 @@ export const StockCategoryNorms = () => {
                                                 const actV  = getActual(p.id, b.id);
                                                 const diffV = actV - normV;
                                                 return (
-                                                    <td key={b.id} className={`ng-cell ${isDirty ? 'is-dirty' : ''}`}>
+                                                    <td key={b.id} className={`ng-cell ${isDirty ? 'is-dirty' : ''} ${canEdit ? '' : 'is-readonly'}`}>
                                                         <div className="ng-stack">
                                                             <input
                                                                 className="ng-stack-norm"
                                                                 type="text"
                                                                 inputMode="decimal"
                                                                 value={String(getNorm(p.id, b.id))}
-                                                                onChange={(e) => setNorm(p.id, b.id, e.target.value)}
+                                                                onChange={(e) => canEdit && setNorm(p.id, b.id, e.target.value)}
                                                                 onFocus={(e) => e.target.select()}
-                                                                title={`Norm (${meta.unitLong})`}
+                                                                readOnly={!canEdit}
+                                                                title={canEdit ? `Norm (${meta.unitLong})` : 'Read only - your role cannot edit norms'}
                                                             />
                                                             <span className="ng-stack-act" title={`Actual stock (${meta.unitLong})`}>
                                                                 {fmt(actV)}

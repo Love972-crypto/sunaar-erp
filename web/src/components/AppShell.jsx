@@ -5,7 +5,7 @@ import toast from 'react-hot-toast';
 import { Sidebar } from './Sidebar.jsx';
 import { BrandMini } from './Brand.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
-import { IconLogout } from './ui/Icons.jsx';
+import { IconLogout, IconMenu } from './ui/Icons.jsx';
 
 const DESKTOP_BP = 1024;
 const isDesktop = () => typeof window !== 'undefined' && window.innerWidth > DESKTOP_BP;
@@ -68,6 +68,14 @@ export const AppShell = () => {
 
             <div className="shell-main">
                 <header className="shell-topbar">
+                    <button
+                        className="topbar-menu"
+                        onClick={() => setSbOpen(true)}
+                        aria-label="Open navigation"
+                        title="Menu"
+                    >
+                        <IconMenu size={18} />
+                    </button>
                     <div className="topbar-identity hide-sm">
                         <BrandMini />
                         <span>{user?.branch_name || 'Executive ERP'}</span>
@@ -78,7 +86,7 @@ export const AppShell = () => {
                     </span>
                     <button className="btn btn-ghost" onClick={onLogout}
                             style={{ padding: '9px 14px', fontSize: 11 }}>
-                        <IconLogout size={13}/> Sign out
+                        <IconLogout size={13}/> <span className="logout-label">Sign out</span>
                     </button>
                 </header>
 

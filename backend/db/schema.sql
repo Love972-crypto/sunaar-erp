@@ -265,6 +265,47 @@ CREATE TABLE IF NOT EXISTS stock_norm_products (
 );
 CREATE INDEX IF NOT EXISTS idx_norm_products_main ON stock_norm_products (main_category, sort_order, id);
 
+-- Hide flag: admins can hide products from the Category Norm matrix view
+-- without deleting them. Hidden products are excluded from totals but
+-- still visible in a "Show hidden" panel.
+ALTER TABLE stock_norm_products
+    ADD COLUMN IF NOT EXISTS is_hidden BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- Norm type discriminator + parent linkage: MFG-Type rows are children of
+-- a PRODUCT row (parent_product_id). For product rows, parent is NULL.
+-- The MFG-Type tab inside each product manages these children.
+ALTER TABLE stock_norm_products
+    ADD COLUMN IF NOT EXISTS norm_type VARCHAR(20) NOT NULL DEFAULT 'product'
+    CHECK (norm_type IN ('product', 'mfg_type'));
+ALTER TABLE stock_norm_products
+    ADD COLUMN IF NOT EXISTS parent_product_id INTEGER
+    REFERENCES stock_norm_products(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS idx_norm_products_parent
+    ON stock_norm_products (parent_product_id) WHERE parent_product_id IS NOT NULL;
+
+-- Replace the old (main_category, name) unique constraint with one that
+-- also scopes by norm_type + parent. Same MFG type name can exist under
+-- multiple products without colliding.
+ALTER TABLE stock_norm_products
+    DROP CONSTRAINT IF EXISTS stock_norm_products_main_category_name_key;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_norm_products_scope_name
+    ON stock_norm_products (main_category, norm_type, COALESCE(parent_product_id, 0), name);
+
+-- Per-MFG-type values: same shape as stock_norm_values but keyed by
+-- mfg_type_id (= child product id). Slabs come from the parent product.
+CREATE TABLE IF NOT EXISTS stock_norm_mfg_values (
+    id          SERIAL        PRIMARY KEY,
+    slab_id     INTEGER       NOT NULL REFERENCES stock_norm_slabs(id)    ON DELETE CASCADE,
+    branch_id   INTEGER       NOT NULL REFERENCES branches(id)            ON DELETE CASCADE,
+    mfg_type_id INTEGER       NOT NULL REFERENCES stock_norm_products(id) ON DELETE CASCADE,
+    norm_pcs    INTEGER       NOT NULL DEFAULT 0,
+    updated_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    UNIQUE (slab_id, branch_id, mfg_type_id)
+);
+CREATE INDEX IF NOT EXISTS idx_mfg_values_slab   ON stock_norm_mfg_values (slab_id);
+CREATE INDEX IF NOT EXISTS idx_mfg_values_branch ON stock_norm_mfg_values (branch_id);
+CREATE INDEX IF NOT EXISTS idx_mfg_values_mfg    ON stock_norm_mfg_values (mfg_type_id);
+
 CREATE TABLE IF NOT EXISTS stock_norm_slabs (
     id          SERIAL PRIMARY KEY,
     product_id  INTEGER       NOT NULL REFERENCES stock_norm_products(id) ON DELETE CASCADE,

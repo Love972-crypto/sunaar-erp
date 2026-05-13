@@ -26,14 +26,96 @@ const normalizeMainCategory = (value = 'gold-plain') => {
     return MAIN_CATEGORY_ALIASES[raw] || MAIN_CATEGORY_ALIASES[spaced] || raw;
 };
 
+/** norm_type discriminator: 'product' (default) or 'mfg_type'.
+ *  MFG-Type rows are children of a Product row (parent_product_id). */
+const normalizeNormType = (t) => (t === 'mfg_type' ? 'mfg_type' : 'product');
+
+/** Idempotent: ensures parent_product_id column + mfg_values table exist
+ *  and migrates MFG types to GLOBAL (category-level, no parent). Each MFG
+ *  type name exists ONCE per main_category — usable by all products. */
+const ensureMfgSchema = async () => {
+    await pool.query(`
+        ALTER TABLE stock_norm_products
+            ADD COLUMN IF NOT EXISTS norm_type VARCHAR(20) NOT NULL DEFAULT 'product';
+        ALTER TABLE stock_norm_products
+            ADD COLUMN IF NOT EXISTS parent_product_id INTEGER
+            REFERENCES stock_norm_products(id) ON DELETE CASCADE;
+        ALTER TABLE stock_norm_products
+            DROP CONSTRAINT IF EXISTS stock_norm_products_main_category_name_key;
+
+        CREATE TABLE IF NOT EXISTS stock_norm_mfg_values (
+            id          SERIAL        PRIMARY KEY,
+            slab_id     INTEGER       NOT NULL REFERENCES stock_norm_slabs(id)    ON DELETE CASCADE,
+            branch_id   INTEGER       NOT NULL REFERENCES branches(id)            ON DELETE CASCADE,
+            mfg_type_id INTEGER       NOT NULL REFERENCES stock_norm_products(id) ON DELETE CASCADE,
+            norm_pcs    INTEGER       NOT NULL DEFAULT 0,
+            updated_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+            UNIQUE (slab_id, branch_id, mfg_type_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_mfg_values_slab   ON stock_norm_mfg_values (slab_id);
+        CREATE INDEX IF NOT EXISTS idx_mfg_values_branch ON stock_norm_mfg_values (branch_id);
+        CREATE INDEX IF NOT EXISTS idx_mfg_values_mfg    ON stock_norm_mfg_values (mfg_type_id);
+    `);
+
+    /* Migrate older nested MFG types to GLOBAL: clear parent_product_id.
+       For duplicates (same name × category), keep the oldest and remap
+       any norm-values to it. Idempotent. */
+    await pool.query(`
+        UPDATE stock_norm_products
+           SET parent_product_id = NULL
+         WHERE COALESCE(norm_type, 'product') = 'mfg_type'
+           AND parent_product_id IS NOT NULL;
+    `);
+    await pool.query(`
+        WITH dups AS (
+            SELECT id, main_category, UPPER(name) AS uname,
+                   FIRST_VALUE(id) OVER (
+                       PARTITION BY main_category, UPPER(name)
+                       ORDER BY id
+                   ) AS keep_id
+              FROM stock_norm_products
+             WHERE COALESCE(norm_type,'product') = 'mfg_type'
+        )
+        UPDATE stock_norm_mfg_values v
+           SET mfg_type_id = d.keep_id
+          FROM dups d
+         WHERE v.mfg_type_id = d.id
+           AND d.id <> d.keep_id;
+    `);
+    await pool.query(`
+        DELETE FROM stock_norm_products p
+         WHERE COALESCE(p.norm_type,'product') = 'mfg_type'
+           AND EXISTS (
+               SELECT 1 FROM stock_norm_products p2
+                WHERE COALESCE(p2.norm_type,'product') = 'mfg_type'
+                  AND p2.main_category = p.main_category
+                  AND UPPER(p2.name)   = UPPER(p.name)
+                  AND p2.id < p.id
+           );
+    `);
+
+    /* Now (main_category, norm_type, name) is unique for MFG types. */
+    await pool.query(`
+        DROP INDEX IF EXISTS uq_norm_products_scope_name;
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_norm_products_scope_name
+            ON stock_norm_products (main_category, norm_type, name);
+    `);
+};
+
 // ─── Products ──────────────────────────────────────────────────────────
-export const listProducts = async ({ main_category = 'gold-plain' } = {}) => {
+export const listProducts = async ({ main_category = 'gold-plain', norm_type } = {}) => {
     const main = normalizeMainCategory(main_category);
+    const type = normalizeNormType(norm_type);
+
+    await ensureMfgSchema();
+    /* Auto-discover so newly arriving Products / MFG-Types in stock show
+       up in the sidebar without manual setup. */
+    await autoDiscoverNames(main, type);
 
     /* Detect stock columns so we can also compute actual_total
-       (live stock pieces per product within this main_category). */
+       (live pieces per product/mfg-type within this main_category). */
     const [productCol, weightCol] = await Promise.all([
-        detectProductColumn(),
+        detectNameColumn(type),
         detectWeightColumn(main),
     ]);
     const hasActuals = !!(productCol && weightCol);
@@ -44,7 +126,8 @@ export const listProducts = async ({ main_category = 'gold-plain' } = {}) => {
               FROM stock_norm_products p2
               JOIN stock_norm_slabs   sl ON sl.product_id = p2.id
               JOIN stock_snapshots    ss
-                ON UPPER(TRIM(ss."${productCol}"::text)) = UPPER(TRIM(p2.name))
+                ON UPPER(COALESCE(NULLIF(TRIM(ss."${productCol}"::text), ''), '(BLANK)'))
+                 = UPPER(TRIM(p2.name))
                AND ss._branch_id IS NOT NULL
                AND ss."${weightCol}" IS NOT NULL
                AND NULLIF(ss."${weightCol}"::text, '') IS NOT NULL
@@ -54,6 +137,7 @@ export const listProducts = async ({ main_category = 'gold-plain' } = {}) => {
          LEFT JOIN categories cc
                 ON UPPER(cc.category_name) = UPPER(ss._category)
              WHERE p2.main_category = $1
+               AND COALESCE(p2.norm_type, 'product') = $2
                AND (
                      UPPER(REGEXP_REPLACE(COALESCE(ss._main_category, ''), '[-_ ]+', ' ', 'g'))
                    = UPPER(REGEXP_REPLACE($1::text,                        '[-_ ]+', ' ', 'g'))
@@ -69,6 +153,7 @@ export const listProducts = async ({ main_category = 'gold-plain' } = {}) => {
 
     const sql = `
         SELECT p.id, p.main_category, p.name, p.is_active, p.sort_order,
+               COALESCE(p.is_hidden, FALSE) AS is_hidden,
                p.created_at, p.updated_at,
                COALESCE(s.slab_count, 0)::int  AS slab_count,
                COALESCE(s.norm_total, 0)::int  AS norm_total,
@@ -84,39 +169,51 @@ export const listProducts = async ({ main_category = 'gold-plain' } = {}) => {
           ) s ON s.product_id = p.id
          ${actualsJoin}
          WHERE p.main_category = $1
+           AND COALESCE(p.norm_type, 'product') = $2
+           AND p.parent_product_id IS NULL
       ORDER BY p.sort_order, p.name`;
 
-    const { rows } = await pool.query(sql, [main]);
+    const { rows } = await pool.query(sql, [main, type]);
     return rows;
 };
 
-export const createProduct = async ({ main_category, name }) => {
+export const createProduct = async ({ main_category, name, norm_type }) => {
+    await ensureMfgSchema();
     const main = normalizeMainCategory(main_category);
-    const cleanName = String(name || '').trim();
-    if (!cleanName) throw Object.assign(new Error('Product name is required.'), { status: 422 });
+    const type = normalizeNormType(norm_type);
+    const cleanName = String(name || '').trim().toUpperCase();
+    if (!cleanName) throw Object.assign(new Error('Name is required.'), { status: 422 });
+    /* Both products and MFG types are top-level (no parent). MFG types are
+       category-level — same name reused across products via norm-values.
+       Names stored UPPER(TRIM) so manual + auto-discovered entries match. */
     const { rows } = await pool.query(
-        `INSERT INTO stock_norm_products (main_category, name)
-         VALUES ($1, $2)
-         RETURNING id, main_category, name, is_active, sort_order, created_at, updated_at`,
-        [main, cleanName],
+        `INSERT INTO stock_norm_products (main_category, name, norm_type, parent_product_id)
+         VALUES ($1, $2, $3, NULL)
+         ON CONFLICT (main_category, norm_type, name) DO UPDATE
+            SET updated_at = NOW()
+         RETURNING id, main_category, name, norm_type, parent_product_id,
+                   is_active, sort_order, created_at, updated_at`,
+        [main, cleanName, type],
     );
     return rows[0];
 };
 
-/** Bulk-create products from a list of names.  Skips duplicates silently. */
-export const bulkCreateProducts = async ({ main_category, names = [] } = {}) => {
+/** Bulk-create products / MFG types. Skips duplicates silently. */
+export const bulkCreateProducts = async ({ main_category, names = [], norm_type } = {}) => {
+    await ensureMfgSchema();
     const main = normalizeMainCategory(main_category);
+    const type = normalizeNormType(norm_type);
     const clean = (Array.isArray(names) ? names : [])
-        .map((n) => String(n || '').trim())
+        .map((n) => String(n || '').trim().toUpperCase())
         .filter(Boolean);
     if (!clean.length) return { added: 0, skipped: 0, total: 0 };
 
     const { rows } = await pool.query(
-        `INSERT INTO stock_norm_products (main_category, name)
-         SELECT $1, x FROM unnest($2::text[]) AS t(x)
-         ON CONFLICT (main_category, name) DO NOTHING
+        `INSERT INTO stock_norm_products (main_category, name, norm_type, parent_product_id)
+         SELECT $1, x, $3, NULL FROM unnest($2::text[]) AS t(x)
+         ON CONFLICT (main_category, norm_type, name) DO NOTHING
          RETURNING id, name`,
-        [main, clean],
+        [main, clean, type],
     );
     return {
         added:   rows.length,
@@ -205,6 +302,41 @@ const detectProductColumn = async () => {
     return fuzzy.rows[0]?.column_name || null;
 };
 
+/** Find the "MFG Type" / Manufacturer column in stock_snapshots.
+ *  Tries strict names first, then fuzzy match.
+ *  Returns null if no plausible candidate. */
+const detectMfgTypeColumn = async () => {
+    // 1) strict
+    const strict = await pool.query(`
+        SELECT column_name FROM information_schema.columns
+         WHERE table_schema = current_schema()
+           AND table_name   = 'stock_snapshots'
+           AND column_name ~* '^(mfg|mfg_?type|manufacturer|maker|brand|vendor|supplier|stamp|mark)(_?(name|type|code))?$'
+         ORDER BY length(column_name)
+         LIMIT 1
+    `);
+    if (strict.rows[0]) return strict.rows[0].column_name;
+
+    // 2) fuzzy — contains mfg/maker/manufacturer
+    const fuzzy = await pool.query(`
+        SELECT column_name FROM information_schema.columns
+         WHERE table_schema = current_schema()
+           AND table_name   = 'stock_snapshots'
+           AND column_name ~* '(mfg|maker|manufact|brand)'
+           AND column_name NOT IN ('_tag_id','_category','_main_category','_branch_id','_branch_code')
+         ORDER BY length(column_name)
+         LIMIT 1
+    `);
+    return fuzzy.rows[0]?.column_name || null;
+};
+
+/** Pick the right "name" column for a given norm_type. */
+const detectNameColumn = async (norm_type) => {
+    const type = normalizeNormType(norm_type);
+    if (type === 'mfg_type') return await detectMfgTypeColumn();
+    return await detectProductColumn();
+};
+
 /** Distinct product names from stock_snapshots for the given main_category,
  *  excluding products already added under this main_category.
  *
@@ -212,10 +344,11 @@ const detectProductColumn = async () => {
  *  table JOIN (ss._category → c.category_name → c.main_category) = slug.
  *  Slug ("gold-plain") vs. value ("Gold Plain") normalized on both sides.
  */
-export const listProductSuggestions = async (main_category) => {
+export const listProductSuggestions = async (main_category, norm_type) => {
     const main = normalizeMainCategory(main_category);
-    const col = await detectProductColumn();
-    if (!col) return { column: null, main_category: main, suggestions: [] };
+    const type = normalizeNormType(norm_type);
+    const col  = await detectNameColumn(type);
+    if (!col) return { column: null, main_category: main, norm_type: type, suggestions: [] };
 
     const norm = (expr) => `UPPER(REGEXP_REPLACE(COALESCE(${expr}, ''), '[-_ ]+', ' ', 'g'))`;
 
@@ -233,19 +366,20 @@ export const listProductSuggestions = async (main_category) => {
           ORDER BY product`,
         [main],
     );
-    return { column: col, main_category: main, suggestions: rows.map((r) => r.product) };
+    return { column: col, main_category: main, norm_type: type, suggestions: rows.map((r) => r.product) };
 };
 
-export const updateProduct = async (id, { name, is_active, sort_order }) => {
+export const updateProduct = async (id, { name, is_active, sort_order, is_hidden }) => {
     const { rows } = await pool.query(
         `UPDATE stock_norm_products
             SET name       = COALESCE($1, name),
                 is_active  = COALESCE($2, is_active),
                 sort_order = COALESCE($3, sort_order),
+                is_hidden  = COALESCE($5, is_hidden),
                 updated_at = NOW()
           WHERE id = $4
-       RETURNING id, main_category, name, is_active, sort_order, created_at, updated_at`,
-        [name ?? null, is_active ?? null, sort_order ?? null, id],
+       RETURNING id, main_category, name, is_active, sort_order, is_hidden, created_at, updated_at`,
+        [name ?? null, is_active ?? null, sort_order ?? null, id, is_hidden ?? null],
     );
     return rows[0] || null;
 };
@@ -335,7 +469,8 @@ const resolveSnapshotDate = async (requested) => {
 export const getProductGrid = async (productId, requestedDate) => {
     const [{ rows: productRows }, { rows: branches }, { rows: slabs }, { rows: values }] = await Promise.all([
         pool.query(
-            `SELECT id, main_category, name, is_active, sort_order
+            `SELECT id, main_category, name, is_active, sort_order,
+                    COALESCE(norm_type, 'product') AS norm_type
                FROM stock_norm_products WHERE id = $1`,
             [productId],
         ),
@@ -383,8 +518,10 @@ export const getProductGrid = async (productId, requestedDate) => {
     let snapshotDate  = null;
 
     try {
+        // For 'mfg_type' norms, match actuals by the MFG-Type column in
+        // stock_snapshots; for product-wise, match by the Product column.
         [productColumn, weightColumn] = await Promise.all([
-            detectProductColumn(),
+            detectNameColumn(productRows[0].norm_type),
             detectWeightColumn(productRows[0].main_category),
         ]);
 
@@ -398,7 +535,7 @@ export const getProductGrid = async (productId, requestedDate) => {
                        COUNT(*)::int AS actual_pcs
                   FROM stock_norm_slabs s
                   JOIN stock_snapshots  ss
-                    ON UPPER(TRIM(ss."${productColumn}"::text))
+                    ON UPPER(COALESCE(NULLIF(TRIM(ss."${productColumn}"::text), ''), '(BLANK)'))
                      = UPPER(TRIM($1::text))
              LEFT JOIN categories c
                     ON UPPER(c.category_name) = UPPER(ss._category)
@@ -490,6 +627,84 @@ export const upsertValues = async (items = []) => {
     }
 };
 
+/** Per-(category × type) TTL cache so we don't rescan stock_snapshots on
+ *  every page load. 5-minute freshness is plenty — new stock arrives via
+ *  the SP-sync, not minute-by-minute. */
+const DISCOVERY_TTL_MS = 5 * 60 * 1000;
+const discoveryCache = new Map();   // key: `${main}|${type}`, val: timestamp
+
+/** Force-clear the cache for a category — call after any sync that
+ *  refreshes stock_snapshots so the next grid load runs discovery. */
+export const invalidateDiscoveryCache = (main_category) => {
+    if (!main_category) return discoveryCache.clear();
+    for (const k of discoveryCache.keys()) {
+        if (k.startsWith(`${main_category}|`)) discoveryCache.delete(k);
+    }
+};
+
+/** Auto-discover distinct Product / MFG-Type values from stock_snapshots
+ *  for a main_category and upsert them into stock_norm_products so the
+ *  matrix surfaces every value present in live stock — no manual setup.
+ *
+ *  - Non-blank names are stored as UPPER(TRIM(name)) for stable matching.
+ *  - If any stock rows have NULL/blank in that column, a single '(BLANK)'
+ *    pseudo-row is created so those pieces still contribute to the total.
+ *
+ *  Idempotent: re-runs hit ON CONFLICT DO NOTHING. Cached for 5 min per
+ *  (main, type) so tab-switches are instant. */
+const autoDiscoverNames = async (main_category, norm_type) => {
+    const type = normalizeNormType(norm_type);
+    const cacheKey = `${main_category}|${type}`;
+    const last = discoveryCache.get(cacheKey);
+    if (last && (Date.now() - last) < DISCOVERY_TTL_MS) return;
+
+    const col  = await detectNameColumn(type);
+    if (!col) return;
+
+    const norm = (expr) => `UPPER(REGEXP_REPLACE(COALESCE(${expr}, ''), '[-_ ]+', ' ', 'g'))`;
+    const catMatch = `(
+              ${norm('ss._main_category')} = ${norm('$1::text')}
+           OR ${norm('c.main_category')}   = ${norm('$1::text')}
+         )`;
+
+    await pool.query(
+        `INSERT INTO stock_norm_products
+                (main_category, name, norm_type, is_active, is_hidden, parent_product_id)
+         SELECT DISTINCT $1::text,
+                UPPER(TRIM(ss."${col}"::text)),
+                $2::text,
+                TRUE, FALSE, NULL::integer
+           FROM stock_snapshots ss
+      LEFT JOIN categories c ON UPPER(c.category_name) = UPPER(ss._category)
+          WHERE ${catMatch}
+            AND ss."${col}" IS NOT NULL
+            AND TRIM(ss."${col}"::text) <> ''
+         ON CONFLICT (main_category, norm_type, name) DO NOTHING`,
+        [main_category, type],
+    );
+
+    const { rowCount: blankCount } = await pool.query(
+        `SELECT 1
+           FROM stock_snapshots ss
+      LEFT JOIN categories c ON UPPER(c.category_name) = UPPER(ss._category)
+          WHERE ${catMatch}
+            AND (ss."${col}" IS NULL OR TRIM(ss."${col}"::text) = '')
+          LIMIT 1`,
+        [main_category],
+    );
+    if (blankCount > 0) {
+        await pool.query(
+            `INSERT INTO stock_norm_products
+                    (main_category, name, norm_type, is_active, is_hidden, parent_product_id)
+             VALUES ($1::text, '(BLANK)', $2::text, TRUE, FALSE, NULL::integer)
+             ON CONFLICT (main_category, norm_type, name) DO NOTHING`,
+            [main_category, type],
+        );
+    }
+
+    discoveryCache.set(cacheKey, Date.now());
+};
+
 // ─── Category-level Norms (per product × branch, weight/carat units) ──
 /**
  * Returns the entire matrix for a main category:
@@ -501,13 +716,14 @@ export const upsertValues = async (items = []) => {
  *     for that product × branch on the latest snapshot.
  *   - meta          : { unit, productColumn, weightColumn, snapshotDate }
  */
-export const getCategoryGrid = async (main_category, requestedDate) => {
+export const getCategoryGrid = async (main_category, requestedDate, norm_type) => {
     const main = normalizeMainCategory(main_category);
+    const type = normalizeNormType(norm_type);
     const isDiamond = main.toLowerCase().includes('diamond');
     const unit = isDiamond ? 'ct' : 'g';
 
-    /* Auto-create the category norm table if a previous migrate wasn't
-       run. Idempotent (IF NOT EXISTS) - safe on every call. */
+    /* Auto-create the category norm table + is_hidden + norm_type columns if
+       a previous migrate wasn't run. Idempotent - safe on every call. */
     await pool.query(`
         CREATE TABLE IF NOT EXISTS stock_cat_norm_values (
             id          SERIAL PRIMARY KEY,
@@ -520,14 +736,30 @@ export const getCategoryGrid = async (main_category, requestedDate) => {
         );
         CREATE INDEX IF NOT EXISTS idx_cat_norm_values_product ON stock_cat_norm_values (product_id);
         CREATE INDEX IF NOT EXISTS idx_cat_norm_values_branch  ON stock_cat_norm_values (branch_id);
+        ALTER TABLE stock_norm_products
+            ADD COLUMN IF NOT EXISTS is_hidden BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE stock_norm_products
+            ADD COLUMN IF NOT EXISTS norm_type VARCHAR(20) NOT NULL DEFAULT 'product';
     `);
+
+    /* Auto-discover all distinct values from live stock for this category.
+       Ensures the matrix shows every product / MFG type that has actual
+       stock — no manual setup needed. Includes a '(BLANK)' bucket so any
+       null/empty values still contribute to the total. */
+    await ensureMfgSchema();   // make sure unique index exists for ON CONFLICT
+    await autoDiscoverNames(main, type);
 
     const [{ rows: products }, { rows: branches }, { rows: normRows }] = await Promise.all([
         pool.query(
-            `SELECT id, name FROM stock_norm_products
-              WHERE main_category = $1 AND is_active = TRUE
-           ORDER BY sort_order, name`,
-            [main],
+            `SELECT p.id,
+                    p.name,
+                    COALESCE(p.is_hidden, FALSE) AS is_hidden
+               FROM stock_norm_products p
+              WHERE p.main_category = $1 AND p.is_active = TRUE
+                AND COALESCE(p.norm_type, 'product') = $2
+                AND p.parent_product_id IS NULL
+           ORDER BY p.sort_order, p.name`,
+            [main, type],
         ),
         pool.query(
             `SELECT id, code, name, city FROM branches
@@ -555,13 +787,14 @@ export const getCategoryGrid = async (main_category, requestedDate) => {
     let snapshotDate  = null;
 
     try {
+        // For products → match Product col; for MFG types → match MFG col.
+        // Both scope by category. MFG types aggregate across all products.
         [productColumn, weightColumn] = await Promise.all([
-            detectProductColumn(),
+            detectNameColumn(type),
             detectWeightColumn(main),
         ]);
 
         if (productColumn && weightColumn && products.length) {
-            // Prefer caller's date, else today, else latest snapshot.
             snapshotDate = await resolveSnapshotDate(requestedDate);
 
             const sql = `
@@ -570,13 +803,16 @@ export const getCategoryGrid = async (main_category, requestedDate) => {
                        SUM(TRIM(ss."${weightColumn}"::text)::numeric)::float AS actual_value
                   FROM stock_norm_products p
                   JOIN stock_snapshots ss
-                    ON UPPER(TRIM(ss."${productColumn}"::text)) = UPPER(TRIM(p.name))
+                    ON UPPER(COALESCE(NULLIF(TRIM(ss."${productColumn}"::text), ''), '(BLANK)'))
+                     = UPPER(TRIM(p.name))
                    AND ss._branch_id IS NOT NULL
                    AND ss."${weightColumn}" IS NOT NULL
                    AND TRIM(ss."${weightColumn}"::text) <> ''
                    AND TRIM(ss."${weightColumn}"::text) ~ '^-?[0-9]+(\\.[0-9]+)?$'
              LEFT JOIN categories c ON UPPER(c.category_name) = UPPER(ss._category)
                  WHERE p.main_category = $1
+                   AND COALESCE(p.norm_type, 'product') = $3
+                   AND p.parent_product_id IS NULL
                    AND (
                          UPPER(REGEXP_REPLACE(COALESCE(ss._main_category, ''), '[-_ ]+', ' ', 'g'))
                        = UPPER(REGEXP_REPLACE($1::text,                      '[-_ ]+', ' ', 'g'))
@@ -586,13 +822,13 @@ export const getCategoryGrid = async (main_category, requestedDate) => {
                    AND ($2::date IS NULL OR ss.snapshot_date = $2::date)
               GROUP BY p.id, ss._branch_id
             `;
-            const { rows: aRows } = await pool.query(sql, [main, snapshotDate]);
-            console.log(`[cat-norms] main=${main} productCol=${productColumn} weightCol=${weightColumn} snap=${snapshotDate} aRows=${aRows.length}`);
+            const { rows: aRows } = await pool.query(sql, [main, snapshotDate, type]);
+            console.log(`[cat-norms] main=${main} type=${type} col=${productColumn} weight=${weightColumn} snap=${snapshotDate} aRows=${aRows.length}`);
             for (const r of aRows) {
                 (actuals[r.product_id] ??= {})[r.branch_id] = Number(r.actual_value) || 0;
             }
         } else {
-            console.log(`[cat-norms] skipped actuals: productCol=${productColumn} weightCol=${weightColumn} products=${products.length}`);
+            console.log(`[cat-norms] skipped: type=${type} col=${productColumn} weight=${weightColumn} products=${products.length}`);
         }
     } catch (err) {
         console.warn('[cat-norms] actuals computation FAILED:', err.message);
@@ -638,3 +874,217 @@ export const saveCategoryValues = async (items = []) => {
         client.release();
     }
 };
+
+// ─── MFG-Type norms nested under a product ──────────────────────────────
+/** Grid for the MFG-Type tab inside a single product. Returns:
+ *   product, slabs (parent's), branches, mfgTypes (children), values
+ *   { mfg_type_id: { slab_id: { branch_id: pcs }}}, productVals (parent's),
+ *   actuals (per mfg × slab × branch from stock_snapshots). */
+export const getMfgTypeGrid = async (productId, requestedDate) => {
+    await ensureMfgSchema();
+    const id = Number(productId);
+    if (!id) throw Object.assign(new Error('Invalid product id.'), { status: 422 });
+
+    /* Look up parent's main_category first so we can auto-discover all
+       category-level MFG types from live stock before fetching them. */
+    const { rows: parentRows } = await pool.query(
+        `SELECT main_category FROM stock_norm_products WHERE id = $1`,
+        [id],
+    );
+    if (parentRows.length) {
+        await autoDiscoverNames(parentRows[0].main_category, 'mfg_type');
+    }
+
+    const [{ rows: productRows }, { rows: branches }, { rows: slabs },
+           { rows: mfgTypes }, { rows: mfgVals }, { rows: prodVals }] = await Promise.all([
+        pool.query(
+            `SELECT id, main_category, name, COALESCE(norm_type, 'product') AS norm_type
+               FROM stock_norm_products WHERE id = $1`,
+            [id],
+        ),
+        pool.query(
+            `SELECT id, code, name, city FROM branches
+              WHERE is_active = TRUE ORDER BY code`,
+        ),
+        pool.query(
+            `SELECT id, product_id, min_weight, max_weight, sort_order
+               FROM stock_norm_slabs
+              WHERE product_id = $1
+           ORDER BY sort_order, min_weight, id`,
+            [id],
+        ),
+        // MFG types are category-level (global). Show ALL of the parent
+        // product's main_category MFG types here.
+        pool.query(
+            `SELECT m.id, m.name,
+                    COALESCE(m.is_active, TRUE) AS is_active,
+                    m.sort_order
+               FROM stock_norm_products m
+               JOIN stock_norm_products p ON p.id = $1
+              WHERE COALESCE(m.norm_type,'product') = 'mfg_type'
+                AND m.parent_product_id IS NULL
+                AND m.main_category = p.main_category
+           ORDER BY m.sort_order, m.name`,
+            [id],
+        ),
+        pool.query(
+            `SELECT v.slab_id, v.branch_id, v.mfg_type_id, v.norm_pcs
+               FROM stock_norm_mfg_values v
+               JOIN stock_norm_slabs s ON s.id = v.slab_id
+              WHERE s.product_id = $1`,
+            [id],
+        ),
+        pool.query(
+            `SELECT v.slab_id, v.branch_id, v.norm_pcs
+               FROM stock_norm_values v
+               JOIN stock_norm_slabs s ON s.id = v.slab_id
+              WHERE s.product_id = $1`,
+            [id],
+        ),
+    ]);
+
+    if (!productRows.length) return null;
+
+    const valuesByMfg = {};
+    for (const v of mfgVals) {
+        ((valuesByMfg[v.mfg_type_id] ??= {})[v.slab_id] ??= {})[v.branch_id] = v.norm_pcs;
+    }
+    const productVals = {};
+    for (const v of prodVals) {
+        (productVals[v.slab_id] ??= {})[v.branch_id] = v.norm_pcs;
+    }
+
+    /* Actuals: count stock rows where Product matches this product's name
+       AND MFG_Type matches each mfg-type's name, bucketed by weight slab. */
+    const actuals = {};
+    let productColumn = null;
+    let mfgColumn     = null;
+    let weightColumn  = null;
+    let snapshotDate  = null;
+
+    try {
+        [productColumn, mfgColumn, weightColumn] = await Promise.all([
+            detectProductColumn(),
+            detectMfgTypeColumn(),
+            detectWeightColumn(productRows[0].main_category),
+        ]);
+        if (productColumn && mfgColumn && weightColumn && slabs.length && mfgTypes.length) {
+            snapshotDate = await resolveSnapshotDate(requestedDate);
+            // For each (slab, branch, mfg_type) — count stock rows where
+            // Product col matches THIS product's name AND MFG col matches
+            // each category-level MFG type's name. MFG types are global.
+            const sql = `
+                SELECT s.id AS slab_id,
+                       ss._branch_id AS branch_id,
+                       m.id AS mfg_type_id,
+                       COUNT(*)::int AS actual_pcs
+                  FROM stock_norm_slabs s
+                  JOIN stock_norm_products parent ON parent.id = $1
+                  JOIN stock_norm_products m
+                    ON m.main_category = parent.main_category
+                   AND COALESCE(m.norm_type,'product') = 'mfg_type'
+                   AND m.parent_product_id IS NULL
+                  JOIN stock_snapshots ss
+                    ON UPPER(TRIM(ss."${productColumn}"::text)) = UPPER(TRIM($2::text))
+                   AND UPPER(COALESCE(NULLIF(TRIM(ss."${mfgColumn}"::text), ''), '(BLANK)'))
+                     = UPPER(TRIM(m.name))
+                   AND ss._branch_id IS NOT NULL
+                   AND ss."${weightColumn}" IS NOT NULL
+                   AND TRIM(ss."${weightColumn}"::text) <> ''
+                   AND TRIM(ss."${weightColumn}"::text) ~ '^-?[0-9]+(\\.[0-9]+)?$'
+                   AND (ss."${weightColumn}"::text)::numeric >= s.min_weight
+                   AND (ss."${weightColumn}"::text)::numeric <= s.max_weight
+                   AND ($3::date IS NULL OR ss.snapshot_date = $3::date)
+                 WHERE s.product_id = $1
+              GROUP BY s.id, ss._branch_id, m.id`;
+            const { rows: aRows } = await pool.query(sql, [id, productRows[0].name, snapshotDate]);
+            for (const r of aRows) {
+                ((actuals[r.mfg_type_id] ??= {})[r.slab_id] ??= {})[r.branch_id] = r.actual_pcs;
+            }
+        }
+    } catch (err) {
+        console.warn('[mfg-grid] actuals skipped:', err.message);
+    }
+
+    return {
+        product: productRows[0],
+        slabs, branches, mfgTypes,
+        values: valuesByMfg,
+        productVals,
+        actuals,
+        meta: { productColumn, mfgColumn, weightColumn, snapshotDate },
+    };
+};
+
+/** Bulk-upsert MFG-Type norm values. items = [{ mfg_type_id, slab_id, branch_id, norm_pcs }] */
+export const saveMfgValues = async (items = []) => {
+    await ensureMfgSchema();
+    if (!Array.isArray(items) || items.length === 0) return { saved: 0 };
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        let saved = 0;
+        for (const it of items) {
+            const slabId   = Number(it.slab_id);
+            const branchId = Number(it.branch_id);
+            const mfgId    = Number(it.mfg_type_id);
+            const pcs      = Number.isFinite(Number(it.norm_pcs)) ? Number(it.norm_pcs) : 0;
+            if (!slabId || !branchId || !mfgId) continue;
+            await client.query(
+                `INSERT INTO stock_norm_mfg_values (slab_id, branch_id, mfg_type_id, norm_pcs)
+                 VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (slab_id, branch_id, mfg_type_id) DO UPDATE
+                    SET norm_pcs   = EXCLUDED.norm_pcs,
+                        updated_at = NOW()`,
+                [slabId, branchId, mfgId, pcs],
+            );
+            saved += 1;
+        }
+        await client.query('COMMIT');
+        return { saved };
+    } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+    } finally {
+        client.release();
+    }
+};
+
+/** MFG-Type suggestions from stock_snapshots, scoped to a product. */
+export const listMfgTypeSuggestions = async (productId) => {
+    await ensureMfgSchema();
+    const id = Number(productId);
+    if (!id) return { column: null, suggestions: [] };
+    const { rows: pr } = await pool.query(
+        `SELECT id, name, main_category FROM stock_norm_products WHERE id = $1`,
+        [id],
+    );
+    if (!pr.length) return { column: null, suggestions: [] };
+    const mfgColumn = await detectMfgTypeColumn();
+    if (!mfgColumn) return { column: null, suggestions: [] };
+
+    /* Suggestions are category-wide. We exclude MFG types already added
+       at the category level (parent_product_id IS NULL). */
+    const norm = (expr) => `UPPER(REGEXP_REPLACE(COALESCE(${expr}, ''), '[-_ ]+', ' ', 'g'))`;
+    const { rows } = await pool.query(
+        `SELECT DISTINCT TRIM(ss."${mfgColumn}"::text) AS mfg_type
+           FROM stock_snapshots ss
+      LEFT JOIN categories c ON UPPER(c.category_name) = UPPER(ss._category)
+          WHERE ss."${mfgColumn}" IS NOT NULL
+            AND TRIM(ss."${mfgColumn}"::text) <> ''
+            AND (
+                  ${norm('ss._main_category')} = ${norm('$1::text')}
+               OR ${norm('c.main_category')}   = ${norm('$1::text')}
+                )
+            AND UPPER(TRIM(ss."${mfgColumn}"::text)) NOT IN (
+                SELECT UPPER(name) FROM stock_norm_products
+                 WHERE COALESCE(norm_type,'product') = 'mfg_type'
+                   AND parent_product_id IS NULL
+                   AND main_category = $1
+            )
+       ORDER BY mfg_type`,
+        [pr[0].main_category],
+    );
+    return { column: mfgColumn, suggestions: rows.map((r) => r.mfg_type) };
+};
+

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useParams, Navigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
@@ -11,6 +11,8 @@ import {
     IconLayers, IconRotate, IconRing, IconGem, IconCircle,
 } from '../../components/ui/Icons.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { canEditNorms, filterAllowedBranches } from '../../utils/permissions.js';
 
 /* Per-main-category metadata: heading, blurb, icon, weight unit.
    Diamond is bucketed by CARAT (ct), everything else by GRAMS (g). */
@@ -46,12 +48,37 @@ const CAT_META = {
 };
 
 const fmtN = (n) => Number(n || 0).toLocaleString('en-IN');
+const ALL_BRANCHES = '__all__';
 
 export const StockNorms = () => {
     const { main } = useParams();
     if (!CAT_META[main]) return <Navigate to="/stock/norms/gold-plain" replace />;
     const meta = CAT_META[main];
     const Icon = meta.icon;
+
+    const { user } = useAuth();
+    const canEdit  = canEditNorms(user);
+
+    // Sidebar always shows PRODUCTS (top-level). MFG types are managed
+    // inside each product via a tab inside the right-pane header.
+    const normType = 'product';
+    const typeLabel = 'Product';
+
+    // Per-product tab: 'product' (default slab × branch matrix) | 'mfg_type'
+    const [productTab, setProductTab] = useState('product');
+
+    // ─── MFG-Type tab state ────────────────────────────────────────────
+    const [mfgGrid, setMfgGrid] = useState(null);
+    const [busyMfgGrid, setBusyMfgGrid] = useState(false);
+    const [mfgActiveId, setMfgActiveId] = useState(null);
+    const [mfgDirty, setMfgDirty] = useState({}); // key "mfgId-slabId-branchId"
+    const [mfgSaving, setMfgSaving] = useState(false);
+
+    const [mfgDrawer, setMfgDrawer] = useState({ open: false });
+    const [mfgForm, setMfgForm] = useState({ selected: [], manual: '' });
+    const [mfgSuggestions, setMfgSuggestions] = useState([]);
+    const [mfgSuggCol, setMfgSuggCol] = useState(null);
+    const [busyMfgSugg, setBusyMfgSugg] = useState(false);
 
     const [products, setProducts] = useState([]);
     const [busyList, setBusyList] = useState(false);
@@ -61,6 +88,7 @@ export const StockNorms = () => {
     const [busyGrid, setBusyGrid] = useState(false);
     const [dirty, setDirty]     = useState({});
     const [saving, setSaving]   = useState(false);
+    const [mobileBranchId, setMobileBranchId] = useState('');
     // Default = TODAY (local timezone, not UTC). YYYY-MM-DD.
     const [asOfDate, setAsOfDate] = useState(() => {
         const d = new Date();
@@ -68,7 +96,7 @@ export const StockNorms = () => {
     });
 
     const [productDrawer, setProductDrawer] = useState({ open: false, editing: null });
-    const [productForm, setProductForm]     = useState({ name: '', selected: [] });
+    const [productForm, setProductForm]     = useState({ name: '', selected: [], manual: '' });
     const [productErr, setProductErr]       = useState({});
     const [suggestions, setSuggestions]     = useState([]);
     const [suggCol, setSuggCol]             = useState(null);
@@ -84,19 +112,19 @@ export const StockNorms = () => {
     const [confirmDel, setConfirmDel] = useState({ open: false, kind: '', row: null });
     const [delBusy, setDelBusy]       = useState(false);
 
-    // ─── Reset everything when route changes (different main category) ──
+    // ─── Reset everything when route or norm-type changes ────────────
     useEffect(() => {
         setProducts([]);
         setActiveId(null);
         setGrid(null);
         setDirty({});
-    }, [main]);
+    }, [main, normType]);
 
-    // ─── Load products for THIS main category ───────────────────────────
+    // ─── Load products for THIS main category + norm type ─────────────
     const loadProducts = async (selectId) => {
         setBusyList(true);
         try {
-            const list = await orgApi.normsListProducts(main);
+            const list = await orgApi.normsListProducts(main, normType);
             setProducts(list);
             if (list.length) {
                 const id = selectId ?? activeId ?? list[0].id;
@@ -110,7 +138,7 @@ export const StockNorms = () => {
             toast.error(getApiErrorMessage(err, 'Could not load products.'));
         } finally { setBusyList(false); }
     };
-    useEffect(() => { loadProducts(); /* eslint-disable-line */ }, [main]);
+    useEffect(() => { loadProducts(); /* eslint-disable-line */ }, [main, normType]);
 
     // ─── Load grid for active product ────────────────────────────────
     const loadGrid = async () => {
@@ -119,6 +147,9 @@ export const StockNorms = () => {
         setDirty({});
         try {
             const g = await orgApi.normsGrid(activeId, asOfDate);
+            // Apply branch-level access control: non-admin users only see
+            // branches in their branch_ids list.
+            g.branches = filterAllowedBranches(user, g.branches);
             setGrid(g);
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not load grid.'));
@@ -197,7 +228,7 @@ export const StockNorms = () => {
     const loadSuggestions = async () => {
         setBusySugg(true);
         try {
-            const r = await orgApi.normsProductSuggestions(main);
+            const r = await orgApi.normsProductSuggestions(main, normType);
             setSuggestions(r.suggestions || []);
             setSuggCol(r.column);
         } catch (err) {
@@ -208,7 +239,7 @@ export const StockNorms = () => {
 
     const openAddProduct  = () => {
         setProductDrawer({ open: true, editing: null });
-        setProductForm({ name: '', selected: [] });
+        setProductForm({ name: '', selected: [], manual: '' });
         setProductErr({});
         loadSuggestions();
     };
@@ -236,11 +267,17 @@ export const StockNorms = () => {
             return;
         }
 
-        // ─── ADD: bulk-create from multi-select ─────────────────────
+        // ─── ADD: bulk-create from multi-select + manual entry ──────
         const selected = productForm.selected || [];
-        if (!selected.length) { setProductErr({ selected: 'Pick at least one product from the dropdown.' }); return; }
+        const manual   = (productForm.manual || '')
+            .split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
+        const combined = Array.from(new Set([...selected, ...manual]));
+        if (!combined.length) {
+            setProductErr({ selected: `Pick at least one ${typeLabel.toLowerCase()} from the dropdown or type one below.` });
+            return;
+        }
         try {
-            const r = await orgApi.normsBulkCreateProducts({ main_category: main, names: selected });
+            const r = await orgApi.normsBulkCreateProducts({ main_category: main, norm_type: normType, names: combined });
             toast.success(r.added
                 ? `Added ${r.added} product${r.added === 1 ? '' : 's'}${r.skipped ? ` - ${r.skipped} already existed` : ''}.`
                 : 'Selected products already exist in this category.');
@@ -385,28 +422,275 @@ export const StockNorms = () => {
         [products, activeId],
     );
 
+    /* ───── MFG-Type tab: load grid + save + add drawer ──────────── */
+    const loadMfgGrid = async () => {
+        if (!activeId) { setMfgGrid(null); return; }
+        setBusyMfgGrid(true);
+        setMfgDirty({});
+        try {
+            const g = await orgApi.mfgGrid(activeId, asOfDate);
+            g.branches = filterAllowedBranches(user, g.branches);
+            setMfgGrid(g);
+            // Auto-select first mfg type if available
+            if (g.mfgTypes?.length) {
+                setMfgActiveId((cur) => g.mfgTypes.some((m) => m.id === cur) ? cur : g.mfgTypes[0].id);
+            } else {
+                setMfgActiveId(null);
+            }
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Could not load MFG grid.'));
+        } finally { setBusyMfgGrid(false); }
+    };
+    useEffect(() => {
+        if (productTab === 'mfg_type' && activeId) loadMfgGrid();
+        // eslint-disable-next-line
+    }, [productTab, activeId, asOfDate]);
+
+    const getMfgCell = (mfgId, slabId, branchId) => {
+        const k = `${mfgId}-${slabId}-${branchId}`;
+        if (mfgDirty[k] !== undefined) return mfgDirty[k];
+        return mfgGrid?.values?.[mfgId]?.[slabId]?.[branchId] ?? 0;
+    };
+    const setMfgCell = (mfgId, slabId, branchId, raw) => {
+        if (!canEdit) return;
+        const cleaned = String(raw ?? '').replace(/[^0-9]/g, '');
+        const k = `${mfgId}-${slabId}-${branchId}`;
+        setMfgDirty((d) => ({ ...d, [k]: cleaned === '' ? 0 : Number(cleaned) }));
+    };
+    const getMfgActual = (mfgId, slabId, branchId) =>
+        Number(mfgGrid?.actuals?.[mfgId]?.[slabId]?.[branchId] || 0);
+    const getParentNorm = (slabId, branchId) =>
+        Number(mfgGrid?.productVals?.[slabId]?.[branchId] || 0);
+
+    /* Sum of MFG-Type norms per (slab, branch) — used to validate vs parent */
+    const mfgSums = useMemo(() => {
+        if (!mfgGrid) return {};
+        const sums = {};  // { slabId: { branchId: sum } }
+        for (const m of mfgGrid.mfgTypes || []) {
+            for (const s of mfgGrid.slabs || []) {
+                for (const b of mfgGrid.branches || []) {
+                    const v = Number(getMfgCell(m.id, s.id, b.id)) || 0;
+                    ((sums[s.id] ??= {})[b.id] = (sums[s.id]?.[b.id] || 0) + v);
+                }
+            }
+        }
+        return sums;
+        // eslint-disable-next-line
+    }, [mfgGrid, mfgDirty]);
+
+    const mfgDirtyCount = Object.keys(mfgDirty).length;
+    const onSaveMfg = async () => {
+        if (!mfgDirtyCount) return;
+        setMfgSaving(true);
+        try {
+            const items = Object.entries(mfgDirty).map(([key, pcs]) => {
+                const [mfgId, slabId, branchId] = key.split('-').map(Number);
+                return { mfg_type_id: mfgId, slab_id: slabId, branch_id: branchId, norm_pcs: Number(pcs) || 0 };
+            });
+            await orgApi.mfgSaveValues(items);
+            toast.success(`Saved ${items.length} cell${items.length === 1 ? '' : 's'}.`);
+            setMfgDirty({});
+            loadMfgGrid();
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Save failed.'));
+        } finally { setMfgSaving(false); }
+    };
+
+    const loadMfgSuggestions = async () => {
+        if (!activeId) return;
+        setBusyMfgSugg(true);
+        try {
+            const r = await orgApi.mfgSuggestions(activeId);
+            setMfgSuggestions(r.suggestions || []);
+            setMfgSuggCol(r.column);
+        } catch (err) {
+            setMfgSuggestions([]); setMfgSuggCol(null);
+        } finally { setBusyMfgSugg(false); }
+    };
+    const openAddMfg = () => {
+        setMfgDrawer({ open: true });
+        setMfgForm({ selected: [], manual: '' });
+        loadMfgSuggestions();
+    };
+    const closeAddMfg = () => setMfgDrawer({ open: false });
+    const submitMfgAdd = async (e) => {
+        e?.preventDefault?.();
+        const selected = mfgForm.selected || [];
+        const manual = (mfgForm.manual || '').split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
+        const combined = Array.from(new Set([...selected, ...manual]));
+        if (!combined.length) {
+            toast.error('Pick at least one MFG type or type a name.');
+            return;
+        }
+        try {
+            const r = await orgApi.normsBulkCreateProducts({
+                main_category: main,
+                norm_type: 'mfg_type',
+                names: combined,
+            });
+            toast.success(`Added ${r.added} MFG type${r.added === 1 ? '' : 's'}${r.skipped ? ` - ${r.skipped} already existed` : ''}.`);
+            closeAddMfg();
+            loadMfgGrid();
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Save failed.'));
+        }
+    };
+    const mobileProductOptions = useMemo(
+        () => products.map((p) => ({
+            value: p.id,
+            label: p.name,
+            hint: `${p.slab_count} slab${p.slab_count === 1 ? '' : 's'} | Norm ${fmtN(p.norm_total)} | Actual ${fmtN(p.actual_total || 0)}`,
+        })),
+        [products],
+    );
+
+    const mobileBranchSource = useMemo(
+        () => productTab === 'mfg_type'
+            ? (mfgGrid?.branches || [])
+            : (grid?.branches || []),
+        [productTab, mfgGrid, grid],
+    );
+
+    useEffect(() => {
+        const branches = mobileBranchSource;
+        if (!branches.length) {
+            setMobileBranchId('');
+            return;
+        }
+        setMobileBranchId((current) =>
+            current === ALL_BRANCHES || branches.some((b) => String(b.id) === String(current))
+                ? current
+                : ALL_BRANCHES,
+        );
+    }, [mobileBranchSource]);
+
+    const mobileBranch = useMemo(
+        () => mobileBranchSource.find((b) => String(b.id) === String(mobileBranchId)) || null,
+        [mobileBranchSource, mobileBranchId],
+    );
+    const mobileBranches = useMemo(() => {
+        const branches = mobileBranchSource;
+        if (!branches.length) return [];
+        if (mobileBranchId === ALL_BRANCHES) return branches;
+        return mobileBranch ? [mobileBranch] : branches;
+    }, [mobileBranchSource, mobileBranch, mobileBranchId]);
+    const mobileBranchOptions = useMemo(() => [
+        { value: ALL_BRANCHES, label: 'All showrooms', hint: 'Select all branches' },
+        ...mobileBranchSource.map((b) => ({
+            value: String(b.id),
+            label: `${b.code} - ${b.name}`,
+            hint: 'Showroom',
+        })),
+    ], [mobileBranchSource]);
+
+    const mfgMobileTotals = useMemo(() => {
+        if (!mfgGrid) return {
+            norm: { byBranch: {}, grand: 0 },
+            actual: { byBranch: {}, grand: 0 },
+        };
+        const normBranch = {};
+        const actBranch = {};
+        let normGrand = 0;
+        let actGrand = 0;
+
+        for (const mfg of mfgGrid.mfgTypes || []) {
+            for (const s of mfgGrid.slabs || []) {
+                for (const b of mfgGrid.branches || []) {
+                    const k = `${mfg.id}-${s.id}-${b.id}`;
+                    const n = Number(mfgDirty[k] ?? mfgGrid.values?.[mfg.id]?.[s.id]?.[b.id] ?? 0) || 0;
+                    const a = Number(mfgGrid.actuals?.[mfg.id]?.[s.id]?.[b.id] || 0);
+                    normBranch[b.id] = (normBranch[b.id] || 0) + n;
+                    actBranch[b.id] = (actBranch[b.id] || 0) + a;
+                    normGrand += n;
+                    actGrand += a;
+                }
+            }
+        }
+        return {
+            norm: { byBranch: normBranch, grand: normGrand },
+            actual: { byBranch: actBranch, grand: actGrand },
+        };
+    }, [mfgGrid, mfgDirty]);
+
+    const mfgTypeTotals = useMemo(() => {
+        if (!mfgGrid) return {};
+        const out = {};
+        for (const mfg of mfgGrid.mfgTypes || []) {
+            let norm = 0;
+            let actual = 0;
+            const byBranch = {};
+            for (const s of mfgGrid.slabs || []) {
+                for (const b of mfgGrid.branches || []) {
+                    const k = `${mfg.id}-${s.id}-${b.id}`;
+                    const n = Number(mfgDirty[k] ?? mfgGrid.values?.[mfg.id]?.[s.id]?.[b.id] ?? 0) || 0;
+                    const a = Number(mfgGrid.actuals?.[mfg.id]?.[s.id]?.[b.id] || 0);
+                    norm += n;
+                    actual += a;
+                    byBranch[b.id] = byBranch[b.id] || { norm: 0, actual: 0, diff: 0 };
+                    byBranch[b.id].norm += n;
+                    byBranch[b.id].actual += a;
+                    byBranch[b.id].diff = byBranch[b.id].actual - byBranch[b.id].norm;
+                }
+            }
+            out[mfg.id] = { norm, actual, diff: actual - norm, byBranch };
+        }
+        return out;
+    }, [mfgGrid, mfgDirty]);
+
     return (
         <div className="page stock-norms-page">
             <section className="greet rise d1">
-                <div className="label"><Icon size={11}/> &nbsp;Product Norms - {meta.label}</div>
-                <h1 className="name">{meta.label} Product Norms</h1>
+                <div className="label"><Icon size={11}/> &nbsp;{typeLabel} Norms - {meta.label}</div>
+                <h1 className="name">{meta.label} {typeLabel} Norms</h1>
                 <p className="tag">{meta.desc}</p>
             </section>
+
 
             <div className="norms-layout rise d2">
                 {/* ─── Left: Product list ─── */}
                 <aside className="norms-sidebar">
                     <header>
-                        <h3>Products</h3>
-                        <button className="btn btn-primary" onClick={openAddProduct}
-                                style={{ padding: '8px 14px', fontSize: 11 }}>
-                            <IconPlus size={12}/> Add
-                        </button>
+                        <h3>{typeLabel}s</h3>
+                        {canEdit && (
+                            <button className="btn btn-primary" onClick={openAddProduct}
+                                    style={{ padding: '8px 14px', fontSize: 11 }}>
+                                <IconPlus size={12}/> Add
+                            </button>
+                        )}
                     </header>
+                    <div className="mobile-product-picker">
+                        <div className="mobile-picker-head">
+                            <span>{typeLabel}</span>
+                            {canEdit && (
+                                <button type="button" onClick={openAddProduct} aria-label={`Add ${typeLabel}`} title={`Add ${typeLabel}`}>
+                                    <IconPlus size={16}/>
+                                </button>
+                            )}
+                        </div>
+                        <div className="mobile-product-select">
+                            <SearchableSelect
+                                value={activeId || ''}
+                                onChange={(v) => setActiveId(v ? Number(v) : null)}
+                                options={mobileProductOptions}
+                                placeholder={`Search ${typeLabel.toLowerCase()}...`}
+                                disabled={!products.length}
+                                allowClear={false}
+                            />
+                        </div>
+                        {activeProduct && (
+                            <div className="mobile-product-summary">
+                                <span><em>Norm</em>{fmtN(activeProduct.norm_total)}</span>
+                                <span><em>Actual</em>{fmtN(activeProduct.actual_total || 0)}</span>
+                                <span className={diffClass((activeProduct.actual_total || 0) - (activeProduct.norm_total || 0))}>
+                                    <em>Diff</em>{diffFmt((activeProduct.actual_total || 0) - (activeProduct.norm_total || 0))}
+                                </span>
+                            </div>
+                        )}
+                    </div>
                     <div className="norms-product-list">
                         {busyList && products.length === 0 && <div className="np-empty">Loading...</div>}
                         {!busyList && products.length === 0 && (
-                            <div className="np-empty">No products yet for {meta.label}. Add one to start.</div>
+                            <div className="np-empty">No {typeLabel.toLowerCase()}s yet for {meta.label}. Add one to start.</div>
                         )}
                         {products.map((p) => {
                             const diff = (p.actual_total || 0) - (p.norm_total || 0);
@@ -432,18 +716,20 @@ export const StockNorms = () => {
                                         </span>
                                     </div>
                                 </div>
-                                <div className="np-actions">
-                                    <button type="button" className="np-icon"
-                                            onClick={(e) => { e.stopPropagation(); openEditProduct(p); }}
-                                            aria-label="Edit">
-                                        <IconEdit size={12}/>
-                                    </button>
-                                    <button type="button" className="np-icon danger"
-                                            onClick={(e) => { e.stopPropagation(); setConfirmDel({ open: true, kind: 'product', row: p }); }}
-                                            aria-label="Delete">
-                                        <IconTrash size={12}/>
-                                    </button>
-                                </div>
+                                {canEdit && (
+                                    <div className="np-actions">
+                                        <button type="button" className="np-icon"
+                                                onClick={(e) => { e.stopPropagation(); openEditProduct(p); }}
+                                                aria-label="Edit">
+                                            <IconEdit size={12}/>
+                                        </button>
+                                        <button type="button" className="np-icon danger"
+                                                onClick={(e) => { e.stopPropagation(); setConfirmDel({ open: true, kind: 'product', row: p }); }}
+                                                aria-label="Delete">
+                                            <IconTrash size={12}/>
+                                        </button>
+                                    </div>
+                                )}
                             </button>
                             );
                         })}
@@ -458,6 +744,18 @@ export const StockNorms = () => {
                                 <div>
                                     <h3>{activeProduct.name}</h3>
                                     <p>{grid?.slabs?.length || 0} weight slab{(grid?.slabs?.length === 1) ? '' : 's'} - {grid?.branches?.length || 0} branches</p>
+                                    <div className="norm-type-tabs" style={{ marginTop: 10 }}>
+                                        <button type="button"
+                                                className={`norm-type-tab ${productTab === 'product' ? 'is-active' : ''}`}
+                                                onClick={() => setProductTab('product')}>
+                                            Product Norms
+                                        </button>
+                                        <button type="button"
+                                                className={`norm-type-tab ${productTab === 'mfg_type' ? 'is-active' : ''}`}
+                                                onClick={() => setProductTab('mfg_type')}>
+                                            MFG Type Norms
+                                        </button>
+                                    </div>
                                 </div>
                                 <div className="norms-main-actions">
                                     <label className="norms-date-picker" title="Stock date for actuals">
@@ -467,32 +765,41 @@ export const StockNorms = () => {
                                                max={new Date().toISOString().slice(0, 10)}
                                                onChange={(e) => setAsOfDate(e.target.value || new Date().toISOString().slice(0, 10))} />
                                     </label>
-                                    <button className="btn btn-ghost" onClick={openAddSlab}
+                                    {canEdit && (
+                                        <button className="btn btn-ghost norm-icon-action" onClick={openAddSlab}
+                                                aria-label="Add slab" title="Add slab"
+                                                style={{ padding: '9px 14px', fontSize: 11 }}>
+                                            <IconPlus size={12}/> <span className="norm-action-text">Add Slab</span>
+                                        </button>
+                                    )}
+                                    <button className="btn btn-ghost norm-icon-action" onClick={loadGrid} disabled={busyGrid}
+                                            aria-label="Reload norms" title="Reload"
                                             style={{ padding: '9px 14px', fontSize: 11 }}>
-                                        <IconPlus size={12}/> Add Slab
+                                        <IconRotate size={12}/> <span className="norm-action-text">Reload</span>
                                     </button>
-                                    <button className="btn btn-ghost" onClick={loadGrid} disabled={busyGrid}
-                                            style={{ padding: '9px 14px', fontSize: 11 }}>
-                                        <IconRotate size={12}/> Reload
-                                    </button>
-                                    <button className="btn btn-primary" onClick={onSave}
-                                            disabled={!dirtyCount || saving}
-                                            style={{ padding: '9px 16px', fontSize: 11 }}>
-                                        <IconCheck size={12}/> {saving ? 'Saving...' : `Save${dirtyCount ? ` (${dirtyCount})` : ''}`}
-                                    </button>
+                                    {canEdit && (
+                                        <button className="btn btn-primary norm-icon-action" onClick={onSave}
+                                                disabled={!dirtyCount || saving}
+                                                aria-label={saving ? 'Saving norms' : `Save norms${dirtyCount ? ` (${dirtyCount})` : ''}`}
+                                                title={saving ? 'Saving...' : `Save${dirtyCount ? ` (${dirtyCount})` : ''}`}
+                                                style={{ padding: '9px 16px', fontSize: 11 }}>
+                                            <IconCheck size={12}/> <span className="norm-action-text">{saving ? 'Saving...' : `Save${dirtyCount ? ` (${dirtyCount})` : ''}`}</span>
+                                            {!!dirtyCount && <span className="norm-action-badge">{dirtyCount}</span>}
+                                        </button>
+                                    )}
                                 </div>
                             </header>
 
-                            {busyGrid && !grid && <div className="np-empty">Loading grid...</div>}
+                            {productTab === 'product' && busyGrid && !grid && <div className="np-empty">Loading grid...</div>}
 
-                            {grid && grid.slabs.length === 0 && (
+                            {productTab === 'product' && grid && grid.slabs.length === 0 && (
                                 <div className="norms-empty">
                                     <p>No weight slabs yet for <b>{activeProduct.name}</b>.</p>
                                     <p>Click <b>Add Slab</b> to define your first weight range (e.g. 0{meta.unit}-10{meta.unit}).</p>
                                 </div>
                             )}
 
-                            {grid && grid.slabs.length > 0 && (
+                            {productTab === 'product' && grid && grid.slabs.length > 0 && (
                                 <div className="norms-grid-wrap">
                                     {grid.meta?.snapshotDate ? (
                                         <div className="ng-legend">
@@ -506,6 +813,99 @@ export const StockNorms = () => {
                                             (need a product + net-weight column in stock data).
                                         </div>
                                     )}
+                                    <div className="norms-mobile-view">
+                                        {mobileBranches.length > 0 && (
+                                            <>
+                                                <div className="mobile-branch-switch">
+                                                    <label htmlFor="product-norm-branch">Showroom</label>
+                                                    <SearchableSelect
+                                                        value={mobileBranchId || ALL_BRANCHES}
+                                                        onChange={(v) => setMobileBranchId(v || ALL_BRANCHES)}
+                                                        options={mobileBranchOptions}
+                                                        placeholder="Search showroom..."
+                                                        allowClear={false}
+                                                    />
+                                                </div>
+                                                <div className="mobile-norm-total">
+                                                    <span><em>Norm</em>{fmtN(mobileBranchId === ALL_BRANCHES ? totals.norm.grand : (totals.norm.byBranch[mobileBranches[0].id] || 0))}</span>
+                                                    <span><em>Actual</em>{fmtN(mobileBranchId === ALL_BRANCHES ? totals.actual.grand : (totals.actual.byBranch[mobileBranches[0].id] || 0))}</span>
+                                                    <span className={diffClass((mobileBranchId === ALL_BRANCHES ? totals.actual.grand : (totals.actual.byBranch[mobileBranches[0].id] || 0)) - (mobileBranchId === ALL_BRANCHES ? totals.norm.grand : (totals.norm.byBranch[mobileBranches[0].id] || 0)))}>
+                                                        <em>Diff</em>{diffFmt((mobileBranchId === ALL_BRANCHES ? totals.actual.grand : (totals.actual.byBranch[mobileBranches[0].id] || 0)) - (mobileBranchId === ALL_BRANCHES ? totals.norm.grand : (totals.norm.byBranch[mobileBranches[0].id] || 0)))}
+                                                    </span>
+                                                </div>
+                                                <div className="mobile-branch-groups">
+                                                    {mobileBranches.map((branch) => {
+                                                        const bNorm = totals.norm.byBranch[branch.id] || 0;
+                                                        const bAct = totals.actual.byBranch[branch.id] || 0;
+                                                        const bDiff = bAct - bNorm;
+                                                        return (
+                                                            <section key={branch.id} className="mobile-branch-group">
+                                                                <header className="mobile-branch-group-head">
+                                                                    <div>
+                                                                        <span>Branch</span>
+                                                                        <strong>{branch.code} - {branch.name}</strong>
+                                                                    </div>
+                                                                    <div className={`mobile-branch-diff ${diffClass(bDiff)}`}>{diffFmt(bDiff)}</div>
+                                                                </header>
+                                                                <div className="mobile-norm-total is-branch">
+                                                                    <span><em>Norm</em>{fmtN(bNorm)}</span>
+                                                                    <span><em>Actual</em>{fmtN(bAct)}</span>
+                                                                    <span className={diffClass(bDiff)}><em>Diff</em>{diffFmt(bDiff)}</span>
+                                                                </div>
+                                                                <div className="mobile-norm-list">
+                                                                    {grid.slabs.map((s) => {
+                                                                        const key = `${s.id}-${branch.id}`;
+                                                                        const isDirty = dirty[key] !== undefined;
+                                                                        const normV = Number(getCell(s.id, branch.id)) || 0;
+                                                                        const actV = getActual(s.id, branch.id);
+                                                                        const diffV = actV - normV;
+                                                                        return (
+                                                                            <article key={s.id} className={`mobile-norm-card ${isDirty ? 'is-dirty' : ''}`}>
+                                                                                <div className="mobile-norm-card-head">
+                                                                                    <div>
+                                                                                        <span className="mobile-norm-kicker">Weight slab ({meta.unit})</span>
+                                                                                        <strong>{Number(s.min_weight)} - {Number(s.max_weight)}</strong>
+                                                                                    </div>
+                                                                                    {canEdit && mobileBranchId !== ALL_BRANCHES && (
+                                                                                        <div className="mobile-norm-actions">
+                                                                                            <button type="button" className="np-icon"
+                                                                                                    onClick={() => openEditSlab(s)} aria-label="Edit slab">
+                                                                                                <IconEdit size={11}/>
+                                                                                            </button>
+                                                                                            <button type="button" className="np-icon danger"
+                                                                                                    onClick={() => setConfirmDel({ open: true, kind: 'slab', row: s })}
+                                                                                                    aria-label="Delete slab">
+                                                                                                <IconTrash size={11}/>
+                                                                                            </button>
+                                                                                        </div>
+                                                                                    )}
+                                                                                </div>
+                                                                                <div className="mobile-norm-metrics">
+                                                                                    <label>
+                                                                                        <span>Norm</span>
+                                                                                        <input
+                                                                                            type="text"
+                                                                                            inputMode="numeric"
+                                                                                            value={getCell(s.id, branch.id)}
+                                                                                            onChange={(e) => canEdit && setCell(s.id, branch.id, e.target.value)}
+                                                                                            onFocus={(e) => e.target.select()}
+                                                                                            readOnly={!canEdit}
+                                                                                        />
+                                                                                    </label>
+                                                                                    <span><em>Actual</em>{fmtN(actV)}</span>
+                                                                                    <span className={diffClass(diffV)}><em>Diff</em>{diffFmt(diffV)}</span>
+                                                                                </div>
+                                                                            </article>
+                                                                        );
+                                                                    })}
+                                                                </div>
+                                                            </section>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </>
+                                        )}
+                                    </div>
                                     <table className="norms-grid">
                                         <thead>
                                             <tr>
@@ -540,16 +940,17 @@ export const StockNorms = () => {
                                                         const actV    = getActual(s.id, b.id);
                                                         const diffV   = actV - normV;
                                                         return (
-                                                            <td key={b.id} className={`ng-cell ${isDirty ? 'is-dirty' : ''}`}>
+                                                            <td key={b.id} className={`ng-cell ${isDirty ? 'is-dirty' : ''} ${canEdit ? '' : 'is-readonly'}`}>
                                                                 <div className="ng-stack">
                                                                     <input
                                                                         className="ng-stack-norm"
                                                                         type="text"
                                                                         inputMode="numeric"
                                                                         value={getCell(s.id, b.id)}
-                                                                        onChange={(e) => setCell(s.id, b.id, e.target.value)}
+                                                                        onChange={(e) => canEdit && setCell(s.id, b.id, e.target.value)}
                                                                         onFocus={(e) => e.target.select()}
-                                                                        title="Norm (target pcs)"
+                                                                        readOnly={!canEdit}
+                                                                        title={canEdit ? 'Norm (target pcs)' : 'Read only - your role cannot edit norms'}
                                                                     />
                                                                     <span className="ng-stack-act" title="Actual stock pcs">{fmtN(actV)}</span>
                                                                     <span className={`ng-stack-diff ${diffClass(diffV)}`} title="Actual - Norm">
@@ -567,15 +968,19 @@ export const StockNorms = () => {
                                                         </div>
                                                     </td>
                                                     <td className="ng-action">
-                                                        <button type="button" className="np-icon"
-                                                                onClick={() => openEditSlab(s)} aria-label="Edit slab">
-                                                            <IconEdit size={11}/>
-                                                        </button>
-                                                        <button type="button" className="np-icon danger"
-                                                                onClick={() => setConfirmDel({ open: true, kind: 'slab', row: s })}
-                                                                aria-label="Delete slab">
-                                                            <IconTrash size={11}/>
-                                                        </button>
+                                                        {canEdit && (
+                                                            <>
+                                                                <button type="button" className="np-icon"
+                                                                        onClick={() => openEditSlab(s)} aria-label="Edit slab">
+                                                                    <IconEdit size={11}/>
+                                                                </button>
+                                                                <button type="button" className="np-icon danger"
+                                                                        onClick={() => setConfirmDel({ open: true, kind: 'slab', row: s })}
+                                                                        aria-label="Delete slab">
+                                                                    <IconTrash size={11}/>
+                                                                </button>
+                                                            </>
+                                                        )}
                                                     </td>
                                                 </tr>
                                             );})}
@@ -610,16 +1015,380 @@ export const StockNorms = () => {
                                     </table>
                                 </div>
                             )}
+
+                            {/* ─── MFG Type Norms tab content ─── */}
+                            {productTab === 'mfg_type' && (
+                                <div className="mfg-tab">
+                                    <div className="mfg-tab-header">
+                                        <div>
+                                            <h4 style={{ margin: 0, fontFamily: 'var(--font)', fontWeight: 700, fontSize: 13, letterSpacing: '0.10em', textTransform: 'uppercase' }}>
+                                                MFG Types for {activeProduct.name}
+                                            </h4>
+                                            <p style={{ margin: '4px 0 0', fontFamily: 'var(--font)', fontSize: 11, color: 'var(--text-muted)' }}>
+                                                Slabs inherited from this product. Sum of MFG-type norms per slab × branch should equal the product norm.
+                                            </p>
+                                        </div>
+                                        <div style={{ display: 'flex', gap: 8 }}>
+                                            {canEdit && (
+                                                <button className="btn btn-primary" onClick={openAddMfg}
+                                                        style={{ padding: '9px 14px', fontSize: 11 }}>
+                                                    <IconPlus size={12}/> Add MFG Type
+                                                </button>
+                                            )}
+                                            {canEdit && (
+                                                <button className="btn btn-primary" onClick={onSaveMfg}
+                                                        disabled={!mfgDirtyCount || mfgSaving}
+                                                        style={{ padding: '9px 14px', fontSize: 11 }}>
+                                                    <IconCheck size={12}/>
+                                                    {' '}{mfgSaving ? 'Saving...' : `Save${mfgDirtyCount ? ` (${mfgDirtyCount})` : ''}`}
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {busyMfgGrid && !mfgGrid && <div className="np-empty">Loading MFG types...</div>}
+
+                                    {mfgGrid && (mfgGrid.slabs || []).length === 0 && (
+                                        <div className="norms-empty">
+                                            No weight slabs on this product yet. Add slabs in <b>Product Norms</b> tab first.
+                                        </div>
+                                    )}
+
+                                    {mfgGrid && (mfgGrid.mfgTypes || []).length === 0 && (mfgGrid.slabs || []).length > 0 && (
+                                        <div className="norms-empty">
+                                            No MFG types yet for <b>{activeProduct.name}</b>.
+                                            {canEdit && <> Click <b>Add MFG Type</b> to start.</>}
+                                        </div>
+                                    )}
+
+                                    {mfgGrid && (mfgGrid.mfgTypes || []).length > 0 && (mfgGrid.slabs || []).length > 0 && (
+                                        <div className="norms-grid-wrap">
+                                            <div className="norms-mobile-view mfg-mobile-view">
+                                                {mobileBranches.length > 0 && (
+                                                    <>
+                                                        <div className="mobile-branch-switch">
+                                                            <label htmlFor="mfg-norm-branch">Showroom</label>
+                                                            <SearchableSelect
+                                                                value={mobileBranchId || ALL_BRANCHES}
+                                                                onChange={(v) => setMobileBranchId(v || ALL_BRANCHES)}
+                                                                options={mobileBranchOptions}
+                                                                placeholder="Search showroom..."
+                                                                allowClear={false}
+                                                            />
+                                                        </div>
+                                                        <div className="mobile-norm-total">
+                                                            <span>
+                                                                <em>Norm</em>
+                                                                {fmtN(mobileBranchId === ALL_BRANCHES
+                                                                    ? mfgMobileTotals.norm.grand
+                                                                    : (mfgMobileTotals.norm.byBranch[mobileBranches[0]?.id] || 0))}
+                                                            </span>
+                                                            <span>
+                                                                <em>Actual</em>
+                                                                {fmtN(mobileBranchId === ALL_BRANCHES
+                                                                    ? mfgMobileTotals.actual.grand
+                                                                    : (mfgMobileTotals.actual.byBranch[mobileBranches[0]?.id] || 0))}
+                                                            </span>
+                                                            <span className={diffClass(
+                                                                (mobileBranchId === ALL_BRANCHES
+                                                                    ? mfgMobileTotals.actual.grand
+                                                                    : (mfgMobileTotals.actual.byBranch[mobileBranches[0]?.id] || 0))
+                                                                - (mobileBranchId === ALL_BRANCHES
+                                                                    ? mfgMobileTotals.norm.grand
+                                                                    : (mfgMobileTotals.norm.byBranch[mobileBranches[0]?.id] || 0))
+                                                            )}>
+                                                                <em>Diff</em>
+                                                                {diffFmt(
+                                                                    (mobileBranchId === ALL_BRANCHES
+                                                                        ? mfgMobileTotals.actual.grand
+                                                                        : (mfgMobileTotals.actual.byBranch[mobileBranches[0]?.id] || 0))
+                                                                    - (mobileBranchId === ALL_BRANCHES
+                                                                        ? mfgMobileTotals.norm.grand
+                                                                        : (mfgMobileTotals.norm.byBranch[mobileBranches[0]?.id] || 0))
+                                                                )}
+                                                            </span>
+                                                        </div>
+                                                        <div className="mobile-branch-groups">
+                                                            {mobileBranches.map((branch) => {
+                                                                const bNorm = mfgMobileTotals.norm.byBranch[branch.id] || 0;
+                                                                const bAct = mfgMobileTotals.actual.byBranch[branch.id] || 0;
+                                                                const bDiff = bAct - bNorm;
+                                                                return (
+                                                                    <section key={branch.id} className="mobile-branch-group">
+                                                                        <header className="mobile-branch-group-head">
+                                                                            <div>
+                                                                                <span>Branch</span>
+                                                                                <strong>{branch.code} - {branch.name}</strong>
+                                                                            </div>
+                                                                            <div className={`mobile-branch-diff ${diffClass(bDiff)}`}>{diffFmt(bDiff)}</div>
+                                                                        </header>
+                                                                        <div className="mobile-norm-total is-branch">
+                                                                            <span><em>Norm</em>{fmtN(bNorm)}</span>
+                                                                            <span><em>Actual</em>{fmtN(bAct)}</span>
+                                                                            <span className={diffClass(bDiff)}><em>Diff</em>{diffFmt(bDiff)}</span>
+                                                                        </div>
+
+                                                                        <div className="mobile-mfg-type-list">
+                                                                            {mfgGrid.mfgTypes.map((mfg) => {
+                                                                                let mfgNorm = 0;
+                                                                                let mfgAct = 0;
+                                                                                for (const s of mfgGrid.slabs) {
+                                                                                    mfgNorm += Number(getMfgCell(mfg.id, s.id, branch.id)) || 0;
+                                                                                    mfgAct += getMfgActual(mfg.id, s.id, branch.id);
+                                                                                }
+                                                                                const mfgDiff = mfgAct - mfgNorm;
+                                                                                return (
+                                                                                    <section key={mfg.id} className="mobile-mfg-type">
+                                                                                        <header className="mobile-mfg-type-head">
+                                                                                            <div>
+                                                                                                <span className="mobile-norm-kicker">MFG Type</span>
+                                                                                                <strong>{mfg.name}</strong>
+                                                                                            </div>
+                                                                                            <div className="mobile-mfg-total">
+                                                                                                <span><em>Norm</em>{fmtN(mfgNorm)}</span>
+                                                                                                <span><em>Actual</em>{fmtN(mfgAct)}</span>
+                                                                                                <span className={diffClass(mfgDiff)}><em>Diff</em>{diffFmt(mfgDiff)}</span>
+                                                                                            </div>
+                                                                                        </header>
+                                                                                        <div className="mobile-norm-list">
+                                                                                            {mfgGrid.slabs.map((s) => {
+                                                                                                const key = `${mfg.id}-${s.id}-${branch.id}`;
+                                                                                                const isDirty = mfgDirty[key] !== undefined;
+                                                                                                const normV = Number(getMfgCell(mfg.id, s.id, branch.id)) || 0;
+                                                                                                const actV = getMfgActual(mfg.id, s.id, branch.id);
+                                                                                                const diffV = actV - normV;
+                                                                                                return (
+                                                                                                    <article key={s.id} className={`mobile-norm-card ${isDirty ? 'is-dirty' : ''}`}>
+                                                                                                        <div className="mobile-norm-card-head">
+                                                                                                            <div>
+                                                                                                                <span className="mobile-norm-kicker">Weight slab ({meta.unit})</span>
+                                                                                                                <strong>{Number(s.min_weight)} - {Number(s.max_weight)}</strong>
+                                                                                                            </div>
+                                                                                                        </div>
+                                                                                                        <div className="mobile-norm-metrics">
+                                                                                                            <label>
+                                                                                                                <span>Norm</span>
+                                                                                                                <input
+                                                                                                                    type="text"
+                                                                                                                    inputMode="numeric"
+                                                                                                                    value={getMfgCell(mfg.id, s.id, branch.id)}
+                                                                                                                    onChange={(e) => canEdit && setMfgCell(mfg.id, s.id, branch.id, e.target.value)}
+                                                                                                                    onFocus={(e) => e.target.select()}
+                                                                                                                    readOnly={!canEdit}
+                                                                                                                />
+                                                                                                            </label>
+                                                                                                            <span><em>Actual</em>{fmtN(actV)}</span>
+                                                                                                            <span className={diffClass(diffV)}><em>Diff</em>{diffFmt(diffV)}</span>
+                                                                                                        </div>
+                                                                                                    </article>
+                                                                                                );
+                                                                                            })}
+                                                                                        </div>
+                                                                                    </section>
+                                                                                );
+                                                                            })}
+                                                                        </div>
+
+                                                                        <div className="mobile-mfg-checks">
+                                                                            <span className="mobile-norm-kicker">VS Product Norm</span>
+                                                                            {mfgGrid.slabs.map((s) => {
+                                                                                const sum = mfgSums[s.id]?.[branch.id] || 0;
+                                                                                const parent = getParentNorm(s.id, branch.id);
+                                                                                const delta = sum - parent;
+                                                                                const cls = parent === 0
+                                                                                    ? 'is-zero'
+                                                                                    : (delta === 0 ? 'is-pos' : (delta > 0 ? 'is-neg' : 'is-warn'));
+                                                                                return (
+                                                                                    <div key={s.id} className={`mobile-mfg-check ${cls}`}>
+                                                                                        <strong>{Number(s.min_weight)} - {Number(s.max_weight)}</strong>
+                                                                                        <span>{fmtN(sum)} / {fmtN(parent)}</span>
+                                                                                        {delta !== 0 && parent !== 0 && <em>{delta > 0 ? '+' : ''}{fmtN(delta)}</em>}
+                                                                                    </div>
+                                                                                );
+                                                                            })}
+                                                                        </div>
+                                                                    </section>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    </>
+                                                )}
+                                            </div>
+                                            <table className="norms-grid">
+                                                <thead>
+                                                    <tr>
+                                                        <th className="ng-slab-col" rowSpan={2}>MFG Type / Weight Slab ({meta.unit})</th>
+                                                        <th colSpan={mfgGrid.branches.length} className="ng-group">
+                                                            Norm / Actual / Diff - per branch
+                                                        </th>
+                                                        <th rowSpan={2} className="ng-total-col">Total</th>
+                                                    </tr>
+                                                    <tr>
+                                                        {mfgGrid.branches.map((b) => (
+                                                            <th key={b.id} className="ng-branch">
+                                                                <span className="ng-branch-code">{b.code}</span>
+                                                                <span className="ng-branch-name">{b.name}</span>
+                                                            </th>
+                                                        ))}
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {mfgGrid.mfgTypes.map((mfg) => (
+                                                        <Fragment key={mfg.id}>
+                                                            <tr className="mfg-group-row">
+                                                                <td className="ng-slab mfg-group-label">
+                                                                    <strong>{mfg.name}</strong>
+                                                                    <span>Total Norm / Actual / Diff</span>
+                                                                </td>
+                                                                {mfgGrid.branches.map((b) => {
+                                                                    const branchTotal = mfgTypeTotals[mfg.id]?.byBranch?.[b.id] || { norm: 0, actual: 0, diff: 0 };
+                                                                    return (
+                                                                        <td key={b.id} className="ng-total mfg-group-total mfg-group-branch-total">
+                                                                            <div className="ng-stack ng-stack-total">
+                                                                                <span className="ng-stack-norm-ro">{fmtN(branchTotal.norm)}</span>
+                                                                                <span className="ng-stack-act">{fmtN(branchTotal.actual)}</span>
+                                                                                <span className={`ng-stack-diff ${diffClass(branchTotal.diff)}`}>
+                                                                                    {diffFmt(branchTotal.diff)}
+                                                                                </span>
+                                                                            </div>
+                                                                        </td>
+                                                                    );
+                                                                })}
+                                                                <td className="ng-total mfg-group-total">
+                                                                    <div className="ng-stack ng-stack-total">
+                                                                        <span className="ng-stack-norm-ro">{fmtN(mfgTypeTotals[mfg.id]?.norm || 0)}</span>
+                                                                        <span className="ng-stack-act">{fmtN(mfgTypeTotals[mfg.id]?.actual || 0)}</span>
+                                                                        <span className={`ng-stack-diff ${diffClass(mfgTypeTotals[mfg.id]?.diff || 0)}`}>
+                                                                            {diffFmt(mfgTypeTotals[mfg.id]?.diff || 0)}
+                                                                        </span>
+                                                                    </div>
+                                                                </td>
+                                                            </tr>
+                                                            {mfgGrid.slabs.map((s) => {
+                                                                let rowNorm = 0;
+                                                                let rowAct = 0;
+                                                                return (
+                                                                <tr key={`${mfg.id}-${s.id}`}>
+                                                                    <td className="ng-slab">
+                                                                        <span className="ng-slab-range" style={{ paddingLeft: 16 }}>
+                                                                            {Number(s.min_weight)} - {Number(s.max_weight)}
+                                                                        </span>
+                                                                    </td>
+                                                                    {mfgGrid.branches.map((b) => {
+                                                                        const k = `${mfg.id}-${s.id}-${b.id}`;
+                                                                        const isDirty = mfgDirty[k] !== undefined;
+                                                                        const normV = Number(getMfgCell(mfg.id, s.id, b.id)) || 0;
+                                                                        const actV  = getMfgActual(mfg.id, s.id, b.id);
+                                                                        const diffV = actV - normV;
+                                                                        rowNorm += normV;
+                                                                        rowAct += actV;
+                                                                        return (
+                                                                            <td key={b.id} className={`ng-cell ${isDirty ? 'is-dirty' : ''} ${canEdit ? '' : 'is-readonly'}`}>
+                                                                                <div className="ng-stack">
+                                                                                    <input className="ng-stack-norm"
+                                                                                           type="text" inputMode="numeric"
+                                                                                           value={getMfgCell(mfg.id, s.id, b.id)}
+                                                                                           onChange={(e) => setMfgCell(mfg.id, s.id, b.id, e.target.value)}
+                                                                                           onFocus={(e) => e.target.select()}
+                                                                                           readOnly={!canEdit} />
+                                                                                    <span className="ng-stack-act">{fmtN(actV)}</span>
+                                                                                    <span className={`ng-stack-diff ${diffClass(diffV)}`}>{diffFmt(diffV)}</span>
+                                                                                </div>
+                                                                            </td>
+                                                                        );
+                                                                    })}
+                                                                    <td className="ng-total">
+                                                                        <div className="ng-stack ng-stack-total">
+                                                                            <span className="ng-stack-norm-ro">{fmtN(rowNorm)}</span>
+                                                                            <span className="ng-stack-act">{fmtN(rowAct)}</span>
+                                                                            <span className={`ng-stack-diff ${diffClass(rowAct - rowNorm)}`}>
+                                                                                {diffFmt(rowAct - rowNorm)}
+                                                                            </span>
+                                                                        </div>
+                                                                    </td>
+                                                                </tr>
+                                                                );
+                                                            })}
+                                                        </Fragment>
+                                                    ))}
+
+                                                    <tr className="mfg-compare-head">
+                                                        <td className="ng-slab"><strong>Check</strong></td>
+                                                        <td className="mfg-compare-title" colSpan={mfgGrid.branches.length + 1}>
+                                                            <strong>MFG total vs product norm</strong>
+                                                            <span>Each cell shows MFG total, product norm, and balance.</span>
+                                                        </td>
+                                                    </tr>
+                                                    {mfgGrid.slabs.map((s) => {
+                                                        let sumNorm = 0;
+                                                        let sumParent = 0;
+                                                        return (
+                                                        <tr key={`sum-${s.id}`} className="mfg-sum-row">
+                                                            <td className="ng-slab" style={{ fontSize: 11 }}>
+                                                                <span className="mfg-sum-slab">
+                                                                    <em>Slab</em>
+                                                                    {Number(s.min_weight)} - {Number(s.max_weight)}
+                                                                </span>
+                                                            </td>
+                                                            {mfgGrid.branches.map((b) => {
+                                                                const sum = mfgSums[s.id]?.[b.id] || 0;
+                                                                const parent = getParentNorm(s.id, b.id);
+                                                                sumNorm += sum;
+                                                                sumParent += parent;
+                                                                const delta = sum - parent;
+                                                                const compareClass = parent === 0
+                                                                    ? 'is-zero'
+                                                                    : (delta === 0 ? 'is-zero' : (delta > 0 ? 'is-neg' : 'is-warn'));
+                                                                return (
+                                                                    <td key={b.id} className="mfg-sum-cell"
+                                                                        title={parent === 0
+                                                                            ? 'No product norm set'
+                                                                            : delta === 0 ? 'Matches product norm'
+                                                                                : delta > 0 ? `Over by ${delta}` : `Under by ${Math.abs(delta)} (suggest +${Math.abs(delta)})`}>
+                                                                        <div className="ng-stack mfg-compare-stack">
+                                                                            <span className="ng-stack-norm-ro">{fmtN(sum)}</span>
+                                                                            <span className="mfg-parent-pill">{fmtN(parent)}</span>
+                                                                            <span className={`ng-stack-diff ${compareClass}`}>
+                                                                                {delta === 0 ? 'Match' : diffFmt(delta)}
+                                                                            </span>
+                                                                        </div>
+                                                                    </td>
+                                                                );
+                                                            })}
+                                                            <td className="ng-grand mfg-sum-cell">
+                                                                <div className="ng-stack mfg-compare-stack">
+                                                                    <span className="ng-stack-norm-ro">{fmtN(sumNorm)}</span>
+                                                                    <span className="mfg-parent-pill">{fmtN(sumParent)}</span>
+                                                                    <span className={`ng-stack-diff ${
+                                                                        sumParent === 0
+                                                                            ? 'is-zero'
+                                                                            : (sumNorm - sumParent === 0 ? 'is-zero' : (sumNorm - sumParent > 0 ? 'is-neg' : 'is-warn'))
+                                                                    }`}>
+                                                                        {sumNorm - sumParent === 0 ? 'Match' : diffFmt(sumNorm - sumParent)}
+                                                                    </span>
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                        );
+                                                    })}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                         </>
                     ) : (
                         <div className="norms-empty norms-empty-center">
-                            <h3>Select a product</h3>
-                            <p>Pick a {meta.label} product from the left to set its weight-slab norms,
+                            <h3>Select a {typeLabel.toLowerCase()}</h3>
+                            <p>Pick a {meta.label} {typeLabel.toLowerCase()} from the left to set its weight-slab norms,
                                or add a new one to get started.</p>
-                            <button className="btn btn-primary" onClick={openAddProduct}
-                                    style={{ marginTop: 12, padding: '11px 18px' }}>
-                                <IconPlus size={13}/> Add First Product
-                            </button>
+                            {canEdit && (
+                                <button className="btn btn-primary" onClick={openAddProduct}
+                                        style={{ marginTop: 12, padding: '11px 18px' }}>
+                                    <IconPlus size={13}/> Add First {typeLabel}
+                                </button>
+                            )}
                         </div>
                     )}
                 </section>
@@ -628,10 +1397,14 @@ export const StockNorms = () => {
             {/* ─── Product Add/Edit Drawer ─── */}
             <FormDrawer
                 open={productDrawer.open}
-                title={productDrawer.editing ? 'Edit Product' : `Add ${meta.label} Products`}
+                title={productDrawer.editing
+                    ? `Edit ${typeLabel}`
+                    : `Add ${meta.label} ${typeLabel}s`}
                 sub={productDrawer.editing
-                    ? 'Rename this product.'
-                    : 'Pick one or more products from your stock data. They will be added in one go.'}
+                    ? `Rename this ${typeLabel.toLowerCase()}.`
+                    : (normType === 'mfg_type'
+                        ? `Type ${meta.label} MFG-Type names below. One or more, comma or newline separated.`
+                        : 'Pick one or more products from your stock data, or type names manually below.')}
                 onClose={closeProductDrawer}
                 footer={
                     <>
@@ -643,7 +1416,10 @@ export const StockNorms = () => {
                                 style={{ padding: '11px 22px', fontSize: 12 }}>
                             <IconCheck size={13}/> {productDrawer.editing
                                 ? 'Save'
-                                : `Add ${productForm.selected?.length || 0}`}
+                                : `Add ${
+                                    (productForm.selected?.length || 0) +
+                                    (productForm.manual || '').split(/[,\n]/).map((s) => s.trim()).filter(Boolean).length
+                                }`}
                         </button>
                     </>
                 }
@@ -663,39 +1439,68 @@ export const StockNorms = () => {
                             {productErr.name && <em>{productErr.name}</em>}
                         </label>
                     ) : (
-                        /* ─── ADD: multi-select from stock data ──────────── */
-                        <div className="d-field">
-                            <span>Pick products from stock data</span>
-                            <SearchableSelect
-                                multi
-                                value={productForm.selected}
-                                onChange={(v) => {
-                                    setProductForm({ ...productForm, selected: v });
-                                    if (productErr.selected) setProductErr({});
-                                }}
-                                options={suggestions.map((s) => ({ value: s, label: s }))}
-                                placeholder={busySugg ? 'Loading...' : 'Search stock products...'}
-                                error={productErr.selected}
-                            />
-                            <p style={{
-                                marginTop: 8,
-                                fontFamily: 'var(--font)',
-                                fontSize: 11,
-                                color: 'var(--text-muted)',
-                                lineHeight: 1.5,
-                            }}>
-                                {busySugg
-                                    ? 'Fetching unique product names from stock data...'
-                                    : suggestions.length === 0
-                                        ? (suggCol
-                                            ? <>No {meta.label} products found in current stock data.
-                                               Run the Stock report first, then open this drawer again.</>
-                                            : <>Could not detect a product column in stock data.
-                                               Run the Stock report at least once so the column appears.</>)
-                                        : <>{suggestions.length} unique product{suggestions.length === 1 ? '' : 's'} found in stock data.
-                                            Select multiple products to add them together.</>}
-                            </p>
-                        </div>
+                        /* ─── ADD: multi-select from stock + manual entry ── */
+                        <>
+                            <div className="d-field">
+                                <span>
+                                    Pick {meta.label} {typeLabel.toLowerCase()}
+                                    {typeLabel.toLowerCase().endsWith('s') ? '' : 's'} from stock data
+                                </span>
+                                <SearchableSelect
+                                    multi
+                                    value={productForm.selected}
+                                    onChange={(v) => {
+                                        setProductForm({ ...productForm, selected: v });
+                                        if (productErr.selected) setProductErr({});
+                                    }}
+                                    options={suggestions.map((s) => ({ value: s, label: s }))}
+                                    placeholder={busySugg
+                                        ? 'Loading...'
+                                        : `Search stock ${typeLabel.toLowerCase()}s...`}
+                                />
+                                <p style={{
+                                    marginTop: 8, fontFamily: 'var(--font)', fontSize: 11,
+                                    color: 'var(--text-muted)', lineHeight: 1.5,
+                                }}>
+                                    {busySugg
+                                        ? `Fetching unique ${typeLabel.toLowerCase()} names from stock data...`
+                                        : suggestions.length === 0
+                                            ? (suggCol
+                                                ? <>No <b>new</b> {meta.label} {typeLabel.toLowerCase()}s auto-detected
+                                                   {' '}(from column <code>{suggCol}</code>). Either all are already added,
+                                                   or the column is empty for this category.</>
+                                                : <>Could not detect a <b>{typeLabel}</b> column in stock data.
+                                                   {normType === 'mfg_type' && ' Looking for: MFG, MFG_Type, Manufacturer, Maker, Brand.'}
+                                                   {' '}Type names manually below.</>)
+                                        : <>{suggestions.length} unique {typeLabel.toLowerCase()}{suggestions.length === 1 ? '' : 's'} found
+                                            {suggCol ? <> (from column <code>{suggCol}</code>)</> : null}.</>}
+                                </p>
+                            </div>
+
+                            <div className="d-field" style={{ marginTop: 12 }}>
+                                <span>OR type {typeLabel.toLowerCase()} names manually</span>
+                                <textarea
+                                    value={productForm.manual}
+                                    onChange={(e) => {
+                                        setProductForm({ ...productForm, manual: e.target.value });
+                                        if (productErr.selected) setProductErr({});
+                                    }}
+                                    placeholder={normType === 'mfg_type'
+                                        ? 'Comma or newline separated. e.g. Casting, Jhumka Wala, Machine Cut'
+                                        : 'Comma or newline separated. e.g. Baby Bangle, Bangle Gents'}
+                                    rows={3}
+                                    style={{
+                                        width: '100%',
+                                        fontFamily: 'var(--font)', fontSize: 13,
+                                        padding: '10px 12px', borderRadius: 8,
+                                        border: '1px solid rgba(54, 69, 79, 0.18)',
+                                        background: '#fff', color: 'var(--text)',
+                                        resize: 'vertical', outline: 'none',
+                                    }}
+                                />
+                                {productErr.selected && <em>{productErr.selected}</em>}
+                            </div>
+                        </>
                     )}
                 </form>
             </FormDrawer>
@@ -818,6 +1623,74 @@ export const StockNorms = () => {
                 onCancel={() => !delBusy && setConfirmDel({ open: false, kind: '', row: null })}
                 onConfirm={onDelete}
             />
+
+            {/* ─── MFG-Type Add Drawer ─── */}
+            <FormDrawer
+                open={mfgDrawer.open}
+                title={`Add MFG Types for ${activeProduct?.name || ''}`}
+                sub="Pick from stock data (MFG_Type column) or type names manually."
+                onClose={closeAddMfg}
+                footer={
+                    <>
+                        <button className="btn btn-ghost" onClick={closeAddMfg}
+                                style={{ padding: '11px 22px', fontSize: 12 }}>
+                            <IconX size={13}/> Cancel
+                        </button>
+                        <button className="btn btn-primary" onClick={submitMfgAdd}
+                                style={{ padding: '11px 22px', fontSize: 12 }}>
+                            <IconCheck size={13}/> Add {(mfgForm.selected?.length || 0)
+                                + (mfgForm.manual || '').split(/[,\n]/).map((s) => s.trim()).filter(Boolean).length}
+                        </button>
+                    </>
+                }
+            >
+                <form onSubmit={submitMfgAdd} className="drawer-form">
+                    <div className="d-field">
+                        <span>Pick MFG Types from stock data</span>
+                        <SearchableSelect
+                            multi
+                            value={mfgForm.selected}
+                            onChange={(v) => setMfgForm({ ...mfgForm, selected: v })}
+                            options={mfgSuggestions.map((s) => ({ value: s, label: s }))}
+                            placeholder={busyMfgSugg ? 'Loading...' : 'Search MFG Types...'}
+                        />
+                        <p style={{
+                            marginTop: 8, fontFamily: 'var(--font)', fontSize: 11,
+                            color: 'var(--text-muted)', lineHeight: 1.5,
+                        }}>
+                            {busyMfgSugg
+                                ? 'Fetching unique MFG Types from stock data...'
+                                : mfgSuggestions.length === 0
+                                    ? (mfgSuggCol
+                                        ? <>No <b>new</b> MFG Types for {activeProduct?.name} in stock data
+                                            {' '}(from column <code>{mfgSuggCol}</code>). Either all are already added
+                                            or no stock has this product.</>
+                                        : <>Could not detect an MFG column in stock data. Looking for:
+                                            MFG, MFG_Type, Manufacturer, Maker, Brand.</>)
+                                : <>{mfgSuggestions.length} unique MFG Type{mfgSuggestions.length === 1 ? '' : 's'} found
+                                    {mfgSuggCol ? <> (from column <code>{mfgSuggCol}</code>)</> : null}.</>}
+                        </p>
+                    </div>
+
+                    <div className="d-field" style={{ marginTop: 12 }}>
+                        <span>OR type MFG Type names manually</span>
+                        <textarea
+                            value={mfgForm.manual}
+                            onChange={(e) => setMfgForm({ ...mfgForm, manual: e.target.value })}
+                            placeholder="Comma or newline separated. e.g. Casting, Jhumka Wala, Machine Cut"
+                            rows={3}
+                            style={{
+                                width: '100%',
+                                fontFamily: 'var(--font)', fontSize: 13,
+                                padding: '10px 12px', borderRadius: 8,
+                                border: '1px solid rgba(54, 69, 79, 0.18)',
+                                background: '#fff', color: 'var(--text)',
+                                resize: 'vertical', outline: 'none',
+                            }}
+                        />
+                    </div>
+                </form>
+            </FormDrawer>
         </div>
     );
 };

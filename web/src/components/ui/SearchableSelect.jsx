@@ -43,6 +43,13 @@ export const SearchableSelect = ({
         );
     }, [options, q]);
 
+    const filteredSelectedCount = multi
+        ? filtered.reduce((n, o) => n + (arrValSet.has(o.value) ? 1 : 0), 0)
+        : 0;
+    const allFilteredSelected = multi && filtered.length > 0 && filteredSelectedCount === filtered.length;
+    const multiCountLabel = q ? `${filtered.length} found` : `${filtered.length} available`;
+    const multiActionLabel = q ? 'Select filtered' : 'Select all';
+
     /* ─── Dev-only: detect duplicate primitive values ──────────────── */
     useEffect(() => {
         if (process.env.NODE_ENV === 'development' && options.length > 0) {
@@ -193,15 +200,16 @@ export const SearchableSelect = ({
 
                     {multi && (
                         <div className="ss-multi-foot">
-                            <span>
-                                {selectedCount > 0
-                                    ? `${selectedCount} selected`
-                                    : `${filtered.length} available`}
+                            <span className="ss-multi-count">
+                                <strong>{filtered.length}</strong> {q ? 'found' : 'available'}
+                                {selectedCount > 0 && <em>{selectedCount} selected</em>}
                             </span>
-                            <div style={{ display: 'inline-flex', gap: 4 }}>
+                            <div className="ss-multi-actions">
                                 {filtered.length > 0 && (
-                                    <button type="button" className="ss-clear-all"
-                                            style={{ color: 'var(--text)' }}
+                                    <button type="button"
+                                            className={`ss-clear-all ss-select-all ${allFilteredSelected ? 'is-complete' : ''}`}
+                                            aria-label={multiCountLabel ? `${multiActionLabel}: ${multiCountLabel}` : multiActionLabel}
+                                            aria-pressed={allFilteredSelected}
                                             onClick={(e) => {
                                                 e.stopPropagation();
                                                 // Select all currently filtered options
@@ -209,12 +217,12 @@ export const SearchableSelect = ({
                                                 for (const o of filtered) next.add(o.value);
                                                 onChange?.([...next]);
                                             }}>
-                                        <IconCheck size={11}/> Select {q ? 'filtered' : 'all'}
+                                        <IconCheck size={11}/> <span>{multiActionLabel}</span>
                                     </button>
                                 )}
                                 {selectedCount > 0 && (
-                                    <button type="button" className="ss-clear-all" onClick={clearAll}>
-                                        <IconX size={11}/> Clear
+                                    <button type="button" className="ss-clear-all ss-clear-selected" onClick={clearAll}>
+                                        <IconX size={11}/> <span>Clear</span>
                                     </button>
                                 )}
                             </div>

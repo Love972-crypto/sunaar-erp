@@ -5,7 +5,9 @@ import * as c from '../controllers/org.controller.js';
 const router = Router();
 
 router.use(requireAuth);
-const allow = requireRole('super_admin', 'admin');     // Org-wide gating
+const allow         = requireRole('super_admin', 'admin');                       // Org-wide gating (Branches, Users, Categories)
+const allowNormsView = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user'); // anyone authenticated can VIEW norms
+const allowNormsEdit = requireRole('super_admin', 'admin', 'branch_manager');    // edit norms
 
 // Dashboard
 router.get('/dashboard', allow, c.dashboard);
@@ -31,25 +33,29 @@ router.put   ('/categories/:id',      allow, c.updateCategory);
 router.delete('/categories/:id',      allow, c.deleteCategory);
 
 // Stock Norms (product × weight-slab × branch)
-router.get   ('/norms/products',                       allow, c.listNormProducts);
-router.get   ('/norms/product-suggestions',            allow, c.listNormProductSuggestions);
-router.post  ('/norms/products',                       allow, c.createNormProduct);
-router.post  ('/norms/products/bulk',                  allow, c.bulkCreateNormProducts);
-router.put   ('/norms/products/:id',                   allow, c.updateNormProduct);
-router.delete('/norms/products/:id',                   allow, c.deleteNormProduct);
+// GET = everyone authenticated can view; POST/PUT/DELETE = edit roles only
+router.get   ('/norms/products',                       allowNormsView, c.listNormProducts);
+router.get   ('/norms/product-suggestions',            allowNormsEdit, c.listNormProductSuggestions);
+router.post  ('/norms/products',                       allowNormsEdit, c.createNormProduct);
+router.post  ('/norms/products/bulk',                  allowNormsEdit, c.bulkCreateNormProducts);
+router.put   ('/norms/products/:id',                   allowNormsEdit, c.updateNormProduct);
+router.delete('/norms/products/:id',                   allowNormsEdit, c.deleteNormProduct);
 
-router.get   ('/norms/products/:id/grid',              allow, c.getNormGrid);
-router.post  ('/norms/products/:productId/slabs',      allow, c.createNormSlab);
-router.put   ('/norms/slabs/:id',                      allow, c.updateNormSlab);
-router.delete('/norms/slabs/:id',                      allow, c.deleteNormSlab);
+router.get   ('/norms/products/:id/grid',              allowNormsView, c.getNormGrid);
+router.post  ('/norms/products/:productId/slabs',      allowNormsEdit, c.createNormSlab);
+router.put   ('/norms/slabs/:id',                      allowNormsEdit, c.updateNormSlab);
+router.delete('/norms/slabs/:id',                      allowNormsEdit, c.deleteNormSlab);
 
-router.put   ('/norms/values',                         allow, c.saveNormValues);
+router.put   ('/norms/values',                         allowNormsEdit, c.saveNormValues);
+
+// MFG-Type norms nested under a product
+router.get   ('/norms/products/:productId/mfg-types',              allowNormsView, c.getMfgTypeGrid);
+router.get   ('/norms/products/:productId/mfg-type-suggestions',   allowNormsEdit, c.listMfgTypeSuggestions);
+router.put   ('/norms/mfg-values',                                 allowNormsEdit, c.saveMfgValues);
 
 // Category-level norms (single value per product × branch)
-// IMPORTANT: /cat-norms/values must come BEFORE /cat-norms/:main
-// so the literal segment isn't captured by the :main param.
-router.put   ('/cat-norms/values',                     allow, c.saveCategoryNormValues);
-router.get   ('/cat-norms/:main',                      allow, c.getCategoryNormGrid);
+router.put   ('/cat-norms/values',                     allowNormsEdit, c.saveCategoryNormValues);
+router.get   ('/cat-norms/:main',                      allowNormsView, c.getCategoryNormGrid);
 
 // Users
 router.get   ('/users',                       allow, c.listUsers);

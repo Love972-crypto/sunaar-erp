@@ -400,7 +400,8 @@ export const exportUsers = async (_req, res) => {
 export const listNormProducts = async (req, res) => {
     try {
         const main = req.query.main_category || 'gold-plain';
-        ok(res, { products: await normSvc.listProducts({ main_category: main }) });
+        const norm_type = req.query.norm_type || 'product';
+        ok(res, { products: await normSvc.listProducts({ main_category: main, norm_type }) });
     } catch (err) { fail(res, err); }
 };
 
@@ -420,7 +421,8 @@ export const bulkCreateNormProducts = async (req, res) => {
 export const listNormProductSuggestions = async (req, res) => {
     try {
         const main = req.query.main_category || 'gold-plain';
-        ok(res, await normSvc.listProductSuggestions(main));
+        const norm_type = req.query.norm_type || 'product';
+        ok(res, await normSvc.listProductSuggestions(main, norm_type));
     } catch (err) { fail(res, err); }
 };
 
@@ -484,8 +486,29 @@ export const saveNormValues = async (req, res) => {
 // ─── Category-level norms (weight/carat per product × branch) ─────────
 export const getCategoryNormGrid = async (req, res) => {
     try {
-        const grid = await normSvc.getCategoryGrid(req.params.main, req.query.date);
+        const grid = await normSvc.getCategoryGrid(req.params.main, req.query.date, req.query.norm_type);
         ok(res, grid);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── MFG-Type norms nested under a product ───────────────────────────
+export const getMfgTypeGrid = async (req, res) => {
+    try {
+        const grid = await normSvc.getMfgTypeGrid(req.params.productId, req.query.date);
+        if (!grid) return res.status(404).json({ message: 'Product not found.' });
+        ok(res, grid);
+    } catch (err) { fail(res, err); }
+};
+
+export const listMfgTypeSuggestions = async (req, res) => {
+    try { ok(res, await normSvc.listMfgTypeSuggestions(req.params.productId)); }
+    catch (err) { fail(res, err); }
+};
+
+export const saveMfgValues = async (req, res) => {
+    try {
+        const items = Array.isArray(req.body) ? req.body : req.body?.values;
+        ok(res, await normSvc.saveMfgValues(items || []));
     } catch (err) { fail(res, err); }
 };
 
