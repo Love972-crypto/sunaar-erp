@@ -11,6 +11,9 @@ import StockCategory       from './pages/stock/StockCategory.jsx';
 import StockNorms          from './pages/stock/StockNorms.jsx';
 import StockCategoryNorms  from './pages/stock/StockCategoryNorms.jsx';
 
+import SalesDashboard      from './pages/sales/SalesDashboard.jsx';
+import SalesCategory       from './pages/sales/SalesCategory.jsx';
+
 import OrgDashboard    from './pages/org/OrgDashboard.jsx';
 import BranchesList    from './pages/org/BranchesList.jsx';
 import UsersList       from './pages/org/UsersList.jsx';
@@ -55,6 +58,15 @@ export default function App() {
                 }/>
                 <Route path="/stock/:cat"       element={
                     <ProtectedRoute roles={ALL_ROLES}><StockCategory /></ProtectedRoute>
+                }/>
+
+                {/* Sales — same role-scoping as Stock; branch_ids filter applied server-side. */}
+                <Route path="/sales"           element={<Navigate to="/sales/dashboard" replace />} />
+                <Route path="/sales/dashboard" element={
+                    <ProtectedRoute roles={ALL_ROLES}><SalesDashboard /></ProtectedRoute>
+                }/>
+                <Route path="/sales/:cat"      element={
+                    <ProtectedRoute roles={ALL_ROLES}><SalesCategory /></ProtectedRoute>
                 }/>
 
                 {/* Organisation — Super Admin + Admin only */}

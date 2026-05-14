@@ -31,6 +31,59 @@ export const ensureSchema = async () => {
     schemaReady = true;
 };
 
+/* ─── Branch + category resolution caches ──────────────────────────
+ * Loaded lazily on first row insert; refreshed every 5 min so newly
+ * created branches/categories get picked up without a backend restart. */
+let branchByCode = new Map();      // UPPER(code) -> branches.id
+let mainByCategory = new Map();    // UPPER(category_name) -> normalised slug
+let helpersLoadedAt = 0;
+const HELPER_TTL_MS = 5 * 60 * 1000;
+
+const MASTERCAT_MAP = {
+    'GOLD PLAIN':        'gold-plain',
+    'GOLD':              'gold-plain',
+    'DIAMOND':           'diamond-jewellery',
+    'DIAMOND JEWELLERY': 'diamond-jewellery',
+    'DIAMOND JEWELRY':   'diamond-jewellery',
+    'PJWS':              'pjws',
+    'OTHERS':            'others',
+    'OTHER':             'others',
+};
+
+const loadHelpers = async (force = false) => {
+    if (!force && helpersLoadedAt && (Date.now() - helpersLoadedAt) < HELPER_TTL_MS) return;
+    const [br, cat] = await Promise.all([
+        pool.query(`SELECT id, code FROM branches`),
+        pool.query(`SELECT category_name, main_category FROM categories`),
+    ]);
+    const bm = new Map();
+    for (const r of br.rows)  if (r.code) bm.set(String(r.code).toUpperCase(), r.id);
+    const cm = new Map();
+    for (const r of cat.rows) if (r.category_name) cm.set(String(r.category_name).toUpperCase(), r.main_category);
+    branchByCode    = bm;
+    mainByCategory  = cm;
+    helpersLoadedAt = Date.now();
+};
+
+/** Compute _main_category from mastercat / productcat / cat (in that order),
+ *  falling back to 'others' if nothing matches. */
+const resolveMainCategory = (row) => {
+    const m = String(row.mastercat || '').toUpperCase().trim();
+    if (m && MASTERCAT_MAP[m]) return MASTERCAT_MAP[m];
+    /* Fallback: look up cat / productcat in categories table. */
+    const candidates = [row.cat, row.productcat]
+        .filter(Boolean).map((s) => String(s).toUpperCase().trim());
+    for (const c of candidates) {
+        if (mainByCategory.has(c)) return mainByCategory.get(c);
+    }
+    return 'others';
+};
+
+const resolveBranchId = (row) => {
+    const code = String(row.code || '').toUpperCase().trim();
+    return branchByCode.get(code) || null;
+};
+
 /** "2026-05" → { partitionName, fromDate, toDate } */
 const partitionInfo = (yyyyMM) => {
     const [y, m] = yyyyMM.split('-').map(Number);
@@ -126,6 +179,9 @@ const COLUMNS = [
     ['margin',       'num'],
     ['grndate',      'text'],
     ['pswt1',        'num'],
+    /* Resolved helpers — populated by resolveMainCategory + resolveBranchId */
+    ['_main_category', 'text'],
+    ['_branch_id',     'int'],
 ];
 
 /** Case-insensitive key lookup with multiple aliases. */
@@ -217,6 +273,9 @@ const normaliseRow = (row) => {
     out.code  = code;
     out.invno = invno;
     out.tagid = tagid;
+    /* Resolved helpers (uses cached maps loaded once per sync). */
+    out._main_category = resolveMainCategory(out);
+    out._branch_id     = resolveBranchId(out);
     return out;
 };
 
@@ -241,6 +300,9 @@ const BATCH_ROWS = 500;
 export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual' } = {}) => {
     await ensureSchema();
     await ensurePartition(yyyyMM);
+    /* Refresh branch + category lookup caches before mapping rows so
+     * recent branch/category changes are picked up. */
+    await loadHelpers();
     const { fromDate, toDate, partitionName } = partitionInfo(yyyyMM);
 
     /* Open sync_log row. */

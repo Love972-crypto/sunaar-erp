@@ -80,6 +80,19 @@ const NAV = [
         ],
     },
     {
+        type: 'group',
+        label: 'Sales',
+        icon: IconReports,
+        match: '/sales',
+        children: [
+            { type: 'item', to: '/sales/dashboard', label: 'Sales Dashboard', icon: IconLayers },
+            { type: 'item', to: '/sales/gold-plain', label: 'Gold Plain Sales', icon: IconRing   },
+            { type: 'item', to: '/sales/diamond',    label: 'Diamond Sales',    icon: IconGem    },
+            { type: 'item', to: '/sales/pjws',       label: 'PJWS Sales',       icon: IconCircle },
+            { type: 'item', to: '/sales/other',      label: 'Other Sales',      icon: IconBox    },
+        ],
+    },
+    {
         type: 'item',
         to: '/reports',
         label: 'Reports',

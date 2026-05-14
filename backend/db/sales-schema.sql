@@ -108,14 +108,25 @@ CREATE TABLE IF NOT EXISTS sales.transactions (
     grndate      TEXT,
     pswt1        NUMERIC(14,3),
 
+    /* ─── Resolved helpers (computed at insert/backfill) ─────────── */
+    _main_category TEXT,         -- normalised slug: gold-plain | diamond-jewellery | pjws | others
+    _branch_id     INTEGER,      -- FK-ish to public.branches.id (loosely joined; no constraint to allow stale codes)
+
     PRIMARY KEY (sale_date, code, invno, tagid)
 ) PARTITION BY RANGE (sale_date);
 
+/* If table existed before this migration, add helper columns now. */
+ALTER TABLE sales.transactions
+    ADD COLUMN IF NOT EXISTS _main_category TEXT,
+    ADD COLUMN IF NOT EXISTS _branch_id     INTEGER;
+
 /* Helpful indexes on the parent table (PG will create on each partition). */
-CREATE INDEX IF NOT EXISTS idx_sales_branch   ON sales.transactions (code);
-CREATE INDEX IF NOT EXISTS idx_sales_rso      ON sales.transactions (rsoname);
-CREATE INDEX IF NOT EXISTS idx_sales_invno    ON sales.transactions (invno);
-CREATE INDEX IF NOT EXISTS idx_sales_master   ON sales.transactions (mastercat);
+CREATE INDEX IF NOT EXISTS idx_sales_branch    ON sales.transactions (code);
+CREATE INDEX IF NOT EXISTS idx_sales_rso       ON sales.transactions (rsoname);
+CREATE INDEX IF NOT EXISTS idx_sales_invno     ON sales.transactions (invno);
+CREATE INDEX IF NOT EXISTS idx_sales_master    ON sales.transactions (mastercat);
+CREATE INDEX IF NOT EXISTS idx_sales_main_cat  ON sales.transactions (_main_category);
+CREATE INDEX IF NOT EXISTS idx_sales_branch_id ON sales.transactions (_branch_id);
 
 /* Backfill / sync progress tracker — one row per month worked. */
 CREATE TABLE IF NOT EXISTS sales.sync_log (
