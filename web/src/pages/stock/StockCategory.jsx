@@ -11,7 +11,7 @@ import { Pagination } from '../../components/ui/Pagination.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
-import { toCsv, downloadCsv } from '../../utils/csv.js';
+import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 
 const todayYMD = () => {
     const d = new Date();
@@ -381,9 +381,10 @@ export const StockCategory = () => {
             let fname = '';
 
             if (kind === 'vendors') {
-                const all = await stockApi.vendors(cat, {
-                    date, page: 1, perPage: 100, q: venDebouncedQ, sortBy: venSortBy,
-                });
+                const all = await fetchAllPages(
+                    (args) => stockApi.vendors(cat, args),
+                    { date, q: venDebouncedQ, sortBy: venSortBy },
+                );
                 rows = all.rows;
                 cols = [
                     { key: 'name',        label: 'Vendor' },
@@ -398,9 +399,10 @@ export const StockCategory = () => {
                 ];
                 fname = `vendors-${cat}-${date}.csv`;
             } else if (kind === 'showrooms') {
-                const all = await stockApi.showrooms(cat, {
-                    date, page: 1, perPage: 100, q: shDebouncedQ, sortBy: shSortBy,
-                });
+                const all = await fetchAllPages(
+                    (args) => stockApi.showrooms(cat, args),
+                    { date, q: shDebouncedQ, sortBy: shSortBy },
+                );
                 rows = all.rows;
                 cols = [
                     { key: 'code',        label: 'Code' },
@@ -416,10 +418,12 @@ export const StockCategory = () => {
                 ];
                 fname = `showrooms-${cat}-${date}.csv`;
             } else if (kind === 'tags') {
-                /* Pull all tag rows for the category (cap 10000). */
-                const all = await stockApi.byCategory(cat, {
-                    date, q: debouncedQ, page: 1, perPage: 10000,
-                });
+                /* Loops every page to capture full snapshot — no row limit. */
+                const all = await fetchAllPages(
+                    (args) => stockApi.byCategory(cat, args),
+                    { date, q: debouncedQ },
+                    { perPage: 5000 },
+                );
                 rows = all.rows;
                 /* Dynamic columns: Tag + Branch first, then every SP column. */
                 cols = [
@@ -447,9 +451,10 @@ export const StockCategory = () => {
                 ];
                 fname = `karats-${cat}-${date}.csv`;
             } else if (kind === 'products') {
-                const all = await stockApi.products(cat, {
-                    date, page: 1, perPage: 1000, q: szDebouncedQ, sortBy: szSortBy,
-                });
+                const all = await fetchAllPages(
+                    (args) => stockApi.products(cat, args),
+                    { date, q: szDebouncedQ, sortBy: szSortBy },
+                );
                 rows = all.rows;
                 cols = [
                     { key: 'product',     label: 'Product' },
@@ -467,10 +472,11 @@ export const StockCategory = () => {
                 ];
                 fname = `products-${cat}-${date}.csv`;
             } else if (kind === 'dead') {
-                /* Pull all dead-stock rows (cap at 5000 — usually plenty). */
-                const all = await stockApi.deadStock(cat, {
-                    date, page: 1, perPage: 5000, q: deadDebouncedQ, sortBy: deadSortBy,
-                });
+                /* Loops every page to capture full dead-stock list (can be 10K+ rows). */
+                const all = await fetchAllPages(
+                    (args) => stockApi.deadStock(cat, args),
+                    { date, q: deadDebouncedQ, sortBy: deadSortBy },
+                );
                 rows = all.rows;
                 cols = [
                     { key: 'tagId',     label: 'Tag' },

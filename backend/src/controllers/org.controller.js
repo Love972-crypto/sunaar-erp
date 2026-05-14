@@ -193,7 +193,7 @@ export const branchTemplate = (_req, res) => {
 
 export const exportBranches = async (_req, res) => {
     try {
-        const { rows } = await branchSvc.listBranches({ q: '', limit: 100000, offset: 0 });
+        const { rows } = await branchSvc.listBranches({ q: '', limit: Number.MAX_SAFE_INTEGER, offset: 0 });
         const csv = rowsToCsv(rows, [
             { key: 'code',       header: 'Showroom Code' },
             { key: 'location',   header: 'Location' },
@@ -277,7 +277,7 @@ export const categoryTemplate = (_req, res) => {
 
 export const exportCategories = async (_req, res) => {
     try {
-        const { rows } = await categorySvc.listCategories({ limit: 100000, offset: 0 });
+        const { rows } = await categorySvc.listCategories({ limit: Number.MAX_SAFE_INTEGER, offset: 0 });
         const csv = rowsToCsv(rows, [
             { key: 'main_category', header: 'Main Category' },
             { key: 'category_name', header: 'Category Name' },
@@ -377,7 +377,7 @@ export const userTemplate = (_req, res) => {
 
 export const exportUsers = async (_req, res) => {
     try {
-        const { rows } = await userSvc.listUsers({ limit: 100000, offset: 0 });
+        const { rows } = await userSvc.listUsers({ limit: Number.MAX_SAFE_INTEGER, offset: 0 });
         const csv = rowsToCsv(rows, [
             { key: 'emp_code',      header: 'Employee Code' },
             { key: 'full_name',     header: 'Name' },

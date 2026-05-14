@@ -11,7 +11,7 @@ import { Pagination } from '../../components/ui/Pagination.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
-import { toCsv, downloadCsv } from '../../utils/csv.js';
+import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 
 const todayYMD = () => {
     const d = new Date();
@@ -191,9 +191,10 @@ export const StockDashboard = () => {
             const fmt1 = (n) => Number(n || 0).toFixed(1);
             let rows = [], cols = [], fname = '';
             if (kind === 'branches') {
-                const all = await stockApi.overviewBranches({
-                    date, page: 1, perPage: 200, q: brDebouncedQ, sortBy: brSortBy,
-                });
+                const all = await fetchAllPages(
+                    (args) => stockApi.overviewBranches(args),
+                    { date, q: brDebouncedQ, sortBy: brSortBy },
+                );
                 rows = all.rows;
                 cols = [
                     { key: 'code',           label: 'Code' },
@@ -215,9 +216,10 @@ export const StockDashboard = () => {
                 ];
                 fname = `showrooms-overview-${date}.csv`;
             } else if (kind === 'vendors') {
-                const all = await stockApi.overviewVendors({
-                    date, page: 1, perPage: 1000, q: vnDebouncedQ, sortBy: vnSortBy,
-                });
+                const all = await fetchAllPages(
+                    (args) => stockApi.overviewVendors(args),
+                    { date, q: vnDebouncedQ, sortBy: vnSortBy },
+                );
                 rows = all.rows;
                 cols = [
                     { key: 'name',           label: 'Vendor' },

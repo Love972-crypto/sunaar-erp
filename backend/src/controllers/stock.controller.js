@@ -14,6 +14,7 @@ import {
     karatProfile, productList, overviewInsights,
     overviewBranchList, overviewVendorList,
 } from '../services/insights.service.js';
+import { runStockCronNow } from '../cron/stockDaily.js';
 
 const SYS_COL_SET = new Set([
     'id', 'snapshot_date', 'source', 'created_at',
@@ -192,7 +193,7 @@ export const byCategory = async (req, res) => {
         const cat   = String(req.params.cat || '').toLowerCase();
         const q     = (req.query.q || '').trim();
         const page = Math.max(1, Number(req.query.page) || 1);
-        const perPage = Math.min(Math.max(1, Number(req.query.perPage) || Number(req.query.limit) || 20), 100);
+        const perPage = Math.min(Math.max(1, Number(req.query.perPage) || Number(req.query.limit) || 20), 100000);
         const offset = (page - 1) * perPage;
 
         if (!['gold-plain', 'diamond', 'pjws', 'other', 'all'].includes(cat)) {
@@ -331,7 +332,7 @@ const parsePaginatedParams = (req, defaultSort = 'weight') => {
     const date    = req.query.date || todayYMD();
     const cat     = String(req.params.cat || '').toLowerCase();
     const page    = Math.max(1, Number(req.query.page) || 1);
-    const perPage = Math.min(Math.max(1, Number(req.query.perPage) || 20), 100);
+    const perPage = Math.min(Math.max(1, Number(req.query.perPage) || 20), 100000);
     const q       = (req.query.q || '').trim();
     const sortBy  = ['weight', 'age', 'age_ho'].includes(req.query.sortBy)
         ? req.query.sortBy : defaultSort;
@@ -342,7 +343,7 @@ const parsePaginatedParams = (req, defaultSort = 'weight') => {
 const parseOverviewPaginated = (req, defaultSort = 'pieces') => {
     const date    = req.query.date || todayYMD();
     const page    = Math.max(1, Number(req.query.page) || 1);
-    const perPage = Math.min(Math.max(1, Number(req.query.perPage) || 20), 100);
+    const perPage = Math.min(Math.max(1, Number(req.query.perPage) || 20), 100000);
     const q       = (req.query.q || '').trim();
     const sortBy  = ['pieces', 'age', 'age_ho', 'dead'].includes(req.query.sortBy)
         ? req.query.sortBy : defaultSort;
@@ -466,7 +467,7 @@ export const deadStock = async (req, res) => {
         const date    = req.query.date || todayYMD();
         const cat     = String(req.params.cat || '').toLowerCase();
         const page    = Math.max(1, Number(req.query.page) || 1);
-        const perPage = Math.min(Math.max(1, Number(req.query.perPage) || 20), 100);
+        const perPage = Math.min(Math.max(1, Number(req.query.perPage) || 20), 100000);
         const q       = (req.query.q || '').trim();
         const sortBy  = req.query.sortBy === 'age_ho' ? 'age_ho' : 'age';
         if (!['gold-plain', 'diamond', 'pjws', 'other'].includes(cat)) {
@@ -479,6 +480,24 @@ export const deadStock = async (req, res) => {
     } catch (err) {
         console.error('stock dead-stock error:', err);
         res.status(500).json({ message: 'Could not load dead stock list.', detail: err.message });
+    }
+};
+
+// ─── POST /api/stock/cron-trigger  (manual test of nightly cron) ────
+//     Same retry-until-success flow as the 00:00 IST cron. Useful for
+//     verifying cron health without waiting until midnight.
+export const cronTrigger = async (req, res) => {
+    try {
+        /* Fire-and-forget — cron loops with its own retries. Respond
+         * immediately so the user doesn't block on the SP execution. */
+        Promise.resolve().then(() => runStockCronNow());
+        res.json({
+            message: 'Cron triggered — running in background.',
+            note:    'Watch pm2 logs to see snapshot result. Retries continue until success.',
+        });
+    } catch (err) {
+        console.error('cron trigger error:', err);
+        res.status(500).json({ message: 'Could not trigger cron.', detail: err.message });
     }
 };
 

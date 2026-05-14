@@ -30,6 +30,10 @@ const config = {
     },
 };
 
+/* Print resolved SQL_SERVER on startup so logs make it obvious if pm2
+ * picked up old env. Safe — no secrets, just the host. */
+console.log(`  · MSSQL target: ${config.server}:${config.port} / db=${config.database}`);
+
 let poolPromise = null;
 
 const buildPool = () => new sql.ConnectionPool(config).connect()

@@ -1,6 +1,30 @@
 /* Tiny CSV builder + browser-download helper.
    No external lib — escapes commas/quotes/newlines per RFC 4180. */
 
+/** Loop a paginated API until ALL rows are fetched — no maxPages cap.
+ *  `fetchFn` must accept ({ page, perPage, ...rest }) and resolve to either
+ *  { rows, page, pages, total } OR { rows, pagination: { page, pages, total } }.
+ *  Loop terminates naturally when last page is reached or empty page returned. */
+export const fetchAllPages = async (fetchFn, baseArgs = {}, opts = {}) => {
+    const perPage = opts.perPage || 5000;
+    const all = [];
+    let page  = 1;
+    let total = 0;
+    let columns;
+    while (true) {
+        const res   = await fetchFn({ ...baseArgs, page, perPage });
+        const rows  = res.rows || [];
+        const pages = res.pages ?? res.pagination?.pages ?? 1;
+        total       = res.total ?? res.pagination?.total ?? all.length + rows.length;
+        if (res.columns && !columns) columns = res.columns;
+        all.push(...rows);
+        if (rows.length === 0 || page >= pages) break;
+        page += 1;
+    }
+    return columns ? { rows: all, total, columns } : { rows: all, total };
+};
+
+
 const escapeCell = (v) => {
     if (v === null || v === undefined) return '';
     const s = typeof v === 'string' ? v : String(v);

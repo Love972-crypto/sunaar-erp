@@ -25,4 +25,8 @@ router.get('/dead-stock/:cat',    allow, ctrl.deadStock);
 router.get('/history/:tagId',     allow, ctrl.tagHistory);
 router.get('/runs',               allow, ctrl.runs);
 
+/* Admin-only: manually fire the nightly cron (testing). */
+const allowAdmin = requireRole('super_admin', 'admin');
+router.post('/cron-trigger',      allowAdmin, ctrl.cronTrigger);
+
 export default router;
