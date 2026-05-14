@@ -9,7 +9,9 @@ import authRoutes    from './src/routes/auth.routes.js';
 import reportsRoutes from './src/routes/reports.routes.js';
 import stockRoutes   from './src/routes/stock.routes.js';
 import orgRoutes     from './src/routes/org.routes.js';
+import salesRoutes   from './src/routes/sales.routes.js';
 import { startStockCron } from './src/cron/stockDaily.js';
+import { startSalesCron } from './src/cron/salesDaily.js';
 
 const app = express();
 
@@ -40,6 +42,7 @@ app.use('/api/auth',    authRoutes);
 app.use('/api/reports', reportsRoutes);
 app.use('/api/stock',   stockRoutes);
 app.use('/api/org',     orgRoutes);
+app.use('/api/sales',   salesRoutes);
 
 // 404
 app.use((req, res) => res.status(404).json({ message: 'Route not found.' }));
@@ -64,6 +67,8 @@ server.setTimeout(10 * 60 * 1000);
 
 // Start the daily stock snapshot cron (00:00 Asia/Kolkata).
 startStockCron();
+// Start the daily sales current-month sync cron (00:30 Asia/Kolkata).
+startSalesCron();
 
 // Graceful shutdown — so nodemon restarts (or Ctrl+C) release the port
 // immediately instead of leaving it in TIME_WAIT, which causes the next

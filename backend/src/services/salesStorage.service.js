@@ -1,0 +1,360 @@
+/* ───────────────────────────────────────────────────────────────────────
+   Sales storage — schema creation + monthly partition management + bulk
+   insert of SP rows into the right partition.
+
+   Public API:
+     - ensureSchema()            idempotent: creates `sales` schema + tables
+     - ensurePartition(yyyyMM)   creates the month partition if missing
+     - replaceMonth(yyyyMM, rows, source)
+                                 DELETE all rows for month → INSERT fresh.
+                                 Used by daily cron (current month re-sync)
+                                 and backfill (single-pass per month).
+     - listPartitions()          partition names + row counts
+     - listSyncLog(limit)        recent sync log entries
+   ─────────────────────────────────────────────────────────────────── */
+
+import fs from 'fs/promises';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { pool } from '../config/db.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SCHEMA_SQL_PATH = path.join(__dirname, '..', '..', 'db', 'sales-schema.sql');
+
+let schemaReady = false;
+
+/** Run sales-schema.sql once per backend boot. */
+export const ensureSchema = async () => {
+    if (schemaReady) return;
+    const sql = await fs.readFile(SCHEMA_SQL_PATH, 'utf8');
+    await pool.query(sql);
+    schemaReady = true;
+};
+
+/** "2026-05" → { partitionName, fromDate, toDate } */
+const partitionInfo = (yyyyMM) => {
+    const [y, m] = yyyyMM.split('-').map(Number);
+    const fromDate = `${y}-${String(m).padStart(2, '0')}-01`;
+    const nextMonth = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
+    return {
+        partitionName: `transactions_${y}_${String(m).padStart(2, '0')}`,
+        fromDate,
+        toDate:   nextMonth,
+    };
+};
+
+/** Create a monthly partition if it doesn't exist. Returns the partition name.
+ *  Dates are inlined (DDL doesn't support $1/$2 binding) but the YYYY-MM
+ *  input is validated upstream so injection isn't possible. */
+export const ensurePartition = async (yyyyMM) => {
+    await ensureSchema();
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(yyyyMM)) {
+        throw new Error(`Invalid month "${yyyyMM}" — expected YYYY-MM.`);
+    }
+    const { partitionName, fromDate, toDate } = partitionInfo(yyyyMM);
+    await pool.query(
+        `CREATE TABLE IF NOT EXISTS sales.${partitionName}
+         PARTITION OF sales.transactions
+         FOR VALUES FROM ('${fromDate}') TO ('${toDate}')`,
+    );
+    return partitionName;
+};
+
+/* Column order MUST match transactions table definition. Update if schema
+ * adds new columns. Each entry: { key, type } where type tells the row
+ * mapper how to coerce the SP value. */
+const COLUMNS = [
+    ['code',         'text'],
+    ['ordertype',    'text'],
+    ['invno',        'text'],
+    ['invdate',      'text'],
+    ['tagid',        'text'],
+    ['tagno',        'text'],
+    ['mastercat',    'text'],
+    ['productcat',   'text'],
+    ['cat',          'text'],
+    ['gw',           'num'],
+    ['nw',           'num'],
+    ['qty',          'int'],
+    ['rawmaterial',  'text'],
+    ['goldrate',     'num'],
+    ['bodgoldrate',  'num'],
+    ['invgoldprice', 'num'],
+    ['dmdwt',        'num'],
+    ['dmdprice',     'num'],
+    ['dmdcolor',     'text'],
+    ['dmdclarity',   'text'],
+    ['cswt',         'num'],
+    ['csprice',      'num'],
+    ['kundwt',       'num'],
+    ['kundprice',    'num'],
+    ['solwt',        'num'],
+    ['solprice',     'num'],
+    ['solcolor',     'text'],
+    ['solclarity',   'text'],
+    ['mkgcharcode',  'text'],
+    ['makingper',    'num'],
+    ['making',       'num'],
+    ['netmaking',    'num'],
+    ['discpercent',  'num'],
+    ['itemleveldisc','num'],
+    ['billleveldisc','num'],
+    ['slsdisc',      'num'],
+    ['loyaltydisc',  'num'],
+    ['drawdisc',     'num'],
+    ['discvoucher',  'num'],
+    ['totaldiscount','num'],
+    ['taxamount',                   'num'],
+    ['mrpwithouttax',               'num'],
+    ['mrpwithtax',                  'num'],
+    ['finalsalepricewithouttax',    'num'],
+    ['finalsalepricewithtax',       'num'],
+    ['farnciessalevaluewithouttax', 'num'],
+    ['farnciessalevaluewithtax',    'num'],
+    ['vendortagno',  'text'],
+    ['rsoname',      'text'],
+    ['vendorname',   'text'],
+    ['age',          'int'],
+    ['sourcename',   'text'],
+    ['age_in_ho',    'int'],
+    ['mfgrate',      'num'],
+    ['stock_value',  'num'],
+    ['size',         'text'],
+    ['design',       'text'],
+    ['mfg_type',     'text'],
+    ['gender',       'text'],
+    ['margin',       'num'],
+    ['grndate',      'text'],
+    ['pswt1',        'num'],
+];
+
+/** Case-insensitive key lookup with multiple aliases. */
+const pickKey = (row, candidates) => {
+    if (!row) return null;
+    const keys = Object.keys(row);
+    for (const cand of candidates) {
+        const k = keys.find((x) => x.toLowerCase() === cand.toLowerCase());
+        if (k != null && row[k] !== null && row[k] !== undefined && row[k] !== '') return row[k];
+    }
+    return null;
+};
+
+/** Coerce a value to numeric. Returns null if non-finite. */
+const toNum = (v) => {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(String(v).replace(/,/g, '').trim());
+    return Number.isFinite(n) ? n : null;
+};
+const toInt = (v) => {
+    const n = toNum(v);
+    return n === null ? null : Math.trunc(n);
+};
+const toText = (v) => {
+    if (v === null || v === undefined) return null;
+    const s = String(v).trim();
+    return s || null;
+};
+
+/** Parse "14/May/2026" or "2026-05-14" → "YYYY-MM-DD" string. */
+const parseSaleDate = (s) => {
+    if (!s) return null;
+    const str = String(s).trim();
+    /* ISO */
+    let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(str);
+    if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+    /* DD/Mon/YYYY */
+    const MONTHS = { jan:1, feb:2, mar:3, apr:4, may:5, jun:6,
+                     jul:7, aug:8, sep:9, oct:10, nov:11, dec:12 };
+    m = /^(\d{1,2})\/([A-Za-z]{3})\/(\d{4})/.exec(str);
+    if (m) {
+        const mo = MONTHS[m[2].toLowerCase()];
+        if (mo) return `${m[3]}-${String(mo).padStart(2,'0')}-${String(Number(m[1])).padStart(2,'0')}`;
+    }
+    /* DD/MM/YYYY */
+    m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(str);
+    if (m) return `${m[3]}-${String(Number(m[2])).padStart(2,'0')}-${String(Number(m[1])).padStart(2,'0')}`;
+    return null;
+};
+
+/* The SP appends subtotal / grand-total summary rows whose CODE column
+ * starts with "Total" (e.g. "Total Sale CHK", "Total Sale Return CHK",
+ * "Total Sale", "Grand Total"). These are NOT real transactions and
+ * must be skipped at ingestion. */
+const isSummaryCode = (code) =>
+    !!code && /^\s*(total|grand\s*total)\b/i.test(code);
+
+/** Normalize one SP row → ordered array matching COLUMNS. Returns null if
+ *  the row is missing critical fields (sale_date / code / invno / tagid),
+ *  or if it is a subtotal/total summary row from the SP. */
+const normaliseRow = (row) => {
+    const saleDateRaw = pickKey(row, ['INVDATE', 'inv_date', 'sale_date']);
+    const sale_date   = parseSaleDate(saleDateRaw);
+    if (!sale_date) return null;
+
+    const code  = toText(pickKey(row, ['CODE', 'BRANCH_CODE', '_branch_code']));
+    const invno = toText(pickKey(row, ['INVNO', 'BILL_NO', 'INVOICE_NO']));
+    const tagid = toText(pickKey(row, ['TAGID', 'TAG_ID', '_tag_id']));
+    if (!code || !invno || !tagid) return null;
+    if (isSummaryCode(code)) return null;     // skip "Total Sale CHK" etc.
+
+    /* The SP has a handful of typo'd column names. Map each PG column to
+     * every spelling that may appear in the recordset. Keep canonical
+     * (matching the PG column) first so it wins when both exist. */
+    const COL_ALIASES = {
+        productcat:                 ['PRODUCTCAT', 'PRODOCTCAT'],   // SP typo: PRODOCT-
+        farnciessalevaluewithtax:   ['FARNCIESSALEVALUEWITHTAX', 'FANCIESSALEVALUEWITHTAX'],
+        farnciessalevaluewithouttax:['FARNCIESSALEVALUEWITHOUTTAX', 'FANCIESSALEVALUEWITHOUTTAX'],
+    };
+
+    /* For every declared column, fetch from SP row case-insensitively, coerce. */
+    const out = { sale_date, code, invno, tagid };
+    for (const [col, type] of COLUMNS) {
+        const aliases = [col, col.toUpperCase(), ...(COL_ALIASES[col] || [])];
+        const v = pickKey(row, aliases);
+        out[col] = type === 'num' ? toNum(v) : type === 'int' ? toInt(v) : toText(v);
+    }
+    /* Ensure the four PK columns survive the loop's coercion. */
+    out.code  = code;
+    out.invno = invno;
+    out.tagid = tagid;
+    return out;
+};
+
+const SQL_COLUMN_LIST = ['sale_date', ...COLUMNS.map(([k]) => k)].join(', ');
+const PER_ROW = 1 + COLUMNS.length;
+
+const buildValuesSql = (rowCount, startParam = 1) => {
+    const groups = [];
+    let p = startParam;
+    for (let i = 0; i < rowCount; i++) {
+        const cells = [];
+        for (let c = 0; c < PER_ROW; c++) cells.push('$' + (p++));
+        groups.push('(' + cells.join(', ') + ')');
+    }
+    return groups.join(', ');
+};
+
+const BATCH_ROWS = 500;
+
+/** Replace one full month of rows: DELETE existing → INSERT fresh.
+ *  Logs to sales.sync_log. Idempotent — safe to re-run. */
+export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual' } = {}) => {
+    await ensureSchema();
+    await ensurePartition(yyyyMM);
+    const { fromDate, toDate, partitionName } = partitionInfo(yyyyMM);
+
+    /* Open sync_log row. */
+    const startRes = await pool.query(
+        `INSERT INTO sales.sync_log (month_key, source, sp_rows, status)
+         VALUES ($1, $2, $3, 'running')
+         RETURNING id`,
+        [yyyyMM, source, spRows.length],
+    );
+    const logId = startRes.rows[0].id;
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        /* DELETE existing rows for this month. */
+        const delRes = await client.query(
+            `DELETE FROM sales.transactions
+              WHERE sale_date >= $1 AND sale_date < $2`,
+            [fromDate, toDate],
+        );
+
+        /* Normalize + filter. */
+        const normalised = [];
+        for (const r of spRows) {
+            const n = normaliseRow(r);
+            if (n) normalised.push(n);
+        }
+
+        /* INSERT in batches. */
+        let inserted = 0;
+        for (let i = 0; i < normalised.length; i += BATCH_ROWS) {
+            const batch  = normalised.slice(i, i + BATCH_ROWS);
+            const params = [];
+            for (const r of batch) {
+                params.push(r.sale_date);
+                for (const [k] of COLUMNS) params.push(r[k] ?? null);
+            }
+            const valuesSql = buildValuesSql(batch.length);
+            const res = await client.query(
+                `INSERT INTO sales.transactions (${SQL_COLUMN_LIST})
+                 VALUES ${valuesSql}
+                 ON CONFLICT (sale_date, code, invno, tagid) DO NOTHING`,
+                params,
+            );
+            inserted += res.rowCount;
+        }
+
+        await client.query('COMMIT');
+
+        await pool.query(
+            `UPDATE sales.sync_log
+                SET finished_at = NOW(),
+                    inserted    = $2,
+                    deleted     = $3,
+                    status      = 'success'
+              WHERE id = $1`,
+            [logId, inserted, delRes.rowCount],
+        );
+
+        return {
+            yyyyMM, partition: partitionName,
+            spRows: spRows.length,
+            normalised: normalised.length,
+            deleted: delRes.rowCount,
+            inserted,
+            success: true,
+        };
+    } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        await pool.query(
+            `UPDATE sales.sync_log
+                SET finished_at = NOW(),
+                    status      = 'failed',
+                    error       = $2
+              WHERE id = $1`,
+            [logId, err.message],
+        );
+        throw err;
+    } finally {
+        client.release();
+    }
+};
+
+/** List existing monthly partitions with row counts (heavy if many partitions). */
+export const listPartitions = async () => {
+    await ensureSchema();
+    const { rows } = await pool.query(`
+        SELECT child.relname AS partition_name,
+               pg_get_expr(child.relpartbound, child.oid) AS range,
+               (SELECT reltuples::bigint FROM pg_class WHERE oid = child.oid) AS approx_rows
+          FROM pg_inherits
+          JOIN pg_class parent ON parent.oid = pg_inherits.inhparent
+          JOIN pg_class child  ON child.oid  = pg_inherits.inhrelid
+          JOIN pg_namespace ns ON ns.oid = parent.relnamespace
+         WHERE ns.nspname = 'sales' AND parent.relname = 'transactions'
+         ORDER BY child.relname
+    `);
+    return rows.map((r) => ({
+        partition: r.partition_name,
+        range:     r.range,
+        approxRows: Number(r.approx_rows) || 0,
+    }));
+};
+
+/** Recent sync log entries (newest first). */
+export const listSyncLog = async (limit = 50) => {
+    await ensureSchema();
+    const { rows } = await pool.query(
+        `SELECT id, month_key, started_at, finished_at, source,
+                sp_rows, inserted, deleted, status, error
+           FROM sales.sync_log
+          ORDER BY started_at DESC
+          LIMIT $1`,
+        [Math.min(Math.max(1, Number(limit) || 50), 1000)],
+    );
+    return rows;
+};
