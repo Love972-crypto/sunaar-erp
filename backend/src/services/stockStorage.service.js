@@ -48,6 +48,8 @@ const SUMMARY_LABELS = new Set([
     'SUMMARY', 'TOTALS',
 ]);
 
+const SNAPSHOT_TZ = process.env.STOCK_CRON_TZ || 'Asia/Kolkata';
+
 const looksLikeSummary = (s) => {
     if (typeof s !== 'string') return false;
     return SUMMARY_LABELS.has(s.trim().toUpperCase());
@@ -82,11 +84,7 @@ const safeIdent = (s) => {
 };
 
 const todayLocalYMD = () => {
-    const d = new Date();
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
+    return new Intl.DateTimeFormat('en-CA', { timeZone: SNAPSHOT_TZ }).format(new Date());
 };
 
 const toShort = (v, max) => {

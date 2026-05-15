@@ -28,15 +28,18 @@ let retryTimer = null;
 let attempt = 0;
 
 const stamp = () => new Date().toLocaleString('en-IN', { timeZone: TZ });
+const todayYMD = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
 
 /** Has today already got a stock snapshot saved? If yes the cron exits
  *  early — no need to keep retrying. */
 const todayAlreadyHasSnapshot = async () => {
     try {
+        const today = todayYMD();
         const { rows } = await pgPool.query(
             `SELECT 1 FROM stock_snapshots
-              WHERE snapshot_date = CURRENT_DATE
+              WHERE snapshot_date = $1::date
               LIMIT 1`,
+            [today],
         );
         return rows.length > 0;
     } catch {
@@ -48,7 +51,7 @@ const runWithRetries = async () => {
     if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
 
     if (await todayAlreadyHasSnapshot()) {
-        if (attempt > 0) console.log(`[cron ${stamp()}] today's snapshot already saved — stopping retries`);
+        console.log(`[cron ${stamp()}] today's snapshot already saved - stopping run`);
         attempt = 0;
         return;
     }
