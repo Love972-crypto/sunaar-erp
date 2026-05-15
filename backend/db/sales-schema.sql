@@ -10,8 +10,11 @@
      - Backfill: Jan-2022 → Apr-2026 (locked, read-only after fill)
      - Rolling: Current month re-synced daily (DELETE + INSERT)
 
-   Primary key (sale_date, code, invno, tagid) — partition key included,
-   natural uniqueness on (branch, bill, line item).
+   Primary key (sale_date, code, invno, tagid, qty) — partition key
+   included; qty (1 = sale, -1 = return) distinguishes same-day sale
+   and return rows that share the same (invno, tagid).  Without qty in
+   the PK, ON CONFLICT DO NOTHING silently dropped return rows whose
+   GRN date equalled the original sale date, under-counting returns.
    ─────────────────────────────────────────────────────────────────── */
 
 CREATE SCHEMA IF NOT EXISTS sales;
@@ -36,7 +39,7 @@ CREATE TABLE IF NOT EXISTS sales.transactions (
     -- Weights / qty
     gw           NUMERIC(14,3),
     nw           NUMERIC(14,3),
-    qty          INTEGER,
+    qty          INTEGER NOT NULL DEFAULT 0,    -- 1 = sale, -1 = return (part of PK)
 
     -- Material + rates
     rawmaterial  TEXT,
@@ -112,13 +115,45 @@ CREATE TABLE IF NOT EXISTS sales.transactions (
     _main_category TEXT,         -- normalised slug: gold-plain | diamond-jewellery | pjws | others
     _branch_id     INTEGER,      -- FK-ish to public.branches.id (loosely joined; no constraint to allow stale codes)
 
-    PRIMARY KEY (sale_date, code, invno, tagid)
+    PRIMARY KEY (sale_date, code, invno, tagid, qty)
 ) PARTITION BY RANGE (sale_date);
 
 /* If table existed before this migration, add helper columns now. */
 ALTER TABLE sales.transactions
     ADD COLUMN IF NOT EXISTS _main_category TEXT,
     ADD COLUMN IF NOT EXISTS _branch_id     INTEGER;
+
+/* ─── Migrate PK to include qty ────────────────────────────────────────
+   Older deployments had PK (sale_date, code, invno, tagid).  Same-day
+   sale + return rows shared identical natural keys and ON CONFLICT
+   silently dropped the return row, under-counting returns.  Expand
+   the PK to include qty so qty=1 (sale) and qty=-1 (return) survive
+   side-by-side. */
+DO $migrate_pk$
+DECLARE
+    has_qty_in_pk BOOLEAN;
+BEGIN
+    SELECT EXISTS (
+        SELECT 1
+          FROM pg_constraint c
+          JOIN pg_attribute a
+            ON a.attrelid = c.conrelid
+           AND a.attnum   = ANY(c.conkey)
+         WHERE c.contype = 'p'
+           AND c.conrelid = 'sales.transactions'::regclass
+           AND a.attname  = 'qty'
+    ) INTO has_qty_in_pk;
+
+    IF NOT has_qty_in_pk THEN
+        UPDATE sales.transactions SET qty = 0 WHERE qty IS NULL;
+        ALTER TABLE sales.transactions ALTER COLUMN qty SET NOT NULL;
+        ALTER TABLE sales.transactions ALTER COLUMN qty SET DEFAULT 0;
+        ALTER TABLE sales.transactions DROP CONSTRAINT IF EXISTS transactions_pkey;
+        ALTER TABLE sales.transactions
+            ADD PRIMARY KEY (sale_date, code, invno, tagid, qty);
+    END IF;
+END
+$migrate_pk$;
 
 /* Helpful indexes on the parent table (PG will create on each partition). */
 CREATE INDEX IF NOT EXISTS idx_sales_branch    ON sales.transactions (code);
@@ -146,3 +181,25 @@ CREATE INDEX IF NOT EXISTS idx_sales_sync_log_month ON sales.sync_log (month_key
 COMMENT ON SCHEMA sales IS 'Sales transactions partitioned by month (sale_date)';
 COMMENT ON TABLE  sales.transactions IS 'Per-line-item sales from SP_GetTagWiseSaleDetailsHo. Monthly partitions auto-created.';
 COMMENT ON TABLE  sales.sync_log IS 'Audit log of each month backfill / daily sync.';
+
+/* ─── RSO change audit ─────────────────────────────────────────────────
+   Captures every time the RSO on a (sale_date, invno, tagid) row
+   differs from the previous sync.  Used by CEO to spot mid-month
+   reassignments and credit-grab manipulation. */
+CREATE TABLE IF NOT EXISTS sales.rso_changes (
+    id           BIGSERIAL    PRIMARY KEY,
+    sale_date    DATE         NOT NULL,
+    invno        TEXT         NOT NULL,
+    tagid        TEXT         NOT NULL,
+    old_rso      TEXT,
+    new_rso      TEXT,
+    detected_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_rso_changes_sale   ON sales.rso_changes (sale_date);
+CREATE INDEX IF NOT EXISTS idx_rso_changes_invno  ON sales.rso_changes (invno);
+CREATE INDEX IF NOT EXISTS idx_rso_changes_new    ON sales.rso_changes (new_rso);
+CREATE INDEX IF NOT EXISTS idx_rso_changes_old    ON sales.rso_changes (old_rso);
+CREATE INDEX IF NOT EXISTS idx_rso_changes_detect ON sales.rso_changes (detected_at);
+
+COMMENT ON TABLE sales.rso_changes IS
+    'Every (sale_date, invno, tagid) row that flipped RSO between syncs. Auto-populated by replaceMonth().';

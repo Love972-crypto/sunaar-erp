@@ -14,7 +14,7 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import { getPool, sql } from '../config/mssql.js';
-import { replaceMonth, ensureSchema } from './salesStorage.service.js';
+import { replaceMonth, replaceDay, ensureSchema } from './salesStorage.service.js';
 import { pool as pgPool } from '../config/db.js';
 
 const SP_NAME = 'SP_GetTagWiseSaleDetailsHo';
@@ -22,6 +22,11 @@ const SP_NAME = 'SP_GetTagWiseSaleDetailsHo';
 /** DD/MM/YYYY → required by SP (dmy style). */
 const formatDmy = (yyyy, mm, dd) =>
     `${String(dd).padStart(2,'0')}/${String(mm).padStart(2,'0')}/${yyyy}`;
+
+const dmyToYmd = (dmy) => {
+    const [dd, mm, yyyy] = String(dmy).split('/').map(Number);
+    return `${yyyy}-${String(mm).padStart(2,'0')}-${String(dd).padStart(2,'0')}`;
+};
 
 const monthBounds = (yyyyMM) => {
     const [y, m] = yyyyMM.split('-').map(Number);
@@ -77,7 +82,10 @@ export const syncMonth = async (yyyyMM, { source = 'manual', limitDate = null } 
     const spRows = await runSP(fromDate, effectiveTo);
     const ms = Date.now() - t0;
     console.log(`[sales-sync] ${yyyyMM}  ${spRows.length} SP rows in ${ms}ms`);
-    const result = await replaceMonth(yyyyMM, spRows, { source });
+    const result = await replaceMonth(yyyyMM, spRows, {
+        source,
+        throughDate: limitDate ? dmyToYmd(limitDate) : null,
+    });
     console.log(`[sales-sync] ${yyyyMM}  deleted=${result.deleted} inserted=${result.inserted}`);
     return { ...result, spMs: ms };
 };
@@ -133,22 +141,43 @@ export const backfillRange = async (fromMonth, toMonth, {
     return summary;
 };
 
-/** Convenience: re-sync the current calendar month (for daily cron). */
+/** Convenience: re-sync the current calendar month (for daily cron).
+ *  Limits to yesterday so today's partial isn't pulled. Handles month
+ *  boundary by syncing yesterday's month (which may be the previous one
+ *  if today is the 1st). */
 export const syncCurrentMonth = async ({ source = 'daily-cron' } = {}) => {
     const now = new Date();
-    /* IST date so month boundary follows business calendar. */
     const ist = new Intl.DateTimeFormat('en-CA', {
         timeZone: 'Asia/Kolkata',
         year: 'numeric', month: '2-digit', day: '2-digit',
-    }).format(now);   // "YYYY-MM-DD"
+    }).format(now);
     const [y, m, d] = ist.split('-').map(Number);
-    const yyyyMM = `${y}-${String(m).padStart(2,'0')}`;
-    /* Limit to YESTERDAY (today might be incomplete). */
+    /* Yesterday in IST. */
     const yest = new Date(Date.UTC(y, m - 1, d) - 24 * 60 * 60 * 1000);
-    const limitDate = formatDmy(
-        yest.getUTCFullYear(),
-        yest.getUTCMonth() + 1,
-        yest.getUTCDate(),
-    );
+    const yY = yest.getUTCFullYear(), yM = yest.getUTCMonth() + 1, yD = yest.getUTCDate();
+    /* Sync the MONTH that yesterday belongs to (handles month-1 boundary). */
+    const yyyyMM = `${yY}-${String(yM).padStart(2,'0')}`;
+    const limitDate = formatDmy(yY, yM, yD);
     return syncMonth(yyyyMM, { source, limitDate });
+};
+
+/** Re-sync TODAY only — single-day refresh for the 10-minute intraday cron.
+ *  Deletes today's rows and re-inserts fresh from MSSQL.  Cheap to run. */
+export const syncToday = async ({ source = 'intraday-cron' } = {}) => {
+    await ensureSchema();
+    const todayIST = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(new Date());                              // "YYYY-MM-DD"
+    const [y, m, d] = todayIST.split('-').map(Number);
+    const fromDate = formatDmy(y, m, d);
+    const toDate   = formatDmy(y, m, d);
+    const t0 = Date.now();
+    console.log(`[sales-intraday] ${todayIST}  SP ${fromDate} → ${toDate}`);
+    const spRows = await runSP(fromDate, toDate);
+    const ms = Date.now() - t0;
+    console.log(`[sales-intraday] ${todayIST}  ${spRows.length} SP rows in ${ms}ms`);
+    const result = await replaceDay(todayIST, spRows, { source });
+    console.log(`[sales-intraday] ${todayIST}  deleted=${result.deleted} inserted=${result.inserted}`);
+    return { ...result, spMs: ms };
 };

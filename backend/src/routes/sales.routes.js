@@ -13,4 +13,22 @@ router.post('/sync-month',     allowAdmin, ctrl.syncSingleMonth);
 router.post('/sync-current',   allowAdmin, ctrl.syncCurrent);
 router.post('/backfill',       allowAdmin, ctrl.startBackfill);
 
+/* Analytics endpoints — all authenticated roles; data is branch-scoped
+ * server-side for non-admins. */
+const allowRead = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
+
+router.get('/insights',         allowRead, ctrl.getOverviewInsights);
+router.get('/insights/:cat',    allowRead, ctrl.getCategoryInsights);
+router.get('/pulse',            allowRead, ctrl.getPulse);
+router.get('/day',              allowRead, ctrl.getDay);
+router.get('/branches-trend',   allowRead, ctrl.getBranchesTrend);
+router.get('/rso/:name',        allowRead, ctrl.getRsoDetail);
+router.get('/branch/:code',     allowRead, ctrl.getBranchDetail);
+router.get('/rsos',             allowRead, ctrl.getRsos);
+router.get('/branches',         allowRead, ctrl.getBranchesList);
+router.get('/products',         allowRead, ctrl.getProducts);
+router.get('/vendors',          allowRead, ctrl.getVendors);
+router.get('/transactions',     allowRead, ctrl.getTransactions);
+router.get('/rso-audit',        allowRead, ctrl.getRsoAudit);
+
 export default router;

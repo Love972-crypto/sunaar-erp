@@ -67,7 +67,7 @@ server.setTimeout(10 * 60 * 1000);
 
 // Start the daily stock snapshot cron (00:00 Asia/Kolkata).
 startStockCron();
-// Start the daily sales current-month sync cron (00:30 Asia/Kolkata).
+// Start sales sync: midnight month refresh + 10-minute intraday refresh.
 startSalesCron();
 
 // Graceful shutdown — so nodemon restarts (or Ctrl+C) release the port

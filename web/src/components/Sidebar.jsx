@@ -85,11 +85,13 @@ const NAV = [
         icon: IconReports,
         match: '/sales',
         children: [
-            { type: 'item', to: '/sales/dashboard', label: 'Sales Dashboard', icon: IconLayers },
+            { type: 'item', to: '/sales/dashboard',  label: 'Sales Dashboard',  icon: IconLayers },
             { type: 'item', to: '/sales/gold-plain', label: 'Gold Plain Sales', icon: IconRing   },
             { type: 'item', to: '/sales/diamond',    label: 'Diamond Sales',    icon: IconGem    },
             { type: 'item', to: '/sales/pjws',       label: 'PJWS Sales',       icon: IconCircle },
             { type: 'item', to: '/sales/other',      label: 'Other Sales',      icon: IconBox    },
+            { type: 'item', to: '/sales/audit',      label: 'Audit Log',        icon: IconShield,
+              rolesOnly: ['super_admin', 'admin'] },
         ],
     },
     {

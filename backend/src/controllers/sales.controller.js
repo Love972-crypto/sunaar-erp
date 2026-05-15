@@ -6,6 +6,7 @@
 import { syncMonth, syncCurrentMonth, backfillRange } from '../services/sales.service.js';
 import { listPartitions, listSyncLog } from '../services/salesStorage.service.js';
 import { pool } from '../config/db.js';
+import * as insights from '../services/salesInsights.service.js';
 
 const ok   = (res, body) => res.json(body);
 const fail = (res, err, status = 500) => {
@@ -59,6 +60,196 @@ export const syncCurrent = async (_req, res) => {
     try {
         const result = await syncCurrentMonth({ source: 'manual' });
         ok(res, result);
+    } catch (err) { fail(res, err); }
+};
+
+/* ═══════════════════════════════════════════════════════════════════════
+   ANALYTICS endpoints — all reader-roles, branch-scoped by req.user.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+const parseRange = (req) => ({
+    from: (req.query.from || '').trim() || null,
+    to:   (req.query.to   || '').trim() || null,
+});
+
+const parsePaginated = (req, defaultSort = 'value') => ({
+    page:    Math.max(1, Number(req.query.page) || 1),
+    perPage: Math.min(Math.max(1, Number(req.query.perPage) || 20), 100000),
+    q:       (req.query.q || '').trim(),
+    sortBy:  ['value','pieces','avg_ticket'].includes(req.query.sortBy)
+                ? req.query.sortBy : defaultSort,
+});
+
+// ─── GET /api/sales/insights ─────────────────────────────────────────
+//     Company-wide overview (KPIs + categories + branches + RSOs + trend).
+export const getOverviewInsights = async (req, res) => {
+    try {
+        const data = await insights.overviewInsights({
+            user: req.user, ...parseRange(req),
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── GET /api/sales/insights/:cat ────────────────────────────────────
+//     Per-category drill (subcats, customers, karat, trend).
+export const getCategoryInsights = async (req, res) => {
+    try {
+        const cat = String(req.params.cat || '').toLowerCase();
+        if (!['gold-plain','diamond','pjws','other'].includes(cat)) {
+            return res.status(400).json({ message: 'Unknown category.' });
+        }
+        const data = await insights.categoryInsights({
+            user: req.user, cat, ...parseRange(req),
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+const catParam = (req) => {
+    const c = String(req.query.cat || '').toLowerCase();
+    return ['gold-plain','diamond','pjws','other'].includes(c) ? c : null;
+};
+
+/* Pass through ?withMix=1 to include per-row main-category breakdown. */
+const withMix = (req) => String(req.query.withMix || '') === '1';
+
+// ─── GET /api/sales/rsos ─────────────────────────────────────────────
+export const getRsos = async (req, res) => {
+    try {
+        const data = await insights.rsoList({
+            user: req.user, ...parseRange(req), cat: catParam(req),
+            ...parsePaginated(req),
+            includeCategoryMix: withMix(req),
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── GET /api/sales/branches ─────────────────────────────────────────
+export const getBranchesList = async (req, res) => {
+    try {
+        const data = await insights.branchList({
+            user: req.user, ...parseRange(req), cat: catParam(req),
+            ...parsePaginated(req),
+            includeCategoryMix: withMix(req),
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── GET /api/sales/pulse?asOf=YYYY-MM-DD&cat=… ──────────────────────
+//     MTD vs same-MTD last month vs same-MTD last year + growth %.
+export const getPulse = async (req, res) => {
+    try {
+        const asOf = (req.query.asOf || '').trim() || null;
+        const data = await insights.pulseInsights({
+            user: req.user, asOf, cat: catParam(req),
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── GET /api/sales/day?date=YYYY-MM-DD&cat=… ────────────────────────
+//     Single-day totals + main-category breakdown.
+export const getDay = async (req, res) => {
+    try {
+        const date = (req.query.date || '').trim() || null;
+        const data = await insights.daySnapshot({
+            user: req.user, date, cat: catParam(req),
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── GET /api/sales/branches-trend?from&to&cat=… ─────────────────────
+//     Each branch × last-13-months grid + main-cat mix for selected range.
+export const getBranchesTrend = async (req, res) => {
+    try {
+        const data = await insights.branchTrendGrid({
+            user: req.user, ...parseRange(req), cat: catParam(req),
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── GET /api/sales/rso/:name?from&to ────────────────────────────────
+//     Full RSO profile: range totals, 13-month trend with cat mix,
+//     branch breakdown, sub-category breakdown.
+export const getRsoDetail = async (req, res) => {
+    try {
+        const name = decodeURIComponent(String(req.params.name || '').trim());
+        if (!name) return res.status(400).json({ message: 'Missing RSO name.' });
+        const data = await insights.rsoDetail({
+            user: req.user, name, ...parseRange(req),
+        });
+        if (!data) return res.status(404).json({ message: 'RSO not found.' });
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── GET /api/sales/branch/:code?from&to ─────────────────────────────
+//     Full branch profile: totals, 13-month trend with cat mix,
+//     top RSOs at this branch, sub-category breakdown.
+export const getBranchDetail = async (req, res) => {
+    try {
+        const code = decodeURIComponent(String(req.params.code || '').trim());
+        if (!code) return res.status(400).json({ message: 'Missing branch code.' });
+        const data = await insights.branchDetail({
+            user: req.user, code, ...parseRange(req),
+        });
+        if (!data) return res.status(404).json({ message: 'Branch not found.' });
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── GET /api/sales/products ─────────────────────────────────────────
+export const getProducts = async (req, res) => {
+    try {
+        const data = await insights.productList({
+            user: req.user, ...parseRange(req), cat: catParam(req),
+            ...parsePaginated(req),
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── GET /api/sales/vendors ──────────────────────────────────────────
+export const getVendors = async (req, res) => {
+    try {
+        const data = await insights.vendorList({
+            user: req.user, ...parseRange(req), cat: catParam(req),
+            ...parsePaginated(req),
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── GET /api/sales/rso-audit ────────────────────────────────────────
+//     Paginated list of RSO reassignments captured by daily sync.
+export const getRsoAudit = async (req, res) => {
+    try {
+        const data = await insights.rsoAuditList({
+            user: req.user, ...parseRange(req),
+            page:    Math.max(1, Number(req.query.page) || 1),
+            perPage: Math.min(Math.max(1, Number(req.query.perPage) || 50), 100000),
+            q:       (req.query.q || '').trim(),
+            rsoFilter: (req.query.rso || '').trim(),
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── GET /api/sales/transactions ─────────────────────────────────────
+export const getTransactions = async (req, res) => {
+    try {
+        const data = await insights.transactionsList({
+            user: req.user, ...parseRange(req), cat: catParam(req),
+            page:    Math.max(1, Number(req.query.page) || 1),
+            perPage: Math.min(Math.max(1, Number(req.query.perPage) || 50), 100000),
+            q:       (req.query.q || '').trim(),
+        });
+        ok(res, data);
     } catch (err) { fail(res, err); }
 };
 

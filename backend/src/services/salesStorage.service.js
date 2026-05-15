@@ -96,6 +96,12 @@ const partitionInfo = (yyyyMM) => {
     };
 };
 
+const nextDayYMD = (yyyyMMdd) => {
+    const [y, m, d] = String(yyyyMMdd).split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d) + 24 * 60 * 60 * 1000);
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+};
+
 /** Create a monthly partition if it doesn't exist. Returns the partition name.
  *  Dates are inlined (DDL doesn't support $1/$2 binding) but the YYYY-MM
  *  input is validated upstream so injection isn't possible. */
@@ -269,10 +275,13 @@ const normaliseRow = (row) => {
         const v = pickKey(row, aliases);
         out[col] = type === 'num' ? toNum(v) : type === 'int' ? toInt(v) : toText(v);
     }
-    /* Ensure the four PK columns survive the loop's coercion. */
+    /* Ensure the PK columns survive the loop's coercion.
+     * qty is part of the PK (sale=1 / return=-1); default to 0 if SP
+     * sent a blank so the NOT NULL constraint never errors. */
     out.code  = code;
     out.invno = invno;
     out.tagid = tagid;
+    if (out.qty == null) out.qty = 0;
     /* Resolved helpers (uses cached maps loaded once per sync). */
     out._main_category = resolveMainCategory(out);
     out._branch_id     = resolveBranchId(out);
@@ -297,13 +306,14 @@ const BATCH_ROWS = 500;
 
 /** Replace one full month of rows: DELETE existing → INSERT fresh.
  *  Logs to sales.sync_log. Idempotent — safe to re-run. */
-export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual' } = {}) => {
+export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', throughDate = null } = {}) => {
     await ensureSchema();
     await ensurePartition(yyyyMM);
     /* Refresh branch + category lookup caches before mapping rows so
      * recent branch/category changes are picked up. */
     await loadHelpers();
     const { fromDate, toDate, partitionName } = partitionInfo(yyyyMM);
+    const deleteToDate = throughDate ? nextDayYMD(throughDate) : toDate;
 
     /* Open sync_log row. */
     const startRes = await pool.query(
@@ -317,18 +327,29 @@ export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual' } = 
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
+
+        /* ─── 1. Snapshot existing RSO assignments BEFORE delete.
+         *    Key includes qty so sale (qty=1) and return (qty=-1) rows
+         *    with the same (invno, tagid) don't collapse together. */
+        await client.query(`
+            CREATE TEMP TABLE _rso_pre ON COMMIT DROP AS
+            SELECT sale_date, invno, tagid, qty, rsoname
+             FROM sales.transactions
+             WHERE sale_date >= $1 AND sale_date < $2
+        `, [fromDate, deleteToDate]);
+
         /* DELETE existing rows for this month. */
         const delRes = await client.query(
             `DELETE FROM sales.transactions
               WHERE sale_date >= $1 AND sale_date < $2`,
-            [fromDate, toDate],
+            [fromDate, deleteToDate],
         );
 
         /* Normalize + filter. */
         const normalised = [];
         for (const r of spRows) {
             const n = normaliseRow(r);
-            if (n) normalised.push(n);
+            if (n && n.sale_date >= fromDate && n.sale_date < deleteToDate) normalised.push(n);
         }
 
         /* INSERT in batches. */
@@ -344,11 +365,27 @@ export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual' } = 
             const res = await client.query(
                 `INSERT INTO sales.transactions (${SQL_COLUMN_LIST})
                  VALUES ${valuesSql}
-                 ON CONFLICT (sale_date, code, invno, tagid) DO NOTHING`,
+                 ON CONFLICT (sale_date, code, invno, tagid, qty) DO NOTHING`,
                 params,
             );
             inserted += res.rowCount;
         }
+
+        /* ─── 3. Detect RSO reassignments by comparing pre vs post.
+         *    Insert ONE audit row for each (sale_date, invno, tagid)
+         *    whose RSO differs from the snapshot we took before delete.
+         *    NULL ↔ value transitions are also captured. */
+        const rsoAudit = await client.query(`
+            INSERT INTO sales.rso_changes (sale_date, invno, tagid, old_rso, new_rso)
+            SELECT pre.sale_date, pre.invno, pre.tagid, pre.rsoname, post.rsoname
+              FROM _rso_pre AS pre
+              JOIN sales.transactions AS post
+                ON post.sale_date = pre.sale_date
+               AND post.invno     = pre.invno
+               AND post.tagid     = pre.tagid
+               AND post.qty       = pre.qty
+             WHERE COALESCE(pre.rsoname, '') <> COALESCE(post.rsoname, '')
+        `);
 
         await client.query('COMMIT');
 
@@ -368,6 +405,7 @@ export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual' } = 
             normalised: normalised.length,
             deleted: delRes.rowCount,
             inserted,
+            rsoChangesDetected: rsoAudit.rowCount || 0,
             success: true,
         };
     } catch (err) {
@@ -377,6 +415,112 @@ export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual' } = 
                 SET finished_at = NOW(),
                     status      = 'failed',
                     error       = $2
+              WHERE id = $1`,
+            [logId, err.message],
+        );
+        throw err;
+    } finally {
+        client.release();
+    }
+};
+
+/** Replace a SINGLE day of rows: DELETE today's rows → INSERT fresh.
+ *  Used by the intraday 10-minute cron — touches one day, leaves the rest
+ *  of the month untouched. Same RSO-change-detect logic as replaceMonth. */
+export const replaceDay = async (yyyy_mm_dd, spRows = [], { source = 'intraday-cron' } = {}) => {
+    await ensureSchema();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(yyyy_mm_dd)) {
+        throw new Error(`Invalid date "${yyyy_mm_dd}" — expected YYYY-MM-DD.`);
+    }
+    const [y, m] = yyyy_mm_dd.split('-').map(Number);
+    const yyyyMM = `${y}-${String(m).padStart(2,'0')}`;
+    await ensurePartition(yyyyMM);
+    await loadHelpers();
+
+    /* Open sync_log row for this intraday refresh. */
+    const startRes = await pool.query(
+        `INSERT INTO sales.sync_log (month_key, source, sp_rows, status)
+         VALUES ($1, $2, $3, 'running')
+         RETURNING id`,
+        [yyyyMM, source, spRows.length],
+    );
+    const logId = startRes.rows[0].id;
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+
+        /* RSO snapshot for this day only. */
+        await client.query(`
+            CREATE TEMP TABLE _rso_pre ON COMMIT DROP AS
+            SELECT sale_date, invno, tagid, qty, rsoname
+              FROM sales.transactions
+             WHERE sale_date = $1
+        `, [yyyy_mm_dd]);
+
+        const delRes = await client.query(
+            `DELETE FROM sales.transactions WHERE sale_date = $1`,
+            [yyyy_mm_dd],
+        );
+
+        /* Normalize + filter to this date only (SP may return more). */
+        const normalised = [];
+        for (const r of spRows) {
+            const n = normaliseRow(r);
+            if (n && n.sale_date === yyyy_mm_dd) normalised.push(n);
+        }
+
+        let inserted = 0;
+        for (let i = 0; i < normalised.length; i += BATCH_ROWS) {
+            const batch  = normalised.slice(i, i + BATCH_ROWS);
+            const params = [];
+            for (const r of batch) {
+                params.push(r.sale_date);
+                for (const [k] of COLUMNS) params.push(r[k] ?? null);
+            }
+            const valuesSql = buildValuesSql(batch.length);
+            const res = await client.query(
+                `INSERT INTO sales.transactions (${SQL_COLUMN_LIST})
+                 VALUES ${valuesSql}
+                 ON CONFLICT (sale_date, code, invno, tagid, qty) DO NOTHING`,
+                params,
+            );
+            inserted += res.rowCount;
+        }
+
+        const rsoAudit = await client.query(`
+            INSERT INTO sales.rso_changes (sale_date, invno, tagid, old_rso, new_rso)
+            SELECT pre.sale_date, pre.invno, pre.tagid, pre.rsoname, post.rsoname
+              FROM _rso_pre AS pre
+              JOIN sales.transactions AS post
+                ON post.sale_date = pre.sale_date
+               AND post.invno     = pre.invno
+               AND post.tagid     = pre.tagid
+               AND post.qty       = pre.qty
+             WHERE COALESCE(pre.rsoname, '') <> COALESCE(post.rsoname, '')
+        `);
+
+        await client.query('COMMIT');
+
+        await pool.query(
+            `UPDATE sales.sync_log
+                SET finished_at = NOW(), inserted = $2, deleted = $3, status = 'success'
+              WHERE id = $1`,
+            [logId, inserted, delRes.rowCount],
+        );
+
+        return {
+            date: yyyy_mm_dd, partition: `transactions_${y}_${String(m).padStart(2,'0')}`,
+            spRows: spRows.length, normalised: normalised.length,
+            deleted: delRes.rowCount, inserted,
+            rsoChangesDetected: rsoAudit.rowCount || 0,
+            success: true,
+        };
+    } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        await pool.query(
+            `UPDATE sales.sync_log
+                SET finished_at = NOW(), status = 'failed', error = $2
               WHERE id = $1`,
             [logId, err.message],
         );

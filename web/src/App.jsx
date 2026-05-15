@@ -13,6 +13,9 @@ import StockCategoryNorms  from './pages/stock/StockCategoryNorms.jsx';
 
 import SalesDashboard      from './pages/sales/SalesDashboard.jsx';
 import SalesCategory       from './pages/sales/SalesCategory.jsx';
+import SalesAudit          from './pages/sales/SalesAudit.jsx';
+import SalesRsoDetail      from './pages/sales/SalesRsoDetail.jsx';
+import SalesBranchDetail   from './pages/sales/SalesBranchDetail.jsx';
 
 import OrgDashboard    from './pages/org/OrgDashboard.jsx';
 import BranchesList    from './pages/org/BranchesList.jsx';
@@ -64,6 +67,15 @@ export default function App() {
                 <Route path="/sales"           element={<Navigate to="/sales/dashboard" replace />} />
                 <Route path="/sales/dashboard" element={
                     <ProtectedRoute roles={ALL_ROLES}><SalesDashboard /></ProtectedRoute>
+                }/>
+                <Route path="/sales/audit"     element={
+                    <ProtectedRoute roles={PRIV_ROLES}><SalesAudit /></ProtectedRoute>
+                }/>
+                <Route path="/sales/rso/:name" element={
+                    <ProtectedRoute roles={ALL_ROLES}><SalesRsoDetail /></ProtectedRoute>
+                }/>
+                <Route path="/sales/branch/:code" element={
+                    <ProtectedRoute roles={ALL_ROLES}><SalesBranchDetail /></ProtectedRoute>
                 }/>
                 <Route path="/sales/:cat"      element={
                     <ProtectedRoute roles={ALL_ROLES}><SalesCategory /></ProtectedRoute>
