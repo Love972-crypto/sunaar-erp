@@ -65,10 +65,14 @@ server.headersTimeout = 605 * 1000;
 server.keepAliveTimeout = 600 * 1000;
 server.setTimeout(10 * 60 * 1000);
 
-// Start the daily stock snapshot cron (00:00 Asia/Kolkata).
-startStockCron();
-// Start sales sync: midnight month refresh + 10-minute intraday refresh.
-startSalesCron();
+if (process.env.DISABLE_CRONS === '1') {
+    console.log('Crons disabled for this process (DISABLE_CRONS=1).');
+} else {
+    // Start the daily stock snapshot cron (00:00 Asia/Kolkata).
+    startStockCron();
+    // Start sales sync: midnight month refresh + 10-minute intraday refresh.
+    startSalesCron();
+}
 
 // Graceful shutdown — so nodemon restarts (or Ctrl+C) release the port
 // immediately instead of leaving it in TIME_WAIT, which causes the next

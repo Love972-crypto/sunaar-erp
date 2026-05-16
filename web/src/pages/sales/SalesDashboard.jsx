@@ -9,11 +9,12 @@ import {
     IconChevR, IconChevD,
 } from '../../components/ui/Icons.jsx';
 import { Pagination } from '../../components/ui/Pagination.jsx';
+import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
-import { compactN, compactRs, fullRs, fullN, prettyMonth } from '../../utils/numberFormat.js';
+import { compactN, compactRs, fullRs, fullN, prettyMonth, prettyDate } from '../../utils/numberFormat.js';
 
 /* ─── Date helpers (IST-friendly via local TZ; backend uses Asia/Kolkata) ─── */
 const todayYMD = () => {
@@ -27,6 +28,11 @@ const firstOfMonth = () => {
 const yesterdayYMD = () => {
     const d = new Date(); d.setDate(d.getDate() - 1);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const prevDateYMD = (yyyyMMdd) => {
+    const [y, m, d] = String(yyyyMMdd).split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d) - 24 * 60 * 60 * 1000);
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
 };
 
 const PAGE_SIZE = 20;
@@ -119,6 +125,19 @@ const CategoryMixLegend = ({ cats = [], compact = false }) => (
     </div>
 );
 
+const catMetric = (cats = [], slug) => cats.find((c) => c.slug === slug) || { value: 0, pieces: 0, pct: 0 };
+const pctDelta = (now, base) => {
+    const n = Number(now) || 0;
+    const b = Number(base) || 0;
+    if (!b) return n > 0 ? null : 0;
+    return Number((((n - b) / b) * 100).toFixed(1));
+};
+const branchCode = (row) => {
+    const key = String(row?.key || '').trim();
+    if (key && key !== '—') return key;
+    return String(row?.name || '').split('—')[0].trim();
+};
+
 /** Section header used between blocks. */
 const SectionHeader = ({ accent = 'var(--text-muted)', children }) => (
     <h3 style={{
@@ -156,6 +175,9 @@ export const SalesDashboard = () => {
     const [range, setRange]             = useState(null);          // overviewInsights(from→to)
     const [grid, setGrid]               = useState(null);          // branchTrendGrid
     const [busy, setBusy]               = useState(false);
+    const [dailyDate, setDailyDate]     = useState(todayYMD());
+    const [daily, setDaily]             = useState(null);
+    const [busyDaily, setBusyDaily]     = useState(false);
 
     /* RSO + Branch leaderboards (with cat mix) */
     const [rs, setRs]                   = useState(null);
@@ -197,6 +219,32 @@ export const SalesDashboard = () => {
         } finally { setBusy(false); }
     };
 
+    const loadDaily = async (date = dailyDate) => {
+        const compareDate = prevDateYMD(date);
+        setBusyDaily(true);
+        try {
+            const [selectedDay, previousDay, selectedBranches, previousBranches] = await Promise.all([
+                salesApi.day({ date }),
+                salesApi.day({ date: compareDate }),
+                salesApi.branches({ from: date, to: date, page: 1, perPage: 100000, sortBy: 'value', withMix: 1 }),
+                salesApi.branches({ from: compareDate, to: compareDate, page: 1, perPage: 100000, sortBy: 'value', withMix: 1 }),
+            ]);
+            const previousMap = new Map((previousBranches.rows || []).map((r) => [String(r.key || r.name), r]));
+            const rows = (selectedBranches.rows || []).map((r) => {
+                const prev = previousMap.get(String(r.key || r.name)) || null;
+                return {
+                    ...r,
+                    code: branchCode(r),
+                    previous: prev,
+                    growth: pctDelta(r.value, prev?.value),
+                };
+            });
+            setDaily({ date, compareDate, selectedDay, previousDay, rows });
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Could not load daily showroom mix.'));
+        } finally { setBusyDaily(false); }
+    };
+
     const loadRs = async (nextPage = rsPage) => {
         setBusyRs(true);
         try {
@@ -213,6 +261,7 @@ export const SalesDashboard = () => {
     /* Debounce + reload */
     useEffect(() => { const t = setTimeout(() => setRsDQ(rsQ.trim()), 250); return () => clearTimeout(t); }, [rsQ]);
     useEffect(() => { loadCore(); /* eslint-disable-line */ }, [from, to]);
+    useEffect(() => { loadDaily(dailyDate); /* eslint-disable-line */ }, [dailyDate]);
     useEffect(() => { setRsPage(1); loadRs(1); /* eslint-disable-line */ }, [from, to, rsDQ, rsSortBy]);
     useEffect(() => { if (rsPage > 1) loadRs(rsPage); /* eslint-disable-line */ }, [rsPage]);
 
@@ -322,15 +371,9 @@ export const SalesDashboard = () => {
             </section>
 
             {/* Date range + reload */}
-            <section className="rise d2" style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap', marginBottom: 18 }}>
-                <label className="date-field">
-                    <span><IconCalendar size={11}/> &nbsp;From</span>
-                    <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-                </label>
-                <label className="date-field">
-                    <span><IconCalendar size={11}/> &nbsp;To</span>
-                    <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-                </label>
+            <section className="rise d2 sales-range-controls" style={{ marginBottom: 18 }}>
+                <SalesDateField label="From" value={from} onChange={setFrom} />
+                <SalesDateField label="To" value={to} onChange={setTo} />
                 <button className="btn btn-ghost" onClick={loadCore} disabled={busy}
                         style={{ padding: '11px 16px', fontSize: 11 }}>
                     <IconRotate size={13}/> {busy ? 'Loading…' : 'Refresh'}
@@ -341,13 +384,13 @@ export const SalesDashboard = () => {
             {/* 1.  TIME PULSE — MTD vs Last Month MTD vs Last Year MTD     */}
             {/* ═══════════════════════════════════════════════════════════ */}
             <SectionHeader accent="var(--accent)">
-                Time Pulse · MTD vs last month / last year (through {pulse?.asOf || yesterdayStr})
+                Time Pulse · MTD vs last month / last year (through {prettyDate(pulse?.asOf || yesterdayStr)})
             </SectionHeader>
             <section className="rise d2" style={{ marginBottom: 24 }}>
                 <div className="kpi-grid sales-pulse-grid">
                     {/* THIS MTD */}
                     <article className="kpi-card" style={{ borderTop: '3px solid var(--accent)' }}>
-                        <div className="label">This MTD ({pulse?.thisMtd?.window?.from?.slice(5)} → {pulse?.thisMtd?.window?.to?.slice(5)})</div>
+                        <div className="label">This MTD ({prettyDate(pulse?.thisMtd?.window?.from)} to {prettyDate(pulse?.thisMtd?.window?.to)})</div>
                         <div className="value" title={fmtRsFull(pulse?.thisMtd?.totals?.value)}>
                             {fmtRs(pulse?.thisMtd?.totals?.value)}
                         </div>
@@ -362,7 +405,7 @@ export const SalesDashboard = () => {
 
                     {/* LM MTD */}
                     <article className="kpi-card">
-                        <div className="label">Last Month MTD ({pulse?.lmMtd?.window?.from?.slice(5)} → {pulse?.lmMtd?.window?.to?.slice(5)})</div>
+                        <div className="label">Last Month MTD ({prettyDate(pulse?.lmMtd?.window?.from)} to {prettyDate(pulse?.lmMtd?.window?.to)})</div>
                         <div className="value" title={fmtRsFull(pulse?.lmMtd?.totals?.value)}>
                             {fmtRs(pulse?.lmMtd?.totals?.value)}
                         </div>
@@ -377,7 +420,7 @@ export const SalesDashboard = () => {
 
                     {/* LY MTD */}
                     <article className="kpi-card">
-                        <div className="label">Last Year MTD ({pulse?.lyMtd?.window?.from?.slice(5)} → {pulse?.lyMtd?.window?.to?.slice(5)})</div>
+                        <div className="label">Last Year MTD ({prettyDate(pulse?.lyMtd?.window?.from)} to {prettyDate(pulse?.lyMtd?.window?.to)})</div>
                         <div className="value" title={fmtRsFull(pulse?.lyMtd?.totals?.value)}>
                             {fmtRs(pulse?.lyMtd?.totals?.value)}
                         </div>
@@ -471,12 +514,125 @@ export const SalesDashboard = () => {
             {/* ═══════════════════════════════════════════════════════════ */}
             {/* 2.  YESTERDAY + TODAY snapshot with main-cat ratio          */}
             {/* ═══════════════════════════════════════════════════════════ */}
+            <SectionHeader>Daily Showroom Mix ({prettyDate(daily?.date || dailyDate)} vs {prettyDate(daily?.compareDate || prevDateYMD(dailyDate))})</SectionHeader>
+            <section id="daily-showroom-mix" className="rise d2 panel sales-daily-mix-panel" style={{ marginBottom: 24 }}>
+                <div className="panel-head sales-daily-head">
+                    <div>
+                        <h3>Showroom-wise category ratio</h3>
+                        <p>Selected day total, previous day total, and master-category mix per showroom.</p>
+                    </div>
+                    <div className="sales-range-controls sales-inline-date-controls">
+                        <SalesDateField label="Date" value={dailyDate} onChange={setDailyDate} />
+                        <button className="btn btn-ghost" onClick={() => loadDaily(dailyDate)} disabled={busyDaily}
+                                style={{ padding: '11px 16px', fontSize: 11 }}>
+                            <IconRotate size={13}/> {busyDaily ? 'Loading...' : 'Refresh'}
+                        </button>
+                    </div>
+                </div>
+
+                <div className="sales-day-grid sales-daily-summary">
+                    <article className="kpi-card">
+                        <div className="label">{prettyDate(daily?.date || dailyDate)} total</div>
+                        <div className="value" title={fmtRsFull(daily?.selectedDay?.totals?.value)}>
+                            {fmtRs(daily?.selectedDay?.totals?.value)}
+                        </div>
+                        <p className="hint">{fmtN(daily?.selectedDay?.totals?.bills)} bills · {fmtN(daily?.selectedDay?.totals?.pieces)} pieces</p>
+                        <CategoryMixBar cats={daily?.selectedDay?.byCategory || []} height={8} />
+                    </article>
+                    <article className="kpi-card">
+                        <div className="label">{prettyDate(daily?.compareDate || prevDateYMD(dailyDate))} total</div>
+                        <div className="value" title={fmtRsFull(daily?.previousDay?.totals?.value)}>
+                            {fmtRs(daily?.previousDay?.totals?.value)}
+                        </div>
+                        <p className="hint">{fmtN(daily?.previousDay?.totals?.bills)} bills · {fmtN(daily?.previousDay?.totals?.pieces)} pieces</p>
+                        <CategoryMixBar cats={daily?.previousDay?.byCategory || []} height={8} />
+                    </article>
+                </div>
+
+                {busyDaily && <div className="empty">Loading showroom mix...</div>}
+                {!busyDaily && daily && (
+                    <>
+                        <div className="sales-daily-cards">
+                            {(daily.rows || []).map((r) => (
+                                <article className="sales-daily-card" key={r.key || r.name}>
+                                    <div className="sales-daily-card-top">
+                                        <button type="button" onClick={() => openBranchDetail(r.code)}>
+                                            {r.code || r.name}
+                                        </button>
+                                        <GrowthPill pct={r.growth} size={12} />
+                                    </div>
+                                    <div className="sales-daily-card-value">
+                                        <span title={fmtRsFull(r.value)}>{fmtRs(r.value)}</span>
+                                        <small>Prev {fmtRs(r.previous?.value)}</small>
+                                    </div>
+                                    <CategoryMixBar cats={r.byCategory || []} height={10} />
+                                    <div className="sales-daily-cat-grid">
+                                        {CAT_ORDER.map((slug) => {
+                                            const c = catMetric(r.byCategory || [], slug);
+                                            return (
+                                                <div key={slug}>
+                                                    <span style={{ color: CAT_COLOR(slug) }}>{CAT_LABEL(slug)}</span>
+                                                    <strong>{Number(c.pct || 0).toFixed(1)}%</strong>
+                                                    <small title={fmtRsFull(c.value)}>{fmtRs(c.value)}</small>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </article>
+                            ))}
+                            {!daily.rows?.length && <div className="empty">No showroom sales for this date.</div>}
+                        </div>
+
+                        <div className="table-wrap sales-daily-table-wrap">
+                            <table className="data-table sales-daily-table">
+                                <thead>
+                                    <tr>
+                                        <th>Showroom</th>
+                                        <th className="num">{prettyDate(daily.date)}</th>
+                                        <th className="num">{prettyDate(daily.compareDate)}</th>
+                                        <th className="num">Growth</th>
+                                        {CAT_ORDER.map((slug) => <th key={slug} className="num">{CAT_LABEL(slug)}</th>)}
+                                        <th>Ratio</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {(daily.rows || []).map((r) => (
+                                        <tr key={r.key || r.name}>
+                                            <td>
+                                                <button type="button" className="sales-link-cell" onClick={() => openBranchDetail(r.code)}>
+                                                    {r.name}
+                                                </button>
+                                            </td>
+                                            <td className="num" title={fmtRsFull(r.value)}>{fmtRs(r.value)}</td>
+                                            <td className="num" title={fmtRsFull(r.previous?.value)}>{fmtRs(r.previous?.value)}</td>
+                                            <td className="num"><GrowthPill pct={r.growth} /></td>
+                                            {CAT_ORDER.map((slug) => {
+                                                const c = catMetric(r.byCategory || [], slug);
+                                                return (
+                                                    <td key={slug} className="num" title={fmtRsFull(c.value)}>
+                                                        {Number(c.pct || 0).toFixed(1)}%
+                                                    </td>
+                                                );
+                                            })}
+                                            <td><CategoryMixBar cats={r.byCategory || []} height={8} /></td>
+                                        </tr>
+                                    ))}
+                                    {!daily.rows?.length && (
+                                        <tr><td colSpan={9} className="empty">No showroom sales for this date.</td></tr>
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </>
+                )}
+            </section>
+
             <SectionHeader>Yesterday + Today (live)</SectionHeader>
             <section className="rise d2" style={{ marginBottom: 24 }}>
                 <div className="sales-day-grid">
                     {/* YESTERDAY */}
                     <article className="kpi-card" style={{ borderLeft: '3px solid var(--text-muted)' }}>
-                        <div className="label">Yesterday ({yesterdayStr}) · closed</div>
+                        <div className="label">Yesterday ({prettyDate(yesterdayStr)}) · closed</div>
                         <div className="value" title={fmtRsFull(yest?.totals?.value)}>{fmtRs(yest?.totals?.value)}</div>
                         <p className="hint">
                             {fmtN(yest?.totals?.bills)} bills · {fmtN(yest?.totals?.pieces)} pieces · avg{' '}
@@ -490,7 +646,7 @@ export const SalesDashboard = () => {
 
                     {/* TODAY (live) */}
                     <article className="kpi-card" style={{ borderLeft: '3px solid var(--accent)' }}>
-                        <div className="label">Today ({todayStr}) · live, partial</div>
+                        <div className="label">Today ({prettyDate(todayStr)}) · live, partial</div>
                         <div className="value" title={fmtRsFull(today?.totals?.value)}>{fmtRs(today?.totals?.value)}</div>
                         <p className="hint">
                             {fmtN(today?.totals?.bills)} bills · {fmtN(today?.totals?.pieces)} pieces · avg{' '}
@@ -507,7 +663,7 @@ export const SalesDashboard = () => {
             {/* ═══════════════════════════════════════════════════════════ */}
             {/* 3.  CUSTOM RANGE — KPI strip + category cards               */}
             {/* ═══════════════════════════════════════════════════════════ */}
-            <SectionHeader>Custom Range ({from} → {to})</SectionHeader>
+            <SectionHeader>Custom Range ({prettyDate(from)} to {prettyDate(to)})</SectionHeader>
             <section className="kpi-grid rise d2" style={{ marginBottom: 18 }}>
                 <article className="kpi-card">
                     <div className="label">Sale value</div>
@@ -717,7 +873,7 @@ export const SalesDashboard = () => {
                                                         <div style={{ fontSize: 11, color: 'var(--text-muted)',
                                                                        textTransform: 'uppercase', letterSpacing: '0.2em',
                                                                        marginBottom: 8, fontWeight: 600 }}>
-                                                            Category mix for {from} → {to}
+                                                            Category mix for {prettyDate(from)} to {prettyDate(to)}
                                                         </div>
                                                         <CategoryMixBar cats={r.byCategory || []} height={12} />
                                                         <CategoryMixLegend cats={r.byCategory || []} />

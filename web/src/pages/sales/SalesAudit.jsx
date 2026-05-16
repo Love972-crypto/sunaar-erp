@@ -6,6 +6,7 @@ import {
     IconShield, IconSearch, IconRotate, IconDownload, IconCalendar,
 } from '../../components/ui/Icons.jsx';
 import { Pagination } from '../../components/ui/Pagination.jsx';
+import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
@@ -100,15 +101,9 @@ export const SalesAudit = () => {
             </section>
 
             {/* Filters */}
-            <section className="rise d2" style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap', marginBottom: 18 }}>
-                <label className="date-field">
-                    <span><IconCalendar size={11}/> &nbsp;From</span>
-                    <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-                </label>
-                <label className="date-field">
-                    <span><IconCalendar size={11}/> &nbsp;To</span>
-                    <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-                </label>
+            <section className="rise d2 sales-range-controls sales-audit-controls" style={{ marginBottom: 18 }}>
+                <SalesDateField label="From" value={from} onChange={setFrom} />
+                <SalesDateField label="To" value={to} onChange={setTo} />
                 <label className="date-field" style={{ minWidth: 220 }}>
                     <span>RSO filter</span>
                     <div className="search-control">

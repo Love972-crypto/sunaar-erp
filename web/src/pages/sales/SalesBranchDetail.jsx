@@ -7,11 +7,12 @@ import {
     IconArrowL, IconCalendar, IconRotate, IconDownload,
     IconChevR, IconChevD, IconCircle,
 } from '../../components/ui/Icons.jsx';
+import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv } from '../../utils/csv.js';
-import { compactRs, fullRs, prettyMonth } from '../../utils/numberFormat.js';
+import { compactRs, fullRs, prettyMonth, prettyDate } from '../../utils/numberFormat.js';
 
 const fmtN     = (n) => Number(n || 0).toLocaleString('en-IN');
 const fmtRs    = (n) => compactRs(n);
@@ -175,15 +176,9 @@ export const SalesBranchDetail = () => {
                 </p>
             </section>
 
-            <section className="rise d2" style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap', marginBottom: 18 }}>
-                <label className="date-field">
-                    <span><IconCalendar size={11}/> &nbsp;From</span>
-                    <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-                </label>
-                <label className="date-field">
-                    <span><IconCalendar size={11}/> &nbsp;To</span>
-                    <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-                </label>
+            <section className="rise d2 sales-range-controls" style={{ marginBottom: 18 }}>
+                <SalesDateField label="From" value={from} onChange={setFrom} />
+                <SalesDateField label="To" value={to} onChange={setTo} />
                 <button className="btn btn-ghost" onClick={load} disabled={busy}
                         style={{ padding: '11px 16px', fontSize: 11 }}>
                     <IconRotate size={13}/> {busy ? 'Loading…' : 'Refresh'}
@@ -225,7 +220,7 @@ export const SalesBranchDetail = () => {
 
             <section className="rise d2 panel" style={{ marginBottom: 18 }}>
                 <div className="panel-head">
-                    <h3>Category Mix ({from} → {to})</h3>
+                    <h3>Category Mix ({prettyDate(from)} to {prettyDate(to)})</h3>
                     <p>Gold / Diamond / PJWS / Others split for this showroom.</p>
                 </div>
                 <div style={{ padding: '6px 4px 4px' }}>

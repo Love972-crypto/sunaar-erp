@@ -9,11 +9,12 @@ import {
     IconChevR, IconChevD,
 } from '../../components/ui/Icons.jsx';
 import { Pagination } from '../../components/ui/Pagination.jsx';
+import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
-import { compactRs, fullRs, prettyMonth } from '../../utils/numberFormat.js';
+import { compactRs, fullRs, prettyMonth, prettyDate } from '../../utils/numberFormat.js';
 
 /* ─── Date helpers (IST) ──────────────────────────────────────────────── */
 const todayYMD = () => {
@@ -301,15 +302,9 @@ export const SalesCategory = () => {
                 <p className="tag">{meta.desc} CEO pulse, 13-month trend, showroom + RSO breakdown.</p>
             </section>
 
-            <section className="rise d2" style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap', marginBottom: 18 }}>
-                <label className="date-field">
-                    <span><IconCalendar size={11}/> &nbsp;From</span>
-                    <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-                </label>
-                <label className="date-field">
-                    <span><IconCalendar size={11}/> &nbsp;To</span>
-                    <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-                </label>
+            <section className="rise d2 sales-range-controls" style={{ marginBottom: 18 }}>
+                <SalesDateField label="From" value={from} onChange={setFrom} />
+                <SalesDateField label="To" value={to} onChange={setTo} />
                 <button className="btn btn-ghost" onClick={loadCore} disabled={busy}
                         style={{ padding: '11px 16px', fontSize: 11 }}>
                     <IconRotate size={13}/> {busy ? 'Loading…' : 'Refresh'}
@@ -318,7 +313,7 @@ export const SalesCategory = () => {
 
             {/* TIME PULSE — MTD vs LM-MTD vs LY-MTD (scoped to this category) */}
             <SectionHeader accent="var(--accent)">
-                Time Pulse · MTD vs last month / last year (through {pulse?.asOf || yesterdayStr})
+                Time Pulse · MTD vs last month / last year (through {prettyDate(pulse?.asOf || yesterdayStr)})
             </SectionHeader>
             <section className="rise d2" style={{ marginBottom: 24 }}>
                 <div className="kpi-grid sales-pulse-grid">
@@ -330,7 +325,7 @@ export const SalesCategory = () => {
                         <p className="hint">{fmtN(pulse?.thisMtd?.totals?.bills)} bills · {fmtN(pulse?.thisMtd?.totals?.pieces)} pieces</p>
                     </article>
                     <article className="kpi-card">
-                        <div className="label">Last Month MTD ({pulse?.lmMtd?.window?.from?.slice(5)} → {pulse?.lmMtd?.window?.to?.slice(5)})</div>
+                        <div className="label">Last Month MTD ({prettyDate(pulse?.lmMtd?.window?.from)} to {prettyDate(pulse?.lmMtd?.window?.to)})</div>
                         <div className="value" title={fmtRsFull(pulse?.lmMtd?.totals?.value)}>
                             {fmtRs(pulse?.lmMtd?.totals?.value)}
                         </div>
@@ -340,7 +335,7 @@ export const SalesCategory = () => {
                         </p>
                     </article>
                     <article className="kpi-card">
-                        <div className="label">Last Year MTD ({pulse?.lyMtd?.window?.from?.slice(5)} → {pulse?.lyMtd?.window?.to?.slice(5)})</div>
+                        <div className="label">Last Year MTD ({prettyDate(pulse?.lyMtd?.window?.from)} to {prettyDate(pulse?.lyMtd?.window?.to)})</div>
                         <div className="value" title={fmtRsFull(pulse?.lyMtd?.totals?.value)}>
                             {fmtRs(pulse?.lyMtd?.totals?.value)}
                         </div>
@@ -394,7 +389,7 @@ export const SalesCategory = () => {
             <section className="rise d2" style={{ marginBottom: 24 }}>
                 <div className="sales-day-grid">
                     <article className="kpi-card" style={{ borderLeft: '3px solid var(--text-muted)' }}>
-                        <div className="label">Yesterday ({yesterdayStr}) · closed</div>
+                        <div className="label">Yesterday ({prettyDate(yesterdayStr)}) · closed</div>
                         <div className="value" title={fmtRsFull(yest?.totals?.value)}>{fmtRs(yest?.totals?.value)}</div>
                         <p className="hint">
                             {fmtN(yest?.totals?.bills)} bills · {fmtN(yest?.totals?.pieces)} pieces · avg{' '}
@@ -402,7 +397,7 @@ export const SalesCategory = () => {
                         </p>
                     </article>
                     <article className="kpi-card" style={{ borderLeft: `3px solid ${meta.color}` }}>
-                        <div className="label">Today ({todayStr}) · live, partial</div>
+                        <div className="label">Today ({prettyDate(todayStr)}) · live, partial</div>
                         <div className="value" title={fmtRsFull(today?.totals?.value)}>{fmtRs(today?.totals?.value)}</div>
                         <p className="hint">
                             {fmtN(today?.totals?.bills)} bills · {fmtN(today?.totals?.pieces)} pieces · avg{' '}
@@ -413,7 +408,7 @@ export const SalesCategory = () => {
             </section>
 
             {/* CUSTOM RANGE — KPIs scoped to category */}
-            <SectionHeader>Custom Range ({from} → {to})</SectionHeader>
+            <SectionHeader>Custom Range ({prettyDate(from)} to {prettyDate(to)})</SectionHeader>
             <section className="kpi-grid rise d2" style={{ marginBottom: 18 }}>
                 <article className="kpi-card">
                     <div className="label">Sale value</div>

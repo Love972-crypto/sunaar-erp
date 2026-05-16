@@ -954,6 +954,7 @@ const paginatedList = async ({
             const value = Number(r.value) || 0;
             const key   = String(r.group_key);
             const out = {
+                key,
                 name:      r.name,
                 pieces:    Number(r.pieces) || 0,
                 bills:     Number(r.bills)  || 0,
