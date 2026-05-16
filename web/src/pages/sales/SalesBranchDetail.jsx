@@ -242,7 +242,7 @@ export const SalesBranchDetail = () => {
                     )}
                 </div>
                 <div className="table-wrap">
-                    <table className="data-table">
+                    <table className="data-table sales-trend-table">
                         <thead>
                             <tr>
                                 <th>Month</th>
@@ -324,7 +324,7 @@ export const SalesBranchDetail = () => {
                             {(data?.rsos || []).map((r, i) => {
                                 const clickable = r.name && r.name !== '(UNASSIGNED)';
                                 return (
-                                    <tr key={r.name || i}
+                                    <tr key={`${r.name || '_'}-${i}`}
                                         onClick={() => clickable && openRso(r.name)}
                                         style={{ cursor: clickable ? 'pointer' : 'default' }}
                                         title={clickable ? 'Click for 13-month RSO profile' : ''}>
@@ -332,7 +332,7 @@ export const SalesBranchDetail = () => {
                                         <td className="num">{fmtN(r.pieces)}</td>
                                         <td className="num">{fmtN(r.bills)}</td>
                                         <td className="num" title={fmtRsFull(r.value)}>{fmtRs(r.value)}</td>
-                                        <td className="num">{r.pct}%</td>
+                                        <td className="num">{Number(r.pct || 0).toFixed(1)}%</td>
                                     </tr>
                                 );
                             })}
@@ -366,7 +366,7 @@ export const SalesBranchDetail = () => {
                                     <td><strong>{s.subcat}</strong></td>
                                     <td className="num">{fmtN(s.pieces)}</td>
                                     <td className="num" title={fmtRsFull(s.value)}>{fmtRs(s.value)}</td>
-                                    <td className="num">{s.pct}%</td>
+                                    <td className="num">{Number(s.pct || 0).toFixed(1)}%</td>
                                 </tr>
                             ))}
                             {!data?.subCategories?.length && (

@@ -261,7 +261,7 @@ export const SalesRsoDetail = () => {
                     )}
                 </div>
                 <div className="table-wrap">
-                    <table className="data-table">
+                    <table className="data-table sales-trend-table">
                         <thead>
                             <tr>
                                 <th>Month</th>
@@ -349,7 +349,7 @@ export const SalesRsoDetail = () => {
                                     <td className="num">{fmtN(b.pieces)}</td>
                                     <td className="num">{fmtN(b.bills)}</td>
                                     <td className="num" title={fmtRsFull(b.value)}>{fmtRs(b.value)}</td>
-                                    <td className="num">{b.pct}%</td>
+                                    <td className="num">{Number(b.pct || 0).toFixed(1)}%</td>
                                 </tr>
                             ))}
                             {!data?.branches?.length && (
@@ -382,7 +382,7 @@ export const SalesRsoDetail = () => {
                                     <td><strong>{s.subcat}</strong></td>
                                     <td className="num">{fmtN(s.pieces)}</td>
                                     <td className="num" title={fmtRsFull(s.value)}>{fmtRs(s.value)}</td>
-                                    <td className="num">{s.pct}%</td>
+                                    <td className="num">{Number(s.pct || 0).toFixed(1)}%</td>
                                 </tr>
                             ))}
                             {!data?.subCategories?.length && (

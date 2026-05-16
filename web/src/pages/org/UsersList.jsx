@@ -78,6 +78,7 @@ export const UsersList = () => {
     const [statusFilter, setStatusF] = useState([]);       // multi (Active/Inactive)
     const [branchFilter, setBrF]     = useState([]);       // multi
     const [page, setPage]            = useState(1);
+    const [perPage, setPerPage]      = useState(PER_PAGE);
     const [branches, setBranches] = useState([]);
     const [drawer, setDrawer]     = useState({ open: false, editing: null });
     const [form, setForm]         = useState(EMPTY);
@@ -97,7 +98,7 @@ export const UsersList = () => {
                 is_active: statusFilter,
                 branch_id: branchFilter,
                 page,
-                perPage:   PER_PAGE,
+                perPage,
             });
             setData(res);
         } catch (err) {
@@ -106,7 +107,7 @@ export const UsersList = () => {
     };
 
     useEffect(() => { load(); /* eslint-disable-line */ },
-        [q, statusFilter, branchFilter, page]);
+        [q, statusFilter, branchFilter, page, perPage]);
 
     const branchOptions = useMemo(
         () => branches.map((b) => ({
@@ -254,6 +255,7 @@ export const UsersList = () => {
                 pages={data.pagination.pages}
                 perPage={data.pagination.perPage}
                 onPage={setPage}
+                onPerPage={(v) => { setPage(1); setPerPage(v); }}
                 searchValue={q}
                 onSearch={(v) => { setPage(1); setQ(v); }}
                 loading={busy}
@@ -291,7 +293,9 @@ export const UsersList = () => {
                                 style={{ padding: '10px 14px', fontSize: 11 }}>
                             <IconUpload size={13}/> Bulk
                         </button>
-                        <button className="btn btn-ghost" onClick={() => orgApi.usersExport()}
+                        <button className="btn btn-ghost"
+                                onClick={() => orgApi.usersExport()
+                                    .catch((err) => toast.error(getApiErrorMessage(err, 'Export failed.')))}
                                 style={{ padding: '10px 14px', fontSize: 11 }}>
                             <IconDownload size={13}/> Export
                         </button>

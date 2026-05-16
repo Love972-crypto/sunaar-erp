@@ -135,11 +135,13 @@ export const StockCategory = () => {
     const [busyTbl, setBusyTbl]   = useState(false);
     const [busyIns, setBusyIns]   = useState(false);
     const [page, setPage]         = useState(1);
+    const [perPage, setPerPage]   = useState(PAGE_SIZE);
     const [showTags, setShowTags] = useState(false);
 
     /* Dead stock list state (paginated, searchable, sort-toggleable) */
     const [dead, setDead]               = useState(null);
     const [deadPage, setDeadPage]       = useState(1);
+    const [deadPerPage, setDeadPerPage] = useState(PAGE_SIZE);
     const [deadQ, setDeadQ]             = useState('');
     const [deadDebouncedQ, setDeadDQ]   = useState('');
     const [deadSortBy, setDeadSortBy]   = useState('age');   // 'age' | 'age_ho'
@@ -148,6 +150,7 @@ export const StockCategory = () => {
     /* Vendor list state */
     const [ven, setVen]                 = useState(null);
     const [venPage, setVenPage]         = useState(1);
+    const [venPerPage, setVenPerPage]   = useState(PAGE_SIZE);
     const [venQ, setVenQ]               = useState('');
     const [venDebouncedQ, setVenDQ]     = useState('');
     const [venSortBy, setVenSortBy]     = useState('weight'); // 'weight' | 'age' | 'age_ho'
@@ -156,6 +159,7 @@ export const StockCategory = () => {
     /* Showroom list state */
     const [sh, setSh]                   = useState(null);
     const [shPage, setShPage]           = useState(1);
+    const [shPerPage, setShPerPage]     = useState(PAGE_SIZE);
     const [shQ, setShQ]                 = useState('');
     const [shDebouncedQ, setShDQ]       = useState('');
     const [shSortBy, setShSortBy]       = useState('weight');
@@ -168,6 +172,7 @@ export const StockCategory = () => {
     /* Size list state */
     const [sz, setSz]                   = useState(null);
     const [szPage, setSzPage]           = useState(1);
+    const [szPerPage, setSzPerPage]     = useState(PAGE_SIZE);
     const [szQ, setSzQ]                 = useState('');
     const [szDebouncedQ, setSzDQ]       = useState('');
     const [szSortBy, setSzSortBy]       = useState('weight');
@@ -212,7 +217,7 @@ export const StockCategory = () => {
         setBusyTbl(true);
         try {
             const res = await stockApi.byCategory(cat, {
-                date, q: debouncedQ, page: nextPage, perPage: PAGE_SIZE,
+                date, q: debouncedQ, page: nextPage, perPage,
             });
             setData(res);
         } catch (err) {
@@ -224,7 +229,7 @@ export const StockCategory = () => {
         setBusyDead(true);
         try {
             const res = await stockApi.deadStock(cat, {
-                date, page: nextPage, perPage: PAGE_SIZE,
+                date, page: nextPage, perPage: deadPerPage,
                 q: deadDebouncedQ, sortBy: deadSortBy,
             });
             setDead(res);
@@ -237,7 +242,7 @@ export const StockCategory = () => {
         setBusyVen(true);
         try {
             const res = await stockApi.vendors(cat, {
-                date, page: nextPage, perPage: PAGE_SIZE,
+                date, page: nextPage, perPage: venPerPage,
                 q: venDebouncedQ, sortBy: venSortBy,
             });
             setVen(res);
@@ -250,7 +255,7 @@ export const StockCategory = () => {
         setBusySh(true);
         try {
             const res = await stockApi.showrooms(cat, {
-                date, page: nextPage, perPage: PAGE_SIZE,
+                date, page: nextPage, perPage: shPerPage,
                 q: shDebouncedQ, sortBy: shSortBy,
             });
             setSh(res);
@@ -273,7 +278,7 @@ export const StockCategory = () => {
         setBusySz(true);
         try {
             const res = await stockApi.products(cat, {
-                date, page: nextPage, perPage: PAGE_SIZE,
+                date, page: nextPage, perPage: szPerPage,
                 q: szDebouncedQ, sortBy: szSortBy,
             });
             setSz(res);
@@ -302,6 +307,11 @@ export const StockCategory = () => {
         loadSh(nextPage);
     };
 
+    const handleSizePage = (nextPage) => {
+        setSzPage(nextPage);
+        loadSz(nextPage);
+    };
+
     /* Insights reload when date / category changes. */
     useEffect(() => {
         loadInsights();
@@ -313,21 +323,21 @@ export const StockCategory = () => {
         setDeadPage(1);
         loadDead(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [cat, date, deadDebouncedQ, deadSortBy]);
+    }, [cat, date, deadDebouncedQ, deadSortBy, deadPerPage]);
 
     /* Vendor list reload */
     useEffect(() => {
         setVenPage(1);
         loadVen(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [cat, date, venDebouncedQ, venSortBy]);
+    }, [cat, date, venDebouncedQ, venSortBy, venPerPage]);
 
     /* Showroom list reload */
     useEffect(() => {
         setShPage(1);
         loadSh(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [cat, date, shDebouncedQ, shSortBy]);
+    }, [cat, date, shDebouncedQ, shSortBy, shPerPage]);
 
     /* Pagination reloads (page > 1) for each section */
     useEffect(() => { if (deadPage > 1) loadDead(deadPage);
@@ -351,7 +361,7 @@ export const StockCategory = () => {
         setSzPage(1);
         loadSz(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [cat, date, szDebouncedQ, szSortBy]);
+    }, [cat, date, szDebouncedQ, szSortBy, szPerPage]);
     useEffect(() => { if (szPage   > 1) loadSz(szPage);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [szPage]);
@@ -362,7 +372,7 @@ export const StockCategory = () => {
         setPage(1);
         loadTable(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [showTags, cat, date, debouncedQ]);
+    }, [showTags, cat, date, debouncedQ, perPage]);
 
     const unit = insights?.unit || (cat === 'diamond' ? 'ct' : 'g');
 
@@ -515,21 +525,13 @@ export const StockCategory = () => {
                 <p className="tag">{meta.desc}</p>
             </section>
 
-            {/* Date control */}
-            <section className="rise d2 panel" style={{ marginBottom: 18 }}>
-                <div className="report-head" style={{ marginBottom: 0 }}>
-                    <div>
-                        <h3>Snapshot</h3>
-                        <p>CEO-grade view: age, vendors, showrooms, action items.</p>
-                    </div>
-                    <div className="report-controls">
-                        <DateDisplayField label="Date" value={date} onChange={setDate} className="stock-date-field" />
-                        <button className="btn btn-ghost" onClick={loadInsights} disabled={busyIns}
-                                style={{ padding: '11px 16px', fontSize: 11 }}>
-                            <IconRotate size={13}/> {busyIns ? 'Loading…' : 'Reload'}
-                        </button>
-                    </div>
-                </div>
+            {/* Date control — flat row (same style as Stock Overview top bar) */}
+            <section className="rise d2 stock-snapshot-controls" style={{ marginBottom: 18 }}>
+                <DateDisplayField label="Snapshot date" value={date} onChange={setDate} className="stock-date-field" />
+                <button className="btn btn-ghost" onClick={loadInsights} disabled={busyIns}
+                        style={{ padding: '11px 16px', fontSize: 11 }}>
+                    <IconRotate size={13}/> {busyIns ? 'Loading…' : 'Reload'}
+                </button>
             </section>
 
             {/* Alerts */}
@@ -668,15 +670,15 @@ export const StockCategory = () => {
                     )}
                 </div>
 
-                {busySz && <div className="empty">Loading products…</div>}
-                {!busySz && sz && (
+                {busySz && !sz && <div className="empty">Loading products…</div>}
+                {sz && (
                     <>
                         <div className="result-meta" style={{ marginBottom: 8 }}>
                             <span><strong>{fmtN(sz.total, 0)}</strong> products</span>
                             {szDebouncedQ && <span>matching "{szDebouncedQ}"</span>}
                             <span>Showing {sz.rows.length} on this page</span>
                         </div>
-                        <div className="table-wrap">
+                        <div className={`table-wrap ${busySz ? 'is-busy' : ''}`}>
                             <table className="data-table">
                                 <thead>
                                     <tr>
@@ -715,13 +717,14 @@ export const StockCategory = () => {
                                 </tbody>
                             </table>
                         </div>
-                        {sz.total > PAGE_SIZE && (
+                        {sz.total > 0 && (
                             <Pagination
                                 page={sz.page}
                                 pages={sz.pages}
                                 total={sz.total}
                                 perPage={sz.perPage}
-                                onPage={setSzPage}
+                                onPage={handleSizePage}
+                                onPerPage={(v) => { setSzPage(1); setSzPerPage(v); }}
                             />
                         )}
                     </>
@@ -804,13 +807,14 @@ export const StockCategory = () => {
                                         deadPct={v.deadPct} />
                             ))}
                         </div>
-                        {ven.total > PAGE_SIZE && (
+                        {ven.total > 0 && (
                             <Pagination
                                 page={ven.page}
                                 pages={ven.pages}
                                 total={ven.total}
                                 perPage={ven.perPage}
                                 onPage={handleVendorPage}
+                                onPerPage={(v) => { setVenPage(1); setVenPerPage(v); }}
                             />
                         )}
                     </>
@@ -917,13 +921,14 @@ export const StockCategory = () => {
                                 </tbody>
                             </table>
                         </div>
-                        {sh.total > PAGE_SIZE && (
+                        {sh.total > 0 && (
                             <Pagination
                                 page={sh.page}
                                 pages={sh.pages}
                                 total={sh.total}
                                 perPage={sh.perPage}
                                 onPage={handleShowroomPage}
+                                onPerPage={(v) => { setShPage(1); setShPerPage(v); }}
                             />
                         )}
                     </>
@@ -1034,13 +1039,14 @@ export const StockCategory = () => {
                                 </tbody>
                             </table>
                         </div>
-                        {dead.total > PAGE_SIZE && (
+                        {dead.total > 0 && (
                             <Pagination
                                 page={dead.page}
                                 pages={dead.pages}
                                 total={dead.total}
                                 perPage={dead.perPage}
                                 onPage={handleDeadPage}
+                                onPerPage={(v) => { setDeadPage(1); setDeadPerPage(v); }}
                             />
                         )}
                     </>
@@ -1139,10 +1145,11 @@ export const StockCategory = () => {
                                 </div>
                                 <Pagination
                                     page={page}
-                                    pages={data.pagination?.pages || Math.max(1, Math.ceil((data.total || 0) / PAGE_SIZE))}
+                                    pages={data.pagination?.pages || Math.max(1, Math.ceil((data.total || 0) / perPage))}
                                     total={data.total || 0}
                                     perPage={data.pagination?.perPage || PAGE_SIZE}
                                     onPage={handleTagPage}
+                                    onPerPage={(v) => { setPage(1); setPerPage(v); }}
                                 />
                             </>
                         )}

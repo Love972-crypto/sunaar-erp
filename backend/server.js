@@ -13,6 +13,23 @@ import salesRoutes   from './src/routes/sales.routes.js';
 import { startStockCron } from './src/cron/stockDaily.js';
 import { startSalesCron } from './src/cron/salesDaily.js';
 
+/* ─── Boot-time secret validation ──────────────────────────────────────
+ * Refuse to start if JWT_SECRET is missing, too short, or still the
+ * .env.example placeholder. A weak/placeholder secret means anyone with
+ * the source can forge tokens. */
+const SECRET_PLACEHOLDERS = new Set([
+    'change-this-to-a-long-random-string',
+    'changeme', 'secret', 'your-secret-here',
+]);
+{
+    const s = process.env.JWT_SECRET;
+    if (!s || s.length < 32 || SECRET_PLACEHOLDERS.has(s.trim().toLowerCase())) {
+        console.error('\n  ✗ JWT_SECRET is missing, too short (< 32 chars), or still the example placeholder.');
+        console.error('    Set a strong random secret in .env before booting.\n');
+        process.exit(1);
+    }
+}
+
 const app = express();
 
 app.set('trust proxy', 1);
@@ -29,7 +46,9 @@ app.use(cors({
         if (!origin)                          return cb(null, true);   // curl, native apps
         if (isDev && localhostRe.test(origin)) return cb(null, true);
         if (allowList.includes(origin))        return cb(null, true);
-        return cb(new Error(`CORS: origin ${origin} not allowed`));
+        /* Reject cleanly (browser sees a CORS denial) instead of throwing —
+         * throwing turns into a 500 with a stack trace exposed to clients. */
+        return cb(null, false);
     },
     credentials: true,
 }));
@@ -58,12 +77,12 @@ const server = app.listen(PORT, () => {
     console.log(`\n  ⟡ Sunaar — The Jeweller  •  API on http://localhost:${PORT}\n`);
 });
 
-// Allow long-running SP reports (up to 10 minutes).  Node's default timeout
-// would otherwise kill slow queries mid-flight.
-server.requestTimeout = 0;                  // no per-request timeout
-server.headersTimeout = 605 * 1000;
+/* Allow long-running SP reports (up to 10 minutes) but cap per-request
+ * time to prevent slow-loris exhaustion of the small PG/MSSQL pools. */
+server.requestTimeout   = 11 * 60 * 1000;   // 11 min — covers the 10-min report cap with headroom
+server.headersTimeout   = 605 * 1000;
 server.keepAliveTimeout = 600 * 1000;
-server.setTimeout(10 * 60 * 1000);
+server.setTimeout(11 * 60 * 1000);
 
 if (process.env.DISABLE_CRONS === '1') {
     console.log('Crons disabled for this process (DISABLE_CRONS=1).');

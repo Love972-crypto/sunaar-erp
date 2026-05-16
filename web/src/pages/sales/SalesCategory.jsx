@@ -29,6 +29,11 @@ const yesterdayYMD = () => {
     const d = new Date(); d.setDate(d.getDate() - 1);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
+const prevDateYMD = (yyyyMMdd) => {
+    const [y, m, d] = String(yyyyMMdd).split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d) - 24 * 60 * 60 * 1000);
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+};
 
 const PAGE_SIZE = 20;
 const fmtN  = (n, digits = 0) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: digits });
@@ -45,6 +50,16 @@ const META = {
     'other':      { label: 'Other Sales',      icon: IconBox,    color: '#64748b',
                     desc: 'Sales of items not classified under the three main buckets.' },
 };
+
+const CAT_META = {
+    'gold-plain':        { label: 'Gold Plain', color: '#c89537' },
+    'diamond-jewellery': { label: 'Diamond',    color: '#4f46e5' },
+    'pjws':              { label: 'PJWS',       color: '#e11d48' },
+    'others':            { label: 'Others',     color: '#64748b' },
+};
+const CAT_ORDER = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
+const CAT_LABEL = (slug) => CAT_META[slug]?.label || slug;
+const CAT_COLOR = (slug) => CAT_META[slug]?.color || '#999';
 
 /* Growth pill (same palette as dashboard). */
 const GrowthPill = ({ pct, size = 11 }) => {
@@ -65,12 +80,76 @@ const GrowthPill = ({ pct, size = 11 }) => {
 
 const SectionHeader = ({ accent = 'var(--text-muted)', children }) => (
     <h3 style={{
-        margin: '0 0 10px',
+        margin: '0 0 6px',
         fontFamily: 'var(--font)', fontWeight: 600,
-        fontSize: 12, letterSpacing: '0.32em',
+        fontSize: 8.5, letterSpacing: '0.22em',
         textTransform: 'uppercase', color: accent,
+        lineHeight: 1.5,
     }}>{children}</h3>
 );
+
+const CategoryMixBar = ({ cats = [], height = 8 }) => {
+    const total = cats.reduce((acc, c) => acc + (c.value || 0), 0);
+    if (total <= 0) return <div style={{ height, background: '#eef0f3', borderRadius: 999 }} />;
+    return (
+        <div style={{ display: 'flex', height, borderRadius: 999, overflow: 'hidden', background: '#eef0f3' }}>
+            {CAT_ORDER.map((slug) => {
+                const c = cats.find((x) => x.slug === slug);
+                const pct = c?.pct ?? (total > 0 ? ((c?.value || 0) / total) * 100 : 0);
+                if (!pct) return null;
+                return (
+                    <div
+                        key={slug}
+                        title={`${CAT_LABEL(slug)} ${Number(pct).toFixed(1)}% · ${fmtRsFull(c?.value)}`}
+                        style={{ width: `${pct}%`, background: CAT_COLOR(slug) }}
+                    />
+                );
+            })}
+        </div>
+    );
+};
+
+const CategoryMixLegend = ({ cats = [] }) => (
+    <div style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        gap: 14,
+        marginTop: 6,
+        fontSize: 11,
+        color: 'var(--text-muted)',
+        fontFamily: 'var(--font)',
+    }}>
+        {CAT_ORDER.map((slug) => {
+            const c = cats.find((x) => x.slug === slug);
+            if (!c || c.value <= 0) return null;
+            return (
+                <span key={slug} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <span style={{
+                        width: 8, height: 8, borderRadius: 2, background: CAT_COLOR(slug),
+                        display: 'inline-block',
+                    }} />
+                    <strong style={{ color: 'var(--text)' }}>{CAT_LABEL(slug)}</strong>
+                    <span title={fmtRsFull(c.value)}>{fmtRs(c.value)}</span>
+                    <span>·</span>
+                    <span>{Number(c.pct).toFixed(1)}%</span>
+                </span>
+            );
+        })}
+    </div>
+);
+
+const catMetric = (cats = [], slug) => cats.find((c) => c.slug === slug) || { value: 0, pieces: 0, pct: 0 };
+const pctDelta = (now, base) => {
+    const n = Number(now) || 0;
+    const b = Number(base) || 0;
+    if (!b) return n > 0 ? null : 0;
+    return Number((((n - b) / b) * 100).toFixed(1));
+};
+const branchCode = (row) => {
+    const key = String(row?.key || '').trim();
+    if (key && key !== '—') return key;
+    return String(row?.name || '').split('—')[0].trim();
+};
 
 /* ═══════════════════════════════════════════════════════════════════════ */
 
@@ -95,15 +174,19 @@ export const SalesCategory = () => {
 
     /* Top-level data, all cat-scoped */
     const [pulse, setPulse]   = useState(null);
-    const [yest, setYest]     = useState(null);
-    const [today, setToday]   = useState(null);
+    /* yest/today removed — Daily Showroom Mix block renders Today/Yesterday cards
+     * directly from the `daily` payload below, no extra fetches needed. */
     const [range, setRange]   = useState(null);
     const [grid, setGrid]     = useState(null);
     const [busy, setBusy]     = useState(false);
+    const [dailyDate, setDailyDate] = useState(todayYMD());
+    const [daily, setDaily]         = useState(null);
+    const [busyDaily, setBusyDaily] = useState(false);
 
     /* RSO + Vendor + Product lists */
     const [rs, setRs]                   = useState(null);
     const [rsPage, setRsPage]           = useState(1);
+    const [rsPerPage, setRsPerPage]     = useState(PAGE_SIZE);
     const [rsQ, setRsQ]                 = useState('');
     const [rsDQ, setRsDQ]               = useState('');
     const [rsSortBy, setRsSortBy]       = useState('value');
@@ -111,6 +194,7 @@ export const SalesCategory = () => {
 
     const [vn, setVn]                   = useState(null);
     const [vnPage, setVnPage]           = useState(1);
+    const [vnPerPage, setVnPerPage]     = useState(PAGE_SIZE);
     const [vnQ, setVnQ]                 = useState('');
     const [vnDQ, setVnDQ]               = useState('');
     const [vnSortBy, setVnSortBy]       = useState('value');
@@ -118,6 +202,7 @@ export const SalesCategory = () => {
 
     const [pr, setPr]                   = useState(null);
     const [prPage, setPrPage]           = useState(1);
+    const [prPerPage, setPrPerPage]     = useState(PAGE_SIZE);
     const [prQ, setPrQ]                 = useState('');
     const [prDQ, setPrDQ]               = useState('');
     const [prSortBy, setPrSortBy]       = useState('value');
@@ -126,6 +211,7 @@ export const SalesCategory = () => {
     /* Tag-level drill */
     const [tx, setTx]                   = useState(null);
     const [txPage, setTxPage]           = useState(1);
+    const [txPerPage, setTxPerPage]     = useState(PAGE_SIZE);
     const [txQ, setTxQ]                 = useState('');
     const [txDQ, setTxDQ]               = useState('');
     const [busyTx, setBusyTx]           = useState(false);
@@ -136,7 +222,7 @@ export const SalesCategory = () => {
     const [busyExport, setBusyExport]   = useState(null);
 
     const todayStr     = todayYMD();
-    const yesterdayStr = yesterdayYMD();
+    /* yesterdayStr no longer used — pulse uses today as asOf. */
 
     /* ─── Navigation helpers (preserve dates) ──────────────────────────── */
     const openRsoDetail = (name) => {
@@ -152,30 +238,56 @@ export const SalesCategory = () => {
     const loadCore = async () => {
         setBusy(true);
         try {
-            const [p, y, t, r, g] = await Promise.all([
-                salesApi.pulse({ asOf: yesterdayStr, cat }),
-                salesApi.day({ date: yesterdayStr, cat }),
-                salesApi.day({ date: todayStr, cat }),
+            const [p, r, g] = await Promise.all([
+                /* Include TODAY in the pulse so the comparison reflects
+                 * current live picture (user preference). */
+                salesApi.pulse({ asOf: todayYMD(), cat }),
                 salesApi.category(cat, { from, to }),
                 salesApi.branchesTrend({ from, to, cat }),
             ]);
-            setPulse(p); setYest(y); setToday(t); setRange(r); setGrid(g);
+            setPulse(p); setRange(r); setGrid(g);
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not load category dashboard.'));
         } finally { setBusy(false); }
     };
 
+    const loadDaily = async (date = dailyDate) => {
+        const compareDate = prevDateYMD(date);
+        setBusyDaily(true);
+        try {
+            const [selectedDay, previousDay, selectedBranches, previousBranches] = await Promise.all([
+                salesApi.day({ date, cat }),
+                salesApi.day({ date: compareDate, cat }),
+                salesApi.branches({ from: date, to: date, cat, page: 1, perPage: 100000, sortBy: 'value' }),
+                salesApi.branches({ from: compareDate, to: compareDate, cat, page: 1, perPage: 100000, sortBy: 'value' }),
+            ]);
+            const previousMap = new Map((previousBranches.rows || []).map((r) => [String(r.key || r.name), r]));
+            const rows = (selectedBranches.rows || []).map((r) => {
+                const prev = previousMap.get(String(r.key || r.name)) || null;
+                return {
+                    ...r,
+                    code: branchCode(r),
+                    previous: prev,
+                    growth: pctDelta(r.value, prev?.value),
+                };
+            });
+            setDaily({ date, compareDate, selectedDay, previousDay, rows });
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Could not load showroom category ratio.'));
+        } finally { setBusyDaily(false); }
+    };
+
     const loadList = async (kind, nextPage) => {
         const cfgMap = {
-            rsos:     { api: salesApi.rsos,     set: setRs, setBusy: setBusyRs, q: rsDQ, sortBy: rsSortBy, withBranch: 1 },
-            vendors:  { api: salesApi.vendors,  set: setVn, setBusy: setBusyVn, q: vnDQ, sortBy: vnSortBy },
-            products: { api: salesApi.products, set: setPr, setBusy: setBusyPr, q: prDQ, sortBy: prSortBy },
+            rsos:     { api: salesApi.rsos,     set: setRs, setBusy: setBusyRs, q: rsDQ, sortBy: rsSortBy, perPage: rsPerPage, withBranch: 1 },
+            vendors:  { api: salesApi.vendors,  set: setVn, setBusy: setBusyVn, q: vnDQ, sortBy: vnSortBy, perPage: vnPerPage },
+            products: { api: salesApi.products, set: setPr, setBusy: setBusyPr, q: prDQ, sortBy: prSortBy, perPage: prPerPage },
         };
         const cfg = cfgMap[kind];
         cfg.setBusy(true);
         try {
             const r = await cfg.api({
-                from, to, cat, page: nextPage, perPage: PAGE_SIZE,
+                from, to, cat, page: nextPage, perPage: cfg.perPage,
                 q: cfg.q, sortBy: cfg.sortBy,
                 ...(cfg.withBranch ? { withBranch: 1 } : {}),
             });
@@ -189,12 +301,22 @@ export const SalesCategory = () => {
         setBusyTx(true);
         try {
             const r = await salesApi.transactions({
-                from, to, cat, page: nextPage, perPage: PAGE_SIZE, q: txDQ,
+                from, to, cat, page: nextPage, perPage: txPerPage, q: txDQ,
             });
             setTx(r);
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not load transactions.'));
         } finally { setBusyTx(false); }
+    };
+
+    const handleListPage = (kind, setPage) => (nextPage) => {
+        setPage(nextPage);
+        loadList(kind, nextPage);
+    };
+
+    const handleTxPage = (nextPage) => {
+        setTxPage(nextPage);
+        loadTx(nextPage);
     };
 
     /* Debounce */
@@ -205,32 +327,47 @@ export const SalesCategory = () => {
 
     /* Re-fetch */
     useEffect(() => { loadCore(); /* eslint-disable-line */ }, [cat, from, to]);
-    useEffect(() => { setRsPage(1); loadList('rsos', 1); /* eslint-disable-line */ }, [cat, from, to, rsDQ, rsSortBy]);
+    useEffect(() => { loadDaily(dailyDate); /* eslint-disable-line */ }, [cat, dailyDate]);
+    useEffect(() => { setRsPage(1); loadList('rsos', 1); /* eslint-disable-line */ }, [cat, from, to, rsDQ, rsSortBy, rsPerPage]);
     useEffect(() => { if (rsPage > 1) loadList('rsos', rsPage); /* eslint-disable-line */ }, [rsPage]);
-    useEffect(() => { setVnPage(1); loadList('vendors', 1); /* eslint-disable-line */ }, [cat, from, to, vnDQ, vnSortBy]);
+    useEffect(() => { setVnPage(1); loadList('vendors', 1); /* eslint-disable-line */ }, [cat, from, to, vnDQ, vnSortBy, vnPerPage]);
     useEffect(() => { if (vnPage > 1) loadList('vendors', vnPage); /* eslint-disable-line */ }, [vnPage]);
-    useEffect(() => { setPrPage(1); loadList('products', 1); /* eslint-disable-line */ }, [cat, from, to, prDQ, prSortBy]);
+    useEffect(() => { setPrPage(1); loadList('products', 1); /* eslint-disable-line */ }, [cat, from, to, prDQ, prSortBy, prPerPage]);
     useEffect(() => { if (prPage > 1) loadList('products', prPage); /* eslint-disable-line */ }, [prPage]);
     useEffect(() => {
         if (!showTx) return;
         setTxPage(1); loadTx(1);
         // eslint-disable-next-line
-    }, [showTx, cat, from, to, txDQ]);
+    }, [showTx, cat, from, to, txDQ, txPerPage]);
     useEffect(() => { if (showTx && txPage > 1) loadTx(txPage); /* eslint-disable-line */ }, [txPage]);
 
     /* Toggles */
     const toggleBranch = (key) => setOpenBranches((s) => ({ ...s, [key]: !s[key] }));
     const toggleMonth  = (m)   => setOpenMonths((s) => ({ ...s, [m]: !s[m] }));
 
-    /* Trend totals (range.trend is newest-first via backend reverse). */
+    /* Trend totals (range.trend is newest-first via backend reverse).
+     * Aggregates everything needed for the table footer: pieces, bills,
+     * total value, avg ticket (recomputed), weight, carat. */
     const trendWithTotal = useMemo(() => {
         const list = range?.trend || [];
         const tot  = list.reduce(
-            (acc, r) => ({ pieces: acc.pieces + (r.pieces || 0), value: acc.value + (r.value || 0) }),
-            { pieces: 0, value: 0 },
+            (acc, r) => ({
+                pieces:    acc.pieces    + (r.pieces    || 0),
+                bills:     acc.bills     + (r.bills     || 0),
+                value:     acc.value     + (r.value     || 0),
+                netWeight: acc.netWeight + (r.netWeight || 0),
+                dmdCarat:  acc.dmdCarat  + (r.dmdCarat  || 0),
+            }),
+            { pieces: 0, bills: 0, value: 0, netWeight: 0, dmdCarat: 0 },
         );
+        tot.avgTicket = tot.bills > 0 ? tot.value / tot.bills : 0;
         return { list, total: tot };
     }, [range?.trend]);
+    /* Diamond uses Carat, everyone else NW (g) — matches Stock module convention. */
+    const isDiamond     = cat === 'diamond';
+    const weightLabel   = isDiamond ? 'Carat'    : 'Net wt (g)';
+    const weightOf      = (r) => isDiamond ? (r.dmdCarat || 0) : (r.netWeight || 0);
+    const fmtWeight     = (v) => fmtN(v, 2);
 
     /* CSV exports */
     const exportSection = async (kind) => {
@@ -314,7 +451,7 @@ export const SalesCategory = () => {
 
             {/* TIME PULSE — MTD vs LM-MTD vs LY-MTD (scoped to this category) */}
             <SectionHeader accent="var(--accent)">
-                Time Pulse · MTD vs last month / last year (through {prettyDate(pulse?.asOf || yesterdayStr)})
+                Time Pulse · MTD vs last month / last year (through {prettyDate(pulse?.asOf || todayYMD())})
             </SectionHeader>
             <section className="rise d2" style={{ marginBottom: 24 }}>
                 <div className="kpi-grid sales-pulse-grid">
@@ -350,8 +487,8 @@ export const SalesCategory = () => {
                 {pulse?.comparable && (
                     <div className="panel" style={{ marginTop: 14, padding: 14, background: '#fffbf2' }}>
                         <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase',
-                                      letterSpacing: '0.24em', marginBottom: 10, fontWeight: 600 }}>
-                            Like-for-like (same showrooms in both windows)
+                                      letterSpacing: '0.24em', marginBottom: 4, fontWeight: 600 }}>
+                            Fair growth (only old showrooms counted)
                         </div>
                         <div className="sales-compare-grid">
                             <div style={{ padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 8, background: '#fff' }}>
@@ -385,30 +522,123 @@ export const SalesCategory = () => {
                 )}
             </section>
 
-            {/* YESTERDAY + TODAY (scoped to this category) */}
-            <SectionHeader>Yesterday + Today (live)</SectionHeader>
-            <section className="rise d2" style={{ marginBottom: 24 }}>
-                <div className="sales-day-grid">
-                    <article className="kpi-card" style={{ borderLeft: '3px solid var(--text-muted)' }}>
-                        <div className="label">Yesterday ({prettyDate(yesterdayStr)}) · closed</div>
-                        <div className="value" title={fmtRsFull(yest?.totals?.value)}>{fmtRs(yest?.totals?.value)}</div>
-                        <p className="hint">
-                            {fmtN(yest?.totals?.bills)} bills · {fmtN(yest?.totals?.pieces)} pieces · avg{' '}
-                            <span title={fmtRsFull(yest?.totals?.avgTicket)}>{fmtRs(yest?.totals?.avgTicket)}</span>
-                        </p>
-                    </article>
-                    <article className="kpi-card" style={{ borderLeft: `3px solid ${meta.color}` }}>
-                        <div className="label">Today ({prettyDate(todayStr)}) · live, partial</div>
-                        <div className="value" title={fmtRsFull(today?.totals?.value)}>{fmtRs(today?.totals?.value)}</div>
-                        <p className="hint">
-                            {fmtN(today?.totals?.bills)} bills · {fmtN(today?.totals?.pieces)} pieces · avg{' '}
-                            <span title={fmtRsFull(today?.totals?.avgTicket)}>{fmtRs(today?.totals?.avgTicket)}</span>
-                        </p>
-                    </article>
-                </div>
-            </section>
+            {/* Yesterday + Today are now rendered as the "Today / Yesterday"
+                cards inside the Daily Showroom Mix block below — no duplicate. */}
 
             {/* CUSTOM RANGE — KPIs scoped to category */}
+            <SectionHeader>Daily Showroom Mix ({prettyDate(daily?.date || dailyDate)} vs {prettyDate(daily?.compareDate || prevDateYMD(dailyDate))})</SectionHeader>
+            <section className="rise d2 panel sales-daily-mix-panel" style={{ marginBottom: 24 }}>
+                <div className="panel-head sales-daily-head">
+                    <div>
+                        <h3>Showroom Mix</h3>
+                        <p>Selected day vs previous day, per showroom.</p>
+                    </div>
+                    <div className="sales-range-controls sales-inline-date-controls">
+                        <SalesDateField label="Date" value={dailyDate} onChange={setDailyDate} />
+                        <button className="btn btn-ghost" onClick={() => loadDaily(dailyDate)} disabled={busyDaily}
+                                style={{ padding: '11px 16px', fontSize: 11 }}>
+                            <IconRotate size={13}/> {busyDaily ? 'Loading...' : 'Refresh'}
+                        </button>
+                    </div>
+                </div>
+
+                {(() => {
+                    /* Label cards as Today / Yesterday when the picker is on today,
+                     * else fall back to Selected / Previous with the actual date. */
+                    const isToday = (daily?.date || dailyDate) === todayYMD();
+                    const selLabel = isToday
+                        ? `Today (${prettyDate(daily?.date || dailyDate)}) · live, partial`
+                        : `Selected (${prettyDate(daily?.date || dailyDate)})`;
+                    const prevLabel = isToday
+                        ? `Yesterday (${prettyDate(daily?.compareDate || prevDateYMD(dailyDate))}) · closed`
+                        : `Previous (${prettyDate(daily?.compareDate || prevDateYMD(dailyDate))}) · closed`;
+                    return (
+                        <div className="sales-day-grid sales-daily-summary">
+                            <article className="kpi-card" style={{ borderLeft: isToday ? `3px solid ${meta.color}` : '3px solid var(--text-muted)' }}>
+                                <div className="label">{selLabel}</div>
+                                <div className="value" title={fmtRsFull(daily?.selectedDay?.totals?.value)}>
+                                    {fmtRs(daily?.selectedDay?.totals?.value)}
+                                </div>
+                                <p className="hint">{fmtN(daily?.selectedDay?.totals?.bills)} bills · {fmtN(daily?.selectedDay?.totals?.pieces)} pieces · avg <span title={fmtRsFull(daily?.selectedDay?.totals?.avgTicket)}>{fmtRs(daily?.selectedDay?.totals?.avgTicket)}</span></p>
+                            </article>
+                            <article className="kpi-card" style={{ borderLeft: '3px solid var(--text-muted)' }}>
+                                <div className="label">{prevLabel}</div>
+                                <div className="value" title={fmtRsFull(daily?.previousDay?.totals?.value)}>
+                                    {fmtRs(daily?.previousDay?.totals?.value)}
+                                </div>
+                                <p className="hint">{fmtN(daily?.previousDay?.totals?.bills)} bills · {fmtN(daily?.previousDay?.totals?.pieces)} pieces · avg <span title={fmtRsFull(daily?.previousDay?.totals?.avgTicket)}>{fmtRs(daily?.previousDay?.totals?.avgTicket)}</span></p>
+                            </article>
+                        </div>
+                    );
+                })()}
+
+                {busyDaily && <div className="empty">Loading showroom mix...</div>}
+                {!busyDaily && daily && (
+                    <>
+                        {/* Compact showroom cards — category-scoped, so main-cat
+                            mix is meaningless. Show pieces / bills / avg ticket instead. */}
+                        <div className="sales-daily-cards">
+                            {(daily.rows || []).map((r) => (
+                                <article className="sales-daily-card" key={r.key || r.code || r.name || `row-${r.branchId ?? ''}`}>
+                                    <div className="sales-daily-card-top">
+                                        <button type="button" onClick={() => openBranchDetail(r.code)}>
+                                            {r.code || r.name}
+                                        </button>
+                                        <GrowthPill pct={r.growth} size={12} />
+                                    </div>
+                                    <div className="sales-daily-card-value">
+                                        <span title={fmtRsFull(r.value)}>{fmtRs(r.value)}</span>
+                                        <small>Prev {fmtRs(r.previous?.value)}</small>
+                                    </div>
+                                    <div className="sales-daily-meta-row">
+                                        <span><strong>{fmtN(r.bills)}</strong> bills</span>
+                                        <span><strong>{fmtN(r.pieces)}</strong> pcs</span>
+                                        <span>avg <strong title={fmtRsFull(r.avgTicket)}>{fmtRs(r.avgTicket)}</strong></span>
+                                    </div>
+                                </article>
+                            ))}
+                            {!daily.rows?.length && <div className="empty">No showroom sales for this date.</div>}
+                        </div>
+
+                        <div className="table-wrap sales-daily-table-wrap">
+                            <table className="data-table sales-daily-table">
+                                <thead>
+                                    <tr>
+                                        <th>Showroom</th>
+                                        <th className="num">Pieces</th>
+                                        <th className="num">Bills</th>
+                                        <th className="num">{prettyDate(daily.date)}</th>
+                                        <th className="num">{prettyDate(daily.compareDate)}</th>
+                                        <th className="num">Growth</th>
+                                        <th className="num">Avg ticket</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {(daily.rows || []).map((r) => (
+                                        <tr key={r.key || r.code || r.name || `row-${r.branchId ?? ''}`}>
+                                            <td>
+                                                <button type="button" className="sales-link-cell" onClick={() => openBranchDetail(r.code)}>
+                                                    {r.name}
+                                                </button>
+                                            </td>
+                                            <td className="num">{fmtN(r.pieces)}</td>
+                                            <td className="num">{fmtN(r.bills)}</td>
+                                            <td className="num" title={fmtRsFull(r.value)}>{fmtRs(r.value)}</td>
+                                            <td className="num" title={fmtRsFull(r.previous?.value)}>{fmtRs(r.previous?.value)}</td>
+                                            <td className="num"><GrowthPill pct={r.growth} /></td>
+                                            <td className="num" title={fmtRsFull(r.avgTicket)}>{fmtRs(r.avgTicket)}</td>
+                                        </tr>
+                                    ))}
+                                    {!daily.rows?.length && (
+                                        <tr><td colSpan={7} className="empty">No showroom sales for this date.</td></tr>
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </>
+                )}
+            </section>
+
             <SectionHeader>Custom Range ({prettyDate(from)} to {prettyDate(to)})</SectionHeader>
             <section className="kpi-grid rise d2" style={{ marginBottom: 18 }}>
                 <article className="kpi-card">
@@ -443,19 +673,23 @@ export const SalesCategory = () => {
                 </article>
             </section>
 
-            {/* 13-MONTH TREND for this category (expandable just shows totals; cat already filtered) */}
+            {/* 13-MONTH TREND for this category — pieces / bills / value /
+                avg ticket / NW (g) for gold-plain & pjws & others, Carat for diamond. */}
             <section className="rise d3 panel" style={{ marginBottom: 18 }}>
                 <div className="panel-head">
                     <h3>Monthly Trend (13 months) — {meta.label}</h3>
                     <p>Newest first. Rolled-up total at the bottom.</p>
                 </div>
                 <div className="table-wrap">
-                    <table className="data-table">
+                    <table className="data-table sales-trend-table">
                         <thead>
                             <tr>
                                 <th>Month</th>
                                 <th className="num">Pieces</th>
+                                <th className="num">Bills</th>
                                 <th className="num">Sale value</th>
+                                <th className="num">Avg ticket</th>
+                                <th className="num">{weightLabel}</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -463,11 +697,14 @@ export const SalesCategory = () => {
                                 <tr key={t.month}>
                                     <td><strong>{prettyMonth(t.month)}</strong></td>
                                     <td className="num">{fmtN(t.pieces)}</td>
+                                    <td className="num">{fmtN(t.bills)}</td>
                                     <td className="num" title={fmtRsFull(t.value)}>{fmtRs(t.value)}</td>
+                                    <td className="num" title={fmtRsFull(t.avgTicket)}>{fmtRs(t.avgTicket)}</td>
+                                    <td className="num">{fmtWeight(weightOf(t))}</td>
                                 </tr>
                             ))}
                             {!trendWithTotal.list.length && (
-                                <tr><td colSpan={3} className="empty">No data.</td></tr>
+                                <tr><td colSpan={6} className="empty">No data.</td></tr>
                             )}
                         </tbody>
                         {trendWithTotal.list.length > 0 && (
@@ -475,7 +712,10 @@ export const SalesCategory = () => {
                                 <tr style={{ background: '#f8fafc', fontWeight: 700 }}>
                                     <td><strong>TOTAL (13 months)</strong></td>
                                     <td className="num">{fmtN(trendWithTotal.total.pieces)}</td>
+                                    <td className="num">{fmtN(trendWithTotal.total.bills)}</td>
                                     <td className="num" title={fmtRsFull(trendWithTotal.total.value)}>{fmtRs(trendWithTotal.total.value)}</td>
+                                    <td className="num" title={fmtRsFull(trendWithTotal.total.avgTicket)}>{fmtRs(trendWithTotal.total.avgTicket)}</td>
+                                    <td className="num">{fmtWeight(weightOf(trendWithTotal.total))}</td>
                                 </tr>
                             </tfoot>
                         )}
@@ -576,7 +816,7 @@ export const SalesCategory = () => {
                                         <td className="num">{fmtN(k.pieces)}</td>
                                         <td className="num">{fmtN(k.weight, 2)}</td>
                                         <td className="num" title={fmtRsFull(k.value)}>{fmtRs(k.value)}</td>
-                                        <td className="num">{k.pct}%</td>
+                                        <td className="num">{Number(k.pct || 0).toFixed(1)}%</td>
                                     </tr>
                                 ))}
                             </tbody>
@@ -590,7 +830,8 @@ export const SalesCategory = () => {
                 title={`RSO Performance — ${meta.label}`}
                 desc="Per-RSO leaderboard scoped to this category. Click a row for the 13-month profile."
                 data={rs} busy={busyRs}
-                page={rsPage} setPage={setRsPage}
+                page={rsPage} setPage={handleListPage('rsos', setRsPage)}
+                setPerPage={setRsPerPage}
                 q={rsQ} setQ={setRsQ}
                 debouncedQ={rsDQ}
                 sortBy={rsSortBy} setSortBy={setRsSortBy}
@@ -609,7 +850,8 @@ export const SalesCategory = () => {
                 title="Vendor Performance"
                 desc="Per-vendor sales in this category — whose stock moves fastest."
                 data={vn} busy={busyVn}
-                page={vnPage} setPage={setVnPage}
+                page={vnPage} setPage={handleListPage('vendors', setVnPage)}
+                setPerPage={setVnPerPage}
                 q={vnQ} setQ={setVnQ}
                 debouncedQ={vnDQ}
                 sortBy={vnSortBy} setSortBy={setVnSortBy}
@@ -625,7 +867,8 @@ export const SalesCategory = () => {
                 title="Products"
                 desc="Best-selling product types in this category."
                 data={pr} busy={busyPr}
-                page={prPage} setPage={setPrPage}
+                page={prPage} setPage={handleListPage('products', setPrPage)}
+                setPerPage={setPrPerPage}
                 q={prQ} setQ={setPrQ}
                 debouncedQ={prDQ}
                 sortBy={prSortBy} setSortBy={setPrSortBy}
@@ -670,15 +913,15 @@ export const SalesCategory = () => {
                                 </button>
                             )}
                         </div>
-                        {busyTx && <div className="empty">Loading transactions…</div>}
-                        {!busyTx && tx && (
+                        {busyTx && !tx && <div className="empty">Loading transactions…</div>}
+                        {tx && (
                             <>
                                 <div className="result-meta" style={{ marginBottom: 8 }}>
                                     <span><strong>{fmtN(tx.total)}</strong> sale rows</span>
                                     {txDQ && <span>matching "{txDQ}"</span>}
                                     <span>Showing {tx.rows?.length || 0} on this page</span>
                                 </div>
-                                <div className="table-wrap">
+                                <div className={`table-wrap ${busyTx ? 'is-busy' : ''}`}>
                                     <table className="data-table">
                                         <thead>
                                             <tr>
@@ -715,9 +958,10 @@ export const SalesCategory = () => {
                                         </tbody>
                                     </table>
                                 </div>
-                                {tx.total > PAGE_SIZE && (
+                                {tx.total > 0 && (
                                     <Pagination page={tx.page} pages={tx.pages} total={tx.total}
-                                                perPage={tx.perPage} onPage={setTxPage} />
+                                                perPage={tx.perPage} onPage={handleTxPage}
+                                                onPerPage={(v) => { setTxPage(1); setTxPerPage(v); }} />
                                 )}
                             </>
                         )}
@@ -730,7 +974,7 @@ export const SalesCategory = () => {
 
 /* ─── Reusable paginated leaderboard section ──────────────────────────── */
 const PaginatedSection = ({
-    title, desc, data, busy, page, setPage, q, setQ, debouncedQ,
+    title, desc, data, busy, page, setPage, setPerPage, q, setQ, debouncedQ,
     sortBy, setSortBy, onReload, onExport, exportBusy, allowExport, groupLabel,
     onRowClick, rowClickableWhen,
     showCurrentBranch = false,
@@ -770,15 +1014,15 @@ const PaginatedSection = ({
                 </button>
             )}
         </div>
-        {busy && <div className="empty">Loading…</div>}
-        {!busy && data && (
+        {busy && !data && <div className="empty">Loading…</div>}
+        {data && (
             <>
                 <div className="result-meta" style={{ marginBottom: 8 }}>
                     <span><strong>{fmtN(data.total)}</strong> {groupLabel.toLowerCase()}s</span>
                     {debouncedQ && <span>matching "{debouncedQ}"</span>}
                     <span>Showing {data.rows?.length || 0} on this page</span>
                 </div>
-                <div className="table-wrap">
+                <div className={`table-wrap ${busy ? 'is-busy' : ''}`}>
                     <table className="data-table">
                         <thead>
                             <tr>
@@ -795,7 +1039,7 @@ const PaginatedSection = ({
                             {(data.rows || []).map((r, i) => {
                                 const clickable = onRowClick && (rowClickableWhen ? rowClickableWhen(r) : true);
                                 return (
-                                    <tr key={r.name || i}
+                                    <tr key={`${r.name || '_'}-${i}`}
                                         onClick={() => clickable && onRowClick(r)}
                                         style={{ cursor: clickable ? 'pointer' : 'default' }}
                                         title={clickable ? 'Click for detail' : ''}>
@@ -815,7 +1059,7 @@ const PaginatedSection = ({
                                         <td className="num">{fmtN(r.pieces)}</td>
                                         <td className="num">{fmtN(r.bills)}</td>
                                         <td className="num" title={fmtRsFull(r.value)}>{fmtRs(r.value)}</td>
-                                        <td className="num">{r.pct}%</td>
+                                        <td className="num">{Number(r.pct || 0).toFixed(1)}%</td>
                                         <td className="num" title={fmtRsFull(r.avgTicket)}>{fmtRs(r.avgTicket)}</td>
                                     </tr>
                                 );
@@ -826,9 +1070,10 @@ const PaginatedSection = ({
                         </tbody>
                     </table>
                 </div>
-                {data.total > PAGE_SIZE && (
+                {data.total > 0 && (
                     <Pagination page={data.page} pages={data.pages} total={data.total}
-                                perPage={data.perPage} onPage={setPage} />
+                                perPage={data.perPage} onPage={setPage}
+                                onPerPage={setPerPage ? (v) => { setPage(1); setPerPage(v); } : undefined} />
                 )}
             </>
         )}

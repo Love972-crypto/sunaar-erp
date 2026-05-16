@@ -16,7 +16,7 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import cron from 'node-cron';
-import { syncCurrentMonth, syncToday } from '../services/sales.service.js';
+import { syncCurrentMonth, syncRecentWindow } from '../services/sales.service.js';
 import { pool } from '../config/db.js';
 
 const MIDNIGHT_SCHEDULE = process.env.SALES_CRON_MIDNIGHT || '0 0 * * *';       // 00:00 IST
@@ -71,6 +71,23 @@ const runMidnightWithRetries = async () => {
         const source = attempt === 0 ? 'midnight-cron' : 'midnight-cron-retry';
         const r = await syncCurrentMonth({ source });
         console.log(`[sales-cron] midnight complete — month=${r.yyyyMM} ins=${r.inserted} del=${r.deleted}`);
+
+        /* AUTO-RETENTION — keep sale_adjustments table small + relevant.
+         * The diff table accumulates rows on every sync; with the dedupe on
+         * the read side, only the last 7 days really matter. Prune anything
+         * older so the table doesn't bloat and SP shuffle noise from
+         * pre-fix days can't resurface in reports. */
+        try {
+            const pruneRes = await pool.query(`
+                DELETE FROM sales.sale_adjustments
+                 WHERE detected_business_date < (CURRENT_DATE - INTERVAL '7 days')
+            `);
+            if (pruneRes.rowCount > 0) {
+                console.log(`[sales-cron] pruned ${pruneRes.rowCount} stale sale_adjustments rows (>7 days old)`);
+            }
+        } catch (pruneErr) {
+            console.warn(`[sales-cron] prune failed (non-fatal): ${pruneErr.message}`);
+        }
         attempt = 0;
     } catch (err) {
         const delay = BACKOFF_LADDER_SEC[Math.min(attempt, BACKOFF_LADDER_SEC.length - 1)];
@@ -87,7 +104,7 @@ const runIntradayOnce = async () => {
     if (intradayBusy) return;   // skip if the previous slot is still running
     intradayBusy = true;
     try {
-        const r = await syncToday({ source: 'intraday-cron' });
+        const r = await syncRecentWindow({ source: 'intraday-cron' });
         console.log(`[sales-intraday ${stamp()}] ok — ins=${r.inserted} del=${r.deleted}`);
     } catch (err) {
         console.warn(`[sales-intraday ${stamp()}] failed: ${err.message} (next slot retries)`);

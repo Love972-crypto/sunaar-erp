@@ -6,18 +6,21 @@ import {
     IconPlay, IconStop, IconRefresh, IconRotate,
 } from '../components/ui/Icons.jsx';
 import { Pagination } from '../components/ui/Pagination.jsx';
+import { DateDisplayField } from '../components/ui/DateDisplayField.jsx';
 import { cleanUiText, getApiErrorMessage } from '../utils/errorText.js';
+import { prettyDate } from '../utils/numberFormat.js';
 
 const todayYMD = () => new Date().toISOString().slice(0, 10);
 const PAGE_SIZE = 20;
 
 const fmtCellValue = (v) => {
     if (v === null || v === undefined) return '-';
-    if (v instanceof Date)              return v.toLocaleDateString('en-IN');
+    if (v instanceof Date)              return prettyDate(v.toISOString().slice(0, 10));
     if (typeof v === 'object')          return JSON.stringify(v);
     if (typeof v === 'number')          return v.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return prettyDate(v);
     if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) {
-        const d = new Date(v); if (!isNaN(d)) return d.toLocaleDateString('en-IN');
+        const d = new Date(v); if (!isNaN(d)) return prettyDate(d.toISOString().slice(0, 10));
     }
     return String(v);
 };
@@ -47,6 +50,7 @@ export const Reports = () => {
     const [result, setResult]       = useState(null);
     const [error, setError]         = useState(null);
     const [page, setPage]           = useState(1);
+    const [perPage, setPerPage]     = useState(PAGE_SIZE);
 
     const abortRef = useRef(null);
     const timerRef = useRef(null);
@@ -85,9 +89,9 @@ export const Reports = () => {
 
     const pagedRows = useMemo(() => {
         if (!result?.rows?.length) return [];
-        const start = (page - 1) * PAGE_SIZE;
-        return result.rows.slice(start, start + PAGE_SIZE);
-    }, [result, page]);
+        const start = (page - 1) * perPage;
+        return result.rows.slice(start, start + perPage);
+    }, [result, page, perPage]);
 
     const onRun = async (opts = {}) => {
         if (!active) return;
@@ -186,18 +190,8 @@ export const Reports = () => {
                             <div className="report-controls">
                                 {active.needsDates && (
                                     <>
-                                        <label className="date-field">
-                                            <span>From</span>
-                                            <input type="date" value={from}
-                                                   disabled={busy}
-                                                   onChange={(e) => setFrom(e.target.value)} />
-                                        </label>
-                                        <label className="date-field">
-                                            <span>To</span>
-                                            <input type="date" value={to}
-                                                   disabled={busy}
-                                                   onChange={(e) => setTo(e.target.value)} />
-                                        </label>
+                                        <DateDisplayField label="From" value={from} onChange={setFrom} disabled={busy} />
+                                        <DateDisplayField label="To" value={to} onChange={setTo} disabled={busy} />
                                     </>
                                 )}
                                 {active.cached && !busy && (
@@ -309,10 +303,11 @@ export const Reports = () => {
                                 </div>
                                 <Pagination
                                     page={page}
-                                    pages={Math.max(1, Math.ceil(result.rowCount / PAGE_SIZE))}
+                                    pages={Math.max(1, Math.ceil(result.rowCount / perPage))}
                                     total={result.rowCount}
-                                    perPage={PAGE_SIZE}
+                                    perPage={perPage}
                                     onPage={setPage}
+                                    onPerPage={(v) => { setPage(1); setPerPage(v); }}
                                 />
                             </>
                         )}

@@ -1,0 +1,1080 @@
+/*
+   Sunaar responsive system
+   Stack: React + Vite + plain CSS. This file is imported after globals.css
+   so reusable components inherit one breakpoint-aware token layer.
+*/
+
+:root {
+    color-scheme: light;
+
+    --bp-mobile-max: 767px;
+    --bp-tablet-min: 768px;
+    --bp-tablet-max: 1024px;
+    --bp-desktop-min: 1025px;
+
+    --font-ui: var(--font, "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    --font-title: var(--font-display, var(--font-ui));
+    --font-data: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+
+    --fw-regular: 400;
+    --fw-body: 500;
+    --fw-label: 650;
+    --fw-button: 750;
+    --fw-card-title: 750;
+    --fw-section-title: 800;
+    --fw-page-title: 850;
+
+    --lh-tight: 1.08;
+    --lh-title: 1.16;
+    --lh-body: 1.52;
+    --lh-ui: 1.25;
+    --ls-normal: 0;
+    --ls-label: 0.08em;
+
+    --fs-display: 2.5rem;
+    --fs-page-title: 2.25rem;
+    --fs-section-title: 1.55rem;
+    --fs-card-title: 1.25rem;
+    --fs-body: 1rem;
+    --fs-body-sm: 0.92rem;
+    --fs-caption: 0.82rem;
+    --fs-label: 0.76rem;
+    --fs-button: 0.92rem;
+    --fs-table: 0.9rem;
+    --fs-helper: 0.82rem;
+    --fs-error: 0.82rem;
+    --fs-kpi: 2.45rem;
+
+    --page-pad-x: clamp(1.5rem, 2.4vw, 2.5rem);
+    --page-pad-y: 1.5rem;
+    --section-gap: 1.25rem;
+    --card-pad: 1.5rem;
+    --card-pad-sm: 1rem;
+    --grid-gap: 1rem;
+    --control-gap: 0.75rem;
+
+    --control-h: 2.875rem;
+    --control-h-sm: 2.5rem;
+    --touch-target: 2.75rem;
+    --icon-sm: 0.9rem;
+    --icon-md: 1.05rem;
+    --icon-lg: 1.25rem;
+
+    --r-card: 0.625rem;
+    --r-control: 0.55rem;
+    --r-modal: 0.875rem;
+    --r-pill: 999px;
+
+    --content-max: 112rem;
+    --modal-w: 34rem;
+    --drawer-w-responsive: 30rem;
+    --table-min: 48rem;
+    --table-min-wide: 64rem;
+
+    --cols-card-min: 17rem;
+    --cols-kpi-min: 13.5rem;
+    --z-header: 200;
+    --z-dropdown: 1200;
+    --z-scrim: 1400;
+    --z-drawer: 1450;
+    --z-modal: 1500;
+}
+
+@media (min-width: 768px) and (max-width: 1024px) {
+    :root {
+        --fs-display: 2.05rem;
+        --fs-page-title: 1.9rem;
+        --fs-section-title: 1.45rem;
+        --fs-card-title: 1.18rem;
+        --fs-body: 0.98rem;
+        --fs-body-sm: 0.9rem;
+        --fs-caption: 0.82rem;
+        --fs-label: 0.76rem;
+        --fs-button: 0.9rem;
+        --fs-table: 0.86rem;
+        --fs-kpi: 2.05rem;
+
+        --page-pad-x: 1.35rem;
+        --page-pad-y: 1.15rem;
+        --section-gap: 1rem;
+        --card-pad: 1.2rem;
+        --grid-gap: 0.85rem;
+        --control-h: 2.75rem;
+        --modal-w: 40rem;
+        --drawer-w-responsive: min(34rem, 92vw);
+        --table-min: 44rem;
+    }
+}
+
+@media (max-width: 767px) {
+    :root {
+        --fw-body: 500;
+        --fw-page-title: 800;
+        --fw-section-title: 750;
+
+        --fs-display: 1.7rem;
+        --fs-page-title: 1.52rem;
+        --fs-section-title: 1.26rem;
+        --fs-card-title: 1.08rem;
+        --fs-body: 0.95rem;
+        --fs-body-sm: 0.86rem;
+        --fs-caption: 0.78rem;
+        --fs-label: 0.72rem;
+        --fs-button: 0.88rem;
+        --fs-table: 0.82rem;
+        --fs-helper: 0.78rem;
+        --fs-error: 0.78rem;
+        --fs-kpi: clamp(1.9rem, 9vw, 2.35rem);
+
+        --page-pad-x: clamp(0.75rem, 3.5vw, 1rem);
+        --page-pad-y: 0.8rem;
+        --section-gap: 0.85rem;
+        --card-pad: clamp(0.8rem, 3.5vw, 1rem);
+        --card-pad-sm: 0.75rem;
+        --grid-gap: 0.72rem;
+        --control-gap: 0.6rem;
+
+        --control-h: 2.75rem;
+        --control-h-sm: 2.5rem;
+        --touch-target: 2.75rem;
+        --icon-sm: 0.9rem;
+        --icon-md: 1rem;
+        --icon-lg: 1.15rem;
+
+        --r-card: 0.55rem;
+        --r-control: 0.55rem;
+        --r-modal: 0.95rem;
+        --modal-w: 100vw;
+        --drawer-w-responsive: 100vw;
+        --table-min: 40rem;
+        --table-min-wide: 54rem;
+        --cols-card-min: 100%;
+        --cols-kpi-min: 100%;
+    }
+}
+
+*, *::before, *::after {
+    box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+}
+
+html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+}
+
+body {
+    overflow-x: hidden;
+    font-family: var(--font-ui);
+    font-size: var(--fs-body);
+    font-weight: var(--fw-body);
+    line-height: var(--lh-body);
+    letter-spacing: var(--ls-normal);
+}
+
+img,
+svg,
+canvas,
+video {
+    max-width: 100%;
+}
+
+button,
+input,
+select,
+textarea {
+    font: inherit;
+    min-width: 0;
+}
+
+.text-display {
+    font-size: var(--fs-display);
+    font-weight: var(--fw-page-title);
+    line-height: var(--lh-tight);
+    letter-spacing: var(--ls-normal);
+}
+
+.text-page-title,
+.greet .name,
+.auth-head .title {
+    font-size: var(--fs-page-title) !important;
+    font-weight: var(--fw-page-title);
+    line-height: var(--lh-title);
+    letter-spacing: var(--ls-normal) !important;
+    overflow-wrap: anywhere;
+}
+
+.text-section-title,
+.panel-head h3,
+.dt-title,
+.modal-title,
+.drawer-head h3 {
+    font-size: var(--fs-section-title);
+    font-weight: var(--fw-section-title);
+    line-height: var(--lh-title);
+    letter-spacing: var(--ls-normal);
+    overflow-wrap: anywhere;
+}
+
+.text-card-title,
+.kpi-card .label,
+.cat-label,
+.dt-card-title,
+.bulk-step-title,
+.mobile-branch-group-head strong {
+    font-size: var(--fs-card-title);
+    font-weight: var(--fw-card-title);
+    line-height: var(--lh-ui);
+    letter-spacing: var(--ls-normal);
+}
+
+.text-body,
+.panel-head p,
+.greet .tag,
+.modal-body,
+.drawer-head p,
+.dt-sub,
+.auth-head .sub {
+    font-size: var(--fs-body);
+    font-weight: var(--fw-body);
+    line-height: var(--lh-body);
+    letter-spacing: var(--ls-normal);
+}
+
+.text-body-small,
+.hint,
+.footnote,
+.bulk-step-sub,
+.dz-meta,
+.mobile-product-summary em {
+    font-size: var(--fs-body-sm);
+    line-height: var(--lh-body);
+}
+
+.text-caption,
+.caption,
+.result-meta,
+.pager-meta,
+.empty,
+.running-sub {
+    font-size: var(--fs-caption);
+    line-height: var(--lh-body);
+}
+
+.text-label,
+.label,
+.date-field > span,
+.d-field > span,
+.ds-sort-label,
+.mobile-norm-kicker,
+.dt-card-key,
+.data-table th,
+.dt-table th {
+    font-size: var(--fs-label);
+    font-weight: var(--fw-label);
+    line-height: var(--lh-ui);
+    letter-spacing: var(--ls-label);
+}
+
+.text-button,
+.btn,
+.btn-download,
+.dt-row-btn,
+.seg-btn,
+.tab,
+.pg-btn,
+.pager-size-control select,
+.ss-trigger {
+    font-size: var(--fs-button);
+    font-weight: var(--fw-button);
+    line-height: var(--lh-ui);
+    letter-spacing: var(--ls-normal);
+}
+
+.data-table,
+.dt-table,
+.dt-card-row {
+    font-size: var(--fs-table);
+    line-height: var(--lh-body);
+}
+
+.page {
+    width: 100%;
+    max-width: var(--content-max);
+    min-width: 0;
+    margin-inline: auto;
+    padding: var(--page-pad-y) var(--page-pad-x) calc(var(--page-pad-y) + 0.75rem) !important;
+}
+
+.shell-content {
+    min-width: 0;
+    width: 100%;
+}
+
+.greet {
+    min-width: 0;
+    margin-bottom: var(--section-gap) !important;
+    padding-left: clamp(0.65rem, 1.5vw, 1rem);
+}
+
+.panel,
+.dt,
+.auth-card,
+.kpi-card,
+.cat-card,
+.sales-daily-card,
+.mobile-branch-group,
+.norms-sidebar,
+.norms-main,
+.modal-card {
+    min-width: 0;
+    max-width: 100%;
+    border-radius: var(--r-card) !important;
+}
+
+.panel,
+.dt,
+.auth-card,
+.kpi-card,
+.cat-card,
+.sales-daily-card {
+    padding: var(--card-pad);
+}
+
+.panel + .panel,
+.rise + .rise {
+    margin-top: var(--section-gap);
+}
+
+.panel-head {
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--control-gap);
+    margin-bottom: var(--control-gap);
+}
+
+.panel-head > *,
+.greet > *,
+.kpi-card > *,
+.cat-card > *,
+.dt-card > *,
+.modal-card > *,
+.drawer > * {
+    min-width: 0;
+}
+
+.kpi-grid,
+.cat-grid,
+.sales-day-grid,
+.sales-daily-summary,
+.stock-metric-grid,
+.dashboard-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cols-kpi-min)), 1fr));
+    gap: var(--grid-gap);
+}
+
+.cat-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cols-card-min)), 1fr));
+}
+
+.kpi-card .value,
+.cat-stat .cs-num,
+.sales-daily-card-value,
+.sales-adjustment-total {
+    font-size: var(--fs-kpi);
+    line-height: var(--lh-tight);
+    font-weight: 850;
+    letter-spacing: var(--ls-normal);
+    overflow-wrap: anywhere;
+}
+
+.btn,
+.btn-download,
+.dt-row-btn,
+.seg-btn,
+.tab,
+.topbar-menu,
+.drawer-x,
+.modal-x,
+.pg-btn,
+.np-icon,
+.norm-icon-action {
+    min-height: var(--control-h);
+    min-width: var(--touch-target);
+    border-radius: var(--r-control);
+    touch-action: manipulation;
+}
+
+.btn,
+.btn-download {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+}
+
+.btn svg,
+.btn-download svg,
+.dt-row-btn svg,
+.seg-btn svg,
+.tab svg {
+    width: var(--icon-sm);
+    height: var(--icon-sm);
+    flex: 0 0 auto;
+}
+
+.report-controls,
+.sales-range-controls,
+.sales-inline-date-controls,
+.dt-toolbar,
+.norms-main-actions,
+.modal-actions,
+.drawer-foot,
+.dt-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--control-gap);
+    min-width: 0;
+    max-width: 100%;
+}
+
+.report-controls > *,
+.sales-range-controls > *,
+.sales-inline-date-controls > *,
+.dt-toolbar > *,
+.dt-controls > * {
+    min-width: 0;
+}
+
+.date-field,
+.d-field,
+.dt-search,
+.search-control,
+.ss,
+.date-display-field {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.date-field,
+.d-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.38rem;
+}
+
+.date-display-input-wrap,
+.search-control,
+.ss-trigger,
+.d-field input,
+.d-field textarea,
+.date-field input,
+.date-field select,
+.date-field textarea,
+.dt-search input,
+.pg-mobile-count,
+.pager-size-control {
+    min-height: var(--control-h);
+    border-radius: var(--r-control);
+}
+
+.d-field input,
+.d-field textarea,
+.date-field input,
+.date-field select,
+.date-field textarea,
+.dt-search input,
+.ss-trigger,
+.search-control input {
+    width: 100%;
+    font-size: max(1rem, var(--fs-body));
+    line-height: var(--lh-ui);
+}
+
+.d-field em,
+.field-error,
+.error-text {
+    font-size: var(--fs-error);
+    line-height: var(--lh-body);
+    overflow-wrap: anywhere;
+}
+
+.date-display-field {
+    width: 100%;
+}
+
+.date-display-input-wrap {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    overflow: hidden;
+}
+
+.date-display-input-wrap strong {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: var(--fs-body);
+    line-height: var(--lh-ui);
+}
+
+.ss-panel {
+    z-index: var(--z-dropdown) !important;
+    max-width: min(27rem, calc(100vw - (var(--page-pad-x) * 2)));
+    max-height: min(26rem, calc(100dvh - 7rem));
+    overflow: auto;
+}
+
+.ss.is-open {
+    z-index: var(--z-dropdown);
+}
+
+.ss-list,
+.ss-opt-label,
+.ss-val,
+.ss-placeholder,
+.dt-card-title,
+.dt-card-meta,
+.dt-card-val,
+.cell-truncate,
+.pill,
+.age-pill {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.table-wrap,
+.dt-wrap,
+.norms-grid-wrap,
+.sales-adjustments-table {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: visible;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+}
+
+.data-table,
+.dt-table {
+    width: 100%;
+    min-width: var(--table-min);
+    border-collapse: collapse;
+    table-layout: auto;
+}
+
+.sales-wide-table,
+.sales-daily-table,
+.norms-grid {
+    min-width: var(--table-min-wide);
+}
+
+.data-table th,
+.data-table td,
+.dt-table th,
+.dt-table td {
+    max-width: 20rem;
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+}
+
+.data-table .num,
+.dt-table .num {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.dt-cards,
+.sales-daily-cards,
+.mobile-branch-groups,
+.mobile-norm-list {
+    gap: var(--grid-gap);
+}
+
+.modal-scrim,
+.drawer-scrim,
+.sb-scrim {
+    position: fixed;
+    z-index: var(--z-scrim);
+}
+
+.sb {
+    z-index: var(--z-drawer);
+}
+
+.modal-scrim {
+    padding: var(--page-pad-x);
+}
+
+.modal-card {
+    width: min(var(--modal-w), calc(100vw - (var(--page-pad-x) * 2)));
+    max-height: min(86dvh, 48rem);
+    overflow: auto;
+    padding: var(--card-pad);
+}
+
+.modal-x,
+.drawer-x {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+}
+
+.drawer {
+    z-index: var(--z-drawer);
+    width: min(var(--drawer-w-responsive), 100vw) !important;
+    max-width: 100vw;
+}
+
+.drawer-body {
+    min-width: 0;
+    overflow-x: hidden;
+}
+
+.drawer-foot,
+.modal-actions {
+    justify-content: flex-end;
+}
+
+.bulk-step {
+    min-width: 0;
+    gap: var(--control-gap);
+}
+
+.bulk-cols {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+}
+
+.drop-zone {
+    min-width: 0;
+}
+
+.pager {
+    gap: var(--control-gap);
+}
+
+.pager-desktop,
+.pager-mobile,
+.pager-mobile-nav {
+    max-width: 100%;
+}
+
+.topbar-menu,
+.shell-topbar > .btn {
+    flex: 0 0 auto;
+}
+
+@media (min-width: 1025px) {
+    .hide-desktop {
+        display: none !important;
+    }
+
+    .report-controls .date-field,
+    .sales-range-controls .date-field,
+    .sales-inline-date-controls .date-field {
+        flex: 0 1 13.25rem;
+    }
+
+    .report-controls .search-control,
+    .dt-search {
+        flex: 1 1 16rem;
+    }
+
+    .modal-actions .btn,
+    .drawer-foot .btn {
+        flex: 0 0 auto;
+    }
+
+    .shell.sb-shown .shell-topbar {
+        left: 282px !important;
+    }
+
+    .shell.sb-hidden .shell-topbar {
+        left: 76px !important;
+    }
+
+    .shell.sb-hidden .sb {
+        width: 76px !important;
+        flex-basis: 76px !important;
+        margin-left: 0 !important;
+        transform: none !important;
+        visibility: visible;
+        pointer-events: auto;
+    }
+
+    .shell.sb-hidden .sb-scrim {
+        display: none !important;
+    }
+}
+
+@media (min-width: 768px) and (max-width: 1024px) {
+    .hide-tablet {
+        display: none !important;
+    }
+
+    .shell.sb-hidden .sb {
+        visibility: hidden;
+    }
+
+    .shell.sb-shown .sb,
+    .sb.is-open {
+        visibility: visible;
+    }
+
+    .page {
+        max-width: 100%;
+    }
+
+    .kpi-grid,
+    .cat-grid,
+    .sales-day-grid,
+    .sales-daily-summary {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .report-controls,
+    .sales-range-controls,
+    .dt-toolbar,
+    .norms-main-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: end;
+    }
+
+    .report-controls > .btn,
+    .report-controls > .btn-download,
+    .dt-toolbar > .btn,
+    .dt-toolbar > .btn-download {
+        width: 100%;
+    }
+
+    .modal-card {
+        width: min(var(--modal-w), calc(100vw - 2rem));
+    }
+
+    .drawer-foot,
+    .modal-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 767px) {
+    .hide-mobile {
+        display: none !important;
+    }
+
+    .shell,
+    .shell-main,
+    .shell-content,
+    .page {
+        overflow-x: hidden;
+    }
+
+    .shell-content {
+        padding-top: 3.4rem !important;
+    }
+
+    .shell-topbar,
+    .shell.sb-hidden .shell-topbar,
+    .shell.sb-shown .shell-topbar {
+        left: 0 !important;
+        right: 0 !important;
+        min-width: 0;
+        height: 3.4rem;
+        padding: 0.5rem var(--page-pad-x) !important;
+        gap: 0.5rem;
+        z-index: var(--z-header);
+    }
+
+    .topbar-identity,
+    .role-chip,
+    .logout-label {
+        display: none !important;
+    }
+
+    .shell-topbar > .btn,
+    .shell-topbar > .btn.btn-ghost {
+        width: var(--touch-target) !important;
+        min-width: var(--touch-target) !important;
+        max-width: var(--touch-target) !important;
+        height: var(--touch-target);
+        flex: 0 0 var(--touch-target);
+        padding: 0 !important;
+    }
+
+    .shell.sb-hidden .sb {
+        visibility: hidden;
+    }
+
+    .shell.sb-shown .sb,
+    .sb.is-open {
+        visibility: visible;
+    }
+
+    .greet {
+        padding-left: 0.7rem;
+    }
+
+    .panel,
+    .dt,
+    .auth-card,
+    .kpi-card,
+    .cat-card,
+    .sales-daily-card {
+        padding: var(--card-pad);
+    }
+
+    .kpi-grid,
+    .cat-grid,
+    .sales-day-grid,
+    .sales-daily-summary,
+    .stock-metric-grid,
+    .dashboard-grid {
+        grid-template-columns: 1fr !important;
+    }
+
+    .panel-head,
+    .report-head {
+        display: grid !important;
+        grid-template-columns: 1fr;
+        align-items: start;
+    }
+
+    .report-controls,
+    .sales-range-controls,
+    .sales-inline-date-controls,
+    .dt-toolbar,
+    .norms-main-actions,
+    .dt-controls {
+        display: grid !important;
+        grid-template-columns: 1fr;
+        width: 100%;
+        gap: var(--control-gap);
+    }
+
+    .report-controls > *,
+    .sales-range-controls > *,
+    .sales-inline-date-controls > *,
+    .dt-toolbar > *,
+    .dt-toolbar > div,
+    .dt-controls > *,
+    .date-field,
+    .d-field,
+    .ss,
+    .search-control,
+    .dt-search,
+    .btn,
+    .btn-download {
+        width: 100% !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+    }
+
+    .btn,
+    .btn-download,
+    .dt-row-btn {
+        min-height: var(--touch-target);
+        padding-inline: 0.85rem !important;
+    }
+
+    .seg-toggle {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));
+        width: 100%;
+    }
+
+    .seg-btn {
+        min-width: 0;
+        width: 100%;
+    }
+
+    .tab-strip {
+        max-width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .tab {
+        flex: 0 0 auto;
+        min-width: max-content;
+    }
+
+    .date-display-input-wrap,
+    .ss-trigger,
+    .search-control,
+    .dt-search input,
+    .d-field input,
+    .d-field textarea {
+        min-height: var(--touch-target);
+    }
+
+    .ss-panel {
+        position: absolute !important;
+        left: 0 !important;
+        right: 0 !important;
+        top: calc(100% + 0.35rem) !important;
+        bottom: auto !important;
+        width: 100% !important;
+        max-width: none;
+        max-height: min(48dvh, 22rem) !important;
+        border-radius: var(--r-card) !important;
+        box-shadow:
+            0 20px 42px -22px rgba(20, 19, 17, 0.5),
+            0 8px 18px -14px rgba(141, 101, 40, 0.45) !important;
+    }
+
+    .ss.ss-flip-up .ss-panel {
+        top: auto !important;
+        bottom: calc(100% + 0.35rem) !important;
+    }
+
+    .dt-wrap {
+        display: none;
+    }
+
+    .dt-cards {
+        display: grid;
+        padding: var(--card-pad-sm);
+    }
+
+    .dt-card {
+        min-width: 0;
+        padding: var(--card-pad-sm);
+        border-radius: var(--r-card);
+    }
+
+    .dt-card-top {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .dt-card-meta {
+        max-width: 100%;
+        text-align: left;
+    }
+
+    .dt-card-row {
+        grid-template-columns: minmax(5.5rem, 34%) minmax(0, 1fr);
+    }
+
+    .dt-card-actions,
+    .modal-actions,
+    .drawer-foot {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: var(--control-gap);
+    }
+
+    .table-wrap {
+        border-radius: var(--r-card);
+    }
+
+    .data-table,
+    .dt-table {
+        min-width: var(--table-min);
+    }
+
+    .modal-scrim {
+        display: flex;
+        align-items: flex-end;
+        padding: 0;
+    }
+
+    .modal-card {
+        width: 100vw;
+        max-width: 100vw;
+        max-height: min(92dvh, 100dvh);
+        border-radius: var(--r-modal) var(--r-modal) 0 0 !important;
+        padding: calc(var(--card-pad) + 0.25rem) var(--card-pad) calc(var(--card-pad) + env(safe-area-inset-bottom));
+    }
+
+    .drawer {
+        width: 100vw !important;
+        max-width: 100vw !important;
+    }
+
+    .drawer-head,
+    .drawer-body,
+    .drawer-foot {
+        padding-inline: var(--page-pad-x) !important;
+    }
+
+    .bulk-step {
+        grid-template-columns: 2rem minmax(0, 1fr);
+    }
+
+    .bulk-step .btn,
+    .drop-zone {
+        width: 100%;
+    }
+
+    .pager {
+        align-items: stretch;
+    }
+
+    .pager-meta {
+        text-align: center;
+    }
+
+    .pager-mobile {
+        width: 100%;
+    }
+
+    .pager-mobile-nav {
+        width: 100%;
+    }
+
+    .pg-btn.pg-mobile-arrow {
+        flex: 1 1 0;
+    }
+
+    .pg-mobile-count {
+        flex: 1.15 1 0;
+    }
+
+    .sales-daily-cards,
+    .norms-mobile-view {
+        display: grid;
+    }
+}
+
+@media (max-width: 360px) {
+    :root {
+        --page-pad-x: 0.62rem;
+        --card-pad: 0.72rem;
+        --grid-gap: 0.62rem;
+        --control-gap: 0.5rem;
+        --fs-page-title: 1.42rem;
+        --fs-section-title: 1.16rem;
+        --fs-body: 0.9rem;
+        --fs-button: 0.84rem;
+    }
+
+    .pg-mobile-count {
+        min-width: 4.25rem;
+        padding-inline: 0.45rem;
+    }
+
+    .pg-btn.pg-mobile-arrow {
+        min-width: 2.25rem;
+    }
+}

@@ -35,7 +35,7 @@ const unitFor      = (slug) => slug === 'diamond-jewellery' ? 'ct' : 'g';
 
 /** Branch scope filter for non-admin users.
  *  super_admin/admin → no filter; others → _branch_id ∈ user.branch_ids. */
-const branchScope = (user, startIdx) => {
+const branchScope = (user, startIdx, columnPrefix = '') => {
     if (!user || ['super_admin', 'admin'].includes(user.role)) {
         return { sql: '', params: [], nextIdx: startIdx };
     }
@@ -44,8 +44,12 @@ const branchScope = (user, startIdx) => {
     if (!ids.length) {
         return { sql: 'AND 1=0', params: [], nextIdx: startIdx };
     }
+    /* columnPrefix lets the caller disambiguate when the surrounding query
+     * has multiple FROM tables (e.g. 'ss.' when sales.transactions is
+     * aliased and joined to branches b). Default '' is correct for bare
+     * `FROM sales.transactions` queries. */
     return {
-        sql: `AND _branch_id = ANY($${startIdx}::int[])`,
+        sql: `AND ${columnPrefix}_branch_id = ANY($${startIdx}::int[])`,
         params: [ids],
         nextIdx: startIdx + 1,
     };
@@ -367,13 +371,20 @@ export const categoryInsights = async ({ user, cat, from, to } = {}) => {
          GROUP BY 1
          ORDER BY value DESC`;
 
-    /* Monthly trend (12 months) within category */
+    /* Monthly trend (12 months) within category — pieces, bills, value,
+     * avg ticket, AND weight (NW grams) + diamond carat for the cat page. */
     const trendScope = branchScope(user, 4);
     const trendSql = `
         SELECT
             to_char(date_trunc('month', sale_date), 'YYYY-MM') AS month,
-            COUNT(*)::int                                  AS pieces,
-            COALESCE(SUM(finalsalepricewithtax), 0)::float AS value
+            COUNT(*)::int                                       AS pieces,
+            COUNT(DISTINCT invno)::int                          AS bills,
+            COALESCE(SUM(finalsalepricewithtax), 0)::float      AS value,
+            CASE WHEN COUNT(DISTINCT invno) > 0
+                 THEN COALESCE(SUM(finalsalepricewithtax), 0) / COUNT(DISTINCT invno)
+                 ELSE 0 END::float                              AS avg_ticket,
+            COALESCE(SUM(nw),    0)::float                      AS net_weight,
+            COALESCE(SUM(dmdwt), 0)::float                      AS dmd_carat
           FROM sales.transactions
          WHERE sale_date >= (DATE_TRUNC('month', $1::date) - INTERVAL '12 months')
            AND sale_date <= $2::date
@@ -431,11 +442,17 @@ export const categoryInsights = async ({ user, cat, from, to } = {}) => {
                 pct:    pct(v),
             };
         }),
-        /* Newest-first ordering for category trend, matching overview. */
+        /* Newest-first ordering for category trend, matching overview.
+         * Each row carries enough to render Pieces / Bills / Sale value /
+         * Avg ticket plus NW (grams) and Carat (for diamond cat). */
         trend: trend.rows.slice().reverse().map((r) => ({
-            month:  r.month,
-            pieces: Number(r.pieces) || 0,
-            value:  Number(r.value)  || 0,
+            month:     r.month,
+            pieces:    Number(r.pieces)     || 0,
+            bills:     Number(r.bills)      || 0,
+            value:     Number(r.value)      || 0,
+            avgTicket: Number(r.avg_ticket) || 0,
+            netWeight: Number(r.net_weight) || 0,
+            dmdCarat:  Number(r.dmd_carat)  || 0,
         })),
     };
 };
@@ -1441,6 +1458,9 @@ export const rsoAuditList = async ({
     user, from, to,
     page = 1, perPage = 50, q = '',
     rsoFilter = null,
+    saleDate = '',
+    invno = '',
+    tagid = '',
 } = {}) => {
     /* Make sure rso_changes table exists (schema runs on first call only). */
     await ensureSalesSchema();
@@ -1472,6 +1492,24 @@ export const rsoAuditList = async ({
         idx += 1;
     }
 
+    if (saleDate && saleDate.trim()) {
+        where += ` AND c.sale_date = $${idx}`;
+        params.push(saleDate.trim().slice(0, 10));
+        idx += 1;
+    }
+
+    if (invno && invno.trim()) {
+        where += ` AND c.invno = $${idx}`;
+        params.push(invno.trim());
+        idx += 1;
+    }
+
+    if (tagid && tagid.trim()) {
+        where += ` AND c.tagid = $${idx}`;
+        params.push(tagid.trim());
+        idx += 1;
+    }
+
     if (q && q.trim()) {
         where += ` AND (
             c.invno ILIKE $${idx}
@@ -1492,7 +1530,15 @@ export const rsoAuditList = async ({
     const total = totalRes.rows[0]?.total || 0;
 
     const rowsRes = await pool.query(
-        `SELECT c.id, c.sale_date, c.invno, c.tagid, c.old_rso, c.new_rso, c.detected_at
+        `SELECT c.id, to_char(c.sale_date, 'YYYY-MM-DD') AS sale_date,
+                c.invno, c.tagid, c.old_rso, c.new_rso, c.detected_at,
+                (SELECT COALESCE(b.code, t.code, '-')
+                   FROM sales.transactions t
+              LEFT JOIN branches b ON b.id = t._branch_id
+                  WHERE t.sale_date = c.sale_date
+                    AND t.invno     = c.invno
+                    AND t.tagid     = c.tagid
+                  LIMIT 1) AS branch_code
            FROM sales.rso_changes c
            ${where}
            ORDER BY c.detected_at DESC, c.id DESC
@@ -1589,6 +1635,7 @@ export const rsoAuditSummary = async ({
         joined AS (
             SELECT
                 a.*,
+                to_char(a.sale_date, 'YYYY-MM-DD') AS sale_date_ymd,
                 r.reviewed_at,
                 r.reviewer_name,
                 r.note          AS review_note,
@@ -1657,7 +1704,7 @@ export const rsoAuditSummary = async ({
         status,
         head: headRes.rows[0] || {},
         rows: dataRes.rows.map((r) => ({
-            sale_date:     r.sale_date,
+            sale_date:     r.sale_date_ymd || r.sale_date,
             invno:         r.invno,
             tagid:         r.tagid,
             branch_code:   r.branch_code,
@@ -1680,7 +1727,11 @@ export const rsoAuditSummary = async ({
    ═══════════════════════════════════════════════════════════════════════ */
 export const markRsoAuditReviewed = async ({ user, sale_date, invno, tagid, note = null }) => {
     if (!sale_date || !invno || !tagid) throw new Error('Missing sale_date/invno/tagid.');
-    const reviewerName = user?.full_name || user?.email || `user#${user?.id || '—'}`;
+    /* JWT payload uses `sub` for the account id. Older tokens may not have
+     * full_name/email — fall back to a stable identifier. */
+    const reviewerId   = user?.sub ?? user?.id ?? null;
+    const reviewerName = user?.full_name || user?.email
+                          || (reviewerId ? `user#${reviewerId}` : 'unknown');
     const r = await pool.query(`
         INSERT INTO sales.rso_change_reviews
             (sale_date, invno, tagid, reviewed_by, reviewer_name, note)
@@ -1691,7 +1742,7 @@ export const markRsoAuditReviewed = async ({ user, sale_date, invno, tagid, note
                reviewer_name = EXCLUDED.reviewer_name,
                note          = EXCLUDED.note
         RETURNING *
-    `, [sale_date, invno, tagid, user?.id || null, reviewerName, note]);
+    `, [sale_date, invno, tagid, reviewerId, reviewerName, note]);
     return r.rows[0];
 };
 
@@ -1702,6 +1753,188 @@ export const unmarkRsoAuditReviewed = async ({ sale_date, invno, tagid }) => {
          WHERE sale_date = $1 AND invno = $2 AND tagid = $3
     `, [sale_date, invno, tagid]);
     return { removed: r.rowCount };
+};
+
+export const saleAdjustmentsSummary = async ({
+    user,
+    from,
+    to,
+    detectedFrom,
+    detectedTo,
+    page = 1,
+    perPage = 20,
+} = {}) => {
+    await ensureSalesSchema();
+    const range = dateRangeBounds(from, to);
+    const detected = dateRangeBounds(detectedFrom || detectedTo, detectedTo || detectedFrom);
+    const params = [range.from, range.to, detected.from, detected.to];
+    let idx = 5;
+    let where = `
+        WHERE a.sale_date >= $1 AND a.sale_date <= $2
+          AND a.detected_business_date >= $3 AND a.detected_business_date <= $4
+    `;
+
+    const ids = Array.isArray(user?.branch_ids)
+        ? user.branch_ids.map(Number).filter(Boolean) : [];
+    if (user && !['super_admin', 'admin'].includes(user.role)) {
+        if (!ids.length) {
+            where += ' AND 1=0';
+        } else {
+            where += ` AND EXISTS (
+                SELECT 1 FROM branches b
+                 WHERE UPPER(b.code) = UPPER(a.code)
+                   AND b.id = ANY($${idx}::int[])
+            )`;
+            params.push(ids);
+            idx += 1;
+        }
+    }
+
+    /* CRITICAL: dedupe to LATEST detection only per
+     * (sale_date, invno, tagid, qty). The sale_adjustments table is
+     * INSERT-only — every sync appends new diff rows. Without DISTINCT
+     * ON the totals balloon (cumulative across syncs).  This is the
+     * Option-A fix from docs/BACKDATE_EXPLAINED.md. */
+    const dedupeCte = `
+        WITH latest AS (
+            SELECT DISTINCT ON (a.sale_date, a.invno, a.tagid, a.qty)
+                   a.*
+              FROM sales.sale_adjustments a
+              ${where}
+              ORDER BY a.sale_date, a.invno, a.tagid, a.qty, a.detected_at DESC
+        )
+    `;
+
+    const headRes = await pool.query(`
+        ${dedupeCte}
+        SELECT
+            COUNT(*)::int AS rows,
+            COALESCE(SUM(delta_value), 0)::float AS delta_value,
+            COALESCE(SUM(delta_value) FILTER (WHERE change_type = 'late_add'), 0)::float AS late_added_value,
+            COALESCE(SUM(delta_value) FILTER (WHERE change_type = 'removed'), 0)::float AS removed_value,
+            COALESCE(SUM(delta_value) FILTER (WHERE change_type = 'value_change'), 0)::float AS changed_value,
+            COUNT(DISTINCT invno)::int AS bills,
+            COUNT(DISTINCT sale_date)::int AS sale_dates
+          FROM latest
+    `, params);
+
+    const offset = Math.max(0, (Number(page) - 1) * Number(perPage));
+    const rowsRes = await pool.query(`
+        ${dedupeCte}
+        SELECT
+            to_char(a.detected_business_date, 'YYYY-MM-DD') AS detected_business_date,
+            to_char(a.sale_date, 'YYYY-MM-DD') AS sale_date,
+            COALESCE(a.code, '-') AS code,
+            a.change_type,
+            COUNT(*)::int AS rows,
+            COUNT(DISTINCT a.invno)::int AS bills,
+            COALESCE(SUM(a.delta_value), 0)::float AS delta_value,
+            MAX(a.detected_at) AS last_detected_at
+          FROM latest a
+         GROUP BY a.detected_business_date, a.sale_date, COALESCE(a.code, '-'), a.change_type
+         ORDER BY a.detected_business_date DESC, a.sale_date DESC, ABS(COALESCE(SUM(a.delta_value), 0)) DESC
+         LIMIT $${idx} OFFSET $${idx + 1}
+    `, [...params, perPage, offset]);
+
+    const countRes = await pool.query(`
+        ${dedupeCte}
+        SELECT COUNT(*)::int AS total
+          FROM (
+            SELECT 1
+              FROM latest a
+             GROUP BY a.detected_business_date, a.sale_date, COALESCE(a.code, '-'), a.change_type
+          ) g
+    `, params);
+    const total = countRes.rows[0]?.total || 0;
+
+    return {
+        range,
+        detected,
+        page: Number(page),
+        perPage: Number(perPage),
+        total,
+        pages: Math.max(1, Math.ceil(total / Number(perPage))),
+        head: headRes.rows[0] || {},
+        rows: rowsRes.rows,
+    };
+};
+
+/** Per-bill / per-RSO breakdown for a single (sale_date, code) backdate
+ *  group. Used by the expandable row in the Back-date Watch panel. */
+export const saleAdjustmentsDrill = async ({
+    user,
+    saleDate,
+    code,
+    detectedFrom,
+    detectedTo,
+} = {}) => {
+    await ensureSalesSchema();
+    if (!saleDate || !code) return { rows: [] };
+    const params = [saleDate, String(code).toUpperCase()];
+    let idx = 3;
+    let where = `
+        WHERE a.sale_date = $1
+          AND UPPER(COALESCE(a.code, '')) = $2
+    `;
+    if (detectedFrom) { where += ` AND a.detected_business_date >= $${idx}`; params.push(detectedFrom); idx += 1; }
+    if (detectedTo)   { where += ` AND a.detected_business_date <= $${idx}`; params.push(detectedTo);   idx += 1; }
+
+    /* Branch scope */
+    const ids = Array.isArray(user?.branch_ids)
+        ? user.branch_ids.map(Number).filter(Boolean) : [];
+    if (user && !['super_admin', 'admin'].includes(user.role)) {
+        if (!ids.length) where += ' AND 1=0';
+        else {
+            where += ` AND EXISTS (
+                SELECT 1 FROM branches b
+                 WHERE UPPER(b.code) = UPPER(a.code)
+                   AND b.id = ANY($${idx}::int[])
+            )`;
+            params.push(ids);
+            idx += 1;
+        }
+    }
+
+    /* Per-bill + per-RSO net delta — DEDUPED to latest detection per
+     * (sale_date, invno, tagid, qty) so cumulative inserts across syncs
+     * don't inflate the numbers. */
+    const r = await pool.query(`
+        WITH latest AS (
+            SELECT DISTINCT ON (a.sale_date, a.invno, a.tagid, a.qty)
+                   a.*
+              FROM sales.sale_adjustments a
+              ${where}
+              ORDER BY a.sale_date, a.invno, a.tagid, a.qty, a.detected_at DESC
+        )
+        SELECT
+            a.invno,
+            COALESCE(NULLIF(TRIM(COALESCE(a.new_rso, a.old_rso, '')), ''), '(UNASSIGNED)') AS rso,
+            COUNT(*)::int                                       AS rows,
+            COALESCE(SUM(a.delta_value), 0)::float              AS net,
+            COALESCE(SUM(a.delta_value) FILTER (WHERE a.change_type = 'late_add'), 0)::float  AS added,
+            COALESCE(SUM(a.delta_value) FILTER (WHERE a.change_type = 'removed'), 0)::float   AS removed,
+            COALESCE(SUM(a.delta_value) FILTER (WHERE a.change_type = 'value_change'), 0)::float AS changed,
+            MAX(a.detected_at) AS last_detected_at
+          FROM latest a
+          GROUP BY a.invno,
+                   COALESCE(NULLIF(TRIM(COALESCE(a.new_rso, a.old_rso, '')), ''), '(UNASSIGNED)')
+          ORDER BY ABS(SUM(a.delta_value)) DESC
+          LIMIT 200
+    `, params);
+
+    return {
+        saleDate, code,
+        rows: r.rows.map((row) => ({
+            invno:   row.invno,
+            rso:     row.rso,
+            rows:    Number(row.rows)    || 0,
+            net:     Number(row.net)     || 0,
+            added:   Number(row.added)   || 0,
+            removed: Number(row.removed) || 0,
+            changed: Number(row.changed) || 0,
+            lastDetectedAt: row.last_detected_at,
+        })),
+    };
 };
 
 /** Tag-level drill-down (one row per sale line item). */

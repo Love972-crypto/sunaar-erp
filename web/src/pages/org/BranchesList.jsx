@@ -34,6 +34,7 @@ export const BranchesList = () => {
     const [busy, setBusy]       = useState(false);
     const [q, setQ]             = useState('');
     const [page, setPage]       = useState(1);
+    const [perPage, setPerPage] = useState(PER_PAGE);
     const [facets, setFacets]   = useState({ codes: [], locations: [], states: [] });
     const [fCode, setFCode]     = useState([]);
     const [fLoc, setFLoc]       = useState([]);
@@ -50,7 +51,7 @@ export const BranchesList = () => {
         setBusy(true);
         try {
             const res = await orgApi.branchesList({
-                q, page, perPage: PER_PAGE,
+                q, page, perPage,
                 code:     fCode,
                 location: fLoc,
                 state:    fState,
@@ -61,7 +62,7 @@ export const BranchesList = () => {
         } finally { setBusy(false); }
     };
 
-    useEffect(() => { load(); /* eslint-disable-line */ }, [page, q, fCode, fLoc, fState]);
+    useEffect(() => { load(); /* eslint-disable-line */ }, [page, perPage, q, fCode, fLoc, fState]);
 
     // Pull facet values for the 3 filter dropdowns (refreshed when data changes)
     const refreshFacets = () => orgApi.branchesFacets().then(setFacets).catch(() => {});
@@ -165,6 +166,7 @@ export const BranchesList = () => {
                 pages={data.pagination.pages}
                 perPage={data.pagination.perPage}
                 onPage={setPage}
+                onPerPage={(v) => { setPage(1); setPerPage(v); }}
                 searchValue={q}
                 onSearch={(v) => { setPage(1); setQ(v); }}
                 loading={busy}
@@ -211,7 +213,9 @@ export const BranchesList = () => {
                                 style={{ padding: '10px 14px', fontSize: 11 }}>
                             <IconUpload size={13}/> Bulk
                         </button>
-                        <button className="btn btn-ghost" onClick={() => orgApi.branchesExport()}
+                        <button className="btn btn-ghost"
+                                onClick={() => orgApi.branchesExport()
+                                    .catch((err) => toast.error(getApiErrorMessage(err, 'Export failed.')))}
                                 style={{ padding: '10px 14px', fontSize: 11 }}>
                             <IconDownload size={13}/> Export
                         </button>

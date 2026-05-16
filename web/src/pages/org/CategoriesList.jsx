@@ -37,6 +37,7 @@ export const CategoriesList = () => {
     const [q, setQ]             = useState('');
     const [main, setMain]       = useState([]);   // multi-select array
     const [page, setPage]       = useState(1);
+    const [perPage, setPerPage] = useState(PER_PAGE);
     const [drawer, setDrawer]   = useState({ open: false, editing: null });
     const [form, setForm]       = useState(EMPTY);
     const [errors, setErrors]   = useState({});
@@ -48,14 +49,14 @@ export const CategoriesList = () => {
     const load = async () => {
         setBusy(true);
         try {
-            const res = await orgApi.categoriesList({ q, main, page, perPage: PER_PAGE });
+            const res = await orgApi.categoriesList({ q, main, page, perPage });
             setData(res);
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not load categories.'));
         } finally { setBusy(false); }
     };
 
-    useEffect(() => { load(); /* eslint-disable-line */ }, [q, main, page]);
+    useEffect(() => { load(); /* eslint-disable-line */ }, [q, main, page, perPage]);
 
     const openAdd  = () => { setDrawer({ open: true, editing: null });  setForm(EMPTY);                                setErrors({}); };
     const openEdit = (row) => { setDrawer({ open: true, editing: row }); setForm({ main_category: row.main_category, category_name: row.category_name }); setErrors({}); };
@@ -135,6 +136,7 @@ export const CategoriesList = () => {
                 pages={data.pagination.pages}
                 perPage={data.pagination.perPage}
                 onPage={setPage}
+                onPerPage={(v) => { setPage(1); setPerPage(v); }}
                 searchValue={q}
                 onSearch={(v) => { setPage(1); setQ(v); }}
                 loading={busy}
@@ -164,7 +166,9 @@ export const CategoriesList = () => {
                                 style={{ padding: '10px 14px', fontSize: 11 }}>
                             <IconUpload size={13}/> Bulk
                         </button>
-                        <button className="btn btn-ghost" onClick={() => orgApi.categoriesExport()}
+                        <button className="btn btn-ghost"
+                                onClick={() => orgApi.categoriesExport()
+                                    .catch((err) => toast.error(getApiErrorMessage(err, 'Export failed.')))}
                                 style={{ padding: '10px 14px', fontSize: 11 }}>
                             <IconDownload size={13}/> Export
                         </button>

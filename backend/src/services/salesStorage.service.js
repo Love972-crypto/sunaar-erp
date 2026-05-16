@@ -23,11 +23,43 @@ const SCHEMA_SQL_PATH = path.join(__dirname, '..', '..', 'db', 'sales-schema.sql
 
 let schemaReady = false;
 
-/** Run sales-schema.sql once per backend boot. */
+/** Run sales-schema.sql once per backend boot.
+ *  Also performs a ONE-TIME wipe of sales.sale_adjustments to clear the
+ *  cumulative-bug data from earlier versions. Tracked via a tiny
+ *  `sales.system_flags` table so it runs exactly once across all deploys. */
 export const ensureSchema = async () => {
     if (schemaReady) return;
     const sql = await fs.readFile(SCHEMA_SQL_PATH, 'utf8');
     await pool.query(sql);
+
+    /* One-time auto-wipe of sale_adjustments — fixes the cumulative
+     * 86.89-L-on-a-43-L-day anomaly carried over from pre-dedupe code.
+     * Idempotent: the flag table tracks whether we've already wiped. */
+    try {
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS sales.system_flags (
+                flag       TEXT PRIMARY KEY,
+                applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                note       TEXT
+            )
+        `);
+        const seen = await pool.query(
+            `SELECT 1 FROM sales.system_flags WHERE flag = 'sale_adjustments_wipe_v1' LIMIT 1`,
+        );
+        if (seen.rowCount === 0) {
+            const before = await pool.query(`SELECT COUNT(*)::int AS n FROM sales.sale_adjustments`);
+            await pool.query(`TRUNCATE sales.sale_adjustments RESTART IDENTITY`);
+            await pool.query(
+                `INSERT INTO sales.system_flags (flag, note)
+                 VALUES ('sale_adjustments_wipe_v1', $1)`,
+                [`Wiped ${before.rows[0].n} legacy rows at boot — clean tracking from here.`],
+            );
+            console.log(`[sales-schema] one-time back-date wipe done — cleared ${before.rows[0].n} legacy rows`);
+        }
+    } catch (e) {
+        console.warn('[sales-schema] one-time wipe skipped:', e.message);
+    }
+
     schemaReady = true;
 };
 
@@ -101,6 +133,9 @@ const nextDayYMD = (yyyyMMdd) => {
     const dt = new Date(Date.UTC(y, m - 1, d) + 24 * 60 * 60 * 1000);
     return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
 };
+
+const todayIST = () =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
 /** Create a monthly partition if it doesn't exist. Returns the partition name.
  *  Dates are inlined (DDL doesn't support $1/$2 binding) but the YYYY-MM
@@ -304,6 +339,85 @@ const buildValuesSql = (rowCount, startParam = 1) => {
 
 const BATCH_ROWS = 500;
 
+const recordSaleAdjustments = async (client, { fromDate, toDate, source, logId }) => {
+    const detectedBusinessDate = todayIST();
+    const res = await client.query(`
+        WITH post AS (
+            SELECT sale_date, code, invno, tagid, qty, rsoname, finalsalepricewithtax
+              FROM sales.transactions
+             WHERE sale_date >= $1 AND sale_date < $2
+        ),
+        pre_days AS (
+            SELECT sale_date, COUNT(*)::int AS pre_rows
+              FROM _rso_pre
+             GROUP BY sale_date
+        ),
+        changes AS (
+            SELECT post.sale_date, post.code, post.invno, post.tagid, post.qty,
+                   NULL::numeric AS old_value,
+                   post.finalsalepricewithtax AS new_value,
+                   post.finalsalepricewithtax AS delta_value,
+                   NULL::text AS old_rso,
+                   post.rsoname AS new_rso,
+                   'late_add'::text AS change_type
+              FROM post
+              JOIN pre_days pd ON pd.sale_date = post.sale_date AND pd.pre_rows > 0
+         LEFT JOIN _rso_pre pre
+                ON pre.sale_date = post.sale_date
+               AND pre.code      = post.code
+               AND pre.invno     = post.invno
+               AND pre.tagid     = post.tagid
+               AND pre.qty       = post.qty
+             WHERE pre.invno IS NULL
+
+            UNION ALL
+
+            SELECT pre.sale_date, pre.code, pre.invno, pre.tagid, pre.qty,
+                   pre.finalsalepricewithtax AS old_value,
+                   NULL::numeric AS new_value,
+                   -pre.finalsalepricewithtax AS delta_value,
+                   pre.rsoname AS old_rso,
+                   NULL::text AS new_rso,
+                   'removed'::text AS change_type
+              FROM _rso_pre pre
+         LEFT JOIN post
+                ON post.sale_date = pre.sale_date
+               AND post.code      = pre.code
+               AND post.invno     = pre.invno
+               AND post.tagid     = pre.tagid
+               AND post.qty       = pre.qty
+             WHERE post.invno IS NULL
+
+            UNION ALL
+
+            SELECT post.sale_date, post.code, post.invno, post.tagid, post.qty,
+                   pre.finalsalepricewithtax AS old_value,
+                   post.finalsalepricewithtax AS new_value,
+                   post.finalsalepricewithtax - pre.finalsalepricewithtax AS delta_value,
+                   pre.rsoname AS old_rso,
+                   post.rsoname AS new_rso,
+                   'value_change'::text AS change_type
+              FROM post
+              JOIN _rso_pre pre
+                ON pre.sale_date = post.sale_date
+               AND pre.code      = post.code
+               AND pre.invno     = post.invno
+               AND pre.tagid     = post.tagid
+               AND pre.qty       = post.qty
+             WHERE COALESCE(post.finalsalepricewithtax, 0) <> COALESCE(pre.finalsalepricewithtax, 0)
+        )
+        INSERT INTO sales.sale_adjustments
+            (sale_date, detected_business_date, source, change_type, code, invno, tagid, qty,
+             old_value, new_value, delta_value, old_rso, new_rso, sync_log_id)
+        SELECT sale_date, $3::date, $4, change_type, code, invno, tagid, qty,
+               old_value, new_value, delta_value, old_rso, new_rso, $5
+          FROM changes
+         WHERE sale_date < $3::date
+           AND COALESCE(delta_value, 0) <> 0
+    `, [fromDate, toDate, detectedBusinessDate, source, logId]);
+    return res.rowCount || 0;
+};
+
 /** Replace one full month of rows: DELETE existing → INSERT fresh.
  *  Logs to sales.sync_log. Idempotent — safe to re-run. */
 export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', throughDate = null } = {}) => {
@@ -317,10 +431,10 @@ export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', thr
 
     /* Open sync_log row. */
     const startRes = await pool.query(
-        `INSERT INTO sales.sync_log (month_key, source, sp_rows, status)
-         VALUES ($1, $2, $3, 'running')
+        `INSERT INTO sales.sync_log (month_key, target_date, sync_kind, source, sp_rows, status)
+         VALUES ($1, $2, 'month', $3, $4, 'running')
          RETURNING id`,
-        [yyyyMM, source, spRows.length],
+        [yyyyMM, throughDate || null, source, spRows.length],
     );
     const logId = startRes.rows[0].id;
 
@@ -333,7 +447,7 @@ export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', thr
          *    with the same (invno, tagid) don't collapse together. */
         await client.query(`
             CREATE TEMP TABLE _rso_pre ON COMMIT DROP AS
-            SELECT sale_date, invno, tagid, qty, rsoname
+            SELECT sale_date, code, invno, tagid, qty, rsoname, finalsalepricewithtax
              FROM sales.transactions
              WHERE sale_date >= $1 AND sale_date < $2
         `, [fromDate, deleteToDate]);
@@ -387,6 +501,13 @@ export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', thr
              WHERE COALESCE(pre.rsoname, '') <> COALESCE(post.rsoname, '')
         `);
 
+        const saleAdjustmentsDetected = await recordSaleAdjustments(client, {
+            fromDate,
+            toDate: deleteToDate,
+            source,
+            logId,
+        });
+
         await client.query('COMMIT');
 
         await pool.query(
@@ -406,6 +527,7 @@ export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', thr
             deleted: delRes.rowCount,
             inserted,
             rsoChangesDetected: rsoAudit.rowCount || 0,
+            saleAdjustmentsDetected,
             success: true,
         };
     } catch (err) {
@@ -439,10 +561,10 @@ export const replaceDay = async (yyyy_mm_dd, spRows = [], { source = 'intraday-c
 
     /* Open sync_log row for this intraday refresh. */
     const startRes = await pool.query(
-        `INSERT INTO sales.sync_log (month_key, source, sp_rows, status)
-         VALUES ($1, $2, $3, 'running')
+        `INSERT INTO sales.sync_log (month_key, target_date, sync_kind, source, sp_rows, status)
+         VALUES ($1, $2, 'day', $3, $4, 'running')
          RETURNING id`,
-        [yyyyMM, source, spRows.length],
+        [yyyyMM, yyyy_mm_dd, source, spRows.length],
     );
     const logId = startRes.rows[0].id;
 
@@ -453,7 +575,7 @@ export const replaceDay = async (yyyy_mm_dd, spRows = [], { source = 'intraday-c
         /* RSO snapshot for this day only. */
         await client.query(`
             CREATE TEMP TABLE _rso_pre ON COMMIT DROP AS
-            SELECT sale_date, invno, tagid, qty, rsoname
+            SELECT sale_date, code, invno, tagid, qty, rsoname, finalsalepricewithtax
               FROM sales.transactions
              WHERE sale_date = $1
         `, [yyyy_mm_dd]);
@@ -500,6 +622,13 @@ export const replaceDay = async (yyyy_mm_dd, spRows = [], { source = 'intraday-c
              WHERE COALESCE(pre.rsoname, '') <> COALESCE(post.rsoname, '')
         `);
 
+        const saleAdjustmentsDetected = await recordSaleAdjustments(client, {
+            fromDate: yyyy_mm_dd,
+            toDate: nextDayYMD(yyyy_mm_dd),
+            source,
+            logId,
+        });
+
         await client.query('COMMIT');
 
         await pool.query(
@@ -514,6 +643,7 @@ export const replaceDay = async (yyyy_mm_dd, spRows = [], { source = 'intraday-c
             spRows: spRows.length, normalised: normalised.length,
             deleted: delRes.rowCount, inserted,
             rsoChangesDetected: rsoAudit.rowCount || 0,
+            saleAdjustmentsDetected,
             success: true,
         };
     } catch (err) {

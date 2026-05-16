@@ -6,6 +6,7 @@ import { Toaster } from 'react-hot-toast';
 import App from './App.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
 import './styles/globals.css';
+import './styles/responsive-system.css';
 
 ReactDOM.createRoot(document.getElementById('root')).render(
     <React.StrictMode>

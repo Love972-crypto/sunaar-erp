@@ -14,38 +14,25 @@ export const AppShell = () => {
     const { user, logout } = useAuth();
     const navigate = useNavigate();
 
-    // Single piece of state: is the sidebar open?
-    //   • desktop: persisted preference (default: open)
-    //   • mobile:  starts closed, toggled via hamburger
+    // Single piece of state: desktop starts visible; mobile starts as a drawer.
     const [sbOpen, setSbOpen] = useState(() => {
         if (typeof window === 'undefined') return true;
-        if (!isDesktop()) return false;
-        const saved = localStorage.getItem('sunaar.sbOpen');
-        return saved === null ? true : saved === '1';
+        return isDesktop();
     });
 
-    // Persist desktop preference
+    // Keep compatibility for any code that reads the saved shell state.
     useEffect(() => {
         if (isDesktop()) localStorage.setItem('sunaar.sbOpen', sbOpen ? '1' : '0');
     }, [sbOpen]);
 
-    // Only react to *crossing the breakpoint* — not every resize.
-    // On mobile, address bar collapse/expand fires resize constantly;
-    // we don't want that to slam the drawer shut.
+    // Only react to crossing the breakpoint, not every mobile address-bar resize.
     useEffect(() => {
         let lastDesktop = isDesktop();
         const onResize = () => {
             const nowDesktop = isDesktop();
             if (nowDesktop === lastDesktop) return;
             lastDesktop = nowDesktop;
-            if (nowDesktop) {
-                // Crossed mobile → desktop: restore desktop preference.
-                const saved = localStorage.getItem('sunaar.sbOpen');
-                setSbOpen(saved === null ? true : saved === '1');
-            } else {
-                // Crossed desktop → mobile: collapse the drawer.
-                setSbOpen(false);
-            }
+            setSbOpen(nowDesktop);
         };
         window.addEventListener('resize', onResize);
         return () => window.removeEventListener('resize', onResize);

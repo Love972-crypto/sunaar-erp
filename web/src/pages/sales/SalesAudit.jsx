@@ -12,6 +12,7 @@ import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
+import { prettyDate } from '../../utils/numberFormat.js';
 
 const todayYMD = () => {
     const d = new Date();
@@ -60,12 +61,16 @@ export const SalesAudit = () => {
     const [dQ, setDQ]                   = useState('');
     const [statusFilter, setStatusFilter] = useState('active');
     const [page, setPage]               = useState(1);
+    const [perPage, setPerPage]         = useState(PAGE_SIZE);
     const [data, setData]               = useState(null);
     const [busy, setBusy]               = useState(false);
     const [busyExport, setBusyExport]   = useState(false);
     const [busyRow, setBusyRow]         = useState(null);
     const [noteFor, setNoteFor]         = useState(null);   // { key, note } when open
     const [expanded, setExpanded]       = useState({});
+    const [detailRows, setDetailRows]   = useState({});
+    const [detailBusy, setDetailBusy]   = useState({});
+    const [detailError, setDetailError] = useState({});
 
     const rowKey = (r) =>
         `${String(r.sale_date).slice(0,10)}::${r.invno}::${r.tagid}`;
@@ -74,17 +79,58 @@ export const SalesAudit = () => {
         setBusy(true);
         try {
             const r = await salesApi.rsoAuditSummary({
-                from, to, page: nextPage, perPage: PAGE_SIZE,
+                from, to, page: nextPage, perPage,
                 q: dQ, status: statusFilter,
             });
             setData(r);
+            setExpanded({});
+            setDetailRows({});
+            setDetailBusy({});
+            setDetailError({});
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not load audit log.'));
         } finally { setBusy(false); }
     };
 
+    const handlePage = (nextPage) => {
+        setPage(nextPage);
+        load(nextPage);
+    };
+
+    const loadDetail = async (r, key = rowKey(r)) => {
+        if (detailRows[key] || detailBusy[key]) return;
+        const saleDate = String(r.sale_date).slice(0, 10);
+        setDetailBusy((s) => ({ ...s, [key]: true }));
+        setDetailError((s) => ({ ...s, [key]: '' }));
+        try {
+            const detail = await salesApi.rsoAudit({
+                from: saleDate,
+                to: saleDate,
+                page: 1,
+                perPage: 200,
+                sale_date: saleDate,
+                invno: r.invno,
+                tagid: r.tagid,
+            });
+            setDetailRows((s) => ({ ...s, [key]: detail.rows || [] }));
+        } catch (err) {
+            const message = getApiErrorMessage(err, 'Could not load change timeline.');
+            setDetailError((s) => ({ ...s, [key]: message }));
+            toast.error(message);
+        } finally {
+            setDetailBusy((s) => ({ ...s, [key]: false }));
+        }
+    };
+
+    const toggleDetail = (r) => {
+        const key = rowKey(r);
+        const willOpen = !expanded[key];
+        setExpanded((s) => ({ ...s, [key]: willOpen }));
+        if (willOpen) loadDetail(r, key);
+    };
+
     useEffect(() => { const t = setTimeout(() => setDQ(q.trim()), 250); return () => clearTimeout(t); }, [q]);
-    useEffect(() => { setPage(1); load(1); /* eslint-disable-line */ }, [from, to, dQ, statusFilter]);
+    useEffect(() => { setPage(1); load(1); /* eslint-disable-line */ }, [from, to, dQ, statusFilter, perPage]);
     useEffect(() => { if (page > 1) load(page); /* eslint-disable-line */ }, [page]);
 
     const exportCsv = async () => {
@@ -249,15 +295,15 @@ export const SalesAudit = () => {
                     </h3>
                     <p>One row per (bill, tag) — collapsed flip-history. Click "Detail" for timeline.</p>
                 </div>
-                {busy && <div className="empty">Loading audit log…</div>}
-                {!busy && data && (
+                {busy && !data && <div className="empty">Loading audit log…</div>}
+                {data && (
                     <>
                         <div className="result-meta" style={{ marginBottom: 8 }}>
                             <span><strong>{fmtN(data.total)}</strong> groups</span>
                             {dQ && <span>matching "{dQ}"</span>}
                             <span>Showing {data.rows?.length || 0} on this page</span>
                         </div>
-                        <div className="table-wrap">
+                        <div className={`table-wrap ${busy ? 'is-busy' : ''}`}>
                             <table className="data-table">
                                 <thead>
                                     <tr>
@@ -281,7 +327,7 @@ export const SalesAudit = () => {
                                         return (
                                             <Fragment key={key}>
                                                 <tr>
-                                                    <td>{String(r.sale_date).slice(0,10)}</td>
+                                                    <td>{prettyDate(String(r.sale_date).slice(0,10))}</td>
                                                     <td><strong>{r.invno}</strong></td>
                                                     <td>{r.tagid}</td>
                                                     <td>
@@ -299,7 +345,7 @@ export const SalesAudit = () => {
                                                     <td>
                                                         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                                                             <button type="button"
-                                                                    onClick={() => setExpanded((s) => ({ ...s, [key]: !s[key] }))}
+                                                                    onClick={() => toggleDetail(r)}
                                                                     style={{
                                                                         padding: '4px 8px', fontSize: 11,
                                                                         background: 'transparent',
@@ -372,6 +418,32 @@ export const SalesAudit = () => {
                                                                 <div><strong>First detected:</strong> {fmtTime(r.first_detected)}</div>
                                                                 <div><strong>Last detected:</strong> {fmtTime(r.last_detected)}</div>
                                                                 <div><strong>Total flips:</strong> {r.flips}</div>
+                                                                {detailBusy[key] && <div className="rso-audit-loading">Loading change timeline...</div>}
+                                                                {detailError[key] && <div className="rso-audit-error">{detailError[key]}</div>}
+                                                                {!detailBusy[key] && !detailError[key] && (
+                                                                    <div className="rso-audit-timeline">
+                                                                        {(detailRows[key] || []).slice().reverse().map((d, i) => (
+                                                                            <div className="rso-audit-step" key={d.id || `${key}-${i}`}>
+                                                                                <div className="rso-audit-step-index">{i + 1}</div>
+                                                                                <div className="rso-audit-step-body">
+                                                                                    <div className="rso-audit-step-top">
+                                                                                        <strong>{fmtTime(d.detected_at)}</strong>
+                                                                                        <span>{prettyDate(String(d.sale_date).slice(0, 10))}</span>
+                                                                                    </div>
+                                                                                    <div className="rso-audit-change">
+                                                                                        <span className="is-old">{d.old_rso || '(unset)'}</span>
+                                                                                        <span>to</span>
+                                                                                        <span className="is-new">{d.new_rso || '(unset)'}</span>
+                                                                                        <small>{d.branch_code || r.branch_code || '-'}</small>
+                                                                                    </div>
+                                                                                </div>
+                                                                            </div>
+                                                                        ))}
+                                                                        {!(detailRows[key] || []).length && (
+                                                                            <div className="rso-audit-loading">No timeline rows found for this bill/tag.</div>
+                                                                        )}
+                                                                    </div>
+                                                                )}
                                                                 {r.reviewed_at && (
                                                                     <>
                                                                         <div style={{ marginTop: 6 }}>
@@ -397,9 +469,10 @@ export const SalesAudit = () => {
                                 </tbody>
                             </table>
                         </div>
-                        {data.total > PAGE_SIZE && (
+                        {data.total > 0 && (
                             <Pagination page={data.page} pages={data.pages} total={data.total}
-                                        perPage={data.perPage} onPage={setPage} />
+                                        perPage={data.perPage} onPage={handlePage}
+                                        onPerPage={(v) => { setPage(1); setPerPage(v); }} />
                         )}
                     </>
                 )}

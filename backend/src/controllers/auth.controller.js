@@ -64,9 +64,13 @@ export const login = async (req, res) => {
         sub:          account.id,
         account_type: account.account_type,
         role:         account.role,
-        /* Branch scoping needs this on every request — embedding in the
-           JWT avoids a DB lookup in auth middleware. If admin reassigns
-           branches, the user re-logs in to refresh. */
+        /* Display fields — used by audit log "reviewed_by" attribution
+         * and any other place that needs to show who did something.
+         * Branch scoping needs this on every request — embedding in the
+         * JWT avoids a DB lookup in auth middleware. If admin reassigns
+         * branches, the user re-logs in to refresh. */
+        full_name:    account.full_name || null,
+        email:        account.email     || null,
         branch_ids:   Array.isArray(account.branch_ids) ? account.branch_ids : [],
     });
 

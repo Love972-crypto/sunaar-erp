@@ -101,6 +101,7 @@ export const StockDashboard = () => {
     /* Branch list (paginated, searchable, sortable) */
     const [br, setBr]                   = useState(null);
     const [brPage, setBrPage]           = useState(1);
+    const [brPerPage, setBrPerPage]     = useState(PAGE_SIZE);
     const [brQ, setBrQ]                 = useState('');
     const [brDebouncedQ, setBrDQ]       = useState('');
     const [brSortBy, setBrSortBy]       = useState('pieces');
@@ -109,6 +110,7 @@ export const StockDashboard = () => {
     /* Vendor list (paginated, with per-cat dead breakdown) */
     const [vn, setVn]                   = useState(null);
     const [vnPage, setVnPage]           = useState(1);
+    const [vnPerPage, setVnPerPage]     = useState(PAGE_SIZE);
     const [vnQ, setVnQ]                 = useState('');
     const [vnDebouncedQ, setVnDQ]       = useState('');
     const [vnSortBy, setVnSortBy]       = useState('pieces');
@@ -134,7 +136,7 @@ export const StockDashboard = () => {
         setBusyBr(true);
         try {
             const res = await stockApi.overviewBranches({
-                date, page: nextPage, perPage: PAGE_SIZE,
+                date, page: nextPage, perPage: brPerPage,
                 q: brDebouncedQ, sortBy: brSortBy,
             });
             setBr(res);
@@ -147,13 +149,23 @@ export const StockDashboard = () => {
         setBusyVn(true);
         try {
             const res = await stockApi.overviewVendors({
-                date, page: nextPage, perPage: PAGE_SIZE,
+                date, page: nextPage, perPage: vnPerPage,
                 q: vnDebouncedQ, sortBy: vnSortBy,
             });
             setVn(res);
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not load vendors.'));
         } finally { setBusyVn(false); }
+    };
+
+    const handleBrPage = (nextPage) => {
+        setBrPage(nextPage);
+        loadBr(nextPage);
+    };
+
+    const handleVnPage = (nextPage) => {
+        setVnPage(nextPage);
+        loadVn(nextPage);
     };
 
     useEffect(() => { load(date); /* eslint-disable-line */ }, [date]);
@@ -170,7 +182,7 @@ export const StockDashboard = () => {
     useEffect(() => {
         setBrPage(1); loadBr(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [date, brDebouncedQ, brSortBy]);
+    }, [date, brDebouncedQ, brSortBy, brPerPage]);
     useEffect(() => { if (brPage > 1) loadBr(brPage);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [brPage]);
@@ -178,7 +190,7 @@ export const StockDashboard = () => {
     useEffect(() => {
         setVnPage(1); loadVn(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [date, vnDebouncedQ, vnSortBy]);
+    }, [date, vnDebouncedQ, vnSortBy, vnPerPage]);
     useEffect(() => { if (vnPage > 1) loadVn(vnPage);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [vnPage]);
@@ -190,6 +202,7 @@ export const StockDashboard = () => {
         try {
             const fmt0 = (n) => String(Math.round(Number(n) || 0));
             const fmt1 = (n) => Number(n || 0).toFixed(1);
+            const fmt2 = (n) => Number(n || 0).toFixed(2);
             let rows = [], cols = [], fname = '';
             if (kind === 'branches') {
                 const all = await fetchAllPages(
@@ -432,15 +445,15 @@ export const StockDashboard = () => {
                     )}
                 </div>
 
-                {busyBr && <div className="empty">Loading showrooms…</div>}
-                {!busyBr && br && (
+                {busyBr && !br && <div className="empty">Loading showrooms…</div>}
+                {br && (
                     <>
                         <div className="result-meta" style={{ marginBottom: 8 }}>
                             <span><strong>{fmtN(br.total)}</strong> showrooms</span>
                             {brDebouncedQ && <span>matching "{brDebouncedQ}"</span>}
                             <span>Showing {br.rows.length} on this page</span>
                         </div>
-                        <div className="table-wrap">
+                        <div className={`table-wrap ${busyBr ? 'is-busy' : ''}`}>
                             <table className="data-table">
                                 <thead>
                                     <tr>
@@ -489,9 +502,10 @@ export const StockDashboard = () => {
                                 </tbody>
                             </table>
                         </div>
-                        {br.total > PAGE_SIZE && (
+                        {br.total > 0 && (
                             <Pagination page={br.page} pages={br.pages} total={br.total}
-                                        perPage={br.perPage} onPage={setBrPage} />
+                                        perPage={br.perPage} onPage={handleBrPage}
+                                        onPerPage={(v) => { setBrPage(1); setBrPerPage(v); }} />
                         )}
                     </>
                 )}
@@ -538,15 +552,15 @@ export const StockDashboard = () => {
                     )}
                 </div>
 
-                {busyVn && <div className="empty">Loading vendors…</div>}
-                {!busyVn && vn && (
+                {busyVn && !vn && <div className="empty">Loading vendors…</div>}
+                {vn && (
                     <>
                         <div className="result-meta" style={{ marginBottom: 8 }}>
                             <span><strong>{fmtN(vn.total)}</strong> vendors</span>
                             {vnDebouncedQ && <span>matching "{vnDebouncedQ}"</span>}
                             <span>Showing {vn.rows.length} on this page</span>
                         </div>
-                        <div className="table-wrap">
+                        <div className={`table-wrap ${busyVn ? 'is-busy' : ''}`}>
                             <table className="data-table">
                                 <thead>
                                     <tr>
@@ -593,9 +607,10 @@ export const StockDashboard = () => {
                                 </tbody>
                             </table>
                         </div>
-                        {vn.total > PAGE_SIZE && (
+                        {vn.total > 0 && (
                             <Pagination page={vn.page} pages={vn.pages} total={vn.total}
-                                        perPage={vn.perPage} onPage={setVnPage} />
+                                        perPage={vn.perPage} onPage={handleVnPage}
+                                        onPerPage={(v) => { setVnPage(1); setVnPerPage(v); }} />
                         )}
                     </>
                 )}

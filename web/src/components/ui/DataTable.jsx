@@ -13,6 +13,7 @@ import { Pagination } from './Pagination.jsx';
  *   page:      number
  *   pages:     number
  *   perPage:   number
+ *   onPerPage: (perPage) => void
  *   onPage:    (page) => void
  *   onSearch:  (q) => void
  *   searchValue: string
@@ -23,7 +24,7 @@ import { Pagination } from './Pagination.jsx';
  */
 export const DataTable = ({
     columns, rows = [], total = 0, page = 1, pages = 1, perPage = 20,
-    onPage, onSearch, searchValue = '', loading = false,
+    onPage, onPerPage, onSearch, searchValue = '', loading = false,
     actions, rightSlot, emptyText = 'No records.',
     title, subtitle,
 }) => {
@@ -92,7 +93,7 @@ export const DataTable = ({
             )}
 
             {/* Desktop / tablet table */}
-            <div className="dt-wrap">
+            <div className={`dt-wrap ${loading ? 'is-busy' : ''}`}>
                 <table className="dt-table">
                     <thead>
                         <tr>
@@ -106,15 +107,14 @@ export const DataTable = ({
                         </tr>
                     </thead>
                     <tbody>
-                        {loading && (
-                            <tr><td colSpan={columns.length + (actions ? 1 : 0)} className="dt-state">
-                                <span className="mini-spinner" /> &nbsp;Loading...
-                            </td></tr>
+                        {loading && rows.length === 0 && (
+                            <tr><td colSpan={columns.length + (actions ? 1 : 0)} className="dt-state-row" />
+                            </tr>
                         )}
                         {!loading && rows.length === 0 && (
                             <tr><td colSpan={columns.length + (actions ? 1 : 0)} className="dt-state">{emptyText}</td></tr>
                         )}
-                        {!loading && rows.map((row, i) => (
+                        {rows.map((row, i) => (
                             <tr key={row.id ?? row._key ?? i}>
                                 {columns.map((c) => (
                                     <td key={c.key} style={{ textAlign: c.align || 'left' }}>
@@ -133,10 +133,10 @@ export const DataTable = ({
             </div>
 
             {/* Mobile cards */}
-            <div className="dt-cards">
-                {loading && <div className="dt-state"><span className="mini-spinner" /> &nbsp;Loading...</div>}
+            <div className={`dt-cards ${loading ? 'is-busy' : ''}`}>
+                {loading && rows.length === 0 && <div className="dt-state-row" />}
                 {!loading && rows.length === 0 && <div className="dt-state">{emptyText}</div>}
-                {!loading && rows.map((row, i) => (
+                {rows.map((row, i) => (
                     <div key={row.id ?? row._key ?? i} className="dt-card">
                         {mobileTitleColumn && (
                             <div className="dt-card-top">
@@ -167,7 +167,8 @@ export const DataTable = ({
                 ))}
             </div>
 
-            <Pagination page={page} pages={pages} total={total} perPage={perPage} onPage={onPage} />
+            <Pagination page={page} pages={pages} total={total} perPage={perPage}
+                        onPage={onPage} onPerPage={onPerPage} />
         </div>
     );
 };

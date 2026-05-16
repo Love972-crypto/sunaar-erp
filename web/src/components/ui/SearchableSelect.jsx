@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IconChevD, IconSearch, IconX, IconCheck } from './Icons.jsx';
 
 /**
@@ -21,6 +21,7 @@ export const SearchableSelect = ({
     const [open, setOpen]           = useState(false);
     const [q, setQ]                 = useState('');
     const [highlight, setHighlight] = useState(0);
+    const [flipUp, setFlipUp]       = useState(false);
     const wrapRef  = useRef(null);
     const inputRef = useRef(null);
     const listRef  = useRef(null);
@@ -113,10 +114,31 @@ export const SearchableSelect = ({
         return () => window.removeEventListener('keydown', onKey);
     }, [open, filtered, highlight, choose]);
 
+    useLayoutEffect(() => {
+        if (!open || !wrapRef.current) return;
+
+        const updatePlacement = () => {
+            const rect = wrapRef.current?.getBoundingClientRect();
+            if (!rect) return;
+            const spaceBelow = window.innerHeight - rect.bottom;
+            const spaceAbove = rect.top;
+            setFlipUp(spaceBelow < 260 && spaceAbove > spaceBelow);
+        };
+
+        updatePlacement();
+        window.addEventListener('resize', updatePlacement);
+        window.addEventListener('scroll', updatePlacement, true);
+        return () => {
+            window.removeEventListener('resize', updatePlacement);
+            window.removeEventListener('scroll', updatePlacement, true);
+        };
+    }, [open]);
+
     /* ─── Focus on open + scroll highlight into view ──────────────── */
     useEffect(() => {
         if (open) {
-            setTimeout(() => inputRef.current?.focus(), 0);
+            const isMobile = typeof window !== 'undefined' && window.innerWidth <= 767;
+            if (!isMobile) setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 0);
             const idx = !multi
                 ? filtered.findIndex((o) => o.value === value)
                 : -1;
@@ -140,7 +162,7 @@ export const SearchableSelect = ({
     const highlightedOptId = open && filtered[highlight] ? `ss-opt-${String(filtered[highlight].value)}` : undefined;
 
     return (
-        <div className={`ss ${multi ? 'is-multi' : ''} ${open ? 'is-open' : ''} ${disabled ? 'is-disabled' : ''} ${error ? 'is-err' : ''}`}
+        <div className={`ss ${multi ? 'is-multi' : ''} ${open ? 'is-open' : ''} ${flipUp ? 'ss-flip-up' : ''} ${disabled ? 'is-disabled' : ''} ${error ? 'is-err' : ''}`}
              ref={wrapRef}>
             <button type="button" className="ss-trigger"
                     onClick={() => !disabled && setOpen((o) => !o)}

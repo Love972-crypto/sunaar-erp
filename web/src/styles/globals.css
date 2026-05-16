@@ -8119,3 +8119,2555 @@ textarea {
         font-size: 11px;
     }
 }
+
+/* Keep these overrides last: responsive table/filter/pager polish. */
+.date-display-input-wrap { cursor: pointer; outline: 0; }
+.date-display-input-wrap:focus-visible {
+    border-color: var(--gold);
+    box-shadow: 0 0 0 3px rgba(184, 147, 90, 0.18), inset 0 1px 0 rgba(255,255,255,0.95);
+}
+.date-display-input-wrap input[type="date"] {
+    cursor: pointer;
+    pointer-events: none;
+}
+.kpi-card, .panel, .sales-daily-card { min-width: 0; }
+.kpi-card .value, .kpi-card .hint, .panel-head h3, .panel-head p { overflow-wrap: anywhere; }
+.sales-page .table-wrap,
+.stock-page .table-wrap,
+.reports-page .table-wrap,
+.dt-wrap { background: #fffdf8; }
+.sales-page .data-table tbody td,
+.stock-page .data-table tbody td,
+.reports-page .data-table tbody td { background: #fffdf8; }
+.sales-page .data-table tbody tr:nth-child(even) td,
+.stock-page .data-table tbody tr:nth-child(even) td,
+.reports-page .data-table tbody tr:nth-child(even) td { background: #fbf6ec; }
+.sales-page .data-table thead th,
+.stock-page .data-table thead th,
+.reports-page .data-table thead th { background: #fbf2e4; }
+.sales-page .data-table tbody tr:hover td,
+.stock-page .data-table tbody tr:hover td,
+.reports-page .data-table tbody tr:hover td { background: #f4ead8; }
+.pager {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 16px;
+    padding: 8px 10px;
+    border: 1px solid rgba(42, 29, 16, 0.12);
+    border-radius: 10px;
+    background: #fffdf8;
+    box-shadow: 0 10px 26px -24px rgba(39, 32, 24, 0.45);
+}
+.pager-meta {
+    min-width: 0;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    white-space: normal;
+}
+.pager-controls {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    min-width: 0;
+    padding: 4px;
+    border: 1px solid rgba(42, 29, 16, 0.10);
+    border-radius: 11px;
+    background: #fbf6ec;
+}
+.pg-btn {
+    width: 34px;
+    min-width: 34px;
+    height: 34px;
+    padding: 0;
+    border-radius: 8px;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+}
+.pg-btn:hover:not(:disabled) {
+    background: #fffdf8;
+    transform: translateY(-1px);
+}
+.pg-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+.pg-page-jump {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    flex: 0 0 auto !important;
+    width: auto !important;
+    min-width: 68px;
+    height: 34px;
+    padding: 0 11px;
+    border: 1px solid rgba(42, 29, 16, 0.12);
+    border-radius: 8px;
+    background: #fff;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.85);
+}
+.pg-page-input {
+    width: 24px;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 13px;
+    font-weight: 800;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+.pg-total {
+    color: var(--text-muted);
+    font-family: var(--font);
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+.pg-edge-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    letter-spacing: -7px;
+    width: 18px;
+}
+.rso-audit-timeline { display: grid; gap: 8px; margin-top: 10px; }
+.rso-audit-step {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    gap: 10px;
+    align-items: start;
+    padding: 9px 10px;
+    border: 1px solid rgba(42, 29, 16, 0.12);
+    border-radius: 8px;
+    background: #fffdf8;
+}
+.rso-audit-step-index {
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    background: #f2dfb7;
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 900;
+    font-variant-numeric: tabular-nums;
+}
+.rso-audit-step-body { min-width: 0; }
+.rso-audit-step-top, .rso-audit-change {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.rso-audit-step-top { margin-bottom: 5px; }
+.rso-audit-step-top span, .rso-audit-change small { color: var(--text-muted); }
+.rso-audit-change .is-old,
+.rso-audit-change .is-new {
+    display: inline-flex;
+    max-width: 100%;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-weight: 800;
+    overflow-wrap: anywhere;
+}
+.rso-audit-change .is-old { color: #b91c1c; background: #fef2f2; }
+.rso-audit-change .is-new { color: #15803d; background: #f0fdf4; }
+.rso-audit-loading,
+.rso-audit-error {
+    margin-top: 10px;
+    padding: 9px 10px;
+    border-radius: 8px;
+    background: #fffdf8;
+    color: var(--text-muted);
+}
+.rso-audit-error { border: 1px solid rgba(185, 28, 28, 0.22); color: #b91c1c; }
+.sales-adjustment-total {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 42px;
+    padding: 0 14px;
+    border-radius: 9px;
+    border: 1px solid rgba(42, 29, 16, 0.12);
+    background: #fbf6ec;
+    font-family: var(--font);
+    font-size: 18px;
+    font-weight: 900;
+    font-variant-numeric: tabular-nums;
+}
+.sales-adjustments-table {
+    max-height: 320px;
+}
+
+@media (min-width: 981px) {
+    .sales-page .sales-range-controls,
+    .sales-page .report-controls,
+    .stock-page .report-controls,
+    .reports-page .report-controls {
+        display: flex;
+        align-items: flex-end;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+    .sales-page .sales-range-controls .date-field,
+    .sales-page .report-controls .date-field,
+    .stock-page .report-controls .date-field,
+    .reports-page .report-controls .date-field { flex: 0 1 190px; }
+    .sales-page .report-controls .search-control,
+    .stock-page .report-controls .search-control,
+    .reports-page .report-controls .search-control { min-width: 240px; }
+    .sales-daily-head {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: end;
+        gap: 18px;
+    }
+    .sales-inline-date-controls { justify-content: flex-end; width: auto; flex-wrap: nowrap; }
+    .sales-inline-date-controls .date-field { flex: 0 0 190px; }
+    .sales-daily-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .stock-norms-page .norms-main-head {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: end;
+        gap: 18px;
+    }
+    .stock-norms-page .norms-main-actions {
+        display: flex;
+        justify-content: flex-end;
+        align-items: flex-end;
+        gap: 10px;
+        flex-wrap: nowrap;
+    }
+    .stock-norms-page .norms-main-actions .norms-date-picker {
+        flex: 0 0 190px;
+        max-width: 190px;
+    }
+    .stock-norms-page .norms-main-actions .norm-icon-action {
+        flex: 0 0 44px;
+        width: 44px;
+        min-width: 44px;
+        height: 44px;
+        padding: 0;
+    }
+}
+
+@media (min-width: 721px) and (max-width: 980px) {
+    .sales-page .report-controls,
+    .sales-page .sales-range-controls,
+    .stock-page .report-controls,
+    .reports-page .report-controls {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        align-items: end;
+    }
+    .sales-page .report-controls > *,
+    .sales-page .sales-range-controls > *,
+    .stock-page .report-controls > *,
+    .reports-page .report-controls > * {
+        min-width: 0;
+        width: 100%;
+    }
+    .sales-inline-date-controls { grid-template-columns: minmax(0, 1fr) auto; }
+    .stock-norms-page .norms-main-actions {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) repeat(3, 44px);
+        align-items: end;
+        gap: 10px;
+        width: 100%;
+    }
+}
+
+@media (max-width: 720px) {
+    .pager {
+        flex-direction: column;
+        align-items: stretch;
+        padding: 8px;
+    }
+    .pager-controls {
+        width: max-content;
+        max-width: 100%;
+        align-self: center;
+        justify-content: center;
+        gap: 4px;
+    }
+    .pg-edge { display: none; }
+    .pg-btn { width: 38px; min-width: 38px; height: 38px; }
+    .pg-page-jump { min-width: 74px; height: 38px; }
+    .sales-page .report-controls,
+    .stock-page .report-controls,
+    .reports-page .report-controls {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 10px;
+    }
+    .sales-audit-filters { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+    .sales-audit-filters label:nth-of-type(n + 3),
+    .sales-audit-filters .btn,
+    .sales-audit-filters .btn-download { grid-column: 1 / -1; }
+    .sales-page .report-controls > *,
+    .stock-page .report-controls > *,
+    .reports-page .report-controls > * {
+        min-width: 0 !important;
+        width: 100% !important;
+    }
+    .sales-inline-date-controls {
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: end;
+    }
+    .sales-inline-date-controls .btn {
+        grid-column: auto !important;
+        width: auto !important;
+        min-width: 48px;
+    }
+    .sales-inline-date-controls .date-field { min-width: 0; }
+    .sales-daily-card-top button, .sales-link-cell { overflow-wrap: anywhere; }
+    .stock-norms-page .norms-main-actions {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) repeat(3, 42px);
+        align-items: end;
+        gap: 8px;
+        width: 100%;
+    }
+    .stock-norms-page .norms-main-actions .norms-date-picker {
+        min-width: 0 !important;
+        width: 100%;
+    }
+    .stock-norms-page .norms-main-actions .norm-icon-action {
+        width: 42px;
+        min-width: 42px;
+        height: 42px;
+        padding: 0;
+    }
+}
+
+/* Final responsive contract: desktop keeps a desktop layout; mobile/tablet use drawer + compact controls. */
+@media (min-width: 1025px) {
+    .shell {
+        display: flex;
+    }
+
+    .shell-main {
+        padding-left: 0 !important;
+    }
+
+    .shell-topbar {
+        left: 282px;
+        right: 0;
+        height: 72px;
+    }
+
+    .shell.sb-hidden .shell-topbar {
+        left: 0;
+    }
+
+    .shell.sb-shown .sb {
+        width: 282px;
+        flex-basis: 282px;
+        margin-left: 0;
+        transform: none !important;
+    }
+
+    .shell.sb-hidden .sb {
+        width: 282px;
+        flex-basis: 282px;
+        margin-left: -282px;
+        transform: none !important;
+    }
+
+    .stock-norms-page .norms-main-head {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+        align-items: end;
+        gap: 18px;
+    }
+
+    .stock-norms-page .norms-layout {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+    }
+
+    .stock-norms-page .norms-main,
+    .stock-norms-page .norms-grid-wrap {
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    .stock-norms-page .norms-main-actions {
+        display: flex;
+        align-items: flex-end;
+        justify-content: flex-end;
+        gap: 10px;
+        flex-wrap: wrap;
+        min-width: 0;
+        max-width: min(100%, 560px);
+    }
+
+    .stock-norms-page .norms-main-actions .norms-date-picker {
+        flex: 0 0 210px;
+        max-width: 210px;
+    }
+
+    .stock-norms-page .norms-main-actions .norm-icon-action {
+        flex: 0 0 auto !important;
+        width: auto !important;
+        min-width: 88px !important;
+        height: 44px;
+        min-height: 44px;
+        padding: 0 13px !important;
+        justify-content: center;
+        white-space: nowrap;
+    }
+}
+
+@media (min-width: 1025px) and (max-width: 1599px) {
+    .stock-norms-page .norms-main-head {
+        grid-template-columns: 1fr;
+        align-items: start;
+    }
+
+    .stock-norms-page .norms-main-actions {
+        width: 100%;
+        max-width: none;
+        justify-content: flex-start;
+    }
+}
+
+@media (max-width: 1024px) {
+    .shell {
+        display: block;
+    }
+
+    .shell-topbar,
+    .shell.sb-hidden .shell-topbar,
+    .shell.sb-shown .shell-topbar {
+        left: 0 !important;
+        right: 0;
+    }
+
+    .shell-main,
+    .shell.sb-hidden .shell-main,
+    .shell.sb-shown .shell-main {
+        width: 100%;
+        padding-left: 0 !important;
+    }
+
+    .shell.sb-hidden .sb {
+        width: min(88vw, 318px) !important;
+        flex-basis: auto !important;
+        transform: translateX(-105%) !important;
+        pointer-events: none;
+    }
+
+    .shell.sb-shown .sb,
+    .sb.is-open {
+        width: min(88vw, 318px) !important;
+        flex-basis: auto !important;
+        transform: translateX(0) !important;
+        pointer-events: auto;
+    }
+
+    .shell.sb-hidden .sb-scrim {
+        display: block;
+    }
+}
+
+/* Pagination v2: desktop gets numbered pages; mobile gets a compact pager. */
+.pager {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    margin-top: 14px;
+    padding: 14px 16px;
+    border: 1px solid rgba(39, 32, 24, 0.12);
+    border-radius: 8px;
+    background: #fffdf8;
+    box-shadow: 0 10px 26px -24px rgba(20, 19, 17, 0.42);
+}
+
+.pager-meta {
+    min-width: 0;
+    color: var(--text-soft);
+    font-family: var(--font);
+    font-size: 13px;
+    font-weight: 650;
+    letter-spacing: 0;
+    line-height: 1.35;
+    text-transform: none;
+    white-space: normal;
+}
+
+.pager-meta b {
+    color: var(--ink);
+    font-weight: 900;
+}
+
+.pager-desktop {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.pager-size,
+.pg-btn,
+.pg-gap {
+    height: 42px;
+    font-family: var(--font);
+    font-size: 13px;
+    letter-spacing: 0;
+}
+
+.pager-size {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 98px;
+    padding: 0 14px;
+    border: 1px solid rgba(17, 116, 95, 0.16);
+    border-radius: 8px;
+    background: rgba(223, 241, 234, 0.42);
+    color: var(--ink);
+    font-weight: 850;
+    white-space: nowrap;
+}
+
+.pg-pages {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.pg-btn {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    min-width: 42px;
+    padding: 0 13px;
+    border: 1px solid rgba(39, 32, 24, 0.13);
+    border-radius: 8px;
+    background: #fffefa;
+    color: var(--ink);
+    cursor: pointer;
+    font-weight: 800;
+    line-height: 1;
+    box-shadow: 0 8px 20px -18px rgba(20, 19, 17, 0.46);
+    transition: background .16s var(--ease-ios), border-color .16s var(--ease-ios), color .16s var(--ease-ios), transform .16s var(--ease-ios);
+}
+
+.pg-btn:hover:not(:disabled):not(.is-active) {
+    background: #fbf6ec;
+    border-color: rgba(141, 101, 40, 0.28);
+    transform: translateY(-1px);
+}
+
+.pg-btn:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+    transform: none;
+}
+
+.pg-btn.pg-page {
+    width: 42px;
+    padding: 0;
+}
+
+.pg-btn.pg-nav {
+    min-width: 92px;
+}
+
+.pg-btn.is-active {
+    border-color: rgba(17, 116, 95, 0.78);
+    background: #11745f;
+    color: #fff;
+    box-shadow: 0 12px 26px -18px rgba(17, 116, 95, 0.75);
+}
+
+.pg-gap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    color: var(--text-muted);
+    font-weight: 900;
+}
+
+.pager-mobile {
+    display: none;
+}
+
+@media (min-width: 721px) and (max-width: 980px) {
+    .stock-norms-page .norms-main-actions .norm-action-text {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+    }
+}
+
+@media (max-width: 720px) {
+    .pager {
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        padding: 12px 10px;
+    }
+
+    .pager-meta {
+        width: 100%;
+        text-align: center;
+        font-size: 12px;
+        font-weight: 750;
+    }
+
+    .pager-desktop {
+        display: none;
+    }
+
+    .pager-mobile {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        max-width: 100%;
+        padding: 6px;
+        border: 1px solid rgba(39, 32, 24, 0.12);
+        border-radius: 14px;
+        background: #fbf6ec;
+    }
+
+    .pg-btn.pg-mobile-arrow {
+        width: 42px;
+        min-width: 42px;
+        height: 42px;
+        padding: 0;
+        box-shadow: none;
+    }
+
+    .pg-mobile-count {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-width: 88px;
+        height: 42px;
+        padding: 0 16px;
+        border: 1px solid rgba(39, 32, 24, 0.13);
+        border-radius: 10px;
+        background: #fffefa;
+        color: var(--text-muted);
+        font-family: var(--font);
+        font-size: 13px;
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .pg-mobile-count strong {
+        color: var(--ink);
+        font-size: 20px;
+        font-weight: 950;
+    }
+}
+
+/* Pagination v3: page-size menu, first/last controls, and stable hover states. */
+.pager-desktop {
+    gap: 9px;
+}
+
+.pager-size-control {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    height: 46px;
+    min-width: 124px;
+    border: 1px solid rgba(17, 116, 95, 0.22);
+    border-radius: 10px;
+    background: rgba(223, 241, 234, 0.44);
+    color: var(--ink);
+    box-shadow: 0 8px 22px -20px rgba(20, 19, 17, 0.38);
+}
+
+.pager-size-control select {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 100%;
+    height: 100%;
+    padding: 0 34px 0 17px;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font-family: var(--font);
+    font-size: 14px;
+    font-weight: 900;
+    letter-spacing: 0;
+}
+
+.pager-size-control svg {
+    position: absolute;
+    right: 12px;
+    pointer-events: none;
+    color: var(--ink);
+}
+
+.pg-btn {
+    height: 46px;
+    min-width: 46px;
+    border-color: rgba(39, 32, 24, 0.14);
+    background: #fffefa;
+}
+
+.pg-btn.pg-page,
+.pg-btn.pg-nav,
+.pg-btn.pg-edge {
+    width: 46px;
+    min-width: 46px;
+    padding: 0;
+}
+
+.pg-edge-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+}
+
+.pg-edge-icon svg + svg {
+    margin-left: -8px;
+}
+
+.pg-btn.is-active,
+.pg-btn.is-active:hover,
+.pg-btn.is-active:focus-visible {
+    border-color: rgba(17, 116, 95, 0.88);
+    background: #0f806a;
+    color: #fff;
+    transform: none;
+    box-shadow: 0 14px 28px -18px rgba(17, 116, 95, 0.76);
+}
+
+.pg-btn:hover:not(:disabled):not(.is-active),
+.pager-size-control:hover {
+    border-color: rgba(141, 101, 40, 0.32);
+    background: #fbf6ec;
+}
+
+@media (min-width: 721px) and (max-width: 1024px) {
+    .pager {
+        gap: 10px;
+        padding: 12px;
+    }
+
+    .pager-desktop {
+        gap: 7px;
+    }
+
+    .pager-size-control {
+        height: 42px;
+        min-width: 112px;
+    }
+
+    .pager-size-control select {
+        font-size: 13px;
+        padding-left: 13px;
+    }
+
+    .pg-btn,
+    .pg-btn.pg-page,
+    .pg-btn.pg-nav,
+    .pg-btn.pg-edge {
+        width: 42px;
+        min-width: 42px;
+        height: 42px;
+    }
+}
+
+@media (max-width: 720px) {
+    .pager {
+        padding: 11px 8px;
+    }
+
+    .pager-desktop {
+        display: none !important;
+    }
+
+    .pager-mobile {
+        flex-direction: column;
+        gap: 8px;
+        padding: 5px;
+        border-radius: 13px;
+    }
+
+    .pager-size-mobile-control {
+        display: inline-flex;
+        width: min(100%, 128px);
+        height: 40px;
+        min-width: 0;
+        align-self: center;
+        border-radius: 9px;
+    }
+
+    .pager-size-mobile-control select {
+        font-size: 13px;
+        padding-left: 14px;
+        padding-right: 30px;
+    }
+
+    .pager-mobile-nav {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        max-width: 100%;
+    }
+
+    .pg-btn.pg-mobile-arrow {
+        width: clamp(34px, 10vw, 42px);
+        min-width: clamp(34px, 10vw, 42px);
+        height: clamp(36px, 10.6vw, 42px);
+        border-radius: 9px;
+    }
+
+    .pg-mobile-count {
+        min-width: clamp(72px, 22vw, 92px);
+        height: clamp(36px, 10.6vw, 42px);
+        padding: 0 10px;
+    }
+
+    .pg-mobile-count strong {
+        font-size: clamp(17px, 5vw, 20px);
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   PAGER v3 — clean, compact, responsive
+   Overrides earlier fragmented .pager rules. Single source of truth from here.
+   ──────────────────────────────────────────────────────────────────────── */
+.pager {
+    width: 100%;
+    margin-top: 14px;
+    padding: 10px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    border-radius: 10px;
+    background: rgba(255, 253, 248, 0.84);
+    border: 1px solid rgba(39, 32, 24, 0.08);
+    box-shadow: 0 6px 16px -14px rgba(20, 19, 17, 0.18);
+}
+.pager-meta {
+    flex: 1 1 auto;
+    min-width: 180px;
+    color: var(--text-muted);
+    font-family: var(--font);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0;
+    line-height: 1.4;
+    text-transform: none;
+    white-space: normal;
+}
+.pager-meta b { color: var(--ink); font-weight: 700; }
+
+.pager-desktop {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+    gap: 6px;
+    min-width: 0;
+}
+.pager-mobile { display: none; }
+
+/* Page-size select chip */
+.pager-size-control {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    height: 36px;
+    margin-right: 8px;
+    padding: 0 26px 0 12px;
+    border-radius: 8px;
+    background: rgba(247, 241, 227, 0.5);
+    border: 1px solid rgba(141, 101, 40, 0.2);
+    font-family: var(--font);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+    cursor: pointer;
+}
+.pager-size-control select {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    padding-right: 4px;
+    outline: none;
+}
+.pager-size-control svg { position: absolute; right: 8px; opacity: 0.55; pointer-events: none; }
+
+/* All pager buttons — unified */
+.pager .pg-btn {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    min-width: 36px;
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid rgba(39, 32, 24, 0.14);
+    border-radius: 8px;
+    background: #fffefa;
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+    transition: background .16s var(--ease-ios),
+                border-color .16s var(--ease-ios),
+                color .16s var(--ease-ios),
+                transform .16s var(--ease-ios);
+}
+.pager .pg-btn:hover:not(:disabled):not(.is-active) {
+    background: #fbf6ec;
+    border-color: rgba(141, 101, 40, 0.34);
+    transform: translateY(-1px);
+}
+.pager .pg-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    transform: none;
+}
+.pager .pg-btn.pg-page { width: 36px; min-width: 36px; padding: 0; }
+.pager .pg-btn.pg-nav  { min-width: 38px; }
+.pager .pg-btn.pg-edge { min-width: 38px; }
+.pager .pg-btn.is-active {
+    background: var(--ink);
+    color: #fff;
+    border-color: var(--ink);
+    box-shadow: 0 8px 18px -14px rgba(20, 19, 17, 0.5);
+}
+
+.pager .pg-pages {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0 4px;
+}
+.pager .pg-gap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 36px;
+    color: var(--text-muted);
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+}
+
+/* Edge "double-chev" icon (first / last page) */
+.pg-edge-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+}
+.pg-edge-icon svg + svg { margin-left: -8px; }
+
+/* ─── MOBILE / ≤ 720 ────────────────────────────────────────────────── */
+@media (max-width: 720px) {
+    .pager {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+        padding: 10px;
+    }
+    .pager-meta { width: 100%; text-align: center; font-size: 11px; }
+    .pager-desktop { display: none; }
+    .pager-mobile {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        align-items: stretch;
+    }
+    .pager-mobile-nav {
+        display: inline-flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        padding: 6px;
+        border: 1px solid rgba(39, 32, 24, 0.1);
+        border-radius: 12px;
+        background: #fbf6ec;
+    }
+    .pager-mobile .pager-size-mobile-control {
+        align-self: center;
+        margin-right: 0;
+    }
+    .pager .pg-btn.pg-mobile-arrow {
+        width: 44px;
+        min-width: 44px;
+        height: 44px;
+        padding: 0;
+    }
+    .pg-mobile-count {
+        flex: 1;
+        display: inline-flex;
+        align-items: baseline;
+        justify-content: center;
+        gap: 6px;
+        font-family: var(--font);
+        font-size: 13px;
+        color: var(--text-muted);
+    }
+    .pg-mobile-count strong {
+        color: var(--ink);
+        font-size: 18px;
+        font-weight: 800;
+    }
+}
+
+/* ─── TABLET / 721–1024 — show fewer page numbers ───────────────────── */
+@media (min-width: 721px) and (max-width: 1024px) {
+    .pager .pg-btn.pg-edge { display: none; }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   AUTH v2 — narrow centered card (override fragmented earlier rules)
+   High-specificity selectors + !important on max-width so this wins over
+   any earlier .auth-card / .glass / inline rules.
+   ──────────────────────────────────────────────────────────────────────── */
+.stage > .auth-center,
+.stage .auth-center {
+    min-height: 100dvh !important;
+    display: grid !important;
+    place-items: center !important;
+    padding: 32px 20px !important;
+    width: 100%;
+}
+.stage .auth-center > .auth-card,
+.auth-center > .auth-card,
+.auth-card.glass,
+.auth-card {
+    width: 100% !important;
+    max-width: 420px !important;          /* Cap card width on desktop */
+    margin: 0 auto !important;
+    padding: 32px 28px 28px !important;
+    box-sizing: border-box;
+}
+@media (min-width: 1100px) {
+    .stage .auth-center > .auth-card,
+    .auth-center > .auth-card,
+    .auth-card.glass,
+    .auth-card {
+        max-width: 440px !important;
+        padding: 36px 32px 30px !important;
+    }
+}
+@media (max-width: 480px) {
+    .stage > .auth-center,
+    .stage .auth-center { padding: 20px 14px !important; }
+    .stage .auth-center > .auth-card,
+    .auth-center > .auth-card,
+    .auth-card.glass,
+    .auth-card { padding: 22px 18px !important; }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   SALES TREND TABLES — balanced column widths
+   Stops the Month cell from hogging space on narrow tables.
+   ──────────────────────────────────────────────────────────────────────── */
+.sales-trend-table {
+    table-layout: auto;
+    width: 100%;
+}
+.sales-trend-table th,
+.sales-trend-table td {
+    white-space: nowrap;
+}
+.sales-trend-table th:first-child,
+.sales-trend-table td:first-child {
+    width: 1%;                   /* shrink-to-fit "Month" col */
+    padding-right: 14px;
+}
+.sales-trend-table th.num,
+.sales-trend-table td.num {
+    text-align: right;
+    min-width: 96px;
+}
+
+/* Same treatment for any data-table with a leading Month cell in a trend
+ * context (Dashboard 13-month trend, RSO/Branch detail trends). */
+.panel .data-table thead th:first-child,
+.panel .data-table tbody td:first-child {
+    /* Don't force on every table — only when explicitly opted-in. */
+}
+
+@media (max-width: 720px) {
+    .sales-trend-table th.num,
+    .sales-trend-table td.num {
+        min-width: 72px;
+        font-size: 12px;
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R2.1 — SEARCH CONTROL v2 (bulletproof)
+   Flexbox layout so the magnifier icon ALWAYS sits inside the input
+   regardless of cascade conflicts from older rules.
+   ──────────────────────────────────────────────────────────────────────── */
+.search-control {
+    position: relative !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: 0 !important;
+    width: 100%;
+    min-height: 38px;
+    padding: 0 12px 0 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(39, 32, 24, 0.15);
+    background: rgba(255, 253, 248, 0.96);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.82), 0 1px 1px rgba(20, 19, 17, 0.03);
+    transition: border-color .2s var(--ease-ios), box-shadow .2s var(--ease-ios);
+}
+.search-control:focus-within {
+    border-color: var(--gold-deep);
+    box-shadow: 0 0 0 3px rgba(200, 161, 90, 0.18);
+}
+.search-control input {
+    flex: 1 1 auto !important;
+    min-width: 0;
+    width: 100% !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 6px !important;
+    border: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    outline: 0 !important;
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 13px;
+    order: 2;
+}
+.search-control > span,
+.search-control > svg {
+    position: static !important;
+    transform: none !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    flex: 0 0 auto !important;
+    width: 18px;
+    height: 18px;
+    color: var(--gold-deep);
+    order: 1;             /* icon FIRST, input AFTER */
+    pointer-events: none;
+}
+.search-control > span svg { display: block; }
+
+@media (max-width: 720px) {
+    .search-control { min-height: 44px; padding: 0 12px; }
+    .search-control input { height: 44px !important; font-size: 14px; }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R2.2 — TYPOGRAPHY SCALE-DOWN (~20%)
+   Single-knob override that shrinks the chunky default scale to a
+   tighter, more professional reading size. Applied at the leaf classes
+   so it wins over fragmented earlier rules without !important spam.
+   ──────────────────────────────────────────────────────────────────────── */
+:root {
+    /* Reduced base scale (was 15px → 12.5px ≈ 17% smaller) */
+    --fs-body-2: 12.5px;
+    --fs-h1-2:   28px;
+    --fs-h2-2:   18px;
+    --fs-h3-2:   14px;
+    --fs-kpi-2:  28px;
+    --fs-label-2: 10px;
+    --fs-table-2: 12px;
+    --fs-small-2: 11px;
+}
+
+body { font-size: var(--fs-body-2); }
+
+/* Section / page titles */
+.page h1,
+.greet .name,
+.auth-head .title,
+.brand-line { font-size: var(--fs-h1-2) !important; line-height: 1.18; }
+
+.page h2,
+.panel-head h3 { font-size: var(--fs-h2-2) !important; line-height: 1.22; }
+
+.page h3,
+.panel-head h3 + p,
+.cat-card .cat-label,
+.kpi-card .label { font-size: var(--fs-h3-2) !important; line-height: 1.3; }
+
+/* Labels, eyebrows, captions */
+.greet .label,
+.greet .tag,
+.auth-head .step,
+.field-label,
+.date-field span,
+.search-control input::placeholder,
+.kpi-card .hint,
+.result-meta,
+.result-meta span,
+.cat-stat .cs-unit,
+.cat-empty {
+    font-size: var(--fs-label-2) !important;
+    letter-spacing: 0.28em;
+}
+/* Restore non-uppercase labels readable */
+.kpi-card .hint,
+.cat-empty,
+.greet .tag { letter-spacing: 0; text-transform: none; }
+.greet .tag { font-size: var(--fs-small-2) !important; }
+
+/* KPI value numbers */
+.kpi-card .value,
+.cat-stat .cs-num { font-size: var(--fs-kpi-2) !important; line-height: 1.05; font-weight: 700; }
+
+/* Data tables */
+.data-table { font-size: var(--fs-table-2); }
+.data-table th { font-size: var(--fs-label-2) !important; letter-spacing: 0.18em; }
+.data-table td { font-size: var(--fs-table-2); }
+
+/* Form inputs / buttons */
+.field-input,
+.date-field input,
+.search-control input { font-size: var(--fs-table-2) !important; }
+.btn, .btn-ghost, .btn-primary, .btn-download,
+.seg-toggle .seg-btn { font-size: var(--fs-label-2) !important; }
+
+/* Mobile tweak — keep buttons tappable but text legible */
+@media (max-width: 720px) {
+    :root {
+        --fs-h1-2:   24px;
+        --fs-kpi-2:  22px;
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R2.3 — SearchableSelect popup: mobile bottom-sheet, desktop anchored
+   On mobile (≤ 720) the popup becomes a fixed bottom-sheet so it doesn't
+   land "in another world" when the trigger sits inside a transformed
+   parent (modal, drawer, virtualised list).
+   ──────────────────────────────────────────────────────────────────────── */
+@media (max-width: 720px) {
+    .ss-panel {
+        position: fixed !important;
+        top: auto !important;
+        left: 0 !important;
+        right: 0 !important;
+        bottom: 0 !important;
+        width: 100% !important;
+        max-height: 70dvh !important;
+        border-radius: 14px 14px 0 0 !important;
+        z-index: 1200 !important;            /* above modals */
+        box-shadow: 0 -18px 50px -10px rgba(20, 19, 17, 0.28) !important;
+        animation: ss-sheet-in .18s var(--ease-ios) !important;
+    }
+    @keyframes ss-sheet-in {
+        from { transform: translateY(100%); opacity: 0.6; }
+        to   { transform: translateY(0);    opacity: 1;   }
+    }
+    /* Backdrop scrim so the sheet feels "modal" */
+    .ss.is-open::before {
+        content: "";
+        position: fixed;
+        inset: 0;
+        background: rgba(20, 19, 17, 0.32);
+        z-index: 1199;
+        animation: ss-scrim-in .18s var(--ease-ios);
+    }
+    @keyframes ss-scrim-in { from { opacity: 0; } to { opacity: 1; } }
+}
+
+/* Inside modals — anchor the popup to viewport not the modal scroller */
+.modal-card .ss-panel,
+.drawer .ss-panel {
+    position: absolute;
+    z-index: 80;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R3.4 — Typography pass 2 (another ~15-20% trim on headings / sub-text)
+   The earlier scale was still too chunky. Tightening titles and capping
+   long sub-titles with line-clamp.
+   ──────────────────────────────────────────────────────────────────────── */
+:root {
+    --fs-h1-3:   22px;          /* was 28 */
+    --fs-h2-3:   15px;          /* was 18 */
+    --fs-h3-3:   12px;          /* was 14 */
+    --fs-kpi-3:  24px;          /* was 28 */
+    --fs-body-3: 12px;          /* was 12.5 */
+    --fs-small-3: 10px;
+    --fs-label-3: 9.5px;
+}
+
+.page h1,
+.greet .name,
+.auth-head .title,
+.brand-line { font-size: var(--fs-h1-3) !important; line-height: 1.16; }
+
+.panel-head h3,
+.page h2,
+.page h3 { font-size: var(--fs-h2-3) !important; line-height: 1.22; }
+
+.panel-head p,
+.greet .tag {
+    font-size: var(--fs-small-3) !important;
+    line-height: 1.45;
+    color: var(--text-muted);
+    /* Cap to a single line of subtitle on narrow screens — tooltip on hover. */
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+}
+
+.kpi-card .label,
+.cat-card .cat-label,
+.greet .label,
+.auth-head .step,
+.data-table th,
+.field-label,
+.date-field span,
+.seg-toggle .seg-btn,
+.btn, .btn-ghost, .btn-primary, .btn-download {
+    font-size: var(--fs-label-3) !important;
+    letter-spacing: 0.22em;
+}
+
+.kpi-card .value,
+.cat-stat .cs-num { font-size: var(--fs-kpi-3) !important; }
+
+.data-table td,
+.field-input,
+.date-field input,
+.search-control input,
+body { font-size: var(--fs-body-3) !important; }
+
+@media (max-width: 720px) {
+    :root {
+        --fs-h1-3:   19px;
+        --fs-kpi-3:  20px;
+        --fs-body-3: 11.5px;
+    }
+    .panel-head p {
+        -webkit-line-clamp: 3;
+        line-clamp: 3;
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R3.3 — Daily Showroom Mix: Date + Refresh inline on desktop
+   ──────────────────────────────────────────────────────────────────────── */
+.sales-inline-date-controls,
+.sales-range-controls.sales-inline-date-controls {
+    display: inline-flex !important;
+    flex-direction: row !important;
+    align-items: flex-end !important;
+    gap: 10px !important;
+    flex-wrap: nowrap !important;
+}
+.sales-inline-date-controls .date-field,
+.sales-inline-date-controls .sales-date-input-wrap,
+.sales-inline-date-controls .date-display-input-wrap {
+    flex: 0 0 auto;
+}
+.sales-inline-date-controls .btn,
+.sales-inline-date-controls .btn-ghost {
+    flex: 0 0 auto;
+    align-self: flex-end;
+}
+@media (max-width: 720px) {
+    .sales-inline-date-controls {
+        flex-wrap: wrap !important;
+        width: 100%;
+    }
+    .sales-inline-date-controls .date-field { flex: 1 1 auto; min-width: 200px; }
+    .sales-inline-date-controls .btn,
+    .sales-inline-date-controls .btn-ghost { width: 100%; }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R3.2 — Mobile pagination = desktop pagination (no simplified variant)
+   User explicitly wants numbered pagination on mobile too. Override the
+   earlier mobile bottom-sheet style.
+   ──────────────────────────────────────────────────────────────────────── */
+@media (max-width: 720px) {
+    .pager-desktop { display: inline-flex !important; flex-wrap: wrap; justify-content: center; }
+    .pager-mobile  { display: none !important; }
+
+    .pager {
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 8px;
+    }
+    .pager-meta {
+        font-size: 11px;
+        text-align: center;
+    }
+    .pager .pg-btn {
+        min-width: 32px;
+        height: 34px;
+        padding: 0 8px;
+        font-size: 11px;
+    }
+    .pager .pg-btn.pg-page { width: 32px; min-width: 32px; }
+    .pager .pg-btn.pg-edge { display: inline-flex; min-width: 32px; }
+    .pager .pg-pages { gap: 3px; }
+    .pager-size-control {
+        height: 32px;
+        padding: 0 22px 0 10px;
+        font-size: 11px;
+        margin-right: 4px;
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R3.1 — Loading state without height collapse
+   When a paginated section is fetching the next page, keep the previous
+   rows visible (dimmed) with a soft spinner overlay so the panel height
+   doesn't yo-yo. Add this class on the table-wrap or panel during busy.
+   Also: any inline "Loading…" stub now uses min-height = previous content.
+   ──────────────────────────────────────────────────────────────────────── */
+.table-wrap {
+    position: relative;
+    min-height: 120px;
+}
+.table-wrap.is-busy {
+    position: relative;
+}
+.table-wrap.is-busy::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: rgba(255, 253, 248, 0.55);
+    backdrop-filter: blur(1px);
+    z-index: 2;
+    pointer-events: none;
+    animation: tw-busy-fade .14s var(--ease-ios);
+}
+.table-wrap.is-busy::after {
+    content: "";
+    position: absolute;
+    top: 50%; left: 50%;
+    width: 28px; height: 28px;
+    margin: -14px 0 0 -14px;
+    border: 2.5px solid rgba(141, 101, 40, 0.18);
+    border-top-color: var(--gold-deep);
+    border-radius: 50%;
+    z-index: 3;
+    animation: tw-spin .7s linear infinite;
+}
+@keyframes tw-busy-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes tw-spin       { from { transform: rotate(0); } to { transform: rotate(360deg); } }
+
+/* Stale rows during refetch — slight dim, no clearing */
+.table-wrap.is-busy table tbody { opacity: 0.55; transition: opacity .15s var(--ease-ios); }
+
+/* Lock panel/list min-height while loading the FIRST page so empty placeholder
+ * doesn't crush the panel either. */
+.panel { min-height: 180px; }
+.panel .empty { min-height: 90px; display: flex; align-items: center; justify-content: center; }
+
+/* ════════════════════════════════════════════════════════════════════════
+   R4.3 — Search control height LOCKED (stop the inflation)
+   The earlier flexbox change stretched to fill its parent. Lock the
+   wrapper to a fixed height and use align-self: flex-start so flex
+   parents with align-items: stretch don't blow it up.
+   ──────────────────────────────────────────────────────────────────────── */
+.search-control {
+    height: 36px !important;
+    max-height: 36px !important;
+    min-height: 36px !important;
+    align-self: flex-start;
+    box-sizing: border-box;
+}
+.date-field .search-control { align-self: stretch; height: 36px !important; }
+.search-control input {
+    flex: 1 1 auto !important;
+    height: 34px !important;
+    min-height: 0 !important;
+    max-height: 34px !important;
+    line-height: 1 !important;
+}
+.search-control > span,
+.search-control > svg {
+    flex: 0 0 18px !important;
+    width: 18px;
+    height: 18px;
+}
+@media (max-width: 720px) {
+    .search-control {
+        height: 40px !important;
+        max-height: 40px !important;
+        min-height: 40px !important;
+    }
+    .search-control input {
+        height: 38px !important;
+        max-height: 38px !important;
+        font-size: 13px;
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R4.4 — Section eyebrows (Time Pulse / Daily Showroom Mix / Back-date Watch …)
+   ~60% smaller than before. These are the all-caps tracking-wide lines
+   between panels.
+   ──────────────────────────────────────────────────────────────────────── */
+.page h3[style*="letter-spacing"],
+.sales-page h3,
+.stock-page h3 {
+    /* JSX SectionHeader uses inline style; this is a safety net. */
+}
+.page section + h3,
+.page > h3,
+.sales-section-eyebrow,
+.section-eyebrow {
+    font-size: 8.5px !important;
+    letter-spacing: 0.24em !important;
+}
+
+/* Target the inline-styled <h3> used as section eyebrow */
+h3[style*="0.32em"],
+h3[style*="0.32em"][style*="uppercase"] {
+    font-size: 8.5px !important;
+    letter-spacing: 0.22em !important;
+    line-height: 1.4;
+    margin: 0 0 8px !important;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R4.2 — Mobile pagination tighter (fewer numbers, smaller buttons)
+   ──────────────────────────────────────────────────────────────────────── */
+@media (max-width: 720px) {
+    .pager .pg-btn {
+        min-width: 28px !important;
+        height: 28px !important;
+        padding: 0 6px !important;
+        font-size: 10px !important;
+        border-radius: 6px !important;
+    }
+    .pager .pg-btn.pg-page { width: 28px !important; min-width: 28px !important; }
+    .pager .pg-btn.pg-edge {
+        min-width: 28px !important;
+    }
+    .pager .pg-pages { gap: 2px !important; }
+    .pager .pg-gap {
+        min-width: 14px !important;
+        height: 28px !important;
+        font-size: 11px !important;
+    }
+    .pager-meta { font-size: 10px !important; }
+    .pager-size-control {
+        height: 28px !important;
+        padding: 0 18px 0 8px !important;
+        font-size: 10px !important;
+    }
+    /* Hide some interior numbers when 6+ pages — caller already collapses to 5-7 with … */
+    .pager-desktop { gap: 4px !important; }
+}
+
+/* R4.1 — propagate busy overlay to org DataTable */
+.dt-wrap { position: relative; min-height: 200px; }
+.dt-wrap.is-busy::before {
+    content: "";
+    position: absolute; inset: 0;
+    background: rgba(255, 253, 248, 0.55);
+    backdrop-filter: blur(1px);
+    z-index: 2;
+    pointer-events: none;
+    animation: tw-busy-fade .14s var(--ease-ios);
+}
+.dt-wrap.is-busy::after {
+    content: "";
+    position: absolute;
+    top: 50%; left: 50%;
+    width: 28px; height: 28px;
+    margin: -14px 0 0 -14px;
+    border: 2.5px solid rgba(141, 101, 40, 0.18);
+    border-top-color: var(--gold-deep);
+    border-radius: 50%;
+    z-index: 3;
+    animation: tw-spin .7s linear infinite;
+}
+.dt-wrap.is-busy table tbody { opacity: 0.55; }
+
+/* ════════════════════════════════════════════════════════════════════════
+   R5.1 — Hide "20 / Page" selector on mobile (user wants it removed)
+   ──────────────────────────────────────────────────────────────────────── */
+@media (max-width: 720px) {
+    .pager-size-control { display: none !important; }
+    .pager-mobile .pager-size-mobile-control { display: none !important; }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R5.2 — Equalize search-control with sibling controls (Sort toggle,
+   Reload, Download buttons) — all 36 px on desktop, 40 px on mobile.
+   ──────────────────────────────────────────────────────────────────────── */
+.report-controls .seg-toggle,
+.report-controls .seg-toggle .seg-btn,
+.report-controls .btn,
+.report-controls .btn-ghost,
+.report-controls .btn-download,
+.report-controls .search-control,
+.report-controls .date-field input[type="date"] {
+    height: 36px !important;
+    min-height: 36px !important;
+    max-height: 36px !important;
+    box-sizing: border-box !important;
+}
+.report-controls .date-field { align-self: flex-end; }
+.report-controls .seg-toggle {
+    padding: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+}
+.report-controls .seg-toggle .seg-btn {
+    padding: 0 12px !important;
+    line-height: 1 !important;
+}
+.report-controls .btn,
+.report-controls .btn-ghost,
+.report-controls .btn-download {
+    padding: 0 14px !important;
+    line-height: 1 !important;
+}
+
+@media (max-width: 720px) {
+    .report-controls .seg-toggle,
+    .report-controls .seg-toggle .seg-btn,
+    .report-controls .btn,
+    .report-controls .btn-ghost,
+    .report-controls .btn-download,
+    .report-controls .search-control,
+    .report-controls .date-field input[type="date"] {
+        height: 40px !important;
+        min-height: 40px !important;
+        max-height: 40px !important;
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R5.3 — Pagination container compact (5-6 px tighter overall)
+   ──────────────────────────────────────────────────────────────────────── */
+.pager {
+    margin-top: 10px !important;
+    padding: 6px 10px !important;
+    gap: 8px !important;
+    border-radius: 8px !important;
+}
+.pager-meta { font-size: 10px !important; }
+.pager .pg-btn {
+    min-width: 28px !important;
+    height: 28px !important;
+    padding: 0 8px !important;
+    font-size: 10px !important;
+    border-radius: 6px !important;
+}
+.pager .pg-btn.pg-page { width: 28px !important; min-width: 28px !important; }
+.pager .pg-btn.pg-edge { min-width: 28px !important; }
+.pager .pg-pages { gap: 3px !important; margin: 0 2px !important; }
+.pager .pg-gap {
+    min-width: 16px !important;
+    height: 28px !important;
+    font-size: 12px !important;
+}
+.pager-size-control {
+    height: 28px !important;
+    padding: 0 22px 0 10px !important;
+    font-size: 10px !important;
+    margin-right: 6px !important;
+}
+
+@media (max-width: 720px) {
+    .pager { padding: 6px 8px !important; gap: 6px !important; }
+    .pager .pg-btn,
+    .pager .pg-btn.pg-page,
+    .pager .pg-btn.pg-edge {
+        min-width: 24px !important;
+        height: 24px !important;
+        padding: 0 6px !important;
+        font-size: 9.5px !important;
+        border-radius: 5px !important;
+    }
+    .pager .pg-gap { min-width: 12px !important; height: 24px !important; font-size: 10px !important; }
+    .pager-meta { font-size: 9.5px !important; }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R5.4 — Revert SearchableSelect mobile bottom-sheet
+   Earlier round made the popup a fixed bottom-sheet with a scrim — which
+   made the page shift / scroll when the picker opened. User wants a normal
+   anchored dropdown on mobile too (just like desktop).
+   ──────────────────────────────────────────────────────────────────────── */
+@media (max-width: 720px) {
+    .ss-panel {
+        /* Back to absolute, anchored to trigger — keeps page stable. */
+        position: absolute !important;
+        top: calc(100% + 4px) !important;
+        bottom: auto !important;
+        left: 0 !important;
+        right: 0 !important;
+        width: auto !important;
+        max-height: min(60dvh, 360px) !important;
+        border-radius: var(--r-md) !important;
+        box-shadow: 0 18px 40px -14px rgba(20, 19, 17, 0.24),
+                    0 6px 16px -6px rgba(20, 19, 17, 0.14) !important;
+        z-index: 60 !important;
+        animation: ss-in .14s var(--ease-ios) !important;
+    }
+    /* No scrim — page stays visible behind */
+    .ss.is-open::before { content: none !important; }
+}
+
+/* When the trigger is near the bottom of viewport, render the panel
+ * UPWARDS so it doesn't push the page or get clipped. */
+.ss.ss-flip-up .ss-panel {
+    top: auto !important;
+    bottom: calc(100% + 4px) !important;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R5.5 — Stock pages UI consistency (PC/tablet inline, mobile clean)
+   Date/Snapshot + Reload + alert pill must sit inline on desktop.
+   ──────────────────────────────────────────────────────────────────────── */
+
+/* Stock Dashboard top bar */
+.stock-snapshot-controls {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: flex-end !important;
+    gap: 10px !important;
+    flex-wrap: wrap;
+}
+.stock-snapshot-controls .date-display-input-wrap,
+.stock-snapshot-controls .date-display-field,
+.stock-snapshot-controls .stock-date-field {
+    flex: 0 0 auto !important;
+    width: auto !important;
+    min-width: 200px;
+}
+.stock-snapshot-controls > .btn {
+    flex: 0 0 auto !important;
+    width: auto !important;
+    height: 36px !important;
+}
+.stock-snapshot-controls .stock-last-run-pill {
+    margin-left: auto;
+}
+
+/* StockCategory snapshot panel — same row treatment */
+.stock-page .panel .report-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.stock-page .panel .report-controls {
+    display: inline-flex !important;
+    flex-direction: row !important;
+    align-items: flex-end !important;
+    gap: 10px !important;
+    flex-wrap: nowrap;
+}
+.stock-page .panel .report-controls .date-display-input-wrap,
+.stock-page .panel .report-controls .stock-date-field {
+    flex: 0 0 auto !important;
+    min-width: 180px;
+}
+.stock-page .panel .report-controls .btn {
+    flex: 0 0 auto !important;
+    height: 36px !important;
+}
+
+/* Mobile — wrap allowed but date+button still pair side-by-side */
+@media (max-width: 720px) {
+    .stock-snapshot-controls,
+    .stock-page .panel .report-controls {
+        flex-wrap: wrap !important;
+        width: 100%;
+    }
+    .stock-snapshot-controls .date-display-input-wrap,
+    .stock-snapshot-controls .stock-date-field,
+    .stock-page .panel .report-controls .date-display-input-wrap,
+    .stock-page .panel .report-controls .stock-date-field {
+        flex: 1 1 60% !important;
+        min-width: 0 !important;
+    }
+    .stock-snapshot-controls > .btn,
+    .stock-page .panel .report-controls .btn {
+        flex: 0 0 auto !important;
+        height: 44px !important;
+        min-width: 100px;
+    }
+    .stock-last-run-pill {
+        flex: 1 1 100%;
+        margin-left: 0 !important;
+        justify-content: center;
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R5.6 — Norm matrix mobile cards: clean column layout
+   Each mobile norm card / slab row should stack labels + values vertically
+   so the text doesn't run together as "Norm (g)1200Actual:1,008.742Diff..."
+   ──────────────────────────────────────────────────────────────────────── */
+@media (max-width: 720px) {
+    .mobile-norm-card,
+    .mobile-norm-card .mobile-norm-metrics {
+        box-sizing: border-box;
+    }
+    .mobile-norm-card-head {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 10px !important;
+        margin-bottom: 8px;
+    }
+    .mobile-norm-kicker {
+        display: block;
+        font-size: 9.5px;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+        margin-bottom: 4px;
+    }
+    .mobile-norm-card-head strong {
+        font-size: 15px;
+        font-weight: 700;
+        color: var(--ink);
+    }
+    .mobile-norm-metrics {
+        display: grid !important;
+        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+        gap: 6px !important;
+    }
+    .mobile-norm-metrics > span,
+    .mobile-norm-metrics > label {
+        display: flex !important;
+        flex-direction: column !important;
+        gap: 2px !important;
+        padding: 8px 6px !important;
+        background: rgba(255, 253, 248, 0.96);
+        border: 1px solid rgba(39, 32, 24, 0.10);
+        border-radius: 6px;
+        text-align: center;
+        font-family: var(--font-mono);
+        font-weight: 700;
+        font-size: 12px;
+        line-height: 1.2;
+        color: var(--ink);
+    }
+    .mobile-norm-metrics > span > em,
+    .mobile-norm-metrics > label > span {
+        display: block !important;
+        margin: 0 !important;
+        font-family: var(--font) !important;
+        font-style: normal !important;
+        font-size: 9px !important;
+        font-weight: 600 !important;
+        letter-spacing: 0.22em !important;
+        text-transform: uppercase !important;
+        color: var(--text-muted) !important;
+        padding: 0 !important;
+    }
+    .mobile-norm-metrics label input {
+        width: 100% !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        border: 0 !important;
+        background: transparent !important;
+        text-align: center !important;
+        font-family: var(--font-mono) !important;
+        font-size: 12px !important;
+        font-weight: 700 !important;
+        color: var(--ink) !important;
+        outline: none !important;
+        min-height: 0 !important;
+    }
+    .mobile-norm-total {
+        display: grid !important;
+        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+        gap: 6px !important;
+        margin-bottom: 10px;
+    }
+    .mobile-norm-total > span {
+        display: flex !important;
+        flex-direction: column !important;
+        gap: 2px !important;
+        padding: 8px 6px;
+        background: linear-gradient(180deg, rgba(255, 253, 248, 0.98), rgba(247, 241, 227, 0.5));
+        border: 1px solid rgba(141, 101, 40, 0.18);
+        border-radius: 6px;
+        font-family: var(--font-mono);
+        font-weight: 700;
+        font-size: 13px;
+        line-height: 1.2;
+        text-align: center;
+    }
+    .mobile-norm-total > span > em {
+        font-family: var(--font) !important;
+        font-style: normal !important;
+        font-size: 9px !important;
+        font-weight: 600 !important;
+        letter-spacing: 0.22em !important;
+        text-transform: uppercase !important;
+        color: var(--text-muted) !important;
+        margin: 0 !important;
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R5.7 — Force inline date+reload above 720 px (PC + tablet)
+   An earlier rule @media (max-width: 980px) was making .report-head go
+   column even on tablets/small laptops. Restore inline above 720 px and
+   only column on real mobile.
+   ──────────────────────────────────────────────────────────────────────── */
+@media (min-width: 721px) {
+    .report-head {
+        flex-direction: row !important;
+        align-items: flex-end !important;
+        flex-wrap: nowrap;
+    }
+    .report-controls {
+        flex-direction: row !important;
+        flex-wrap: nowrap !important;
+        width: auto !important;
+        align-items: flex-end !important;
+        gap: 10px !important;
+    }
+    .report-controls .date-field,
+    .report-controls .date-display-field {
+        flex: 0 0 auto !important;
+        width: auto !important;
+        min-width: 180px;
+    }
+    .report-controls .btn,
+    .report-controls > .btn-ghost,
+    .report-controls > .btn-primary {
+        width: auto !important;
+        flex: 0 0 auto !important;
+    }
+    /* Same for stock-snapshot-controls (StockDashboard top bar) */
+    .stock-snapshot-controls {
+        flex-direction: row !important;
+        flex-wrap: nowrap;
+        align-items: flex-end !important;
+        gap: 12px !important;
+    }
+    .stock-snapshot-controls .date-field,
+    .stock-snapshot-controls .date-display-field,
+    .stock-snapshot-controls .date-display-input-wrap,
+    .stock-snapshot-controls .stock-date-field {
+        flex: 0 0 auto !important;
+        width: auto !important;
+        min-width: 200px;
+    }
+    .stock-snapshot-controls > .btn {
+        width: auto !important;
+        flex: 0 0 auto !important;
+    }
+    .stock-snapshot-controls .stock-last-run-pill {
+        margin-left: auto;
+        flex: 0 0 auto;
+    }
+}
+
+/* On real mobile (≤ 720), keep date+button side-by-side as a pair,
+   pill below full-width */
+@media (max-width: 720px) {
+    .report-head { flex-direction: column; align-items: stretch; gap: 12px; }
+    .report-controls {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        gap: 8px !important;
+        width: 100% !important;
+    }
+    .report-controls .date-field,
+    .report-controls .date-display-field {
+        flex: 1 1 60% !important;
+        min-width: 0 !important;
+    }
+    .report-controls .btn,
+    .report-controls > .btn-ghost,
+    .report-controls > .btn-primary {
+        flex: 1 1 30% !important;
+        min-width: 90px !important;
+        width: auto !important;
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R5.8 — Norm Matrix actions bar: all controls equal height (bottom-aligned)
+   The date-field has a label on top + input below. Buttons don't have a
+   label, so to make their bottoms line up, items are aligned to flex-end
+   and given matching input-wrap heights (~40 px). The date label floats
+   above; buttons' rim sits at the same bottom edge.
+   ──────────────────────────────────────────────────────────────────────── */
+.norms-main-actions {
+    display: flex !important;
+    align-items: flex-end !important;
+    gap: 10px !important;
+    flex-wrap: wrap;
+}
+.norms-main-actions .date-display-field,
+.norms-main-actions .norms-date-picker {
+    flex: 0 0 auto !important;
+    min-width: 180px;
+}
+.norms-main-actions .date-display-input-wrap {
+    height: 40px !important;
+    min-height: 40px !important;
+    padding: 0 12px !important;
+    display: inline-flex;
+    align-items: center;
+}
+.norms-main-actions .btn,
+.norms-main-actions .btn-ghost,
+.norms-main-actions .btn-primary,
+.norms-main-actions .norm-icon-action {
+    height: 40px !important;
+    min-height: 40px !important;
+    padding: 0 14px !important;
+    line-height: 1 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 6px;
+}
+
+@media (max-width: 720px) {
+    .norms-main-actions {
+        flex-wrap: wrap !important;
+    }
+    .norms-main-actions .date-display-field,
+    .norms-main-actions .norms-date-picker {
+        flex: 1 1 100%;
+    }
+    .norms-main-actions .btn,
+    .norms-main-actions .norm-icon-action {
+        flex: 1 1 calc(50% - 6px);
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R6 — ORG PAGES UNIFORM TOOLBAR + DATATABLE POLISH
+   Source: PC-UI audit (Round 6). Replaces inline padding/fontSize on every
+   toolbar button + filter slot with consistent classes.
+   ──────────────────────────────────────────────────────────────────────── */
+
+/* — Compact toolbar button modifier — same height as filter triggers. */
+.btn-sm,
+.dt-toolbar .btn,
+.dt-toolbar .btn-ghost,
+.dt-toolbar .btn-primary,
+.dt-controls .btn,
+.dt-controls .btn-ghost,
+.dt-controls .btn-primary {
+    min-height: 38px !important;
+    height: 38px !important;
+    padding: 0 14px !important;
+    font-size: 11px !important;
+    letter-spacing: 0.02em;
+    line-height: 1 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 6px;
+}
+.btn-sm svg, .dt-toolbar .btn svg, .dt-controls .btn svg { width: 13px; height: 13px; }
+
+/* — DataTable filter SearchableSelect height parity. */
+.dt-toolbar .ss-trigger,
+.dt-controls .dt-search input,
+.dt-controls .dt-search > div {
+    min-height: 38px !important;
+    height: 38px !important;
+    box-sizing: border-box;
+}
+
+/* — Filter slot uniform width. */
+.dt-filter,
+.dt-toolbar > .ss {
+    min-width: 180px !important;
+    flex: 0 0 auto;
+}
+
+/* — Filter group: wraps as one unit, not piecemeal. */
+.dt-filter-group {
+    display: inline-flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+/* — DataTable Actions column: pad for 2 buttons. */
+.dt-actions {
+    display: inline-flex !important;
+    gap: 6px;
+    justify-content: flex-end;
+    min-width: 130px;
+}
+.dt-table th:last-child,
+.dt-table td:last-child {
+    min-width: 140px;
+    text-align: right;
+}
+
+/* — Long-text cell truncation. */
+.dt-table .cell-truncate,
+.dt-table .cell-address {
+    max-width: 360px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* — FormDrawer single source-of-truth width. */
+.drawer { --drawer-w: 500px; }
+.drawer-foot .btn,
+.modal-actions .btn {
+    min-height: 42px;
+    padding: 11px 20px;
+    font-size: 12px;
+}
+
+/* — Org Dashboard rhythm: align with list pages. */
+.org-dashboard-page .greet { margin-bottom: 22px; }
+.org-dashboard-page .kpi-grid { margin-bottom: 22px; }
+.org-dashboard-page .org-dashboard-panels { margin-top: 0; }
+
+/* — KPI card head alignment (icon + label baseline) */
+.kpi-card-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+
+/* ─── Tighter Mobile (≤ 720) — keep parity ─────────────────────────── */
+@media (max-width: 720px) {
+    .btn-sm,
+    .dt-toolbar .btn,
+    .dt-toolbar .btn-ghost,
+    .dt-toolbar .btn-primary {
+        height: 40px !important;
+        min-height: 40px !important;
+        font-size: 11px !important;
+    }
+    .dt-toolbar .ss-trigger,
+    .dt-controls .dt-search input {
+        height: 40px !important;
+        min-height: 40px !important;
+    }
+    .dt-filter,
+    .dt-toolbar > .ss { min-width: 0 !important; flex: 1 1 100%; }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R6.1 — DataTable loading spinner overlay (clean, no UI shift)
+   `is-busy` overlays a centred spinner without collapsing the table height.
+   Stale rows stay visible at 55 % opacity until new data arrives.
+   ──────────────────────────────────────────────────────────────────────── */
+.dt-wrap,
+.dt-cards {
+    position: relative;
+    min-height: 240px;
+}
+
+.dt-wrap.is-busy::before,
+.dt-cards.is-busy::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: rgba(255, 253, 248, 0.62);
+    backdrop-filter: blur(1.5px);
+    z-index: 2;
+    pointer-events: none;
+    animation: dt-busy-fade .16s var(--ease-ios);
+}
+.dt-wrap.is-busy::after,
+.dt-cards.is-busy::after {
+    content: "";
+    position: absolute;
+    top: 50%; left: 50%;
+    width: 32px; height: 32px;
+    margin: -16px 0 0 -16px;
+    border: 3px solid rgba(141, 101, 40, 0.18);
+    border-top-color: var(--gold-deep);
+    border-radius: 50%;
+    z-index: 3;
+    animation: dt-spin .7s linear infinite;
+}
+.dt-wrap.is-busy table tbody,
+.dt-cards.is-busy > .dt-card { opacity: 0.55; transition: opacity .15s var(--ease-ios); }
+
+@keyframes dt-busy-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes dt-spin       { from { transform: rotate(0); } to { transform: rotate(360deg); } }
+
+/* Placeholder spacer row when rows are empty + loading (so container holds height) */
+.dt-state-row {
+    height: 200px;
+    background: transparent;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R6.2 — Empty state v3 (uniform, clean, no dashed border)
+   Replaces fragmented .empty / .dt-state styles. One look across the app:
+   centred text on subtle bg, no janky dashed border, table-cell variant
+   has zero border to blend with the table row.
+   ──────────────────────────────────────────────────────────────────────── */
+
+/* Standalone empty card (outside tables) */
+.empty {
+    margin: 14px 0 !important;
+    padding: 28px 20px !important;
+    min-height: 100px;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    border: 1px solid rgba(141, 101, 40, 0.14) !important;
+    background: linear-gradient(135deg, rgba(255, 253, 248, 0.92), rgba(247, 241, 227, 0.4)) !important;
+    border-radius: 10px !important;
+    color: var(--text-muted) !important;
+    font-family: var(--font) !important;
+    font-size: 12.5px !important;
+    font-weight: 500 !important;
+    letter-spacing: 0.01em !important;
+    text-align: center !important;
+}
+
+/* Empty / loading row INSIDE a data-table cell — no extra border,
+   blends with the row. */
+.data-table td.empty,
+.data-table .empty {
+    margin: 0 !important;
+    padding: 24px 14px !important;
+    min-height: 0;
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    color: var(--text-muted) !important;
+    font-size: 12.5px !important;
+    font-weight: 500 !important;
+    text-align: center !important;
+}
+
+/* Org DataTable empty/loading cell */
+.dt-table td.dt-state,
+.dt-table .dt-state {
+    padding: 24px 14px !important;
+    background: transparent !important;
+    border: 0 !important;
+    color: var(--text-muted) !important;
+    font-size: 12.5px !important;
+    font-weight: 500 !important;
+    text-align: center !important;
+}
+
+/* Mobile card empty state */
+.dt-cards .dt-state {
+    margin: 14px 0;
+    padding: 24px 16px;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 12.5px;
+    border: 1px solid rgba(141, 101, 40, 0.14);
+    background: rgba(255, 253, 248, 0.6);
+    border-radius: 10px;
+}
+
+/* Audit log empty state — same uniform look */
+.sales-audit-page .empty,
+.sales-page .empty {
+    margin: 14px 0 !important;
+    background: rgba(255, 253, 248, 0.6) !important;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R6.3 — Org tables row action buttons (Edit/Delete) — no text wrap
+   The "Edit"/"Delete" labels were wrapping vertically (ED/IT, DEL/ETE)
+   because the buttons were too narrow. Force single-line + wider column.
+   Also tame the over-wide search bar on Org pages.
+   ──────────────────────────────────────────────────────────────────────── */
+
+/* Row buttons: keep label on one line, comfortable padding */
+.dt-row-btn,
+.dt-actions .dt-row-btn {
+    min-height: 32px !important;
+    height: 32px !important;
+    padding: 0 12px !important;
+    border-radius: 7px !important;
+    font-size: 11.5px !important;
+    font-weight: 700;
+    line-height: 1 !important;
+    white-space: nowrap !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 5px !important;
+}
+.dt-row-btn svg { flex: 0 0 12px; width: 12px; height: 12px; }
+
+/* Actions column needs room for "Edit" + "Delete" + 6 px gap + padding */
+.dt-actions {
+    gap: 6px !important;
+    min-width: 0 !important;
+    justify-content: flex-end !important;
+    flex-wrap: nowrap;
+}
+.dt-table th:last-child,
+.dt-table td:last-child {
+    min-width: 170px !important;
+    width: 170px !important;
+    text-align: right !important;
+    padding-right: 14px !important;
+}
+
+/* Search bar — cap width so it doesn't span the whole page */
+.dt-controls .dt-search {
+    flex: 1 1 360px !important;
+    max-width: 480px !important;
+}
+@media (max-width: 980px) {
+    .dt-controls .dt-search { max-width: 100% !important; flex: 1 1 100% !important; }
+}
+
+/* Mobile (≤ 720): action buttons full-width and stacked is fine,
+   but keep them on one line each */
+@media (max-width: 720px) {
+    .dt-row-btn { font-size: 11px !important; padding: 0 10px !important; height: 34px !important; min-height: 34px !important; }
+    .dt-table th:last-child,
+    .dt-table td:last-child {
+        min-width: 0 !important;
+        width: auto !important;
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R6.4 — Empty state inside tables MUST stay a table cell (not flex)
+   The earlier .empty { display: flex } override broke td cells — text
+   was clipped ("o data." instead of "No data."). Force table-cell here.
+   ──────────────────────────────────────────────────────────────────────── */
+.data-table td.empty,
+table td.empty {
+    display: table-cell !important;
+    width: auto !important;
+    margin: 0 !important;
+    padding: 36px 16px !important;
+    min-height: 80px !important;
+    background: transparent !important;
+    border: 0 !important;
+    color: var(--text-muted) !important;
+    font-family: var(--font) !important;
+    font-size: 13px !important;
+    font-weight: 500 !important;
+    letter-spacing: 0.02em !important;
+    text-align: center !important;
+    vertical-align: middle !important;
+}
+
+/* When the table-wrap (or panel) needs to also show "Loading X..." or
+   empty state OUTSIDE a table, give it consistent height + centring. */
+.panel > .empty,
+.sales-page > .empty {
+    min-height: 120px !important;
+    margin: 14px 0 !important;
+    padding: 32px 20px !important;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R6.5 — Org pages: search + filters + buttons ALL on one row (desktop)
+   Plus fix dropdown popup overlap (raise z-index, ensure no clipping).
+   ──────────────────────────────────────────────────────────────────────── */
+
+/* Desktop: keep search + tools INLINE — no wrap above 720 px */
+@media (min-width: 721px) {
+    .dt-controls {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: nowrap !important;
+        align-items: center !important;
+        gap: 10px !important;
+        width: 100%;
+    }
+    .dt-controls .dt-search {
+        flex: 1 1 280px !important;
+        max-width: 460px !important;
+        min-width: 200px;
+    }
+    .dt-controls .dt-tools-desktop {
+        flex: 0 0 auto !important;
+        display: inline-flex !important;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: nowrap;
+        margin-left: auto;
+    }
+    /* Toggle for mobile shouldn't show on desktop */
+    .dt-controls .dt-tools-toggle { display: none !important; }
+
+    /* Filters / SS triggers don't stretch — keep compact */
+    .dt-tools-desktop .ss {
+        min-width: 170px !important;
+        max-width: 240px;
+        flex: 0 0 auto;
+    }
+}
+
+/* ── Dropdown popup: ensure it floats above table rows and panels ── */
+.ss-panel {
+    z-index: 200 !important;
+}
+/* When the trigger sits inside a .dt-wrap with overflow-x:auto, the
+   popup gets clipped. Lift overflow on parent rows so popup escapes. */
+.dt-controls,
+.dt-tools-desktop {
+    overflow: visible !important;
+}
+.dt { overflow: visible !important; }
+.dt-wrap { overflow-x: auto; overflow-y: visible; }
+
+/* Modal forms: dropdown popup must beat modal scrim */
+.modal-card .ss-panel,
+.drawer .ss-panel {
+    z-index: 1300 !important;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R6.6 — SearchableSelect popup footer: no text overlap
+   On narrow triggers the popup was too thin → "5 AVAILABLE" and
+   "SELECT ALL" mashed together. Fix:
+   ──────────────────────────────────────────────────────────────────────── */
+.ss-panel {
+    min-width: 240px !important;
+}
+.ss-multi-foot {
+    flex-wrap: wrap !important;
+    row-gap: 6px !important;
+    padding: 8px 10px !important;
+    letter-spacing: 0.08em !important;     /* was 0.18em — too tight */
+    font-size: 10.5px !important;
+}
+.ss-multi-count {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ss-multi-count strong { font-size: 11.5px !important; }
+.ss-multi-count em { margin-left: 6px; letter-spacing: 0.04em !important; }
+.ss-multi-actions {
+    flex: 0 0 auto;
+    margin-left: auto;
+    gap: 4px !important;
+}
+.ss-clear-all {
+    font-size: 10px !important;
+    letter-spacing: 0.08em !important;
+    padding: 3px 7px !important;
+    white-space: nowrap;
+}
+
+/* Make the action buttons compact icon-style on very narrow popups */
+@media (max-width: 360px) {
+    .ss-clear-all > span { display: none; }   /* keep icon only */
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R6.7 — SearchableSelect multi-foot: STACK vertically, no inline crush
+   Earlier flex-wrap didn't separate the count from the action buttons
+   visibly — they kept overlapping. Force 2-row layout: count up top,
+   action buttons below in a tight row.
+   ──────────────────────────────────────────────────────────────────────── */
+.ss-multi-foot {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    justify-content: flex-start !important;
+    gap: 6px !important;
+    padding: 8px 10px !important;
+    text-transform: none !important;
+    letter-spacing: 0 !important;
+}
+.ss-multi-count {
+    flex: 0 0 auto;
+    display: inline-flex !important;
+    align-items: baseline !important;
+    gap: 6px;
+    font-size: 11px !important;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.ss-multi-count strong {
+    color: var(--ink);
+    font-weight: 800;
+    font-size: 12px !important;
+}
+.ss-multi-count em {
+    color: var(--text-muted);
+    font-style: normal;
+    font-weight: 600;
+    font-size: 11px !important;
+    margin-left: 4px !important;
+    letter-spacing: 0 !important;
+}
+.ss-multi-actions {
+    display: inline-flex !important;
+    justify-content: flex-end !important;
+    gap: 6px !important;
+    flex-wrap: wrap;
+    width: 100%;
+}
+.ss-clear-all {
+    height: 26px !important;
+    padding: 0 10px !important;
+    font-size: 10.5px !important;
+    letter-spacing: 0 !important;
+    text-transform: none !important;
+    border: 1px solid rgba(141, 101, 40, 0.18);
+    border-radius: 6px;
+    background: rgba(255, 253, 248, 0.9);
+    color: var(--ink) !important;
+}
+.ss-clear-all > span { font-size: 10.5px; }
+.ss-clear-all.ss-clear-selected { color: var(--danger) !important; border-color: rgba(192, 65, 60, 0.22); }
+.ss-clear-all.ss-clear-selected:hover { background: rgba(192, 65, 60, 0.08); }
+.ss-clear-all.ss-select-all.is-complete { background: rgba(141, 101, 40, 0.12); color: var(--ink) !important; }
