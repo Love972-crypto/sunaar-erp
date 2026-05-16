@@ -6,6 +6,7 @@ import { orgApi } from '../../api/org.js';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
+import { DateDisplayField } from '../../components/ui/DateDisplayField.jsx';
 import {
     IconPlus, IconEdit, IconTrash, IconCheck, IconX,
     IconLayers, IconRotate, IconRing, IconGem, IconCircle,
@@ -13,6 +14,7 @@ import {
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { canEditNorms, filterAllowedBranches } from '../../utils/permissions.js';
+import { prettyDate } from '../../utils/numberFormat.js';
 
 /* Per-main-category metadata: heading, blurb, icon, weight unit.
    Diamond is bucketed by CARAT (ct), everything else by GRAMS (g). */
@@ -49,6 +51,7 @@ const CAT_META = {
 
 const fmtN = (n) => Number(n || 0).toLocaleString('en-IN');
 const ALL_BRANCHES = '__all__';
+const maxToday = () => new Date().toISOString().slice(0, 10);
 
 export const StockNorms = () => {
     const { main } = useParams();
@@ -695,10 +698,18 @@ export const StockNorms = () => {
                         {products.map((p) => {
                             const diff = (p.actual_total || 0) - (p.norm_total || 0);
                             return (
-                            <button
+                            <div
                                 key={p.id}
+                                role="button"
+                                tabIndex={0}
                                 className={`np-item ${p.id === activeId ? 'is-active' : ''}`}
-                                onClick={() => setActiveId(p.id)}>
+                                onClick={() => setActiveId(p.id)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        setActiveId(p.id);
+                                    }
+                                }}>
                                 <div className="np-item-main">
                                     <span className="np-name">{p.name}</span>
                                     <span className="np-meta">
@@ -730,7 +741,7 @@ export const StockNorms = () => {
                                         </button>
                                     </div>
                                 )}
-                            </button>
+                            </div>
                             );
                         })}
                     </div>
@@ -758,13 +769,13 @@ export const StockNorms = () => {
                                     </div>
                                 </div>
                                 <div className="norms-main-actions">
-                                    <label className="norms-date-picker" title="Stock date for actuals">
-                                        <span>Actual as of</span>
-                                        <input type="date"
-                                               value={asOfDate}
-                                               max={new Date().toISOString().slice(0, 10)}
-                                               onChange={(e) => setAsOfDate(e.target.value || new Date().toISOString().slice(0, 10))} />
-                                    </label>
+                                    <DateDisplayField
+                                        label="Actual as of"
+                                        value={asOfDate}
+                                        max={maxToday()}
+                                        onChange={(value) => setAsOfDate(value || maxToday())}
+                                        className="norms-date-picker"
+                                    />
                                     {canEdit && (
                                         <button className="btn btn-ghost norm-icon-action" onClick={openAddSlab}
                                                 aria-label="Add slab" title="Add slab"
@@ -804,7 +815,7 @@ export const StockNorms = () => {
                                     {grid.meta?.snapshotDate ? (
                                         <div className="ng-legend">
                                             <span className="ng-legend-item"><span className="ng-dot ng-dot-norm"/> Norm</span>
-                                            <span className="ng-legend-item"><span className="ng-dot ng-dot-act"/> Actual <em>(stock as of {new Date(grid.meta.snapshotDate).toLocaleDateString('en-IN')})</em></span>
+                                            <span className="ng-legend-item"><span className="ng-dot ng-dot-act"/> Actual <em>(stock as of {prettyDate(grid.meta.snapshotDate)})</em></span>
                                             <span className="ng-legend-item"><span className="ng-dot ng-dot-diff"/> Diff = Actual - Norm</span>
                                         </div>
                                     ) : (

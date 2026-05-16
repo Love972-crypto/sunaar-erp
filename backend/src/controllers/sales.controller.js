@@ -113,6 +113,8 @@ const catParam = (req) => {
 
 /* Pass through ?withMix=1 to include per-row main-category breakdown. */
 const withMix = (req) => String(req.query.withMix || '') === '1';
+/* ?withBranch=1 → attach per-row "current showroom" (most recent sale's branch). */
+const withBranch = (req) => String(req.query.withBranch || '') === '1';
 
 // ─── GET /api/sales/rsos ─────────────────────────────────────────────
 export const getRsos = async (req, res) => {
@@ -121,6 +123,7 @@ export const getRsos = async (req, res) => {
             user: req.user, ...parseRange(req), cat: catParam(req),
             ...parsePaginated(req),
             includeCategoryMix: withMix(req),
+            includeCurrentBranch: withBranch(req),
         });
         ok(res, data);
     } catch (err) { fail(res, err); }
@@ -226,7 +229,7 @@ export const getVendors = async (req, res) => {
 };
 
 // ─── GET /api/sales/rso-audit ────────────────────────────────────────
-//     Paginated list of RSO reassignments captured by daily sync.
+//     Paginated raw list of RSO reassignments (legacy view).
 export const getRsoAudit = async (req, res) => {
     try {
         const data = await insights.rsoAuditList({
@@ -237,6 +240,59 @@ export const getRsoAudit = async (req, res) => {
             rsoFilter: (req.query.rso || '').trim(),
         });
         ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── GET /api/sales/rso-audit/summary ────────────────────────────────
+//     One row per (sale_date, invno, tagid) with net status:
+//       'active'   = first_old != last_new (RSO still changed)
+//       'resolved' = first_old == last_new (flip got auto-reverted)
+//       'reviewed' = admin has marked it OK
+export const getRsoAuditSummary = async (req, res) => {
+    try {
+        const data = await insights.rsoAuditSummary({
+            user: req.user, ...parseRange(req),
+            page:    Math.max(1, Number(req.query.page) || 1),
+            perPage: Math.min(Math.max(1, Number(req.query.perPage) || 50), 100000),
+            q:       (req.query.q || '').trim(),
+            status:  ['active','resolved','reviewed','all'].includes(req.query.status)
+                        ? req.query.status : 'active',
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── POST /api/sales/rso-audit/review ────────────────────────────────
+//     Admin marks a (sale_date, invno, tagid) as reviewed/OK.
+//     Body: { sale_date, invno, tagid, note? }
+export const postRsoAuditReview = async (req, res) => {
+    try {
+        const sale_date = String(req.body?.sale_date || '').slice(0, 10);
+        const invno     = String(req.body?.invno || '').trim();
+        const tagid     = String(req.body?.tagid || '').trim();
+        const note      = req.body?.note ? String(req.body.note).slice(0, 1000) : null;
+        if (!sale_date || !invno || !tagid) {
+            return res.status(400).json({ message: 'sale_date, invno, tagid required.' });
+        }
+        const row = await insights.markRsoAuditReviewed({
+            user: req.user, sale_date, invno, tagid, note,
+        });
+        ok(res, row);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── DELETE /api/sales/rso-audit/review ──────────────────────────────
+//     Undo the "reviewed" mark. Body: { sale_date, invno, tagid }
+export const deleteRsoAuditReview = async (req, res) => {
+    try {
+        const sale_date = String(req.body?.sale_date || '').slice(0, 10);
+        const invno     = String(req.body?.invno || '').trim();
+        const tagid     = String(req.body?.tagid || '').trim();
+        if (!sale_date || !invno || !tagid) {
+            return res.status(400).json({ message: 'sale_date, invno, tagid required.' });
+        }
+        const r = await insights.unmarkRsoAuditReviewed({ sale_date, invno, tagid });
+        ok(res, r);
     } catch (err) { fail(res, err); }
 };
 

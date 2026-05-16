@@ -168,10 +168,26 @@ export const SalesRsoDetail = () => {
 
             <section className="greet rise d1">
                 <div className="label"><IconShield size={11}/> &nbsp;Sales - RSO Profile</div>
-                <h1 className="name">{decodeURIComponent(name || '')}</h1>
+                <h1 className="name">
+                    {decodeURIComponent(name || '')}
+                    {data?.currentBranch && (
+                        <span title={`Most recent sale on ${String(data.currentBranch.lastSaleDate).slice(0,10)}`}
+                              style={{
+                                  marginLeft: 12, fontSize: 13, fontWeight: 600,
+                                  padding: '4px 10px', borderRadius: 999,
+                                  background: '#eef2ff', color: '#4338ca',
+                                  border: '1px solid #c7d2fe', verticalAlign: 'middle',
+                                  fontFamily: 'var(--font)',
+                              }}>
+                            📍 {data.currentBranch.code}
+                            {data.currentBranch.name && ` — ${data.currentBranch.name}`}
+                        </span>
+                    )}
+                </h1>
                 <p className="tag">
                     Per-RSO performance — 13-month trend with main-category mix,
                     where they sold (branches), what (sub-categories), and how it compares.
+                    Badge above shows the showroom where this RSO has their most recent sale.
                 </p>
             </section>
 

@@ -19,7 +19,7 @@ export const FormDrawer = ({ open, title, sub, onClose, children, footer, width 
             <div className={`drawer-scrim ${open ? 'is-open' : ''}`} onClick={onClose} aria-hidden />
             <aside className={`drawer ${open ? 'is-open' : ''}`}
                    style={{ '--drawer-w': `${width}px` }}
-                   role="dialog" aria-modal="true">
+                   role="dialog" aria-modal="true" aria-hidden={!open}>
                 <header className="drawer-head">
                     <div>
                         <h3>{title}</h3>

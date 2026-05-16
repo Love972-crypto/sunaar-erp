@@ -29,6 +29,9 @@ router.get('/branches',         allowRead, ctrl.getBranchesList);
 router.get('/products',         allowRead, ctrl.getProducts);
 router.get('/vendors',          allowRead, ctrl.getVendors);
 router.get('/transactions',     allowRead, ctrl.getTransactions);
-router.get('/rso-audit',        allowRead, ctrl.getRsoAudit);
+router.get('/rso-audit',         allowRead,  ctrl.getRsoAudit);
+router.get('/rso-audit/summary', allowRead,  ctrl.getRsoAuditSummary);
+router.post('/rso-audit/review', allowAdmin, ctrl.postRsoAuditReview);
+router.delete('/rso-audit/review', allowAdmin, ctrl.deleteRsoAuditReview);
 
 export default router;

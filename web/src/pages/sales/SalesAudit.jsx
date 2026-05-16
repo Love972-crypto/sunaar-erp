@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, Fragment } from 'react';
 import toast from 'react-hot-toast';
 
 import { salesApi } from '../../api/sales.js';
 import {
-    IconShield, IconSearch, IconRotate, IconDownload, IconCalendar,
+    IconShield, IconSearch, IconRotate, IconDownload,
+    IconCheck, IconX,
 } from '../../components/ui/Icons.jsx';
-import { Pagination } from '../../components/ui/Pagination.jsx';
 import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
+import { Pagination } from '../../components/ui/Pagination.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
@@ -29,27 +30,52 @@ const fmtTime = (s) => {
     return d.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
 };
 
+const isAdmin = (user) => ['super_admin', 'admin'].includes(user?.role);
+
+/* Status pill — colour-coded chip for net_status. */
+const StatusPill = ({ status }) => {
+    const map = {
+        active:   { label: '🔴 Active',   bg: '#fef2f2', color: '#b91c1c', border: '#fecaca' },
+        resolved: { label: '🟢 Resolved', bg: '#f0fdf4', color: '#15803d', border: '#bbf7d0' },
+        reviewed: { label: '⚪ Reviewed', bg: '#f1f5f9', color: '#475569', border: '#cbd5e1' },
+    };
+    const m = map[status] || map.active;
+    return (
+        <span style={{
+            display: 'inline-block', padding: '3px 9px', borderRadius: 999,
+            fontSize: 11, fontWeight: 600, fontFamily: 'var(--font)',
+            background: m.bg, color: m.color, border: `1px solid ${m.border}`,
+        }}>{m.label}</span>
+    );
+};
+
 export const SalesAudit = () => {
     const { user } = useAuth();
     const allowExport = canExportStock(user);
+    const admin = isAdmin(user);
 
     const [from, setFrom]               = useState(firstOfMonth());
     const [to, setTo]                   = useState(todayYMD());
-    const [rsoFilter, setRsoFilter]     = useState('');
-    const [rsoDQ, setRsoDQ]             = useState('');
     const [q, setQ]                     = useState('');
     const [dQ, setDQ]                   = useState('');
+    const [statusFilter, setStatusFilter] = useState('active');
     const [page, setPage]               = useState(1);
     const [data, setData]               = useState(null);
     const [busy, setBusy]               = useState(false);
     const [busyExport, setBusyExport]   = useState(false);
+    const [busyRow, setBusyRow]         = useState(null);
+    const [noteFor, setNoteFor]         = useState(null);   // { key, note } when open
+    const [expanded, setExpanded]       = useState({});
+
+    const rowKey = (r) =>
+        `${String(r.sale_date).slice(0,10)}::${r.invno}::${r.tagid}`;
 
     const load = async (nextPage = page) => {
         setBusy(true);
         try {
-            const r = await salesApi.rsoAudit({
+            const r = await salesApi.rsoAuditSummary({
                 from, to, page: nextPage, perPage: PAGE_SIZE,
-                q: dQ, rso: rsoDQ,
+                q: dQ, status: statusFilter,
             });
             setData(r);
         } catch (err) {
@@ -57,10 +83,8 @@ export const SalesAudit = () => {
         } finally { setBusy(false); }
     };
 
-    useEffect(() => { const t = setTimeout(() => setDQ(q.trim()),       250); return () => clearTimeout(t); }, [q]);
-    useEffect(() => { const t = setTimeout(() => setRsoDQ(rsoFilter.trim()), 250); return () => clearTimeout(t); }, [rsoFilter]);
-
-    useEffect(() => { setPage(1); load(1); /* eslint-disable-line */ }, [from, to, dQ, rsoDQ]);
+    useEffect(() => { const t = setTimeout(() => setDQ(q.trim()), 250); return () => clearTimeout(t); }, [q]);
+    useEffect(() => { setPage(1); load(1); /* eslint-disable-line */ }, [from, to, dQ, statusFilter]);
     useEffect(() => { if (page > 1) load(page); /* eslint-disable-line */ }, [page]);
 
     const exportCsv = async () => {
@@ -68,23 +92,63 @@ export const SalesAudit = () => {
         setBusyExport(true);
         try {
             const all = await fetchAllPages(
-                (args) => salesApi.rsoAudit(args),
-                { from, to, q: dQ, rso: rsoDQ },
+                (args) => salesApi.rsoAuditSummary(args),
+                { from, to, q: dQ, status: statusFilter },
             );
             if (!all.rows.length) { toast.error('Nothing to export.'); return; }
             const cols = [
-                { key: 'sale_date',   label: 'Sale date',  format: (v) => String(v).slice(0,10) },
-                { key: 'invno',       label: 'Bill (INVNO)' },
-                { key: 'tagid',       label: 'Tag ID' },
-                { key: 'old_rso',     label: 'Old RSO' },
-                { key: 'new_rso',     label: 'New RSO' },
-                { key: 'detected_at', label: 'Detected at', format: (v) => fmtTime(v) },
+                { key: 'sale_date',    label: 'Sale date',  format: (v) => String(v).slice(0,10) },
+                { key: 'invno',        label: 'Bill (INVNO)' },
+                { key: 'tagid',        label: 'Tag ID' },
+                { key: 'branch_code',  label: 'Showroom' },
+                { key: 'first_old_rso',label: 'First / Original RSO' },
+                { key: 'last_new_rso', label: 'Latest / Current RSO' },
+                { key: 'flips',        label: 'Flip count' },
+                { key: 'net_status',   label: 'Status' },
+                { key: 'first_detected', label: 'First detected', format: (v) => fmtTime(v) },
+                { key: 'last_detected',  label: 'Last detected',  format: (v) => fmtTime(v) },
+                { key: 'reviewer_name',  label: 'Reviewed by' },
+                { key: 'reviewed_at',    label: 'Reviewed at',    format: (v) => fmtTime(v) },
+                { key: 'review_note',    label: 'Review note' },
             ];
-            downloadCsv(`sales-rso-audit-${from}-to-${to}.csv`, toCsv(all.rows, cols));
+            downloadCsv(`sales-rso-audit-summary-${from}-to-${to}.csv`, toCsv(all.rows, cols));
             toast.success(`${all.rows.length} rows downloaded.`);
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Export failed.'));
         } finally { setBusyExport(false); }
+    };
+
+    const markReviewed = async (r, note = null) => {
+        if (!admin) return;
+        const key = rowKey(r);
+        setBusyRow(key);
+        try {
+            await salesApi.rsoAuditMarkReviewed({
+                sale_date: String(r.sale_date).slice(0,10),
+                invno: r.invno, tagid: r.tagid, note,
+            });
+            toast.success('Marked reviewed.');
+            setNoteFor(null);
+            await load(page);
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Could not mark reviewed.'));
+        } finally { setBusyRow(null); }
+    };
+
+    const unmarkReviewed = async (r) => {
+        if (!admin) return;
+        const key = rowKey(r);
+        setBusyRow(key);
+        try {
+            await salesApi.rsoAuditUnmarkReviewed({
+                sale_date: String(r.sale_date).slice(0,10),
+                invno: r.invno, tagid: r.tagid,
+            });
+            toast.success('Review removed.');
+            await load(page);
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Could not undo review.'));
+        } finally { setBusyRow(null); }
     };
 
     const head = data?.head || {};
@@ -95,24 +159,17 @@ export const SalesAudit = () => {
                 <div className="label"><IconShield size={11}/> &nbsp;Sales - Audit Log</div>
                 <h1 className="name">RSO Change Audit</h1>
                 <p className="tag">
-                    Every recorded RSO reassignment on existing sales rows. Detects mid-month
-                    credit-grabbing and roster manipulation. Captured automatically on each daily sync.
+                    Net-status view: each row = one (bill, tag) whose RSO changed.
+                    Auto-reverted flips show as <strong>resolved</strong>; genuine changes
+                    show as <strong>active</strong> until an admin marks them reviewed.
                 </p>
             </section>
 
             {/* Filters */}
-            <section className="rise d2 sales-range-controls sales-audit-controls" style={{ marginBottom: 18 }}>
+            <section className="rise d2 report-controls sales-audit-filters" style={{ marginBottom: 14 }}>
                 <SalesDateField label="From" value={from} onChange={setFrom} />
                 <SalesDateField label="To" value={to} onChange={setTo} />
-                <label className="date-field" style={{ minWidth: 220 }}>
-                    <span>RSO filter</span>
-                    <div className="search-control">
-                        <input type="text" placeholder="Old OR new RSO name..."
-                               value={rsoFilter} onChange={(e) => setRsoFilter(e.target.value)} />
-                        <span><IconSearch size={14}/></span>
-                    </div>
-                </label>
-                <label className="date-field" style={{ minWidth: 220, flex: 1 }}>
+                <label className="date-field" style={{ minWidth: 240, flex: 1 }}>
                     <span>Search (bill / tag / RSO)</span>
                     <div className="search-control">
                         <input type="text" placeholder="Bill #, tag ID or RSO..."
@@ -131,42 +188,73 @@ export const SalesAudit = () => {
                 )}
             </section>
 
+            {/* Status filter chips */}
+            <section className="rise d2 sales-audit-status" style={{ marginBottom: 18 }}>
+                <div className="seg-toggle">
+                    <button type="button"
+                            className={`seg-btn ${statusFilter === 'active' ? 'is-on' : ''}`}
+                            onClick={() => setStatusFilter('active')}>
+                        🔴 Active ({fmtN(head.active_count)})
+                    </button>
+                    <button type="button"
+                            className={`seg-btn ${statusFilter === 'resolved' ? 'is-on' : ''}`}
+                            onClick={() => setStatusFilter('resolved')}>
+                        🟢 Resolved ({fmtN(head.resolved_count)})
+                    </button>
+                    <button type="button"
+                            className={`seg-btn ${statusFilter === 'reviewed' ? 'is-on' : ''}`}
+                            onClick={() => setStatusFilter('reviewed')}>
+                        ⚪ Reviewed ({fmtN(head.reviewed_count)})
+                    </button>
+                    <button type="button"
+                            className={`seg-btn ${statusFilter === 'all' ? 'is-on' : ''}`}
+                            onClick={() => setStatusFilter('all')}>
+                        All ({fmtN(head.total_groups)})
+                    </button>
+                </div>
+            </section>
+
             {/* Headline KPI strip */}
             <section className="kpi-grid rise d2" style={{ marginBottom: 18 }}>
                 <article className="kpi-card">
-                    <div className="label">Total RSO changes</div>
-                    <div className="value">{fmtN(head.total_changes)}</div>
-                    <p className="hint">In the selected range.</p>
+                    <div className="label">Total bills with changes</div>
+                    <div className="value">{fmtN(head.total_groups)}</div>
+                    <p className="hint">Unique (bill, tag) groups.</p>
                 </article>
-                <article className="kpi-card">
-                    <div className="label">Bills affected</div>
-                    <div className="value">{fmtN(head.bills_affected)}</div>
-                    <p className="hint">Unique invoices with changes.</p>
+                <article className="kpi-card" style={{ borderTop: '3px solid #b91c1c' }}>
+                    <div className="label">Active (needs attention)</div>
+                    <div className="value">{fmtN(head.active_count)}</div>
+                    <p className="hint">RSO actually changed, not yet reviewed.</p>
                 </article>
-                <article className="kpi-card">
-                    <div className="label">Tags affected</div>
-                    <div className="value">{fmtN(head.tags_affected)}</div>
-                    <p className="hint">Unique tag IDs reassigned.</p>
+                <article className="kpi-card" style={{ borderTop: '3px solid #15803d' }}>
+                    <div className="label">Resolved (auto)</div>
+                    <div className="value">{fmtN(head.resolved_count)}</div>
+                    <p className="hint">Flip got reverted — net change = 0.</p>
                 </article>
-                <article className="kpi-card">
-                    <div className="label">RSOs who got credit</div>
-                    <div className="value">{fmtN(head.rsos_who_got_credit)}</div>
-                    <p className="hint">Distinct "new RSO" names.</p>
+                <article className="kpi-card" style={{ borderTop: '3px solid #475569' }}>
+                    <div className="label">Reviewed by admin</div>
+                    <div className="value">{fmtN(head.reviewed_count)}</div>
+                    <p className="hint">Manually OK'd.</p>
                 </article>
             </section>
 
             {/* Audit table */}
             <section className="rise d3 panel" style={{ marginBottom: 18 }}>
                 <div className="panel-head">
-                    <h3>Change history</h3>
-                    <p>Latest changes first. Each row = one (bill, tag) whose RSO flipped between two daily syncs.</p>
+                    <h3>
+                        {statusFilter === 'active'   ? 'Active changes (needs review)' :
+                         statusFilter === 'resolved' ? 'Auto-resolved (no net change)' :
+                         statusFilter === 'reviewed' ? 'Reviewed by admin' :
+                                                      'All changes'}
+                    </h3>
+                    <p>One row per (bill, tag) — collapsed flip-history. Click "Detail" for timeline.</p>
                 </div>
                 {busy && <div className="empty">Loading audit log…</div>}
                 {!busy && data && (
                     <>
                         <div className="result-meta" style={{ marginBottom: 8 }}>
-                            <span><strong>{fmtN(data.total)}</strong> changes</span>
-                            {(dQ || rsoDQ) && <span>filtered</span>}
+                            <span><strong>{fmtN(data.total)}</strong> groups</span>
+                            {dQ && <span>matching "{dQ}"</span>}
                             <span>Showing {data.rows?.length || 0} on this page</span>
                         </div>
                         <div className="table-wrap">
@@ -176,26 +264,135 @@ export const SalesAudit = () => {
                                         <th>Sale date</th>
                                         <th>Bill</th>
                                         <th>Tag</th>
-                                        <th>Old RSO</th>
+                                        <th>Showroom</th>
+                                        <th>Original RSO</th>
                                         <th>→</th>
-                                        <th>New RSO</th>
-                                        <th>Detected at</th>
+                                        <th>Current RSO</th>
+                                        <th className="num">Flips</th>
+                                        <th>Status</th>
+                                        <th>Action</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {(data.rows || []).map((r) => (
-                                        <tr key={r.id}>
-                                            <td>{String(r.sale_date).slice(0,10)}</td>
-                                            <td><strong>{r.invno}</strong></td>
-                                            <td>{r.tagid}</td>
-                                            <td><span style={{ color: '#dc2626', fontWeight: 600 }}>{r.old_rso || '(unset)'}</span></td>
-                                            <td style={{ color: 'var(--text-muted)' }}>→</td>
-                                            <td><span style={{ color: '#16a34a', fontWeight: 600 }}>{r.new_rso || '(unset)'}</span></td>
-                                            <td>{fmtTime(r.detected_at)}</td>
-                                        </tr>
-                                    ))}
+                                    {(data.rows || []).map((r) => {
+                                        const key = rowKey(r);
+                                        const isExpanded = !!expanded[key];
+                                        const showNoteInput = noteFor?.key === key;
+                                        return (
+                                            <Fragment key={key}>
+                                                <tr>
+                                                    <td>{String(r.sale_date).slice(0,10)}</td>
+                                                    <td><strong>{r.invno}</strong></td>
+                                                    <td>{r.tagid}</td>
+                                                    <td>
+                                                        <span style={{
+                                                            display: 'inline-block', padding: '2px 7px',
+                                                            background: '#f1f5f9', borderRadius: 4,
+                                                            fontSize: 11, fontWeight: 600,
+                                                        }}>{r.branch_code || '—'}</span>
+                                                    </td>
+                                                    <td><span style={{ color: '#dc2626', fontWeight: 600 }}>{r.first_old_rso || '(unset)'}</span></td>
+                                                    <td style={{ color: 'var(--text-muted)' }}>→</td>
+                                                    <td><span style={{ color: '#16a34a', fontWeight: 600 }}>{r.last_new_rso || '(unset)'}</span></td>
+                                                    <td className="num">{r.flips}</td>
+                                                    <td><StatusPill status={r.net_status} /></td>
+                                                    <td>
+                                                        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                                                            <button type="button"
+                                                                    onClick={() => setExpanded((s) => ({ ...s, [key]: !s[key] }))}
+                                                                    style={{
+                                                                        padding: '4px 8px', fontSize: 11,
+                                                                        background: 'transparent',
+                                                                        border: '1px solid var(--border)',
+                                                                        borderRadius: 4, cursor: 'pointer',
+                                                                    }}>
+                                                                {isExpanded ? 'Hide' : 'Detail'}
+                                                            </button>
+                                                            {admin && r.net_status !== 'reviewed' && (
+                                                                <button type="button"
+                                                                        disabled={busyRow === key}
+                                                                        onClick={() => setNoteFor({ key, note: '' })}
+                                                                        style={{
+                                                                            padding: '4px 8px', fontSize: 11,
+                                                                            background: '#16a34a', color: '#fff',
+                                                                            border: 'none', borderRadius: 4,
+                                                                            cursor: 'pointer',
+                                                                        }}>
+                                                                    <IconCheck size={11}/> Mark Reviewed
+                                                                </button>
+                                                            )}
+                                                            {admin && r.net_status === 'reviewed' && (
+                                                                <button type="button"
+                                                                        disabled={busyRow === key}
+                                                                        onClick={() => unmarkReviewed(r)}
+                                                                        style={{
+                                                                            padding: '4px 8px', fontSize: 11,
+                                                                            background: 'transparent', color: 'var(--text-muted)',
+                                                                            border: '1px solid var(--border)', borderRadius: 4,
+                                                                            cursor: 'pointer',
+                                                                        }}>
+                                                                    <IconX size={11}/> Undo review
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                                {showNoteInput && (
+                                                    <tr style={{ background: '#fffbf2' }}>
+                                                        <td colSpan={10}>
+                                                            <div style={{ padding: '10px 8px', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                                                                <span style={{ fontSize: 12 }}>Reason / note (optional):</span>
+                                                                <input type="text"
+                                                                       value={noteFor.note}
+                                                                       onChange={(e) => setNoteFor({ ...noteFor, note: e.target.value })}
+                                                                       style={{ flex: 1, minWidth: 240, padding: '6px 10px', border: '1px solid var(--border)', borderRadius: 4 }}
+                                                                       placeholder="e.g. Manager approved transfer to Avinash"
+                                                                       autoFocus />
+                                                                <button type="button"
+                                                                        disabled={busyRow === key}
+                                                                        onClick={() => markReviewed(r, noteFor.note || null)}
+                                                                        className="btn btn-ghost"
+                                                                        style={{ padding: '7px 14px', fontSize: 11, background: '#16a34a', color: '#fff' }}>
+                                                                    {busyRow === key ? 'Saving…' : 'Save review'}
+                                                                </button>
+                                                                <button type="button"
+                                                                        onClick={() => setNoteFor(null)}
+                                                                        className="btn btn-ghost"
+                                                                        style={{ padding: '7px 14px', fontSize: 11 }}>
+                                                                    Cancel
+                                                                </button>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                )}
+                                                {isExpanded && (
+                                                    <tr style={{ background: '#fafbfc' }}>
+                                                        <td colSpan={10}>
+                                                            <div style={{ padding: '10px 12px', fontSize: 12, color: 'var(--text-muted)' }}>
+                                                                <div><strong>First detected:</strong> {fmtTime(r.first_detected)}</div>
+                                                                <div><strong>Last detected:</strong> {fmtTime(r.last_detected)}</div>
+                                                                <div><strong>Total flips:</strong> {r.flips}</div>
+                                                                {r.reviewed_at && (
+                                                                    <>
+                                                                        <div style={{ marginTop: 6 }}>
+                                                                            <strong>Reviewed by:</strong> {r.reviewer_name || '—'} at {fmtTime(r.reviewed_at)}
+                                                                        </div>
+                                                                        {r.review_note && <div><strong>Note:</strong> {r.review_note}</div>}
+                                                                    </>
+                                                                )}
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                )}
+                                            </Fragment>
+                                        );
+                                    })}
                                     {(!data.rows || data.rows.length === 0) && (
-                                        <tr><td colSpan={7} className="empty">No RSO changes detected in this range. ✓</td></tr>
+                                        <tr><td colSpan={10} className="empty">
+                                            {statusFilter === 'active'
+                                                ? 'No active RSO changes — looking clean ✓'
+                                                : 'No rows in this view.'}
+                                        </td></tr>
                                     )}
                                 </tbody>
                             </table>

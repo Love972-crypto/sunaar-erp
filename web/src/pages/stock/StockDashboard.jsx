@@ -8,6 +8,7 @@ import {
     IconCalendar, IconRotate, IconSearch, IconDownload,
 } from '../../components/ui/Icons.jsx';
 import { Pagination } from '../../components/ui/Pagination.jsx';
+import { DateDisplayField } from '../../components/ui/DateDisplayField.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
@@ -254,7 +255,7 @@ export const StockDashboard = () => {
     };
 
     return (
-        <div className="page">
+        <div className="page stock-page stock-dashboard-page">
             <section className="greet rise d1">
                 <div className="label"><IconLayers size={11}/> &nbsp;Stock - Dashboard</div>
                 <h1 className="name">Stock Overview</h1>
@@ -262,18 +263,15 @@ export const StockDashboard = () => {
             </section>
 
             {/* Snapshot date + reload + last run pill */}
-            <section className="rise d2" style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap', marginBottom: 18 }}>
-                <label className="date-field">
-                    <span><IconCalendar size={11}/> &nbsp;Snapshot date</span>
-                    <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-                </label>
+            <section className="rise d2 stock-snapshot-controls" style={{ marginBottom: 18 }}>
+                <DateDisplayField label="Snapshot date" value={date} onChange={setDate} className="stock-date-field" />
                 <button className="btn btn-ghost" onClick={() => load(date)} disabled={busy}
                         style={{ padding: '11px 16px', fontSize: 11 }}>
                     <IconRotate size={13}/> {busy ? 'Loading…' : 'Refresh'}
                 </button>
 
                 {summary?.lastRun && (
-                    <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 10,
+                    <div className="stock-last-run-pill" style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 10,
                                   padding: '8px 14px', borderRadius: 999,
                                   background: 'rgba(54,69,79,0.06)',
                                   border: '1px solid rgba(54,69,79,0.16)',
@@ -298,7 +296,7 @@ export const StockDashboard = () => {
             )}
 
             {/* HERO KPI strip */}
-            <section className="kpi-grid rise d2" style={{ marginBottom: 18 }}>
+            <section className="kpi-grid stock-kpi-grid rise d2" style={{ marginBottom: 18 }}>
                 <article className="kpi-card">
                     <div className="label">Total pieces</div>
                     <div className="value">{fmtN(data?.totals?.pieces)}</div>

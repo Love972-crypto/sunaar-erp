@@ -846,13 +846,16 @@ export const branchTrendGrid = async ({ user, monthsBack = 12, from, to, cat = n
    ═══════════════════════════════════════════════════════════════════════ */
 
 /** Generic paginated list builder. Set includeCategoryMix=true to also
- *  fetch per-row main-category split (extra query, only for visible page). */
+ *  fetch per-row main-category split (extra query, only for visible page).
+ *  Set includeCurrentBranch=true to additionally attach each row's most
+ *  recent branch (useful for RSO leaderboards). */
 const paginatedList = async ({
     user, from, to, cat = null,
     groupExpr, displayName,
     page = 1, perPage = 20, q = '', sortBy = 'value',
     searchExprs = [],
     includeCategoryMix = false,
+    includeCurrentBranch = false,
 } = {}) => {
     const range = dateRangeBounds(from, to);
     const { sql: whereSql, params, nextIdx } = buildWhere(user, range.from, range.to, cat);
@@ -912,6 +915,32 @@ const paginatedList = async ({
           LIMIT $${idx} OFFSET $${idx + 1}`,
         [...args, perPage, offset],
     );
+
+    /* OPTIONAL: per-row most-recent branch (the RSO's "current showroom"). */
+    let currentBranchMap = null;
+    if (includeCurrentBranch && rowsRes.rows.length > 0) {
+        const keys = rowsRes.rows.map((r) => String(r.group_key));
+        const cbRes = await pool.query(
+            `SELECT DISTINCT ON (${groupExpr})
+                    ${groupExpr}                                AS group_key,
+                    COALESCE(b.code, ss.code, '—')              AS code,
+                    COALESCE(b.name, '')                        AS name,
+                    ss.sale_date                                AS last_sale_date
+               FROM sales.transactions ss
+          LEFT JOIN branches b ON b.id = ss._branch_id
+              ${where} AND ${groupExpr} = ANY($${idx}::text[])
+              ORDER BY ${groupExpr}, ss.sale_date DESC`,
+            [...args, keys],
+        );
+        currentBranchMap = new Map();
+        for (const r of cbRes.rows) {
+            currentBranchMap.set(String(r.group_key), {
+                code:         r.code,
+                name:         r.name,
+                lastSaleDate: r.last_sale_date,
+            });
+        }
+    }
 
     /* OPTIONAL: per-row main-category mix.  One extra query that buckets
      * by the same groupExpr × _main_category, restricted to the visible
@@ -978,6 +1007,9 @@ const paginatedList = async ({
                         pct:    rowTotal > 0 ? Number(((v / rowTotal) * 100).toFixed(1)) : 0,
                     };
                 });
+            }
+            if (currentBranchMap) {
+                out.currentBranch = currentBranchMap.get(key) || null;
             }
             return out;
         }),
@@ -1111,6 +1143,28 @@ export const rsoDetail = async ({ user, name, from, to } = {}) => {
           FROM sales.transactions ${where} GROUP BY 1 ORDER BY value DESC LIMIT 50
     `, params);
 
+    /* "Current showroom" — the RSO's most recent sale's branch (ALL-TIME,
+     * not range-bounded — gives a true "where are they now" answer even
+     * if range filters slice them out). */
+    const cbBs = branchScope(user, 2);
+    const cbParams = [rsoTrim, ...cbBs.params];
+    const cbRes = await pool.query(`
+        SELECT COALESCE(b.code, ss.code, '—')   AS code,
+               COALESCE(b.name, '')             AS name,
+               ss.sale_date                     AS last_sale_date
+          FROM sales.transactions ss
+     LEFT JOIN branches b ON b.id = ss._branch_id
+         WHERE COALESCE(NULLIF(TRIM(ss.rsoname), ''), '(UNASSIGNED)') = $1
+         ${cbBs.sql ? cbBs.sql.replace(/_branch_id/g, 'ss._branch_id') : ''}
+         ORDER BY ss.sale_date DESC
+         LIMIT 1
+    `, cbParams);
+    const currentBranch = cbRes.rows[0] ? {
+        code:         cbRes.rows[0].code,
+        name:         cbRes.rows[0].name,
+        lastSaleDate: cbRes.rows[0].last_sale_date,
+    } : null;
+
     /* Pivot trendCat */
     const catByMonth = new Map();
     for (const r of trendCatRes.rows) {
@@ -1140,6 +1194,7 @@ export const rsoDetail = async ({ user, name, from, to } = {}) => {
     return {
         name: rsoTrim,
         range,
+        currentBranch,
         totals: {
             pieces:    Number(t.pieces) || 0,
             bills:     Number(t.bills)  || 0,
@@ -1466,6 +1521,187 @@ export const rsoAuditList = async ({
         head: headRes.rows[0] || {},
         rows: rowsRes.rows,
     };
+};
+
+/* ═══════════════════════════════════════════════════════════════════════
+   RSO change AUDIT SUMMARY — aggregates raw rso_changes rows into
+   per (sale_date, invno, tagid) net status, so flip-flops collapse and
+   manual reviews mark issues as resolved.
+
+   Status:
+     - 'reviewed'  → admin has marked it OK in rso_change_reviews
+     - 'resolved'  → first_old_rso == last_new_rso (auto-reverted)
+     - 'active'    → still changed (first_old_rso != last_new_rso)
+   ═══════════════════════════════════════════════════════════════════════ */
+export const rsoAuditSummary = async ({
+    user, from, to,
+    status = 'active',          // 'active' | 'resolved' | 'reviewed' | 'all'
+    page = 1, perPage = 50,
+    q = '',
+} = {}) => {
+    await ensureSalesSchema();
+    const range = dateRangeBounds(from, to);
+    const params = [range.from, range.to];
+    let idx = 3;
+    let scope = `WHERE c.sale_date >= $1 AND c.sale_date <= $2`;
+
+    const bs = branchScope(user, idx);
+    if (bs.sql) {
+        scope += ` AND EXISTS (
+            SELECT 1 FROM sales.transactions t
+             WHERE t.sale_date = c.sale_date
+               AND t.invno     = c.invno
+               AND t.tagid     = c.tagid
+               ${bs.sql.replace('_branch_id', 't._branch_id')}
+        )`;
+        params.push(...bs.params);
+        idx = bs.nextIdx;
+    }
+
+    /* Free-text search across bill / tag / either RSO. */
+    if (q && q.trim()) {
+        scope += ` AND (
+            c.invno ILIKE $${idx}
+            OR c.tagid ILIKE $${idx}
+            OR UPPER(COALESCE(c.old_rso, '')) ILIKE $${idx}
+            OR UPPER(COALESCE(c.new_rso, '')) ILIKE $${idx}
+        )`;
+        params.push(`%${q.trim()}%`);
+        idx += 1;
+    }
+
+    /* Build summary CTE — first/last RSO + flip count, then derive status. */
+    const summaryCte = `
+        WITH agg AS (
+            SELECT
+                c.sale_date,
+                c.invno,
+                c.tagid,
+                (ARRAY_AGG(c.old_rso ORDER BY c.detected_at ASC,  c.id ASC ))[1]  AS first_old_rso,
+                (ARRAY_AGG(c.new_rso ORDER BY c.detected_at DESC, c.id DESC))[1]  AS last_new_rso,
+                MIN(c.detected_at)        AS first_detected,
+                MAX(c.detected_at)        AS last_detected,
+                COUNT(*)::int             AS flips
+              FROM sales.rso_changes c
+              ${scope}
+              GROUP BY c.sale_date, c.invno, c.tagid
+        ),
+        joined AS (
+            SELECT
+                a.*,
+                r.reviewed_at,
+                r.reviewer_name,
+                r.note          AS review_note,
+                /* derive status */
+                CASE
+                    WHEN r.reviewed_at IS NOT NULL                              THEN 'reviewed'
+                    WHEN COALESCE(a.first_old_rso, '') = COALESCE(a.last_new_rso, '') THEN 'resolved'
+                    ELSE 'active'
+                END AS net_status,
+                /* current branch resolved from the underlying transactions row */
+                (SELECT COALESCE(b.code, t.code, '—')
+                   FROM sales.transactions t
+              LEFT JOIN branches b ON b.id = t._branch_id
+                  WHERE t.sale_date = a.sale_date AND t.invno = a.invno AND t.tagid = a.tagid
+                  LIMIT 1)                                  AS branch_code
+              FROM agg a
+         LEFT JOIN sales.rso_change_reviews r
+                ON r.sale_date = a.sale_date AND r.invno = a.invno AND r.tagid = a.tagid
+        )`;
+
+    /* Status filter (post-aggregation). */
+    let statusFilter = '';
+    if (status === 'active' || status === 'resolved' || status === 'reviewed') {
+        statusFilter = ` WHERE net_status = $${idx}`;
+        params.push(status);
+        idx += 1;
+    }
+
+    /* Head counters across the full scope (ignore pagination + status filter). */
+    const headRes = await pool.query(`
+        ${summaryCte}
+        SELECT
+            COUNT(*)::int                                        AS total_groups,
+            COUNT(*) FILTER (WHERE net_status = 'active')::int   AS active_count,
+            COUNT(*) FILTER (WHERE net_status = 'resolved')::int AS resolved_count,
+            COUNT(*) FILTER (WHERE net_status = 'reviewed')::int AS reviewed_count
+          FROM joined
+    `, params.slice(0, statusFilter ? params.length - 1 : params.length));
+
+    /* Paginated rows. */
+    const offset = Math.max(0, (Number(page) - 1) * Number(perPage));
+    const dataRes = await pool.query(`
+        ${summaryCte}
+        SELECT *
+          FROM joined
+          ${statusFilter}
+          ORDER BY (net_status = 'active') DESC,
+                   last_detected DESC, sale_date DESC
+          LIMIT $${idx} OFFSET $${idx + 1}
+    `, [...params, perPage, offset]);
+
+    /* Total under status filter (for pagination). */
+    const countRes = await pool.query(`
+        ${summaryCte}
+        SELECT COUNT(*)::int AS total FROM joined ${statusFilter}
+    `, params);
+
+    const total = countRes.rows[0]?.total || 0;
+
+    return {
+        range,
+        page: Number(page),
+        perPage: Number(perPage),
+        total,
+        pages: Math.max(1, Math.ceil(total / Number(perPage))),
+        status,
+        head: headRes.rows[0] || {},
+        rows: dataRes.rows.map((r) => ({
+            sale_date:     r.sale_date,
+            invno:         r.invno,
+            tagid:         r.tagid,
+            branch_code:   r.branch_code,
+            first_old_rso: r.first_old_rso,
+            last_new_rso:  r.last_new_rso,
+            flips:         Number(r.flips) || 0,
+            first_detected:r.first_detected,
+            last_detected: r.last_detected,
+            reviewed_at:   r.reviewed_at,
+            reviewer_name: r.reviewer_name,
+            review_note:   r.review_note,
+            net_status:    r.net_status,
+        })),
+    };
+};
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Mark / un-mark an RSO change group as reviewed (admin only).
+   Body: { sale_date, invno, tagid, note? }
+   ═══════════════════════════════════════════════════════════════════════ */
+export const markRsoAuditReviewed = async ({ user, sale_date, invno, tagid, note = null }) => {
+    if (!sale_date || !invno || !tagid) throw new Error('Missing sale_date/invno/tagid.');
+    const reviewerName = user?.full_name || user?.email || `user#${user?.id || '—'}`;
+    const r = await pool.query(`
+        INSERT INTO sales.rso_change_reviews
+            (sale_date, invno, tagid, reviewed_by, reviewer_name, note)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (sale_date, invno, tagid) DO UPDATE
+           SET reviewed_at   = NOW(),
+               reviewed_by   = EXCLUDED.reviewed_by,
+               reviewer_name = EXCLUDED.reviewer_name,
+               note          = EXCLUDED.note
+        RETURNING *
+    `, [sale_date, invno, tagid, user?.id || null, reviewerName, note]);
+    return r.rows[0];
+};
+
+export const unmarkRsoAuditReviewed = async ({ sale_date, invno, tagid }) => {
+    if (!sale_date || !invno || !tagid) throw new Error('Missing sale_date/invno/tagid.');
+    const r = await pool.query(`
+        DELETE FROM sales.rso_change_reviews
+         WHERE sale_date = $1 AND invno = $2 AND tagid = $3
+    `, [sale_date, invno, tagid]);
+    return { removed: r.rowCount };
 };
 
 /** Tag-level drill-down (one row per sale line item). */

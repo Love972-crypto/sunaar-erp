@@ -250,7 +250,7 @@ export const SalesDashboard = () => {
         try {
             const r = await salesApi.rsos({
                 from, to, page: nextPage, perPage: PAGE_SIZE,
-                q: rsDQ, sortBy: rsSortBy, withMix: 1,
+                q: rsDQ, sortBy: rsSortBy, withMix: 1, withBranch: 1,
             });
             setRs(r);
         } catch (err) {
@@ -274,11 +274,13 @@ export const SalesDashboard = () => {
             const fmt1 = (n) => Number(n || 0).toFixed(1);
             const all  = await fetchAllPages(
                 (args) => salesApi.rsos(args),
-                { from, to, q: rsDQ, sortBy: rsSortBy, withMix: 1 },
+                { from, to, q: rsDQ, sortBy: rsSortBy, withMix: 1, withBranch: 1 },
             );
             if (!all.rows.length) { toast.error('Nothing to export.'); return; }
             const cols = [
                 { key: 'name',      label: 'RSO' },
+                { key: 'branch',    label: 'Showroom (now)', format: (_, row) =>
+                    row.currentBranch?.code || '' },
                 { key: 'pieces',    label: 'Pieces',         format: fmt0 },
                 { key: 'bills',     label: 'Bills',          format: fmt0 },
                 { key: 'value',     label: 'Sale value (₹)', format: fmt0 },
@@ -536,16 +538,22 @@ export const SalesDashboard = () => {
                         <div className="value" title={fmtRsFull(daily?.selectedDay?.totals?.value)}>
                             {fmtRs(daily?.selectedDay?.totals?.value)}
                         </div>
-                        <p className="hint">{fmtN(daily?.selectedDay?.totals?.bills)} bills · {fmtN(daily?.selectedDay?.totals?.pieces)} pieces</p>
-                        <CategoryMixBar cats={daily?.selectedDay?.byCategory || []} height={8} />
+                        <p className="hint">{fmtN(daily?.selectedDay?.totals?.bills)} bills · {fmtN(daily?.selectedDay?.totals?.pieces)} pieces · avg <span title={fmtRsFull(daily?.selectedDay?.totals?.avgTicket)}>{fmtRs(daily?.selectedDay?.totals?.avgTicket)}</span></p>
+                        <div style={{ marginTop: 10 }}>
+                            <CategoryMixBar cats={daily?.selectedDay?.byCategory || []} height={10} />
+                            <CategoryMixLegend cats={daily?.selectedDay?.byCategory || []} />
+                        </div>
                     </article>
                     <article className="kpi-card">
                         <div className="label">{prettyDate(daily?.compareDate || prevDateYMD(dailyDate))} total</div>
                         <div className="value" title={fmtRsFull(daily?.previousDay?.totals?.value)}>
                             {fmtRs(daily?.previousDay?.totals?.value)}
                         </div>
-                        <p className="hint">{fmtN(daily?.previousDay?.totals?.bills)} bills · {fmtN(daily?.previousDay?.totals?.pieces)} pieces</p>
-                        <CategoryMixBar cats={daily?.previousDay?.byCategory || []} height={8} />
+                        <p className="hint">{fmtN(daily?.previousDay?.totals?.bills)} bills · {fmtN(daily?.previousDay?.totals?.pieces)} pieces · avg <span title={fmtRsFull(daily?.previousDay?.totals?.avgTicket)}>{fmtRs(daily?.previousDay?.totals?.avgTicket)}</span></p>
+                        <div style={{ marginTop: 10 }}>
+                            <CategoryMixBar cats={daily?.previousDay?.byCategory || []} height={10} />
+                            <CategoryMixLegend cats={daily?.previousDay?.byCategory || []} />
+                        </div>
                     </article>
                 </div>
 
@@ -625,39 +633,6 @@ export const SalesDashboard = () => {
                         </div>
                     </>
                 )}
-            </section>
-
-            <SectionHeader>Yesterday + Today (live)</SectionHeader>
-            <section className="rise d2" style={{ marginBottom: 24 }}>
-                <div className="sales-day-grid">
-                    {/* YESTERDAY */}
-                    <article className="kpi-card" style={{ borderLeft: '3px solid var(--text-muted)' }}>
-                        <div className="label">Yesterday ({prettyDate(yesterdayStr)}) · closed</div>
-                        <div className="value" title={fmtRsFull(yest?.totals?.value)}>{fmtRs(yest?.totals?.value)}</div>
-                        <p className="hint">
-                            {fmtN(yest?.totals?.bills)} bills · {fmtN(yest?.totals?.pieces)} pieces · avg{' '}
-                            <span title={fmtRsFull(yest?.totals?.avgTicket)}>{fmtRs(yest?.totals?.avgTicket)}</span>
-                        </p>
-                        <div style={{ marginTop: 10 }}>
-                            <CategoryMixBar cats={yest?.byCategory || []} height={10} />
-                            <CategoryMixLegend cats={yest?.byCategory || []} />
-                        </div>
-                    </article>
-
-                    {/* TODAY (live) */}
-                    <article className="kpi-card" style={{ borderLeft: '3px solid var(--accent)' }}>
-                        <div className="label">Today ({prettyDate(todayStr)}) · live, partial</div>
-                        <div className="value" title={fmtRsFull(today?.totals?.value)}>{fmtRs(today?.totals?.value)}</div>
-                        <p className="hint">
-                            {fmtN(today?.totals?.bills)} bills · {fmtN(today?.totals?.pieces)} pieces · avg{' '}
-                            <span title={fmtRsFull(today?.totals?.avgTicket)}>{fmtRs(today?.totals?.avgTicket)}</span>
-                        </p>
-                        <div style={{ marginTop: 10 }}>
-                            <CategoryMixBar cats={today?.byCategory || []} height={10} />
-                            <CategoryMixLegend cats={today?.byCategory || []} />
-                        </div>
-                    </article>
-                </div>
             </section>
 
             {/* ═══════════════════════════════════════════════════════════ */}
@@ -955,6 +930,7 @@ export const SalesDashboard = () => {
                                 <thead>
                                     <tr>
                                         <th>RSO</th>
+                                        <th>Showroom (now)</th>
                                         <th className="num">Pieces</th>
                                         <th className="num">Bills</th>
                                         <th className="num">Sale value</th>
@@ -972,6 +948,16 @@ export const SalesDashboard = () => {
                                                 style={{ cursor: clickable ? 'pointer' : 'default' }}
                                                 title={clickable ? 'Click for 13-month profile' : ''}>
                                                 <td><strong style={{ color: clickable ? 'var(--accent)' : 'inherit' }}>{r.name}</strong></td>
+                                                <td>
+                                                    {r.currentBranch ? (
+                                                        <span title={r.currentBranch.name || r.currentBranch.code}
+                                                              style={{
+                                                                  display: 'inline-block', padding: '2px 7px',
+                                                                  background: '#f1f5f9', borderRadius: 4,
+                                                                  fontSize: 11, fontWeight: 600,
+                                                              }}>{r.currentBranch.code}</span>
+                                                    ) : <span style={{ color: 'var(--text-muted)' }}>—</span>}
+                                                </td>
                                                 <td className="num">{fmtN(r.pieces)}</td>
                                                 <td className="num">{fmtN(r.bills)}</td>
                                                 <td className="num" title={fmtRsFull(r.value)}>{fmtRs(r.value)}</td>
@@ -985,7 +971,7 @@ export const SalesDashboard = () => {
                                         );
                                     })}
                                     {(!rs.rows || rs.rows.length === 0) && (
-                                        <tr><td colSpan={7} className="empty">No RSOs found.</td></tr>
+                                        <tr><td colSpan={8} className="empty">No RSOs found.</td></tr>
                                     )}
                                 </tbody>
                             </table>

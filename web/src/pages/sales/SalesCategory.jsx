@@ -167,7 +167,7 @@ export const SalesCategory = () => {
 
     const loadList = async (kind, nextPage) => {
         const cfgMap = {
-            rsos:     { api: salesApi.rsos,     set: setRs, setBusy: setBusyRs, q: rsDQ, sortBy: rsSortBy },
+            rsos:     { api: salesApi.rsos,     set: setRs, setBusy: setBusyRs, q: rsDQ, sortBy: rsSortBy, withBranch: 1 },
             vendors:  { api: salesApi.vendors,  set: setVn, setBusy: setBusyVn, q: vnDQ, sortBy: vnSortBy },
             products: { api: salesApi.products, set: setPr, setBusy: setBusyPr, q: prDQ, sortBy: prSortBy },
         };
@@ -177,6 +177,7 @@ export const SalesCategory = () => {
             const r = await cfg.api({
                 from, to, cat, page: nextPage, perPage: PAGE_SIZE,
                 q: cfg.q, sortBy: cfg.sortBy,
+                ...(cfg.withBranch ? { withBranch: 1 } : {}),
             });
             cfg.set(r);
         } catch (err) {
@@ -550,39 +551,6 @@ export const SalesCategory = () => {
                 </div>
             </section>
 
-            {/* Sub-category breakdown */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
-                <div className="panel-head">
-                    <h3>Sub-Category Mix</h3>
-                    <p>Product types within {meta.label} (Finger Ring, Bangle, Chain, etc.).</p>
-                </div>
-                <div className="table-wrap">
-                    <table className="data-table">
-                        <thead>
-                            <tr>
-                                <th>Sub-category</th>
-                                <th className="num">Pieces</th>
-                                <th className="num">Sale value</th>
-                                <th className="num">Share</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {(range?.subCategories || []).map((s) => (
-                                <tr key={s.subcat}>
-                                    <td><strong>{s.subcat}</strong></td>
-                                    <td className="num">{fmtN(s.pieces)}</td>
-                                    <td className="num" title={fmtRsFull(s.value)}>{fmtRs(s.value)}</td>
-                                    <td className="num">{s.pct}%</td>
-                                </tr>
-                            ))}
-                            {!range?.subCategories?.length && (
-                                <tr><td colSpan={4} className="empty">No data.</td></tr>
-                            )}
-                        </tbody>
-                    </table>
-                </div>
-            </section>
-
             {/* Karat profile (when present) */}
             {range?.karats?.length > 0 && (
                 <section className="rise d3 panel" style={{ marginBottom: 18 }}>
@@ -633,6 +601,7 @@ export const SalesCategory = () => {
                 groupLabel="RSO"
                 onRowClick={(row) => openRsoDetail(row.name)}
                 rowClickableWhen={(row) => row.name && row.name !== '(UNASSIGNED)'}
+                showCurrentBranch
             />
 
             {/* Vendor performance */}
@@ -764,6 +733,7 @@ const PaginatedSection = ({
     title, desc, data, busy, page, setPage, q, setQ, debouncedQ,
     sortBy, setSortBy, onReload, onExport, exportBusy, allowExport, groupLabel,
     onRowClick, rowClickableWhen,
+    showCurrentBranch = false,
 }) => (
     <section className="rise d3 panel" style={{ marginBottom: 18 }}>
         <div className="panel-head">
@@ -813,6 +783,7 @@ const PaginatedSection = ({
                         <thead>
                             <tr>
                                 <th>{groupLabel}</th>
+                                {showCurrentBranch && <th>Showroom (now)</th>}
                                 <th className="num">Pieces</th>
                                 <th className="num">Bills</th>
                                 <th className="num">Sale value</th>
@@ -829,6 +800,18 @@ const PaginatedSection = ({
                                         style={{ cursor: clickable ? 'pointer' : 'default' }}
                                         title={clickable ? 'Click for detail' : ''}>
                                         <td><strong style={{ color: clickable ? 'var(--accent)' : 'inherit' }}>{r.name}</strong></td>
+                                        {showCurrentBranch && (
+                                            <td>
+                                                {r.currentBranch ? (
+                                                    <span title={r.currentBranch.name || r.currentBranch.code}
+                                                          style={{
+                                                              display: 'inline-block', padding: '2px 7px',
+                                                              background: '#f1f5f9', borderRadius: 4,
+                                                              fontSize: 11, fontWeight: 600,
+                                                          }}>{r.currentBranch.code}</span>
+                                                ) : <span style={{ color: 'var(--text-muted)' }}>—</span>}
+                                            </td>
+                                        )}
                                         <td className="num">{fmtN(r.pieces)}</td>
                                         <td className="num">{fmtN(r.bills)}</td>
                                         <td className="num" title={fmtRsFull(r.value)}>{fmtRs(r.value)}</td>
@@ -838,7 +821,7 @@ const PaginatedSection = ({
                                 );
                             })}
                             {(!data.rows || data.rows.length === 0) && (
-                                <tr><td colSpan={6} className="empty">No data.</td></tr>
+                                <tr><td colSpan={showCurrentBranch ? 7 : 6} className="empty">No data.</td></tr>
                             )}
                         </tbody>
                     </table>

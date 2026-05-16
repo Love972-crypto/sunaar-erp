@@ -9,8 +9,8 @@ const buildQS = (params = {}) => {
     return s ? `?${s}` : '';
 };
 
-const paginated = (path, { from, to, cat, page, perPage, q, sortBy, withMix } = {}) =>
-    api.get(`${path}${buildQS({ from, to, cat, page, perPage, q, sortBy, withMix })}`,
+const paginated = (path, { from, to, cat, page, perPage, q, sortBy, withMix, withBranch } = {}) =>
+    api.get(`${path}${buildQS({ from, to, cat, page, perPage, q, sortBy, withMix, withBranch })}`,
             { timeout: 60_000 }).then((r) => r.data);
 
 export const salesApi = {
@@ -61,4 +61,16 @@ export const salesApi = {
     rsoAudit: ({ from, to, page, perPage, q, rso } = {}) =>
         api.get(`/sales/rso-audit${buildQS({ from, to, page, perPage, q, rso })}`,
                 { timeout: 60_000 }).then(r => r.data),
+
+    /* Net-status summary: one row per (sale_date, invno, tagid).
+     * status ∈ { active | resolved | reviewed | all }. */
+    rsoAuditSummary: ({ from, to, page, perPage, q, status } = {}) =>
+        api.get(`/sales/rso-audit/summary${buildQS({ from, to, page, perPage, q, status })}`,
+                { timeout: 60_000 }).then(r => r.data),
+
+    /* Admin: mark / unmark a change group as reviewed. */
+    rsoAuditMarkReviewed: (body) =>
+        api.post('/sales/rso-audit/review', body).then(r => r.data),
+    rsoAuditUnmarkReviewed: (body) =>
+        api.delete('/sales/rso-audit/review', { data: body }).then(r => r.data),
 };

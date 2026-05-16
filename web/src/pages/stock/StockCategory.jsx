@@ -8,10 +8,12 @@ import {
     IconSearch, IconRotate, IconDownload,
 } from '../../components/ui/Icons.jsx';
 import { Pagination } from '../../components/ui/Pagination.jsx';
+import { DateDisplayField } from '../../components/ui/DateDisplayField.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
+import { prettyDate } from '../../utils/numberFormat.js';
 
 const todayYMD = () => {
     const d = new Date();
@@ -24,12 +26,13 @@ const fmtN = (n, digits = 2) =>
 
 const fmtCellValue = (v) => {
     if (v === null || v === undefined) return '-';
-    if (v instanceof Date) return v.toLocaleDateString('en-IN');
+    if (v instanceof Date) return prettyDate(v);
     if (typeof v === 'object') return JSON.stringify(v);
     if (typeof v === 'number') return v.toLocaleString('en-IN', { maximumFractionDigits: 2 });
     if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) {
-        const d = new Date(v); if (!isNaN(d)) return d.toLocaleDateString('en-IN');
+        const d = new Date(v); if (!isNaN(d)) return prettyDate(d);
     }
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return prettyDate(v);
     return String(v);
 };
 
@@ -520,11 +523,7 @@ export const StockCategory = () => {
                         <p>CEO-grade view: age, vendors, showrooms, action items.</p>
                     </div>
                     <div className="report-controls">
-                        <label className="date-field">
-                            <span>Date</span>
-                            <input type="date" value={date}
-                                   onChange={(e) => setDate(e.target.value)} />
-                        </label>
+                        <DateDisplayField label="Date" value={date} onChange={setDate} className="stock-date-field" />
                         <button className="btn btn-ghost" onClick={loadInsights} disabled={busyIns}
                                 style={{ padding: '11px 16px', fontSize: 11 }}>
                             <IconRotate size={13}/> {busyIns ? 'Loading…' : 'Reload'}
@@ -555,7 +554,7 @@ export const StockCategory = () => {
                 <article className="kpi-card">
                     <div className="label">Total pieces</div>
                     <div className="value">{fmtN(insights?.totals?.pieces, 0)}</div>
-                    <p className="hint">Tags counted on {date}</p>
+                    <p className="hint">Tags counted on {prettyDate(date)}</p>
                 </article>
                 <article className="kpi-card">
                     <div className="label">Showrooms</div>

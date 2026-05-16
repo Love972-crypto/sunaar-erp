@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 
 import { orgApi } from '../../api/org.js';
 import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
+import { DateDisplayField } from '../../components/ui/DateDisplayField.jsx';
 import {
     IconCheck, IconRotate,
     IconRing, IconGem, IconCircle,
@@ -12,6 +13,7 @@ import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { canEditNorms, filterAllowedBranches } from '../../utils/permissions.js';
 import { IconEye, IconEyeOff } from '../../components/ui/Icons.jsx';
+import { prettyDate } from '../../utils/numberFormat.js';
 
 /* Same shape as StockNorms — reuse the .stock-norms-page styling. */
 const CAT_META = {
@@ -28,6 +30,7 @@ const fmt = (n, dp = 3) => {
 const diffClass = (d) => d > 0 ? 'is-pos' : (d < 0 ? 'is-neg' : 'is-zero');
 const diffFmt   = (d, dp = 3) => (d > 0 ? '+' : '') + fmt(d, dp);
 const ALL_BRANCHES = '__all__';
+const maxToday = () => new Date().toISOString().slice(0, 10);
 
 export const StockCategoryNorms = () => {
     const { main } = useParams();
@@ -219,7 +222,7 @@ export const StockCategoryNorms = () => {
                                 {grid?.products?.length || 0} {normType === 'mfg_type' ? 'MFG types' : 'products'}
                                 {' '}· {grid?.branches?.length || 0} branches · unit <b>{meta.unit}</b>
                                 {grid?.meta?.snapshotDate &&
-                                    <> · actuals as of {new Date(grid.meta.snapshotDate).toLocaleDateString('en-IN')}</>}
+                                    <> · actuals as of {prettyDate(grid.meta.snapshotDate)}</>}
                             </p>
                             <div className="norm-type-tabs" style={{ marginTop: 10 }}>
                                 <button type="button"
@@ -235,13 +238,13 @@ export const StockCategoryNorms = () => {
                             </div>
                         </div>
                         <div className="norms-main-actions">
-                            <label className="norms-date-picker" title="Stock date for actuals">
-                                <span>Actual as of</span>
-                                <input type="date"
-                                       value={asOfDate}
-                                       max={new Date().toISOString().slice(0, 10)}
-                                       onChange={(e) => setAsOfDate(e.target.value || new Date().toISOString().slice(0, 10))} />
-                            </label>
+                            <DateDisplayField
+                                label="Actual as of"
+                                value={asOfDate}
+                                max={maxToday()}
+                                onChange={(value) => setAsOfDate(value || maxToday())}
+                                className="norms-date-picker"
+                            />
                             <button className="btn btn-ghost norm-icon-action"
                                     onClick={() => setShowHidden((s) => !s)}
                                     aria-label={showHidden ? 'Hide hidden products panel' : `Show hidden products (${hiddenProducts.length})`}
@@ -308,7 +311,7 @@ export const StockCategoryNorms = () => {
                             {grid.meta?.snapshotDate ? (
                                 <div className="ng-legend">
                                     <span className="ng-legend-item"><span className="ng-dot ng-dot-norm"/> Norm ({meta.unit})</span>
-                                    <span className="ng-legend-item"><span className="ng-dot ng-dot-act"/> Actual <em>(stock as of {new Date(grid.meta.snapshotDate).toLocaleDateString('en-IN')})</em></span>
+                                    <span className="ng-legend-item"><span className="ng-dot ng-dot-act"/> Actual <em>(stock as of {prettyDate(grid.meta.snapshotDate)})</em></span>
                                     <span className="ng-legend-item"><span className="ng-dot ng-dot-diff"/> Diff = Actual - Norm</span>
                                 </div>
                             ) : (

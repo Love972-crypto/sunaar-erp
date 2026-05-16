@@ -203,3 +203,24 @@ CREATE INDEX IF NOT EXISTS idx_rso_changes_detect ON sales.rso_changes (detected
 
 COMMENT ON TABLE sales.rso_changes IS
     'Every (sale_date, invno, tagid) row that flipped RSO between syncs. Auto-populated by replaceMonth().';
+
+/* ─── RSO change reviews ───────────────────────────────────────────────
+   Admin-marked "reviewed" status for a (sale_date, invno, tagid).  One
+   row per affected bill/tag — covers ALL change rows for that key.
+   When MSSQL fixes itself (auto-revert), the audit summary's first_old
+   == last_new and status is 'resolved' automatically; this table only
+   matters for genuine changes that an admin has consciously OK'd. */
+CREATE TABLE IF NOT EXISTS sales.rso_change_reviews (
+    id            BIGSERIAL    PRIMARY KEY,
+    sale_date     DATE         NOT NULL,
+    invno         TEXT         NOT NULL,
+    tagid         TEXT         NOT NULL,
+    reviewed_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    reviewed_by   INTEGER,                    -- users.id (soft FK)
+    reviewer_name TEXT,                       -- denormalised for display
+    note          TEXT,
+    UNIQUE (sale_date, invno, tagid)
+);
+CREATE INDEX IF NOT EXISTS idx_rso_change_reviews_sale ON sales.rso_change_reviews (sale_date);
+COMMENT ON TABLE sales.rso_change_reviews IS
+    'Manual review log: admin marks a (sale_date, invno, tagid) as reviewed/OK.';
