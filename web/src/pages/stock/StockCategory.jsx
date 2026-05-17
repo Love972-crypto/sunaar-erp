@@ -9,6 +9,7 @@ import {
 } from '../../components/ui/Icons.jsx';
 import { Pagination } from '../../components/ui/Pagination.jsx';
 import { DateDisplayField } from '../../components/ui/DateDisplayField.jsx';
+import { StockDrilldownModal } from '../../components/stock/StockDrilldownModal.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
@@ -99,7 +100,7 @@ const AgeDonut = ({ age, unit }) => {
 };
 
 /* ─── Horizontal bar (single row) ────────────────────────────── */
-const BarRow = ({ label, sub, pct, weight, unit, dead, deadPct }) => (
+const BarRow = ({ label, sub, pct, weight, unit, dead, deadPct, onDrilldown }) => (
     <div className="bar-row">
         <div className="bar-label">
             <span className="bl-name">{label}</span>
@@ -113,7 +114,13 @@ const BarRow = ({ label, sub, pct, weight, unit, dead, deadPct }) => (
             )}
         </div>
         <div className="bar-stats">
-            <strong>{fmtN(weight, 1)}</strong> {unit}
+            {onDrilldown ? (
+                <button type="button" className="stock-metric-link stock-metric-link-bar" onClick={onDrilldown}>
+                    <strong>{fmtN(weight, 1)}</strong> {unit}
+                </button>
+            ) : (
+                <><strong>{fmtN(weight, 1)}</strong> {unit}</>
+            )}
             <span className="bar-pct">{pct}%</span>
             {dead > 0 && <span className="bar-dead-pct" title="Dead stock %">⚠ {deadPct}%</span>}
         </div>
@@ -137,6 +144,7 @@ export const StockCategory = () => {
     const [page, setPage]         = useState(1);
     const [perPage, setPerPage]   = useState(PAGE_SIZE);
     const [showTags, setShowTags] = useState(false);
+    const [drill, setDrill]       = useState(null);
 
     /* Dead stock list state (paginated, searchable, sort-toggleable) */
     const [dead, setDead]               = useState(null);
@@ -376,6 +384,10 @@ export const StockCategory = () => {
 
     const unit = insights?.unit || (cat === 'diamond' ? 'ct' : 'g');
 
+    const openStockDrill = ({ title, subtitle, filters = {} }) => {
+        setDrill({ title, subtitle, filters });
+    };
+
     /* Helper to show the right age value based on toggle. */
     const ageOf = (sortBy, v) => sortBy === 'age_ho' ? (v.avgAgeHo || 0) : (v.avgAge || 0);
 
@@ -550,12 +562,30 @@ export const StockCategory = () => {
             <section className="kpi-grid rise d2" style={{ marginBottom: 18 }}>
                 <article className="kpi-card">
                     <div className="label">Total {unit === 'ct' ? 'carat' : 'weight'}</div>
-                    <div className="value">{fmtN(insights?.totals?.weight, 1)}</div>
+                    <button
+                        type="button"
+                        className="value stock-metric-link stock-metric-link-kpi"
+                        onClick={() => openStockDrill({
+                            title: `${meta.label} total stock`,
+                            subtitle: `All tag-level stock for ${prettyDate(date)}.`,
+                        })}
+                    >
+                        {fmtN(insights?.totals?.weight, 1)}
+                    </button>
                     <p className="hint">{unit === 'ct' ? 'ct' : 'g'} across all branches</p>
                 </article>
                 <article className="kpi-card">
                     <div className="label">Total pieces</div>
-                    <div className="value">{fmtN(insights?.totals?.pieces, 0)}</div>
+                    <button
+                        type="button"
+                        className="value stock-metric-link stock-metric-link-kpi"
+                        onClick={() => openStockDrill({
+                            title: `${meta.label} total pieces`,
+                            subtitle: `All tag-level stock for ${prettyDate(date)}.`,
+                        })}
+                    >
+                        {fmtN(insights?.totals?.pieces, 0)}
+                    </button>
                     <p className="hint">Tags counted on {prettyDate(date)}</p>
                 </article>
                 <article className="kpi-card">
@@ -617,7 +647,12 @@ export const StockCategory = () => {
                                     weight={r.weight}
                                     unit={unit}
                                     dead={r.deadWeight}
-                                    deadPct={r.deadPct} />
+                                    deadPct={r.deadPct}
+                                    onDrilldown={() => openStockDrill({
+                                        title: `${meta.label} - ${r.karat}`,
+                                        subtitle: `Tag-level stock for purity ${r.karat}.`,
+                                        filters: { karat: r.karat },
+                                    })} />
                         ))}
                     </div>
                 )}
@@ -699,10 +734,40 @@ export const StockCategory = () => {
                                     {(sz.rows || []).map((r) => (
                                         <tr key={r.product}>
                                             <td><strong>{r.product}</strong></td>
-                                            <td className="num">{fmtN(r.pieces, 0)}</td>
-                                            <td className="num">{fmtN(r.weight, 2)}</td>
+                                            <td className="num">
+                                                <button type="button"
+                                                        className="stock-metric-link"
+                                                        onClick={() => openStockDrill({
+                                                            title: `${r.product} pieces`,
+                                                            subtitle: `${meta.label} tag-level stock for ${r.product}.`,
+                                                            filters: { product: r.product },
+                                                        })}>
+                                                    {fmtN(r.pieces, 0)}
+                                                </button>
+                                            </td>
+                                            <td className="num">
+                                                <button type="button"
+                                                        className="stock-metric-link"
+                                                        onClick={() => openStockDrill({
+                                                            title: `${r.product} stock weight`,
+                                                            subtitle: `${meta.label} tag-level stock for ${r.product}.`,
+                                                            filters: { product: r.product },
+                                                        })}>
+                                                    {fmtN(r.weight, 2)}
+                                                </button>
+                                            </td>
                                             <td className="num">{r.pct}%</td>
-                                            <td className="num">{fmtN(r.deadWeight, 2)}</td>
+                                            <td className="num">
+                                                <button type="button"
+                                                        className="stock-metric-link"
+                                                        onClick={() => openStockDrill({
+                                                            title: `${r.product} stock`,
+                                                            subtitle: `${meta.label} tag-level stock for ${r.product}.`,
+                                                            filters: { product: r.product },
+                                                        })}>
+                                                    {fmtN(r.deadWeight, 2)}
+                                                </button>
+                                            </td>
                                             <td className="num">
                                                 <span className={`age-pill ${r.deadPct > 25 ? 'is-dead-bad' : r.deadPct > 12 ? 'is-aging' : 'is-fresh'}`}>{r.deadPct}%</span>
                                             </td>
@@ -804,7 +869,12 @@ export const StockCategory = () => {
                                         weight={v.weight}
                                         unit={unit}
                                         dead={v.deadWeight}
-                                        deadPct={v.deadPct} />
+                                        deadPct={v.deadPct}
+                                        onDrilldown={() => openStockDrill({
+                                            title: `${v.name} stock`,
+                                            subtitle: `${meta.label} tag-level stock for this vendor.`,
+                                            filters: { vendor: v.name },
+                                        })} />
                             ))}
                         </div>
                         {ven.total > 0 && (
@@ -904,9 +974,29 @@ export const StockCategory = () => {
                                     {(sh.rows || []).map((b) => (
                                         <tr key={b.branchId || b.code}>
                                             <td><strong>{b.code}</strong>{b.name ? ` — ${b.name}` : ''}</td>
-                                            <td className="num">{fmtN(b.weight, 1)}</td>
+                                            <td className="num">
+                                                <button type="button"
+                                                        className="stock-metric-link"
+                                                        onClick={() => openStockDrill({
+                                                            title: `${b.code} ${meta.label} stock`,
+                                                            subtitle: b.name || `Showroom ${b.code}`,
+                                                            filters: { branchId: b.branchId, branchCode: b.code },
+                                                        })}>
+                                                    {fmtN(b.weight, 1)}
+                                                </button>
+                                            </td>
                                             <td className="num">{b.pct}%</td>
-                                            <td className="num">{fmtN(b.pieces, 0)}</td>
+                                            <td className="num">
+                                                <button type="button"
+                                                        className="stock-metric-link"
+                                                        onClick={() => openStockDrill({
+                                                            title: `${b.code} ${meta.label} pieces`,
+                                                            subtitle: b.name || `Showroom ${b.code}`,
+                                                            filters: { branchId: b.branchId, branchCode: b.code },
+                                                        })}>
+                                                    {fmtN(b.pieces, 0)}
+                                                </button>
+                                            </td>
                                             <td className="num"><span className="age-pill is-fresh">{b.freshPct}%</span></td>
                                             <td className="num"><span className="age-pill is-aging">{b.agingPct}%</span></td>
                                             <td className="num">
@@ -1156,6 +1246,18 @@ export const StockCategory = () => {
                     </>
                 )}
             </section>
+
+            <StockDrilldownModal
+                open={!!drill}
+                onClose={() => setDrill(null)}
+                cat={cat}
+                date={date}
+                unit={unit}
+                allowExport={allowExport}
+                title={drill?.title}
+                subtitle={drill?.subtitle}
+                filters={drill?.filters || {}}
+            />
         </div>
     );
 };

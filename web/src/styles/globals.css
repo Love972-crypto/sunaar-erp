@@ -2749,6 +2749,16 @@ a:hover { color: var(--gold); }
     flex: 1 1 auto;
     min-height: 0;
     overflow: hidden;
+    /* Match the Product Norms tab's tight spacing: the Product path uses a
+       Fragment with .ng-legend-outside (margin: 0 0 8px) right above the
+       grid wrap. Killing the wrapper's own margin-top and the flex gap
+       brings the legend flush below the date row and gives the grid the
+       same 8px breathing room above. */
+    margin-top: 0;
+    gap: 0;
+}
+.stock-norms-page .mfg-tab > .ng-legend.ng-legend-outside {
+    margin: 0 0 8px !important;
 }
 .mfg-tab-header {
     display: flex; align-items: flex-start; justify-content: space-between;
@@ -5565,7 +5575,7 @@ textarea {
 }
 
 .stock-norms-page .norms-sidebar > header {
-    align-items: flex-start;
+    align-items: center;
     padding: 4px 4px 12px;
     margin-bottom: 10px;
 }
@@ -5704,7 +5714,66 @@ textarea {
 
 .stock-norms-page .norms-product-list {
     gap: 7px;
-    max-height: 280px;
+    /* Fill the remaining sidebar height (after header + search input)
+       instead of being capped at 280px — users wanted more products
+       visible without scrolling. */
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+}
+
+/* ─── Desktop Products sidebar search ─── */
+.stock-norms-page .norms-search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    margin: 0 4px 10px;
+}
+.stock-norms-page .norms-search input {
+    width: 100%;
+    height: 38px;
+    padding: 0 32px 0 36px;
+    border: 1px solid rgba(39, 32, 24, 0.14);
+    border-radius: 8px;
+    background: #fffefa
+        url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23272018' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' opacity='0.55'><circle cx='11' cy='11' r='7'/><path d='m20 20-3.5-3.5'/></svg>")
+        12px center no-repeat;
+    font-family: var(--font);
+    font-size: 13px;
+    color: var(--ink);
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+}
+.stock-norms-page .norms-search input::placeholder {
+    color: rgba(39, 32, 24, 0.42);
+}
+.stock-norms-page .norms-search input:focus {
+    border-color: rgba(141, 101, 40, 0.42);
+    box-shadow: 0 0 0 3px rgba(200, 161, 90, 0.18);
+}
+.stock-norms-page .norms-search-clear {
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 22px;
+    height: 22px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(39, 32, 24, 0.08);
+    color: var(--text);
+    cursor: pointer;
+}
+.stock-norms-page .norms-search-clear:hover {
+    background: rgba(39, 32, 24, 0.16);
+}
+/* Hide the desktop search on mobile — the SearchableSelect picker already
+   covers that use case there. */
+@media (max-width: 980px) {
+    .stock-norms-page .norms-search { display: none; }
 }
 
 .stock-norms-page .np-item {
@@ -6742,17 +6811,41 @@ textarea {
     }
 
     .stock-norms-page .norms-main-actions {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) repeat(3, 42px);
-        gap: 8px;
+        /* Row 1: tabs span full width.
+           Row 2: date + up to 4 icon buttons + slack.
+           Tabs are pinned to row 1 with grid-column: 1 / -1, the rest of
+           the children (date + buttons) auto-flow into row 2. */
+        display: grid !important;
+        grid-template-columns: 140px repeat(4, 42px) minmax(0, 1fr) !important;
+        gap: 8px !important;
         margin-top: 10px;
-        align-items: stretch;
+        align-items: end !important;
+        flex-wrap: nowrap !important;
+    }
+    .stock-norms-page .norms-main-actions > .norm-type-tabs {
+        grid-column: 1 / -1 !important;
+        display: flex !important;
+        gap: 6px;
+        width: 100%;
+        margin: 0 0 4px !important;
+        padding: 5px !important;
+    }
+    .stock-norms-page .norms-main-actions > .norm-type-tabs > button {
+        flex: 1 1 0 !important;
+        text-align: center;
+        white-space: nowrap;
+        padding: 8px 14px !important;
+        display: inline-flex !important;
+        align-items: center;
+        justify-content: center;
     }
 
     .stock-norms-page .norms-main-actions .norms-date-picker,
     .stock-norms-page .norms-main-actions .btn {
-        width: 100%;
-        min-width: 0;
+        width: 100% !important;
+        min-width: 0 !important;
+        max-width: none !important;
+        flex: none !important;
     }
 
     .stock-norms-page .norms-main-actions .norms-date-picker {
@@ -6763,7 +6856,9 @@ textarea {
     }
 
     .stock-norms-page .norms-main-actions .norms-date-picker .date-display-input-wrap {
-        min-height: 42px;
+        height: 42px !important;
+        min-height: 42px !important;
+        max-height: 42px !important;
     }
 
     .stock-norms-page .norms-main-actions .norm-icon-action {
@@ -6836,6 +6931,14 @@ textarea {
     .stock-norms-page .norms-grid {
         display: none;
     }
+
+    /* Legend ("Norm / Actual / Diff") is redundant on mobile — every card
+       already labels each value, so hide it under 720px. Stays visible on
+       PC where it sits above the table. */
+    .stock-norms-page .ng-legend {
+        display: none !important;
+    }
+
 
     .mobile-branch-switch {
         display: grid;
@@ -9159,44 +9262,47 @@ textarea {
 }
 
 /* ════════════════════════════════════════════════════════════════════════
-   AUTH v2 — narrow centered card (override fragmented earlier rules)
-   High-specificity selectors + !important on max-width so this wins over
-   any earlier .auth-card / .glass / inline rules.
+   AUTH v2 - narrow centered card (override fragmented earlier rules)
+   High-specificity selectors keep auth layout stable without page patches.
    ──────────────────────────────────────────────────────────────────────── */
 .stage > .auth-center,
 .stage .auth-center {
-    min-height: 100dvh !important;
-    display: grid !important;
-    place-items: center !important;
-    padding: 32px 20px !important;
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+    padding: 2rem 1.25rem;
     width: 100%;
 }
 .stage .auth-center > .auth-card,
 .auth-center > .auth-card,
 .auth-card.glass,
 .auth-card {
-    width: 100% !important;
-    max-width: 420px !important;          /* Cap card width on desktop */
-    margin: 0 auto !important;
-    padding: 32px 28px 28px !important;
+    width: min(100%, calc(100dvw - 2.5rem), 26.25rem);
+    max-width: 100%;
+    margin: 0 auto;
+    padding: 2rem 1.75rem 1.75rem;
     box-sizing: border-box;
 }
-@media (min-width: 1100px) {
+@media (min-width: 68.75rem) {
     .stage .auth-center > .auth-card,
     .auth-center > .auth-card,
     .auth-card.glass,
     .auth-card {
-        max-width: 440px !important;
-        padding: 36px 32px 30px !important;
+        width: min(100%, calc(100dvw - 2.5rem), 27.5rem);
+        padding: 2.25rem 2rem 1.875rem;
     }
 }
-@media (max-width: 480px) {
+@media (max-width: 30rem) {
     .stage > .auth-center,
-    .stage .auth-center { padding: 20px 14px !important; }
+    .stage .auth-center { padding: 1.25rem 0.875rem; }
     .stage .auth-center > .auth-card,
     .auth-center > .auth-card,
     .auth-card.glass,
-    .auth-card { padding: 22px 18px !important; }
+    .auth-card {
+        width: calc(100dvw - 1.75rem);
+        max-width: 100%;
+        padding: 1.375rem 1.125rem;
+    }
 }
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -10149,12 +10255,18 @@ h3[style*="0.32em"][style*="uppercase"] {
 .norms-main-actions .date-display-field,
 .norms-main-actions .norms-date-picker {
     flex: 0 0 auto !important;
-    min-width: 180px;
+    /* Compact: 60% of the prior 180px — text "17-May-2026" still fits */
+    min-width: 108px;
+    max-width: 140px;
 }
 .norms-main-actions .date-display-input-wrap {
     height: 40px !important;
     min-height: 40px !important;
-    padding: 0 12px !important;
+    /* Kill the global 170px floor so the date wrapper can shrink to the
+       grid column width set on .norms-main-actions. */
+    min-width: 0 !important;
+    width: 100% !important;
+    padding: 0 10px !important;
     display: inline-flex;
     align-items: center;
 }
@@ -10671,3 +10783,1459 @@ table td.empty {
 .ss-clear-all.ss-clear-selected { color: var(--danger) !important; border-color: rgba(192, 65, 60, 0.22); }
 .ss-clear-all.ss-clear-selected:hover { background: rgba(192, 65, 60, 0.08); }
 .ss-clear-all.ss-select-all.is-complete { background: rgba(141, 101, 40, 0.12); color: var(--ink) !important; }
+
+/* ════════════════════════════════════════════════════════════════════════
+   R6.8 — Stock Norms mobile cards: tighter NORM / ACTUAL / DIFF cells
+   ──────────────────────────────────────────────────────────────────────── */
+@media (max-width: 720px) {
+    .mobile-norm-metrics,
+    .mobile-norm-total {
+        gap: 5px !important;
+    }
+    .mobile-norm-metrics > span,
+    .mobile-norm-metrics > label,
+    .mobile-norm-total > span {
+        padding: 5px 4px !important;
+        min-height: 0 !important;
+        gap: 1px !important;
+        font-size: 11px !important;
+        line-height: 1.1 !important;
+    }
+    .mobile-norm-metrics > span > em,
+    .mobile-norm-metrics > label > span,
+    .mobile-norm-total > span > em {
+        font-size: 8.5px !important;
+        letter-spacing: 0.18em !important;
+        line-height: 1.1 !important;
+        margin: 0 !important;
+    }
+    .mobile-norm-metrics label input {
+        font-size: 11px !important;
+        line-height: 1.1 !important;
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R6.9 — Stock Norms: match per-slab card height to branch-total height
+   The slab cards (.mobile-norm-metrics) were taller than the branch
+   total cards (.mobile-norm-total) because the input inside the NORM
+   label wasn't height-constrained. Lock both to the same compact size.
+   ──────────────────────────────────────────────────────────────────────── */
+@media (max-width: 720px) {
+    .mobile-norm-metrics > span,
+    .mobile-norm-metrics > label,
+    .mobile-norm-total > span {
+        min-height: 44px !important;
+        max-height: 44px !important;
+        height: 44px !important;
+        padding: 4px 4px !important;
+        gap: 0 !important;
+        justify-content: center !important;
+    }
+    .mobile-norm-metrics label input {
+        height: 16px !important;
+        min-height: 0 !important;
+        max-height: 16px !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        line-height: 1 !important;
+    }
+    .mobile-norm-metrics > span > em,
+    .mobile-norm-metrics > label > span,
+    .mobile-norm-total > span > em {
+        margin-bottom: 1px !important;
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R6.10 — Stock Norms mobile branch card: collapsible toggle button
+   ──────────────────────────────────────────────────────────────────────── */
+@media (max-width: 720px) {
+    .mobile-branch-group {
+        border: 1px solid rgba(141, 101, 40, 0.16) !important;
+        border-radius: 10px !important;
+        background: linear-gradient(180deg, rgba(255, 253, 248, 0.98), rgba(247, 241, 227, 0.42)) !important;
+        overflow: hidden;
+        padding: 0 !important;
+    }
+    .mobile-branch-toggle {
+        appearance: none;
+        border: 0;
+        background: transparent;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        width: 100%;
+        padding: 14px 16px !important;
+        margin: 0;
+        cursor: pointer;
+        text-align: left;
+        gap: 12px;
+    }
+    .mobile-branch-toggle:hover { background: rgba(141, 101, 40, 0.05); }
+    .mobile-branch-toggle > div {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+    }
+    .mobile-branch-toggle > div > span {
+        font-family: var(--font);
+        font-size: 9px !important;
+        letter-spacing: 0.22em !important;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+    .mobile-branch-toggle > div > strong {
+        font-size: 14px !important;
+        font-weight: 700;
+        color: var(--ink);
+        line-height: 1.2;
+    }
+    .mobile-branch-chev {
+        flex: 0 0 auto;
+        width: 22px; height: 22px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--text-muted);
+    }
+    .mobile-branch-group .mobile-norm-total.is-branch {
+        /* Slight top gap from the toggle button so cards breathe from the
+           branch header instead of being flush against it. */
+        margin: 6px 14px 12px !important;
+    }
+    .mobile-branch-group .mobile-norm-list,
+    .mobile-branch-group .mobile-mfg-type-list,
+    .mobile-branch-group .mobile-mfg-checks,
+    .mobile-branch-group .mobile-mfg-checks-card {
+        margin: 0 14px 14px !important;
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R6.11 — Norm edit-lock visuals + legend lifted out of horizontal scroll
+   ──────────────────────────────────────────────────────────────────────────
+   • Read-only norm inputs render like the Actual span (no border, no caret,
+     no text selection). User must click Edit before any input UI appears.
+   • Legend now lives OUTSIDE .norms-grid-wrap so it doesn't follow the
+     horizontal scroll. .ng-legend-outside drops the sticky pinning that the
+     old in-wrap version needed and just sits as a normal block above the
+     scroll container.
+   • Group thead cell ("NORM / ACTUAL / DIFF - PER BRANCH") gets its text
+     sticky to the left edge of the scroll viewport, so the label is always
+     visible no matter how far right the user scrolls.
+   ──────────────────────────────────────────────────────────────────────── */
+
+/* Plain-text style for locked norm inputs (desktop + mobile) */
+.stock-norms-page .mobile-norm-metrics input[readonly],
+.stock-norms-page .ng-stack-norm[readonly] {
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    text-align: center !important;
+    pointer-events: none;
+    -webkit-user-select: none;
+            user-select: none;
+    caret-color: transparent !important;
+    cursor: default !important;
+}
+.stock-norms-page .mobile-norm-metrics input[readonly]:focus,
+.stock-norms-page .mobile-norm-metrics input[readonly]:focus-visible,
+.stock-norms-page .ng-stack-norm[readonly]:focus,
+.stock-norms-page .ng-stack-norm[readonly]:focus-visible {
+    outline: none !important;
+    box-shadow: none !important;
+    border: none !important;
+}
+.stock-norms-page .mobile-norm-metrics input[readonly]::selection,
+.stock-norms-page .ng-stack-norm[readonly]::selection {
+    background: transparent;
+}
+
+/* Stock drill-down triggers and modal */
+.stock-metric-link {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--info);
+    font: inherit;
+    font-weight: 800;
+    line-height: 1.15;
+    padding: 0;
+    cursor: pointer;
+    text-align: inherit;
+    text-decoration: underline;
+    text-decoration-thickness: var(--app-border-width);
+    text-underline-offset: var(--app-space-1);
+}
+
+.stock-metric-link:hover,
+.stock-metric-link:focus-visible {
+    color: var(--gold-deep);
+    outline: 0;
+}
+
+.stock-metric-link-kpi {
+    display: inline-flex;
+    color: var(--text);
+    text-decoration: none;
+}
+
+.stock-metric-link-bar {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--app-space-1);
+}
+
+.stock-drill-scrim {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--app-space-4);
+    background: color-mix(in srgb, var(--ink) 28%, transparent);
+}
+
+.stock-drill-modal {
+    display: flex;
+    flex-direction: column;
+    width: min(86rem, calc(100dvw - var(--app-space-8)));
+    max-height: min(88dvh, 50rem);
+    overflow: hidden;
+    background: var(--surface);
+}
+
+.stock-drill-head,
+.stock-drill-controls,
+.stock-drill-actions,
+.stock-drill-summary {
+    display: flex;
+    align-items: center;
+    gap: var(--app-space-3);
+}
+
+.stock-drill-head {
+    justify-content: space-between;
+    padding: var(--app-space-4) var(--app-space-5);
+    border-bottom: var(--app-border-width) solid var(--glass-border);
+    background: linear-gradient(180deg, var(--glass-fill-strong), var(--surface));
+    flex: 0 0 auto;
+}
+
+.stock-drill-head h2,
+.stock-drill-head p {
+    margin: 0;
+}
+
+.stock-drill-head p {
+    margin-top: var(--app-space-1);
+    color: var(--text-muted);
+    font-size: var(--app-font-sm);
+    font-weight: 700;
+}
+
+.stock-drill-close {
+    flex: 0 0 auto;
+}
+
+.stock-drill-toolbar {
+    display: grid;
+    grid-template-columns: minmax(12rem, 22rem) minmax(0, 1fr);
+    gap: var(--app-space-4);
+    padding: var(--app-space-4) var(--app-space-5);
+    border-bottom: var(--app-border-width) solid var(--glass-border);
+    background: var(--bg-soft);
+}
+
+.stock-drill-summary {
+    align-self: stretch;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--app-space-2);
+}
+
+.stock-drill-summary span {
+    display: grid;
+    align-content: center;
+    gap: 0;
+    min-width: 0;
+    min-height: var(--app-control-lg);
+    padding: var(--app-space-2) var(--app-space-3);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-md);
+    background: var(--glass-fill-strong);
+    color: var(--text);
+    box-shadow: inset 0 1rem 2rem var(--glass-fill-soft);
+}
+
+.stock-drill-summary strong {
+    font-size: var(--app-font-lg);
+    font-weight: 800;
+    line-height: 1.2;
+}
+
+.stock-drill-summary em {
+    color: var(--text-muted);
+    font-size: var(--app-font-xs);
+    font-style: normal;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.stock-drill-controls {
+    display: grid;
+    grid-template-columns: minmax(18rem, 1fr) auto;
+    align-items: flex-end;
+    gap: var(--app-space-3);
+}
+
+.stock-drill-controls .app-field {
+    min-width: 0;
+}
+
+.stock-drill-controls .app-input-shell {
+    min-height: var(--app-control-md);
+}
+
+.stock-drill-controls .app-input {
+    min-height: var(--app-control-md);
+}
+
+.stock-drill-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: flex-end;
+}
+
+.stock-drill-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--app-space-2);
+    padding: var(--app-space-3) var(--app-space-5) 0;
+}
+
+.stock-drill-meta span {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--app-space-1);
+    min-height: var(--app-control-sm);
+    padding: 0 var(--app-space-3);
+    border: var(--app-border-width) solid color-mix(in srgb, var(--emerald) 18%, var(--glass-border));
+    border-radius: var(--r-md);
+    background: color-mix(in srgb, var(--surface-3) 72%, var(--surface));
+    color: var(--emerald);
+    font-size: var(--app-font-xs);
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.stock-drill-table {
+    margin: var(--app-space-3) var(--app-space-5) 0;
+    min-height: 0;
+    max-height: 42dvh;
+    overflow: auto;
+    border-radius: var(--r-md);
+}
+
+.stock-drill-state {
+    margin: var(--app-space-4) var(--app-space-5);
+    min-height: 12rem;
+    display: grid;
+    place-items: center;
+    border: var(--app-border-width) dashed var(--glass-border);
+    border-radius: var(--r-md);
+    color: var(--text-muted);
+    font-weight: 700;
+}
+
+.stock-drill-table .data-table {
+    min-width: 56rem;
+    font-size: var(--app-font-xs);
+}
+
+.stock-drill-table .data-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+}
+
+.stock-drill-table .data-table th,
+.stock-drill-table .data-table td {
+    padding: var(--app-space-3);
+    white-space: nowrap;
+}
+
+.stock-drill-table .data-table th:first-child,
+.stock-drill-table .data-table td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+}
+
+.stock-drill-table .data-table thead th:first-child {
+    z-index: 3;
+}
+
+.stock-drill-modal .pagination {
+    padding: var(--app-space-3) var(--app-space-5) var(--app-space-4);
+    flex: 0 0 auto;
+}
+
+.ng-stack .ng-stack-sales {
+    border-radius: var(--r-sm);
+    background: var(--surface-3);
+    color: var(--emerald);
+    font-family: var(--font);
+    font-size: var(--app-font-xs);
+    font-weight: 700;
+    line-height: 1.25;
+    padding: var(--app-space-1) var(--app-space-2);
+    text-align: center;
+}
+
+.ng-stack .ng-stack-act-detail {
+    display: grid;
+    gap: var(--app-space-1);
+    width: 100%;
+    text-decoration: none;
+}
+
+.ng-stack .ng-stack-act-detail strong,
+.ng-stack .ng-stack-act-detail em {
+    display: block;
+}
+
+.ng-stack .ng-stack-act-detail em {
+    color: inherit;
+    font-family: var(--font);
+    font-size: var(--app-font-xs);
+    font-style: normal;
+    font-weight: 700;
+    opacity: 0.78;
+}
+
+.norm-metric-button {
+    display: grid;
+    gap: var(--app-space-1);
+    width: 100%;
+    min-height: var(--app-control-sm);
+    padding: var(--app-space-2);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-md);
+    background: var(--surface-3);
+    text-decoration: none;
+}
+
+.mobile-product-summary > .norm-metric-button {
+    min-height: var(--app-control-md);
+}
+
+.norm-metric-button em,
+.norm-metric-button small,
+.norm-sales-metric em {
+    color: var(--text-muted);
+    font-size: var(--app-font-xs);
+    font-style: normal;
+    font-weight: 700;
+}
+
+.norm-sales-metric {
+    color: var(--emerald);
+    font-weight: 800;
+}
+
+.ng-dot-sales {
+    background: var(--emerald);
+    box-shadow: 0 0 0 var(--app-space-1) color-mix(in srgb, var(--emerald) 16%, transparent);
+}
+
+@media (max-width: 47.9375rem) {
+    .stock-drill-scrim {
+        padding: 0;
+    }
+
+    .stock-drill-modal {
+        width: 100dvw;
+        max-height: 100dvh;
+        min-height: 100dvh;
+        border-radius: 0;
+    }
+
+    .stock-drill-head,
+    .stock-drill-controls,
+    .stock-drill-toolbar {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .stock-drill-toolbar,
+    .stock-drill-controls,
+    .stock-drill-summary {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .stock-drill-actions {
+        justify-content: stretch;
+    }
+
+    .stock-drill-actions > * {
+        flex: 1 1 auto;
+    }
+
+    .stock-drill-table {
+        min-height: 18rem;
+    }
+}
+.stock-norms-page .ng-cell.is-readonly {
+    background: transparent;
+}
+
+/* Legend lifted out of the scroll wrap */
+.stock-norms-page .ng-legend.ng-legend-outside {
+    position: static !important;
+    top: auto !important;
+    margin: 0 0 8px !important;
+    z-index: auto;
+    box-shadow: none;
+}
+
+/* Sticky-left label on the group header so it stays visible while branches
+   scroll right. text-align:left + padding-left puts the label at the cell's
+   left edge; position:sticky on the inner span keeps it pinned to the
+   scroll viewport's left edge as the table moves under it. */
+.stock-norms-page .norms-grid thead .ng-group {
+    text-align: left !important;
+    padding-left: 16px !important;
+    position: sticky;
+    left: 0;
+    z-index: 4;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R6.12 — Compact product-summary cards (top of mobile product picker)
+   ──────────────────────────────────────────────────────────────────────────
+   The Norm/Actual/Diff trio under the product SearchableSelect was visibly
+   taller than the branch-level totals (which are locked to 44px in R6.9),
+   making the top of the page feel heavy. Match them.
+   ──────────────────────────────────────────────────────────────────────── */
+@media (max-width: 720px) {
+    .mobile-product-summary > span {
+        min-height: 44px !important;
+        max-height: 44px !important;
+        height: 44px !important;
+        padding: 4px 6px !important;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0;
+    }
+    .mobile-product-summary > span > em {
+        margin-bottom: 1px !important;
+        font-size: 8px !important;
+        letter-spacing: 0.10em !important;
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R6.13 — MFG-type expandable card (mobile)
+   ──────────────────────────────────────────────────────────────────────────
+   Each MFG type inside an open branch is now its own collapsible card,
+   following the same toggle pattern as the branch wrapper. Totals + slab
+   list render only when the MFG type is expanded, matching how Weight Slab
+   cards behave inside Product Norms.
+   ──────────────────────────────────────────────────────────────────────── */
+@media (max-width: 720px) {
+    /* Reset the older flex header layout — we use a button + chev now. */
+    .mobile-mfg-type {
+        display: block !important;
+        padding: 0 !important;
+        gap: 0 !important;
+        overflow: hidden;
+    }
+    .mobile-mfg-type-toggle {
+        appearance: none;
+        border: 0;
+        background: transparent;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        width: 100%;
+        padding: 12px 14px;
+        margin: 0;
+        cursor: pointer;
+        text-align: left;
+        gap: 12px;
+    }
+    .mobile-mfg-type-toggle:hover { background: rgba(141, 101, 40, 0.04); }
+    .mobile-mfg-type-toggle > div {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+    }
+    .mobile-mfg-type-toggle > div > span {
+        font-family: var(--font);
+        font-size: 9px !important;
+        letter-spacing: 0.22em !important;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+    .mobile-mfg-type-toggle > div > strong {
+        font-size: 14px !important;
+        font-weight: 700;
+        color: var(--ink);
+        line-height: 1.2;
+    }
+    /* When open, spacing for the totals trio and slab list inside the card */
+    .mobile-mfg-type .mobile-norm-total.is-branch {
+        margin: 4px 12px 10px !important;
+    }
+    .mobile-mfg-type .mobile-norm-list {
+        margin: 0 12px 12px !important;
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R6.14 — "VS Product Norm" reconciliation card (mobile, collapsible)
+   ──────────────────────────────────────────────────────────────────────────
+   The check block compares sum-of-MFG-type-norms against the product norm
+   per slab. We now show it as its own collapsible card so users can audit
+   on demand without 11 rows of "0 / 0" cluttering the page. A status badge
+   in the header shows whether anything is off-norm so the card is useful
+   even while collapsed. Visual treatment is intentionally distinct from
+   the MFG-type cards above: cream tint + thicker top border.
+   ──────────────────────────────────────────────────────────────────────── */
+@media (max-width: 720px) {
+    .mobile-mfg-checks-card {
+        border: 1px solid rgba(141, 101, 40, 0.22);
+        border-radius: 10px;
+        background: linear-gradient(180deg, rgba(255, 250, 235, 0.95), rgba(250, 240, 215, 0.55));
+        overflow: hidden;
+    }
+    .mobile-mfg-checks-card.is-off {
+        border-color: rgba(192, 138, 43, 0.42);
+        background: linear-gradient(180deg, rgba(255, 245, 220, 0.95), rgba(250, 226, 180, 0.55));
+    }
+    .mobile-mfg-checks-toggle {
+        appearance: none;
+        border: 0;
+        background: transparent;
+        display: flex !important;
+        align-items: center !important;
+        width: 100%;
+        padding: 12px 14px;
+        margin: 0;
+        cursor: pointer;
+        text-align: left;
+        gap: 10px;
+    }
+    .mobile-mfg-checks-toggle:hover { background: rgba(141, 101, 40, 0.06); }
+    .mobile-mfg-checks-toggle > div {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+    }
+    .mobile-mfg-checks-toggle > div > span {
+        font-family: var(--font);
+        font-size: 9px !important;
+        letter-spacing: 0.22em !important;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+    .mobile-mfg-checks-toggle > div > strong {
+        font-size: 14px !important;
+        font-weight: 700;
+        color: var(--ink);
+        line-height: 1.2;
+    }
+    /* Status badge: "All match" or "N off". */
+    .mobile-mfg-checks-badge {
+        flex: 0 0 auto;
+        font-family: var(--font);
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        padding: 4px 9px;
+        border-radius: 999px;
+        white-space: nowrap;
+    }
+    .mobile-mfg-checks-badge.is-ok {
+        color: var(--emerald);
+        background: rgba(46, 139, 87, 0.16);
+    }
+    .mobile-mfg-checks-badge.is-off {
+        color: #7a5210;
+        background: rgba(192, 138, 43, 0.20);
+    }
+
+    .mobile-mfg-checks-list {
+        display: grid;
+        gap: 6px;
+        padding: 0 12px 12px;
+    }
+    .mobile-mfg-checks-list .mobile-mfg-check {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto auto;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 12px;
+        border-radius: 8px;
+        background: rgba(255, 253, 248, 0.65);
+        border: 1px solid rgba(39, 32, 24, 0.06);
+        font-family: var(--font);
+    }
+    .mobile-mfg-checks-list .mobile-mfg-check strong {
+        font-size: 13px;
+        font-weight: 800;
+        color: var(--ink);
+    }
+    .mobile-mfg-check-vals {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 4px;
+        font-family: var(--font-mono);
+        font-size: 12px;
+        font-weight: 800;
+    }
+    .mobile-mfg-check-vals em {
+        font-style: normal;
+    }
+    .mobile-mfg-check-vals .sum {
+        color: var(--ink);
+    }
+    .mobile-mfg-check-vals .sep {
+        color: var(--text-muted);
+    }
+    .mobile-mfg-check-vals .parent {
+        color: var(--text-muted);
+    }
+    .mobile-mfg-check-delta {
+        font-family: var(--font-mono);
+        font-size: 11px;
+        font-weight: 900;
+        padding: 2px 7px;
+        border-radius: 6px;
+        background: rgba(192, 138, 43, 0.18);
+        color: #7a5210;
+    }
+    /* State tints on each row */
+    .mobile-mfg-checks-list .mobile-mfg-check.is-pos {
+        background: rgba(46, 139, 87, 0.10);
+        border-color: rgba(46, 139, 87, 0.22);
+    }
+    .mobile-mfg-checks-list .mobile-mfg-check.is-neg,
+    .mobile-mfg-checks-list .mobile-mfg-check.is-warn {
+        background: rgba(192, 138, 43, 0.10);
+        border-color: rgba(192, 138, 43, 0.28);
+    }
+    .mobile-mfg-checks-list .mobile-mfg-check.is-zero {
+        opacity: 0.62;
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R6.15 — Compact stock-norms-page hero + sub-header (desktop only)
+   ──────────────────────────────────────────────────────────────────────────
+   The hero ("Diamond Norms") + the matrix sub-header ("Diamond Norm Matrix"
+   + tabs + Actual As of row) together used to claim nearly half the
+   viewport before the user even saw any data. Shrinks both so the table
+   sits much higher on the page. Mobile keeps its existing compact rules.
+   ──────────────────────────────────────────────────────────────────────── */
+@media (min-width: 721px) {
+    .stock-norms-page .greet {
+        margin-bottom: 6px !important;
+        padding: 2px 0 2px 12px !important;
+    }
+    .stock-norms-page .greet .label {
+        font-size: 9px !important;
+        letter-spacing: 0.10em !important;
+    }
+    .stock-norms-page .greet .name {
+        font-size: 22px !important;
+        line-height: 1.1 !important;
+        margin: 2px 0 !important;
+    }
+    .stock-norms-page .greet .tag {
+        font-size: 12px !important;
+        line-height: 1.35 !important;
+        margin: 2px 0 0 !important;
+    }
+    .stock-norms-page .norms-main-head {
+        padding: 12px 16px 10px !important;
+        margin-bottom: 8px !important;
+    }
+    .stock-norms-page .norms-main-head h3 {
+        font-size: 16px !important;
+        margin: 0 !important;
+    }
+    .stock-norms-page .norms-main-head p {
+        font-size: 11px !important;
+        margin: 2px 0 0 !important;
+        font-weight: 500 !important;
+        color: var(--text-muted) !important;
+    }
+    /* Desktop: tabs sit inline at the start of the date+buttons row.
+       align-items:center keeps tab/button/date all at the same baseline. */
+    .stock-norms-page .norms-main-actions {
+        align-items: center !important;
+    }
+    .stock-norms-page .norms-main-actions > .norm-type-tabs {
+        margin: 0 6px 0 0 !important;
+        flex: 0 0 auto;
+        height: 40px;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+    }
+    .stock-norms-page .norms-main-actions > .norm-type-tabs {
+        padding: 5px !important;
+    }
+    .stock-norms-page .norms-main-actions > .norm-type-tabs > .norm-type-tab {
+        height: 30px;
+        padding: 0 14px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        white-space: nowrap;
+    }
+    /* Date input on desktop doesn't need to be wider than its content */
+    .stock-norms-page .norms-main-actions .norms-date-picker {
+        flex: 0 0 auto !important;
+        width: auto !important;
+        min-width: 120px !important;
+        max-width: 160px !important;
+    }
+    .stock-norms-page .norms-main-actions .date-display-input-wrap {
+        height: 40px !important;
+        min-height: 40px !important;
+    }
+}
+
+/* Mobile fallback: keep the controls stacked under the title. */
+@media (max-width: 720px) {
+    .stock-norms-page .norms-main-head-controls {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 8px;
+    }
+    .stock-norms-page .norms-main-head-controls .norm-type-tabs {
+        margin: 0 !important;
+    }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   R6.16 — Compact icon-only Add button in the Products sidebar header
+   ──────────────────────────────────────────────────────────────────────── */
+.stock-norms-page .norms-sidebar > header .np-sidebar-add {
+    appearance: none;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid rgba(141, 101, 40, 0.32);
+    border-radius: 8px;
+    background: rgba(200, 161, 90, 0.10);
+    color: var(--gold-deep);
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+}
+.stock-norms-page .norms-sidebar > header .np-sidebar-add:hover {
+    background: rgba(200, 161, 90, 0.22);
+    border-color: rgba(141, 101, 40, 0.48);
+}
+.stock-norms-page .norms-sidebar > header .np-sidebar-add:active {
+    background: rgba(200, 161, 90, 0.30);
+}
+
+/* Product Norms: seven-card branch/slab decision cell */
+.stock-norms-page .norms-grid tbody td.ng-cell,
+.stock-norms-page .norms-grid tbody td.ng-total-decision {
+    min-width: 14rem;
+}
+
+.stock-norms-page .norm-decision-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+        "stockLabel salesLabel"
+        "norm salesPcs"
+        "actual salesMetric"
+        "actualMetric diff"
+        "suggestion suggestion";
+    gap: var(--app-space-1);
+    min-width: 13rem;
+}
+
+.stock-norms-page .norm-decision-grid.is-readonly-total {
+    min-width: 13rem;
+}
+
+.stock-norms-page .norm-decision-grid::before,
+.stock-norms-page .norm-decision-grid::after {
+    align-self: end;
+    color: var(--text-muted);
+    font-family: var(--font);
+    font-size: var(--app-font-xs);
+    font-weight: 800;
+    letter-spacing: 0;
+    line-height: 1;
+    text-align: center;
+    text-transform: uppercase;
+}
+
+.stock-norms-page .norm-decision-grid::before {
+    content: "Stock";
+    grid-area: stockLabel;
+}
+
+.stock-norms-page .norm-decision-grid::after {
+    content: "Sales";
+    grid-area: salesLabel;
+}
+
+.stock-norms-page .norm-decision-card {
+    appearance: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--app-space-1);
+    min-width: 0;
+    min-height: calc(var(--app-control-sm) + var(--app-space-3));
+    padding: var(--app-space-1) var(--app-space-2);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-sm);
+    background: color-mix(in srgb, var(--surface) 86%, var(--bg-soft));
+    color: var(--ink);
+    box-shadow: inset 0 var(--app-border-width) 0 color-mix(in srgb, var(--surface) 80%, transparent);
+    font-family: var(--font-mono);
+    line-height: 1.12;
+    text-align: center;
+    text-decoration: none;
+}
+
+.stock-norms-page .norm-decision-card em,
+.stock-norms-page .norm-decision-card small {
+    display: block;
+    max-width: 100%;
+    color: var(--text-muted);
+    font-family: var(--font);
+    font-size: var(--app-font-xs);
+    font-style: normal;
+    font-weight: 700;
+    letter-spacing: 0;
+    line-height: 1.1;
+    overflow-wrap: anywhere;
+    text-transform: uppercase;
+}
+
+.stock-norms-page .norm-decision-card strong {
+    display: block;
+    max-width: 100%;
+    color: inherit;
+    font-size: var(--app-font-sm);
+    font-weight: 900;
+    line-height: 1.1;
+    overflow-wrap: anywhere;
+}
+
+.stock-norms-page .norm-decision-card small {
+    color: currentColor;
+    font-size: var(--app-font-xs);
+    opacity: 0.76;
+    text-transform: none;
+}
+
+.stock-norms-page .norm-decision-input {
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-family: var(--font-mono);
+    font-size: var(--app-font-sm);
+    font-weight: 900;
+    line-height: 1.1;
+    outline: 0;
+    text-align: center;
+}
+
+.stock-norms-page .norm-decision-input[readonly] {
+    pointer-events: none;
+    -webkit-user-select: none;
+            user-select: none;
+}
+
+.stock-norms-page .norm-decision-card.is-norm {
+    grid-area: norm;
+    background: color-mix(in srgb, var(--surface) 86%, var(--bg-soft));
+}
+
+.stock-norms-page .norm-decision-card.is-norm.is-readonly {
+    color: var(--ink);
+}
+
+.stock-norms-page .norm-decision-grid.is-editing .norm-decision-card.is-norm {
+    border-color: color-mix(in srgb, var(--gold-deep) 38%, var(--glass-border));
+    background: color-mix(in srgb, var(--gold) 12%, var(--surface));
+}
+
+.stock-norms-page .norm-decision-grid.is-editing .norm-decision-input {
+    min-height: calc(var(--app-control-sm) - var(--app-space-3));
+    border: var(--app-border-width) solid color-mix(in srgb, var(--gold-deep) 34%, var(--glass-border));
+    border-radius: var(--r-sm);
+    background: var(--surface);
+}
+
+.stock-norms-page .ng-cell.is-dirty .norm-decision-card.is-norm,
+.stock-norms-page .mobile-norm-card.is-dirty .norm-decision-card.is-norm {
+    border-color: color-mix(in srgb, var(--gold-deep) 42%, var(--glass-border));
+    background: color-mix(in srgb, var(--gold) 18%, var(--surface));
+}
+
+.stock-norms-page .norm-decision-card.stock-metric-link {
+    border: var(--app-border-width) solid color-mix(in srgb, var(--sapphire) 20%, var(--glass-border));
+    background: color-mix(in srgb, var(--sapphire) 9%, var(--surface));
+    color: var(--sapphire);
+    cursor: pointer;
+    text-decoration: none;
+}
+
+.stock-norms-page .norm-decision-card.stock-metric-link:hover,
+.stock-norms-page .norm-decision-card.stock-metric-link:focus-visible {
+    border-color: color-mix(in srgb, var(--sapphire) 42%, var(--glass-border));
+    background: color-mix(in srgb, var(--sapphire) 15%, var(--surface));
+    color: var(--sapphire);
+    outline: var(--app-border-width) solid color-mix(in srgb, var(--sapphire) 28%, transparent);
+}
+
+.stock-norms-page .norm-decision-card.is-actual {
+    grid-area: actual;
+}
+
+.stock-norms-page .norm-decision-card.is-actual-metric {
+    grid-area: actualMetric;
+}
+
+.stock-norms-page .norm-decision-card.is-sales-pcs,
+.stock-norms-page .norm-decision-card.is-sales-metric {
+    border-color: color-mix(in srgb, var(--emerald) 18%, var(--glass-border));
+    background: color-mix(in srgb, var(--emerald) 8%, var(--surface));
+    color: var(--emerald);
+}
+
+.stock-norms-page .norm-decision-card.is-sales-pcs {
+    grid-area: salesPcs;
+}
+
+.stock-norms-page .norm-decision-card.is-sales-metric {
+    grid-area: salesMetric;
+}
+
+.stock-norms-page .norm-decision-card.is-diff {
+    grid-area: diff;
+}
+
+.stock-norms-page .norm-decision-card.is-diff.is-pos,
+.stock-norms-page .norm-decision-card.is-suggestion.is-raise {
+    border-color: color-mix(in srgb, var(--emerald) 24%, var(--glass-border));
+    background: color-mix(in srgb, var(--emerald) 12%, var(--surface));
+    color: var(--emerald);
+}
+
+.stock-norms-page .norm-decision-card.is-diff.is-neg,
+.stock-norms-page .norm-decision-card.is-suggestion.is-trim {
+    border-color: color-mix(in srgb, var(--danger) 24%, var(--glass-border));
+    background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+    color: var(--danger);
+}
+
+.stock-norms-page .norm-decision-card.is-diff.is-zero,
+.stock-norms-page .norm-decision-card.is-suggestion.is-calm {
+    border-color: color-mix(in srgb, var(--text-muted) 16%, var(--glass-border));
+    background: color-mix(in srgb, var(--text-muted) 7%, var(--surface));
+    color: var(--text);
+}
+
+.stock-norms-page .norm-decision-card.is-suggestion {
+    grid-area: suggestion;
+    grid-column: 1 / -1;
+    min-height: var(--app-control-lg);
+    cursor: pointer;
+}
+
+.stock-norms-page .norm-decision-card.is-suggestion.is-hold {
+    border-color: color-mix(in srgb, var(--gold-deep) 24%, var(--glass-border));
+    background: color-mix(in srgb, var(--gold) 14%, var(--surface));
+    color: var(--gold-deep);
+}
+
+.stock-norms-page .norm-decision-card.is-suggestion:disabled {
+    cursor: default;
+    opacity: 0.9;
+}
+
+.stock-norms-page .mobile-norm-decision {
+    margin-top: var(--app-space-2);
+}
+
+.stock-norms-page .mobile-product-summary-decision,
+.stock-norms-page .mobile-showroom-decision {
+    margin: var(--app-space-2) var(--app-space-3) var(--app-space-4);
+}
+
+.stock-norms-page .mobile-norm-decision .norm-decision-grid,
+.stock-norms-page .mobile-product-summary-decision .norm-decision-grid,
+.stock-norms-page .mobile-showroom-decision .norm-decision-grid {
+    min-width: 0;
+}
+
+@media (max-width: 47.9375rem) {
+    .stock-norms-page .norm-decision-grid {
+        min-width: 0;
+    }
+
+    .stock-norms-page .mobile-norm-decision .norm-decision-card,
+    .stock-norms-page .mobile-product-summary-decision .norm-decision-card,
+    .stock-norms-page .mobile-showroom-decision .norm-decision-card {
+        min-height: var(--app-control-md);
+    }
+
+    .stock-norms-page .mobile-product-summary-decision .norm-decision-card,
+    .stock-norms-page .mobile-showroom-decision .norm-decision-card {
+        padding: var(--app-space-2) var(--app-space-3);
+    }
+}
+
+@media (max-width: 24rem) {
+    .stock-norms-page .mobile-norm-decision .norm-decision-grid,
+    .stock-norms-page .mobile-product-summary-decision .norm-decision-grid,
+    .stock-norms-page .mobile-showroom-decision .norm-decision-grid {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas:
+            "stockLabel"
+            "norm"
+            "actual"
+            "actualMetric"
+            "salesLabel"
+            "salesPcs"
+            "salesMetric"
+            "diff"
+            "suggestion";
+    }
+
+    .stock-norms-page .mobile-norm-decision .norm-decision-card.is-suggestion,
+    .stock-norms-page .mobile-product-summary-decision .norm-decision-card.is-suggestion,
+    .stock-norms-page .mobile-showroom-decision .norm-decision-card.is-suggestion {
+        grid-column: auto;
+    }
+}
+
+/* Stock drill-down modal: compact toolbar, owned table scroll, attached pager.
+   On PC the modal fills 100% of the scrim (scrim adds breathing room from
+   the viewport edges). On mobile the modal goes edge-to-edge — handled by
+   the mobile @media block further down. */
+.modal-scrim.stock-drill-scrim {
+    padding: var(--app-space-6) var(--app-space-8) !important;
+    /* Center the modal in the viewport — it should feel inset inside the
+       page area, not stretch edge-to-edge. */
+    place-items: center !important;
+}
+
+.modal-card.stock-drill-modal {
+    /* Width tracks the typical page container — capped so the modal feels
+       like an inset card, not an overlay that overruns the page. */
+    width: min(87.5rem, 100%) !important;
+    max-width: 100% !important;
+    max-height: calc(100dvh - var(--app-space-6) - var(--app-space-6)) !important;
+    overflow-x: hidden;
+}
+
+.stock-drill-toolbar {
+    /* One single row on desktop: summary cards | search | action buttons,
+       all bottom-aligned. flex-wrap: nowrap forces single row; child
+       min-width: 0 lets the search input shrink instead of overflowing. */
+    --stock-drill-control-h: var(--app-control-md);
+    display: flex !important;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: var(--app-space-3);
+    grid-template-columns: none;
+}
+
+.stock-drill-summary {
+    flex: 0 0 auto;
+    grid-template-columns: repeat(2, auto);
+}
+/* Summary cards (Tags / Net weight) — make them compact so the search
+   input gets the dominant width on the row. */
+.stock-drill-summary span {
+    box-sizing: border-box;
+    width: auto;
+    min-width: calc(var(--stock-drill-control-h) * 1.75);
+    height: var(--stock-drill-control-h) !important;
+    min-height: var(--stock-drill-control-h) !important;
+    gap: var(--app-space-1);
+    padding: var(--app-space-2) var(--app-space-3) !important;
+    align-content: center;
+}
+
+.stock-drill-summary strong {
+    font-size: calc(var(--app-font-lg) * 0.6) !important;
+    line-height: 1 !important;
+}
+
+.stock-drill-summary em {
+    font-size: calc(var(--app-font-xs) * 0.75) !important;
+    line-height: 1 !important;
+}
+
+.stock-drill-controls {
+    display: flex !important;
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: var(--app-space-3);
+    align-items: center;
+    grid-template-columns: none;
+}
+.stock-drill-controls > :first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.stock-drill-controls .app-input-shell,
+.stock-drill-controls .app-input {
+    height: var(--stock-drill-control-h) !important;
+    min-height: var(--stock-drill-control-h) !important;
+}
+
+.stock-drill-actions {
+    flex: 0 0 auto;
+    align-items: center;
+}
+/* Bottom-align the action buttons with the search input and summary cards */
+.stock-drill-actions .app-button {
+    height: var(--stock-drill-control-h);
+    min-height: var(--stock-drill-control-h);
+}
+
+.stock-drill-actions {
+    flex-wrap: nowrap;
+}
+
+.stock-drill-actions .app-button,
+.stock-drill-actions .app-button__label {
+    white-space: nowrap;
+}
+
+.stock-drill-table {
+    flex: 1 1 auto;
+    min-height: 14rem;
+    max-height: 50dvh;
+    border: var(--app-border-width) solid var(--glass-border);
+    background: var(--surface);
+}
+
+.stock-drill-table .data-table {
+    width: max-content;
+    min-width: 100%;
+    table-layout: auto;
+}
+
+.stock-drill-table .data-table th,
+.stock-drill-table .data-table td {
+    padding: var(--app-space-3);
+}
+
+.stock-drill-modal .pager {
+    flex: 0 0 auto;
+    margin: var(--app-space-3) var(--app-space-5) var(--app-space-4);
+}
+
+@media (max-width: 80rem) {
+    .stock-drill-controls {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .stock-drill-toolbar {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .stock-drill-actions {
+        justify-content: flex-start;
+    }
+}
+
+@media (min-width: 1025px) {
+    .shell {
+        --stock-drill-shell-left: 17.625rem;
+        --stock-drill-shell-top: 4.5rem;
+    }
+
+    .shell.sb-hidden {
+        --stock-drill-shell-left: 4.75rem;
+    }
+
+    .shell.sb-shown .modal-scrim.stock-drill-scrim {
+        left: var(--stock-drill-shell-left) !important;
+    }
+
+    .shell.sb-hidden .modal-scrim.stock-drill-scrim {
+        left: var(--stock-drill-shell-left) !important;
+    }
+
+    .shell .modal-scrim.stock-drill-scrim {
+        top: var(--stock-drill-shell-top) !important;
+        right: 0 !important;
+        bottom: 0 !important;
+        width: auto !important;
+        height: auto !important;
+        transition: left .28s var(--ease-ios);
+    }
+
+    .shell .modal-card.stock-drill-modal {
+        max-height: calc(100dvh - var(--stock-drill-shell-top) - var(--app-space-6) - var(--app-space-6)) !important;
+    }
+}
+
+@media (max-width: 47.9375rem) {
+    /* Mobile: kill the desktop scrim padding so the modal goes edge-to-edge. */
+    .modal-scrim.stock-drill-scrim {
+        inset: 0 !important;
+        width: 100dvw !important;
+        height: 100dvh !important;
+        padding: 0 !important;
+    }
+
+    .modal-card.stock-drill-modal {
+        width: 100dvw !important;
+        max-width: 100dvw !important;
+        max-height: 100dvh !important;
+        min-height: 100dvh !important;
+        border-radius: 0 !important;
+    }
+
+    .stock-drill-head {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: start;
+        gap: var(--app-space-2);
+        padding: var(--app-space-3);
+    }
+
+    .stock-drill-head h2 {
+        font-size: var(--app-font-lg);
+        line-height: 1.15;
+    }
+
+    .stock-drill-head p {
+        margin-top: var(--app-space-1);
+        font-size: var(--app-font-xs);
+        line-height: 1.25;
+    }
+
+    .stock-drill-close {
+        align-self: start;
+    }
+
+    .stock-drill-toolbar {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--app-space-2);
+        flex: 0 0 auto;
+        align-items: stretch;
+        padding-top: var(--app-space-3);
+        padding-bottom: var(--app-space-3);
+        padding-left: var(--app-space-3);
+        padding-right: var(--app-space-3);
+    }
+
+    .stock-drill-summary {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--app-space-2);
+        flex: 0 0 auto;
+    }
+
+    .stock-drill-summary span {
+        min-height: var(--app-control-md);
+        padding: var(--app-space-2) var(--app-space-3);
+    }
+
+    .stock-drill-summary strong {
+        font-size: var(--app-font-md);
+    }
+
+    .stock-drill-controls {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr);
+        align-items: stretch;
+        gap: var(--app-space-2);
+        flex: 0 0 auto;
+    }
+
+    .stock-drill-controls > :first-child {
+        flex: 0 0 auto;
+        min-width: 0;
+    }
+
+    .stock-drill-controls .app-field {
+        width: 100%;
+    }
+
+    .stock-drill-actions {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+        gap: var(--app-space-2);
+        justify-content: stretch;
+        align-items: stretch;
+    }
+
+    .stock-drill-meta {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+        gap: var(--app-space-2);
+        padding-top: var(--app-space-3);
+        padding-left: var(--app-space-3);
+        padding-right: var(--app-space-3);
+    }
+
+    .stock-drill-meta span {
+        justify-content: center;
+        min-height: var(--app-control-md);
+        padding: 0 var(--app-space-2);
+        text-align: center;
+    }
+
+    .stock-drill-table {
+        flex: 1 1 auto;
+        min-height: 0;
+        max-height: none;
+        margin-top: var(--app-space-2);
+        margin-left: var(--app-space-3);
+        margin-right: var(--app-space-3);
+    }
+
+    .stock-drill-modal .pager {
+        flex: 0 0 auto;
+        margin-top: var(--app-space-2);
+        margin-left: var(--app-space-3);
+        margin-right: var(--app-space-3);
+    }
+
+    .stock-drill-actions > * {
+        flex: 1 1 auto;
+    }
+}

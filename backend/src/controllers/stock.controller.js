@@ -97,6 +97,79 @@ const fetchSpColumns = async () => {
     return rows.map((r) => r.column_name).filter((c) => !SYS_COL_SET.has(c));
 };
 
+const quoteIdent = (name) => `"${String(name).replace(/"/g, '""')}"`;
+
+const findColumn = (columns, exact = [], patterns = []) => {
+    const exactLower = exact.map((c) => String(c).toLowerCase());
+    const exactHit = columns.find((c) => exactLower.includes(String(c).toLowerCase()));
+    if (exactHit) return exactHit;
+    const regexes = patterns.map((p) => new RegExp(p, 'i'));
+    return columns.find((c) => regexes.some((rx) => rx.test(String(c)))) || null;
+};
+
+const stockColumnMap = (columns, cat) => {
+    const netWeight = findColumn(columns,
+        ['NW', 'NetWt', 'Net_Weight', 'NetWeight', 'NWT'],
+        ['^n_?w$', '^net_?w(?:t|eight)?$', '^netwt$', '^weight$', '^wt$']);
+    const carat = findColumn(columns,
+        ['Carat', 'CTS', 'Cts', 'DMDWT', 'DmdWt'],
+        ['^carat$', '^cts\\.?$', '^dmd_?wt$', '^dia_?wt$', '^diamond_?w(?:t|eight)?$']);
+    return {
+        product: findColumn(columns, ['Product'], ['^product$', 'product', 'item', 'article']),
+        vendor: findColumn(columns, ['VENDERNAME', 'VendorName'], ['vendor', 'vender']),
+        vendorFallback: findColumn(columns, ['Mkg_Code', 'MKG_CODE'], ['mkg']),
+        karat: findColumn(columns, ['KT', 'Karat', 'Purity'], ['^kt$', 'karat', 'purity']),
+        mfgType: findColumn(columns, ['MFG_Type', 'Mfg_Type', 'MFGTYPE'], ['mfg', 'manufact', 'maker', 'brand']),
+        netWeight,
+        carat,
+        slabWeight: cat === 'diamond' ? (carat || netWeight) : (netWeight || carat),
+    };
+};
+
+const numericExprFor = (column) => {
+    if (!column) return '0::numeric';
+    const q = quoteIdent(column);
+    return `CASE
+              WHEN ${q} IS NULL THEN 0::numeric
+              WHEN TRIM(${q}::text) ~ '^-?[0-9]+(\\.[0-9]+)?$'
+              THEN TRIM(${q}::text)::numeric
+              ELSE 0::numeric
+            END`;
+};
+
+const addExactTextFilter = (state, column, value, blankLabels = []) => {
+    const clean = String(value || '').trim();
+    if (!column || !clean) return state;
+    const q = quoteIdent(column);
+    const blankSet = new Set(['(NOT SET)', '(BLANK)', '(UNKNOWN)', 'UNKNOWN', ...blankLabels]
+        .map((v) => String(v).toUpperCase()));
+    if (blankSet.has(clean.toUpperCase())) {
+        state.whereSql += ` AND (${q} IS NULL OR TRIM(${q}::text) = '')`;
+        return state;
+    }
+    state.whereSql += ` AND UPPER(TRIM(${q}::text)) = $${state.nextIdx}`;
+    state.params.push(clean.toUpperCase());
+    state.nextIdx += 1;
+    return state;
+};
+
+const addCoalescedTextFilter = (state, columns, value, blankLabels = []) => {
+    const clean = String(value || '').trim();
+    const available = columns.filter(Boolean);
+    if (!available.length || !clean) return state;
+    const expr = `COALESCE(${available.map((c) => `NULLIF(TRIM(${quoteIdent(c)}::text), '')`).join(', ')})`;
+    const blankSet = new Set(['(NOT SET)', '(BLANK)', '(UNKNOWN)', 'UNKNOWN', ...blankLabels]
+        .map((v) => String(v).toUpperCase()));
+    if (blankSet.has(clean.toUpperCase())) {
+        state.whereSql += ` AND ${expr} IS NULL`;
+        return state;
+    }
+    state.whereSql += ` AND UPPER(${expr}) = $${state.nextIdx}`;
+    state.params.push(clean.toUpperCase());
+    state.nextIdx += 1;
+    return state;
+};
+
 // ─── GET /api/stock/summary?date=YYYY-MM-DD ──────────────────────────
 export const summary = async (req, res) => {
     try {
@@ -200,6 +273,8 @@ export const byCategory = async (req, res) => {
             return res.status(400).json({ message: 'Unknown category.' });
         }
 
+        const allCols = await fetchSpColumns();   // ordered SP columns
+        const cols = stockColumnMap(allCols, cat);
         let whereSql = 'WHERE snapshot_date = $1';
         const params = [date];
         let nextIdx  = 2;
@@ -212,11 +287,52 @@ export const byCategory = async (req, res) => {
         }
 
         if (q) {
-            // Search across helpers and stringified row for free-text matching.
-            whereSql += ` AND (_tag_id ILIKE $${nextIdx} OR _branch_code ILIKE $${nextIdx} OR _category ILIKE $${nextIdx})`;
+            const searchableCols = [
+                cols.product, cols.vendor, cols.vendorFallback, cols.karat, cols.mfgType,
+            ].filter(Boolean);
+            const searchSql = [
+                `_tag_id ILIKE $${nextIdx}`,
+                `_branch_code ILIKE $${nextIdx}`,
+                `_category ILIKE $${nextIdx}`,
+                ...searchableCols.map((c) => `${quoteIdent(c)}::text ILIKE $${nextIdx}`),
+            ];
+            whereSql += ` AND (${searchSql.join(' OR ')})`;
             params.push(`%${q}%`);
             nextIdx += 1;
         }
+
+        const filterState = { whereSql, params, nextIdx };
+        addExactTextFilter(filterState, cols.product, req.query.product);
+        addCoalescedTextFilter(filterState, [cols.vendor, cols.vendorFallback], req.query.vendor);
+        addExactTextFilter(filterState, cols.karat, req.query.karat);
+        addExactTextFilter(filterState, cols.mfgType, req.query.mfgType);
+
+        const branchId = Number(req.query.branchId);
+        if (Number.isFinite(branchId) && branchId > 0) {
+            filterState.whereSql += ` AND _branch_id = $${filterState.nextIdx}`;
+            filterState.params.push(branchId);
+            filterState.nextIdx += 1;
+        } else if (req.query.branchCode) {
+            filterState.whereSql += ` AND UPPER(COALESCE(_branch_code, '')) = $${filterState.nextIdx}`;
+            filterState.params.push(String(req.query.branchCode).trim().toUpperCase());
+            filterState.nextIdx += 1;
+        }
+
+        const slabMin = Number(req.query.slabMin);
+        const slabMax = Number(req.query.slabMax);
+        if (cols.slabWeight && Number.isFinite(slabMin)) {
+            filterState.whereSql += ` AND ${numericExprFor(cols.slabWeight)} >= $${filterState.nextIdx}`;
+            filterState.params.push(slabMin);
+            filterState.nextIdx += 1;
+        }
+        if (cols.slabWeight && Number.isFinite(slabMax)) {
+            filterState.whereSql += ` AND ${numericExprFor(cols.slabWeight)} <= $${filterState.nextIdx}`;
+            filterState.params.push(slabMax);
+            filterState.nextIdx += 1;
+        }
+
+        whereSql = filterState.whereSql;
+        nextIdx = filterState.nextIdx;
 
         /* Scope to user's branches. Builds against raw _branch_id (unaliased)
            — totals query uses no alias; the rows query also has unambiguous
@@ -228,6 +344,18 @@ export const byCategory = async (req, res) => {
 
         const totals = await pool.query(
             `SELECT COUNT(*) AS total, COUNT(DISTINCT _branch_code) AS branches
+               FROM stock_snapshots ${whereSql}`,
+            params,
+        );
+
+        const dashboardUnitExpr = numericExprFor(cols.slabWeight);
+        const netMetricExpr = cat === 'diamond' ? '0::numeric' : dashboardUnitExpr;
+        const caratMetricExpr = cat === 'diamond' ? dashboardUnitExpr : '0::numeric';
+
+        const metricsRes = await pool.query(
+            `SELECT COUNT(*)::int AS pieces,
+                    COALESCE(SUM(${netMetricExpr}), 0)::float AS net_weight,
+                    COALESCE(SUM(${caratMetricExpr}), 0)::float AS carat
                FROM stock_snapshots ${whereSql}`,
             params,
         );
@@ -248,14 +376,29 @@ export const byCategory = async (req, res) => {
             [...params, perPage, offset],
         );
 
-        const allCols  = await fetchSpColumns();   // ordered SP columns
         const total = Number(totals.rows[0].total) || 0;
+        const metrics = metricsRes.rows[0] || {};
 
         res.json({
             date,
             category: cat,
             total,
             branches: totals.rows[0].branches,
+            metrics: {
+                pieces: Number(metrics.pieces) || 0,
+                netWeight: Number(metrics.net_weight) || 0,
+                carat: Number(metrics.carat) || 0,
+            },
+            filterColumns: {
+                product: cols.product,
+                vendor: cols.vendor,
+                vendorFallback: cols.vendorFallback,
+                karat: cols.karat,
+                mfgType: cols.mfgType,
+                netWeight: cols.netWeight,
+                carat: cols.carat,
+                slabWeight: cols.slabWeight,
+            },
             columns:  allCols,
             rowCount: rowsRes.rowCount,
             rows:     rowsRes.rows,

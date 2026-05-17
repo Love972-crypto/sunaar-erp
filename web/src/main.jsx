@@ -7,6 +7,7 @@ import App from './App.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
 import './styles/globals.css';
 import './styles/responsive-system.css';
+import './components/shared/shared.css';
 
 ReactDOM.createRoot(document.getElementById('root')).render(
     <React.StrictMode>

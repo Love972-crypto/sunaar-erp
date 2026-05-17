@@ -6,7 +6,8 @@ import { orgApi } from '../../api/org.js';
 import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
 import { DateDisplayField } from '../../components/ui/DateDisplayField.jsx';
 import {
-    IconCheck, IconRotate,
+    IconCheck, IconRotate, IconEdit, IconX,
+    IconChevR, IconChevD,
     IconRing, IconGem, IconCircle,
 } from '../../components/ui/Icons.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
@@ -45,6 +46,15 @@ export const StockCategoryNorms = () => {
     const [busy, setBusy]     = useState(false);
     const [saving, setSaving] = useState(false);
     const [dirty, setDirty]   = useState({});  // key "productId-branchId" -> typed string
+    /* Edit-lock: norm cells stay read-only until user clicks Edit.
+       effectiveEdit gates the actual cell inputs; canEdit alone still
+       controls structural actions (hide/unhide). */
+    const [editing, setEditing] = useState(false);
+    const effectiveEdit = canEdit && editing;
+    /* Per-branch expand state for mobile collapsible cards. */
+    const [openMobBranch, setOpenMobBranch] = useState({});
+    const toggleMobBranch = (id) =>
+        setOpenMobBranch((s) => ({ ...s, [id]: !s[id] }));
     const [loadErr, setLoadErr] = useState(null);
     const [mobileBranchId, setMobileBranchId] = useState('');
     const [showHidden, setShowHidden] = useState(false);  // panel toggle
@@ -71,6 +81,13 @@ export const StockCategoryNorms = () => {
         } finally { setBusy(false); }
     };
     useEffect(() => { load(); /* eslint-disable-line */ }, [main, asOfDate, normType]);
+
+    /* Reset edit-lock when context changes — never carry an open editor
+       across category / tab / date switches. */
+    useEffect(() => {
+        setEditing(false);
+        setDirty({});
+    }, [main, normType, asOfDate]);
 
     const getNorm = (productId, branchId) => {
         const k = `${productId}-${branchId}`;
@@ -199,6 +216,7 @@ export const StockCategoryNorms = () => {
             await orgApi.catNormsSave(items);
             toast.success(`Saved ${items.length} cell${items.length === 1 ? '' : 's'}.`);
             setDirty({});
+            setEditing(false);
             load();
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Save failed.'));
@@ -224,7 +242,9 @@ export const StockCategoryNorms = () => {
                                 {grid?.meta?.snapshotDate &&
                                     <> · actuals as of {prettyDate(grid.meta.snapshotDate)}</>}
                             </p>
-                            <div className="norm-type-tabs" style={{ marginTop: 10 }}>
+                        </div>
+                        <div className="norms-main-actions">
+                            <div className="norm-type-tabs">
                                 <button type="button"
                                         className={`norm-type-tab ${normType === 'product' ? 'is-active' : ''}`}
                                         onClick={() => setNormType('product')}>
@@ -236,10 +256,7 @@ export const StockCategoryNorms = () => {
                                     MFG Type Norms
                                 </button>
                             </div>
-                        </div>
-                        <div className="norms-main-actions">
                             <DateDisplayField
-                                label="Actual as of"
                                 value={asOfDate}
                                 max={maxToday()}
                                 onChange={(value) => setAsOfDate(value || maxToday())}
@@ -260,7 +277,23 @@ export const StockCategoryNorms = () => {
                                     style={{ padding: '9px 14px', fontSize: 11 }}>
                                 <IconRotate size={12}/> <span className="norm-action-text">Reload</span>
                             </button>
-                            {canEdit && (
+                            {canEdit && !editing && (
+                                <button className="btn btn-ghost norm-icon-action" onClick={() => setEditing(true)}
+                                        aria-label="Edit norms" title="Edit"
+                                        style={{ padding: '9px 14px', fontSize: 11 }}>
+                                    <IconEdit size={12}/> <span className="norm-action-text">Edit</span>
+                                </button>
+                            )}
+                            {canEdit && editing && (
+                                <button className="btn btn-ghost norm-icon-action"
+                                        onClick={() => { setDirty({}); setEditing(false); }}
+                                        disabled={saving}
+                                        aria-label="Cancel editing" title="Cancel"
+                                        style={{ padding: '9px 14px', fontSize: 11 }}>
+                                    <IconX size={12}/> <span className="norm-action-text">Cancel</span>
+                                </button>
+                            )}
+                            {canEdit && editing && (
                                 <button className="btn btn-primary norm-icon-action" onClick={onSave}
                                         disabled={!dirtyCount || saving}
                                         aria-label={saving ? 'Saving norms' : `Save norms${dirtyCount ? ` (${dirtyCount})` : ''}`}
@@ -361,32 +394,32 @@ export const StockCategoryNorms = () => {
                                                 allowClear={false}
                                             />
                                         </div>
-                                        <div className="mobile-norm-total">
-                                            <span><em>Norm</em>{fmt(mobileBranchId === ALL_BRANCHES ? totals.norm.grand : (totals.norm.byBranch[mobileBranches[0].id] || 0))}</span>
-                                            <span><em>Actual</em>{fmt(mobileBranchId === ALL_BRANCHES ? totals.actual.grand : (totals.actual.byBranch[mobileBranches[0].id] || 0))}</span>
-                                            <span className={diffClass((mobileBranchId === ALL_BRANCHES ? totals.actual.grand : (totals.actual.byBranch[mobileBranches[0].id] || 0)) - (mobileBranchId === ALL_BRANCHES ? totals.norm.grand : (totals.norm.byBranch[mobileBranches[0].id] || 0)))}>
-                                                <em>Diff</em>{diffFmt((mobileBranchId === ALL_BRANCHES ? totals.actual.grand : (totals.actual.byBranch[mobileBranches[0].id] || 0)) - (mobileBranchId === ALL_BRANCHES ? totals.norm.grand : (totals.norm.byBranch[mobileBranches[0].id] || 0)))}
-                                            </span>
-                                        </div>
                                         <div className="mobile-branch-groups">
                                             {mobileBranches.map((branch) => {
                                                 const bNorm = totals.norm.byBranch[branch.id] || 0;
                                                 const bAct = totals.actual.byBranch[branch.id] || 0;
                                                 const bDiff = bAct - bNorm;
+                                                const bOpen = !!openMobBranch[branch.id];
                                                 return (
-                                                    <section key={branch.id} className="mobile-branch-group">
-                                                        <header className="mobile-branch-group-head">
+                                                    <section key={branch.id} className={`mobile-branch-group ${bOpen ? 'is-open' : ''}`}>
+                                                        <button type="button"
+                                                                className="mobile-branch-group-head mobile-branch-toggle"
+                                                                aria-expanded={bOpen}
+                                                                onClick={() => toggleMobBranch(branch.id)}>
                                                             <div>
                                                                 <span>Branch</span>
                                                                 <strong>{branch.code} - {branch.name}</strong>
                                                             </div>
-                                                            <div className={`mobile-branch-diff ${diffClass(bDiff)}`}>{diffFmt(bDiff)}</div>
-                                                        </header>
+                                                            <span className="mobile-branch-chev" aria-hidden>
+                                                                {bOpen ? <IconChevD size={12}/> : <IconChevR size={12}/>}
+                                                            </span>
+                                                        </button>
                                                         <div className="mobile-norm-total is-branch">
                                                             <span><em>Norm</em>{fmt(bNorm)}</span>
                                                             <span><em>Actual</em>{fmt(bAct)}</span>
                                                             <span className={diffClass(bDiff)}><em>Diff</em>{diffFmt(bDiff)}</span>
                                                         </div>
+                                                        {bOpen && (
                                                         <div className="mobile-norm-list">
                                                             {visibleProducts.map((p) => {
                                                                 const key = `${p.id}-${branch.id}`;
@@ -409,9 +442,9 @@ export const StockCategoryNorms = () => {
                                                                                     type="text"
                                                                                     inputMode="decimal"
                                                                                     value={String(getNorm(p.id, branch.id))}
-                                                                                    onChange={(e) => canEdit && setNorm(p.id, branch.id, e.target.value)}
+                                                                                    onChange={(e) => effectiveEdit && setNorm(p.id, branch.id, e.target.value)}
                                                                                     onFocus={(e) => e.target.select()}
-                                                                                    readOnly={!canEdit}
+                                                                                    readOnly={!effectiveEdit}
                                                                                 />
                                                                             </label>
                                                                             <span><em>Actual</em>{fmt(actV)}</span>
@@ -421,6 +454,7 @@ export const StockCategoryNorms = () => {
                                                                 );
                                                             })}
                                                         </div>
+                                                        )}
                                                     </section>
                                                 );
                                             })}
@@ -474,17 +508,17 @@ export const StockCategoryNorms = () => {
                                                 const actV  = getActual(p.id, b.id);
                                                 const diffV = actV - normV;
                                                 return (
-                                                    <td key={b.id} className={`ng-cell ${isDirty ? 'is-dirty' : ''} ${canEdit ? '' : 'is-readonly'}`}>
+                                                    <td key={b.id} className={`ng-cell ${isDirty ? 'is-dirty' : ''} ${effectiveEdit ? '' : 'is-readonly'}`}>
                                                         <div className="ng-stack">
                                                             <input
                                                                 className="ng-stack-norm"
                                                                 type="text"
                                                                 inputMode="decimal"
                                                                 value={String(getNorm(p.id, b.id))}
-                                                                onChange={(e) => canEdit && setNorm(p.id, b.id, e.target.value)}
+                                                                onChange={(e) => effectiveEdit && setNorm(p.id, b.id, e.target.value)}
                                                                 onFocus={(e) => e.target.select()}
-                                                                readOnly={!canEdit}
-                                                                title={canEdit ? `Norm (${meta.unitLong})` : 'Read only - your role cannot edit norms'}
+                                                                readOnly={!effectiveEdit}
+                                                                title={!canEdit ? 'Read only - your role cannot edit norms' : (effectiveEdit ? `Norm (${meta.unitLong})` : 'Click Edit to change')}
                                                             />
                                                             <span className="ng-stack-act" title={`Actual stock (${meta.unitLong})`}>
                                                                 {fmt(actV)}

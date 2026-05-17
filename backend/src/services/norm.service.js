@@ -273,6 +273,76 @@ const detectWeightColumn = async (mainCategory = 'gold-plain') => {
     return rows[0]?.column_name || null;
 };
 
+const quoteIdent = (name) => `"${String(name).replace(/"/g, '""')}"`;
+
+const numericStockExpr = (alias, column) => {
+    if (!column) return '0::numeric';
+    const q = `${alias}.${quoteIdent(column)}`;
+    return `CASE
+              WHEN ${q} IS NULL THEN 0::numeric
+              WHEN TRIM(${q}::text) ~ '^-?[0-9]+(\\.[0-9]+)?$'
+              THEN TRIM(${q}::text)::numeric
+              ELSE 0::numeric
+            END`;
+};
+
+const detectNetWeightColumn = async () => {
+    const { rows } = await pool.query(`
+        SELECT column_name FROM information_schema.columns
+         WHERE table_schema = current_schema()
+           AND table_name   = 'stock_snapshots'
+           AND column_name ~* '^(nw|n_?wt|net_?wt|net_?weight|netwt|wt|weight)$'
+         ORDER BY
+            CASE
+              WHEN column_name ~* '^(nw|n_?wt|net_?wt|net_?weight|netwt)$' THEN 1
+              ELSE 2
+            END,
+            length(column_name)
+         LIMIT 1
+    `);
+    return rows[0]?.column_name || null;
+};
+
+const detectCaratColumn = async () => {
+    const { rows } = await pool.query(`
+        SELECT column_name FROM information_schema.columns
+         WHERE table_schema = current_schema()
+           AND table_name   = 'stock_snapshots'
+           AND column_name ~* '^(carat|cts|cts\\.?|ct|cwt|c_?wt|dia_?wt|dmd_?wt|diamond_?wt|diamond_?weight)$'
+         ORDER BY
+            CASE
+              WHEN column_name ~* '^(carat|cts\\.?)$' THEN 1
+              WHEN column_name ~* '^(dia_?wt|dmd_?wt|diamond_?wt|diamond_?weight)$' THEN 2
+              ELSE 3
+            END,
+            length(column_name)
+         LIMIT 1
+    `);
+    return rows[0]?.column_name || null;
+};
+
+const metricZero = () => ({ pcs: 0, netWeight: 0, carat: 0 });
+const salesZero = () => ({ count: 0, qty: 0, netWeight: 0, carat: 0 });
+
+const addMetric = (target, key, metric) => {
+    const current = target[key] || metricZero();
+    target[key] = {
+        pcs: current.pcs + (Number(metric.pcs) || 0),
+        netWeight: current.netWeight + (Number(metric.netWeight) || 0),
+        carat: current.carat + (Number(metric.carat) || 0),
+    };
+};
+
+const addSalesMetric = (target, key, metric) => {
+    const current = target[key] || salesZero();
+    target[key] = {
+        count: current.count + (Number(metric.count) || 0),
+        qty: current.qty + (Number(metric.qty) || 0),
+        netWeight: current.netWeight + (Number(metric.netWeight) || 0),
+        carat: current.carat + (Number(metric.carat) || 0),
+    };
+};
+
 /** Find the "Product"-like column in stock_snapshots — created
  *  dynamically from the SP recordset.  Tries strict patterns first,
  *  then falls back to anything containing "product" / "item" / "article".
@@ -466,6 +536,14 @@ const resolveSnapshotDate = async (requested) => {
     return rows[0]?.today || rows[0]?.latest || null;
 };
 
+const minusMonthsYMD = (ymd, months) => {
+    const [y, m, d] = String(ymd || '').split('-').map(Number);
+    if (!y || !m || !d) return null;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    dt.setUTCMonth(dt.getUTCMonth() - months);
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+};
+
 export const getProductGrid = async (productId, requestedDate) => {
     const [{ rows: productRows }, { rows: branches }, { rows: slabs }, { rows: values }] = await Promise.all([
         pool.query(
@@ -510,32 +588,47 @@ export const getProductGrid = async (productId, requestedDate) => {
        We use only the LATEST snapshot per tag so live stock is shown.
     */
     const actualsBySlabBranch = {};
+    const actualMetricsBySlabBranch = {};
     let actualsTotal      = 0;
     const actualsByBranch  = {};
     const actualsBySlab    = {};
+    const actualMetricsByBranch = {};
+    const actualMetricsBySlab = {};
+    const actualMetricsGrand = metricZero();
     let productColumn = null;
     let weightColumn  = null;
+    let netWeightColumn = null;
+    let caratColumn = null;
     let snapshotDate  = null;
 
     try {
         // For 'mfg_type' norms, match actuals by the MFG-Type column in
         // stock_snapshots; for product-wise, match by the Product column.
-        [productColumn, weightColumn] = await Promise.all([
+        [productColumn, weightColumn, netWeightColumn, caratColumn] = await Promise.all([
             detectNameColumn(productRows[0].norm_type),
             detectWeightColumn(productRows[0].main_category),
+            detectNetWeightColumn(),
+            detectCaratColumn(),
         ]);
 
         if (productColumn && weightColumn && slabs.length) {
             // Resolve target date: prefer caller's date, else today, else latest.
             snapshotDate = await resolveSnapshotDate(requestedDate);
+            const isDiamondMain = String(productRows[0].main_category).toLowerCase().includes('diamond');
+            const productQ = quoteIdent(productColumn);
+            const bucketExpr = numericStockExpr('ss', weightColumn);
+            const netExpr = isDiamondMain ? '0::numeric' : bucketExpr;
+            const caratExpr = isDiamondMain ? bucketExpr : '0::numeric';
 
             const sql = `
                 SELECT s.id AS slab_id,
                        ss._branch_id AS branch_id,
-                       COUNT(*)::int AS actual_pcs
+                       COUNT(*)::int AS actual_pcs,
+                       COALESCE(SUM(${netExpr}), 0)::float AS net_weight,
+                       COALESCE(SUM(${caratExpr}), 0)::float AS carat
                   FROM stock_norm_slabs s
                   JOIN stock_snapshots  ss
-                    ON UPPER(COALESCE(NULLIF(TRIM(ss."${productColumn}"::text), ''), '(BLANK)'))
+                    ON UPPER(COALESCE(NULLIF(TRIM(ss.${productQ}::text), ''), '(BLANK)'))
                      = UPPER(TRIM($1::text))
              LEFT JOIN categories c
                     ON UPPER(c.category_name) = UPPER(ss._category)
@@ -547,10 +640,8 @@ export const getProductGrid = async (productId, requestedDate) => {
                        = UPPER(REGEXP_REPLACE($4::text,                       '[-_ ]+', ' ', 'g'))
                        )
                    AND ss._branch_id IS NOT NULL
-                   AND ss."${weightColumn}" IS NOT NULL
-                   AND NULLIF(ss."${weightColumn}"::text, '') IS NOT NULL
-                   AND (ss."${weightColumn}"::text)::numeric >= s.min_weight
-                   AND (ss."${weightColumn}"::text)::numeric <= s.max_weight
+                   AND ${bucketExpr} >= s.min_weight
+                   AND ${bucketExpr} <= s.max_weight
                    AND ($3::date IS NULL OR ss.snapshot_date = $3::date)
               GROUP BY s.id, ss._branch_id
             `;
@@ -563,10 +654,21 @@ export const getProductGrid = async (productId, requestedDate) => {
 
             const { rows: aRows } = await pool.query(sql, params);
             for (const r of aRows) {
-                (actualsBySlabBranch[r.slab_id] ??= {})[r.branch_id] = r.actual_pcs;
-                actualsByBranch[r.branch_id] = (actualsByBranch[r.branch_id] || 0) + r.actual_pcs;
-                actualsBySlab[r.slab_id]     = (actualsBySlab[r.slab_id]     || 0) + r.actual_pcs;
-                actualsTotal += r.actual_pcs;
+                const metric = {
+                    pcs: Number(r.actual_pcs) || 0,
+                    netWeight: Number(r.net_weight) || 0,
+                    carat: Number(r.carat) || 0,
+                };
+                (actualsBySlabBranch[r.slab_id] ??= {})[r.branch_id] = metric.pcs;
+                (actualMetricsBySlabBranch[r.slab_id] ??= {})[r.branch_id] = metric;
+                actualsByBranch[r.branch_id] = (actualsByBranch[r.branch_id] || 0) + metric.pcs;
+                actualsBySlab[r.slab_id]     = (actualsBySlab[r.slab_id]     || 0) + metric.pcs;
+                addMetric(actualMetricsByBranch, r.branch_id, metric);
+                addMetric(actualMetricsBySlab, r.slab_id, metric);
+                actualMetricsGrand.pcs += metric.pcs;
+                actualMetricsGrand.netWeight += metric.netWeight;
+                actualMetricsGrand.carat += metric.carat;
+                actualsTotal += metric.pcs;
             }
         }
     } catch (err) {
@@ -575,21 +677,99 @@ export const getProductGrid = async (productId, requestedDate) => {
         console.warn('[norm.service] actuals computation skipped:', err.message);
     }
 
+    const sales3mBySlabBranch = {};
+    const sales3mByBranch = {};
+    const sales3mBySlab = {};
+    const sales3mGrand = salesZero();
+    const salesEndDate = requestedDate
+        ? new Date(requestedDate).toISOString().slice(0, 10)
+        : (snapshotDate || await resolveSnapshotDate(null));
+    const salesStartDate = minusMonthsYMD(salesEndDate, 3);
+
+    try {
+        if (salesStartDate && salesEndDate && slabs.length) {
+            const salesBucketExpr = String(productRows[0].main_category).toLowerCase().includes('diamond')
+                ? 'COALESCE(t.dmdwt, 0)::numeric'
+                : 'COALESCE(t.nw, 0)::numeric';
+            const salesSql = `
+                SELECT s.id AS slab_id,
+                       t._branch_id AS branch_id,
+                       COUNT(*)::int AS sales_count,
+                       COALESCE(SUM(t.qty), 0)::int AS qty,
+                       COALESCE(SUM(t.nw), 0)::float AS net_weight,
+                       COALESCE(SUM(t.dmdwt), 0)::float AS carat
+                  FROM stock_norm_slabs s
+                  JOIN sales.transactions t
+                    ON t._branch_id IS NOT NULL
+                   AND (
+                         UPPER(COALESCE(NULLIF(TRIM(t.cat), ''), '(BLANK)')) = UPPER(TRIM($1::text))
+                      OR UPPER(COALESCE(NULLIF(TRIM(t.productcat), ''), '(BLANK)')) = UPPER(TRIM($1::text))
+                       )
+                   AND t.sale_date >= $3::date
+                   AND t.sale_date <= $4::date
+                   AND t._main_category = $5
+                   AND ${salesBucketExpr} >= s.min_weight
+                   AND ${salesBucketExpr} <= s.max_weight
+                 WHERE s.product_id = $2
+              GROUP BY s.id, t._branch_id
+            `;
+            const { rows: salesRows } = await pool.query(salesSql, [
+                productRows[0].name,
+                productId,
+                salesStartDate,
+                salesEndDate,
+                productRows[0].main_category,
+            ]);
+            for (const r of salesRows) {
+                const metric = {
+                    count: Number(r.sales_count) || 0,
+                    qty: Number(r.qty) || 0,
+                    netWeight: Number(r.net_weight) || 0,
+                    carat: Number(r.carat) || 0,
+                };
+                (sales3mBySlabBranch[r.slab_id] ??= {})[r.branch_id] = metric;
+                addSalesMetric(sales3mByBranch, r.branch_id, metric);
+                addSalesMetric(sales3mBySlab, r.slab_id, metric);
+                sales3mGrand.count += metric.count;
+                sales3mGrand.qty += metric.qty;
+                sales3mGrand.netWeight += metric.netWeight;
+                sales3mGrand.carat += metric.carat;
+            }
+        }
+    } catch (err) {
+        console.warn('[norm.service] 3m sales computation skipped:', err.message);
+    }
+
     return {
         product: productRows[0],
         branches,
         slabs,
         values: valuesBySlabBranch,
         actuals: actualsBySlabBranch,
+        actualMetrics: actualMetricsBySlabBranch,
         actualsTotals: {
             byBranch: actualsByBranch,
             bySlab:   actualsBySlab,
             grand:    actualsTotal,
         },
+        actualMetricTotals: {
+            byBranch: actualMetricsByBranch,
+            bySlab:   actualMetricsBySlab,
+            grand:    actualMetricsGrand,
+        },
+        sales3m: sales3mBySlabBranch,
+        sales3mTotals: {
+            byBranch: sales3mByBranch,
+            bySlab:   sales3mBySlab,
+            grand:    sales3mGrand,
+        },
         meta: {
             productColumn,
             weightColumn,
+            netWeightColumn,
+            caratColumn,
             snapshotDate,
+            salesRange: { from: salesStartDate, to: salesEndDate },
             unit: String(productRows[0].main_category).toLowerCase().includes('diamond') ? 'ct' : 'g',
         },
     };
@@ -1087,4 +1267,3 @@ export const listMfgTypeSuggestions = async (productId) => {
     );
     return { column: mfgColumn, suggestions: rows.map((r) => r.mfg_type) };
 };
-

@@ -8,13 +8,24 @@ export const stockApi = {
         paginatedGet('/stock/overview/branches', { date, page, perPage, q, sortBy }),
     overviewVendors:  ({ date, page, perPage, q, sortBy } = {}) =>
         paginatedGet('/stock/overview/vendors',  { date, page, perPage, q, sortBy }),
-    byCategory: (cat, { date, q, page, perPage, limit } = {}) => {
+    byCategory: (cat, {
+        date, q, page, perPage, limit,
+        product, branchId, branchCode, vendor, karat, mfgType, slabMin, slabMax,
+    } = {}) => {
         const params = new URLSearchParams();
         if (date)  params.set('date',  date);
         if (q)     params.set('q',     q);
         if (page) params.set('page', page);
         if (perPage) params.set('perPage', perPage);
         if (limit) params.set('limit', limit);
+        if (product) params.set('product', product);
+        if (branchId) params.set('branchId', branchId);
+        if (branchCode) params.set('branchCode', branchCode);
+        if (vendor) params.set('vendor', vendor);
+        if (karat) params.set('karat', karat);
+        if (mfgType) params.set('mfgType', mfgType);
+        if (slabMin !== undefined && slabMin !== null && slabMin !== '') params.set('slabMin', slabMin);
+        if (slabMax !== undefined && slabMax !== null && slabMax !== '') params.set('slabMax', slabMax);
         const qs = params.toString();
         return api.get(`/stock/by-category/${cat}${qs ? `?${qs}` : ''}`, { timeout: 60_000 }).then(r => r.data);
     },

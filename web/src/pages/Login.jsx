@@ -3,8 +3,8 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { AuthLayout } from '../components/AuthLayout.jsx';
-import { Field } from '../components/ui/Field.jsx';
 import { IconLogin, IconKey } from '../components/ui/Icons.jsx';
+import { AppButton, AppInput } from '../components/shared/index.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { getApiErrorMessage } from '../utils/errorText.js';
 
@@ -29,8 +29,8 @@ export const Login = () => {
 
     if (user) return <Navigate to="/dashboard" replace />;
 
-    const onChange = (k) => (e) => {
-        setForm((f) => ({ ...f, [k]: e.target.value }));
+    const onChange = (k) => (value) => {
+        setForm((f) => ({ ...f, [k]: value }));
         if (errors[k]) setErrors((er) => ({ ...er, [k]: undefined }));
     };
 
@@ -60,8 +60,8 @@ export const Login = () => {
             footer="Sunaar The Jeweller - Reports v1.0"
         >
             <form onSubmit={onSubmit} noValidate>
-                <div style={{ display: 'grid', gap: 16 }}>
-                    <Field
+                <div className="login-form-grid">
+                    <AppInput
                         id="email"
                         label="Email"
                         type="email"
@@ -74,7 +74,7 @@ export const Login = () => {
                         spellCheck={false}
                         autoCapitalize="off"
                     />
-                    <Field
+                    <AppInput
                         id="password"
                         label="Password"
                         type="password"
@@ -86,31 +86,27 @@ export const Login = () => {
                     />
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14 }}>
-                    <Link to="/forgot-password" className="btn-text" style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <div className="login-forgot-row">
+                    <Link to="/forgot-password" className="login-forgot-link">
                         <IconKey size={12} /> Forgot password?
                     </Link>
                 </div>
 
-                <button type="submit" className="btn btn-primary"
-                        disabled={busy}
-                        style={{ width: '100%', marginTop: 22 }}>
-                    <IconLogin /> {busy ? 'Signing in...' : 'Sign in'}
-                </button>
+                <AppButton
+                    type="submit"
+                    fullWidth
+                    size="lg"
+                    loading={busy}
+                    icon={<IconLogin size={16} />}
+                    className="login-submit"
+                >
+                    {busy ? 'Signing in...' : 'Sign in'}
+                </AppButton>
 
                 <div className="divider">*</div>
 
-                <p style={{
-                    textAlign: 'center',
-                    fontFamily: 'var(--font)',
-                    fontWeight: 400,
-                    fontSize: 11,
-                    color: 'var(--text-muted)',
-                    letterSpacing: '0.32em',
-                    textTransform: 'uppercase',
-                    lineHeight: 1.7,
-                }}>
-                    Created by <span style={{ color: 'var(--text)', fontWeight: 600 }}>Vipin Panchal</span>
+                <p className="login-credit">
+                    Created by <strong>Vipin Panchal</strong>
                 </p>
             </form>
         </AuthLayout>

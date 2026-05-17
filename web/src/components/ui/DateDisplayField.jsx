@@ -34,8 +34,8 @@ export const DateDisplayField = ({ label, value, onChange, className = '', min, 
     };
 
     return (
-        <label className={`date-field date-display-field ${className}`.trim()}>
-            <span><IconCalendar size={11}/> &nbsp;{label}</span>
+        <label className={`date-field date-display-field ${label ? '' : 'no-label'} ${className}`.trim()}>
+            {label && <span><IconCalendar size={11}/> &nbsp;{label}</span>}
             <div
                 className="date-display-input-wrap"
                 role="button"
