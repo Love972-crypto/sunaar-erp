@@ -248,6 +248,38 @@ CREATE INDEX IF NOT EXISTS idx_branch_day_sync_branch ON sales.branch_day_sync (
 COMMENT ON TABLE sales.branch_day_sync IS
     'Per (sale_date, branch_code) completeness snapshot. Refreshed atomically by replaceDay/replaceMonth. Read by Sync Health UI and auto-heal cron.';
 
+/* ─── Auto-heal queue for missing per-branch per-day cells ─────────────
+   Detection cron writes one row per (sale_date, branch_code) cell that
+   looks missing.  Heal cron picks due rows, calls syncDate(sale_date)
+   to re-fetch from MSSQL, then re-checks branch_day_sync to confirm.
+
+   status:
+     pending — awaiting next attempt (next_attempt_at <= NOW())
+     healed  — re-sync brought value > 0 for this cell
+     stuck   — exhausted attempt_count cap (HO probably never had it)
+
+   Backoff ladder: 10m → 30m → 1h → 2h → 6h → 12h → 24h → stuck. */
+CREATE TABLE IF NOT EXISTS sales.branch_heal_queue (
+    sale_date          DATE        NOT NULL,
+    branch_code        TEXT        NOT NULL,
+    first_detected_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_attempt_at    TIMESTAMPTZ,
+    next_attempt_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    attempt_count      INTEGER     NOT NULL DEFAULT 0,
+    status             TEXT        NOT NULL DEFAULT 'pending',
+    last_error         TEXT,
+    healed_at          TIMESTAMPTZ,
+    healed_value       NUMERIC(18, 2),
+    PRIMARY KEY (sale_date, branch_code)
+);
+CREATE INDEX IF NOT EXISTS idx_heal_queue_due
+    ON sales.branch_heal_queue (next_attempt_at)
+    WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_heal_queue_status
+    ON sales.branch_heal_queue (status, first_detected_at DESC);
+COMMENT ON TABLE sales.branch_heal_queue IS
+    'Auto-heal queue. Populated by detection cron, drained by heal cron. Exponential backoff per cell; 7+ attempts → stuck.';
+
 /* ─── RSO change audit ─────────────────────────────────────────────────
    Captures every time the RSO on a (sale_date, invno, tagid) row
    differs from the previous sync.  Used by CEO to spot mid-month

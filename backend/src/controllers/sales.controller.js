@@ -7,6 +7,8 @@ import { syncMonth, syncCurrentMonth, backfillRange, syncDateIfStale } from '../
 import { listPartitions, listSyncLog } from '../services/salesStorage.service.js';
 import { pool } from '../config/db.js';
 import * as insights from '../services/salesInsights.service.js';
+import * as heal     from '../services/salesHealing.service.js';
+import { runHealingNow } from '../cron/salesHealing.js';
 
 const ok   = (res, body) => res.json(body);
 const fail = (res, err, status = 500) => {
@@ -414,6 +416,31 @@ export const getTransactions = async (req, res) => {
             q:       (req.query.q || '').trim(),
         });
         ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── GET /api/sales/heal-queue?status=active|pending|stuck|healed|all ─
+//     Visibility into auto-heal queue. Default 'active' = pending + stuck.
+export const getHealQueue = async (req, res) => {
+    try {
+        const status = ['active','pending','stuck','healed','all'].includes(req.query.status)
+            ? req.query.status : 'active';
+        const limit = Number(req.query.limit) || 200;
+        const data = await heal.listHealQueue({ status, limit });
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── POST /api/sales/heal-queue/run-now  (admin) ─────────────────────
+//     Trigger one heal cycle immediately instead of waiting for the 5-min
+//     cron slot. Returns once the cycle has been kicked off — work
+//     continues async; poll /heal-queue for status.
+export const runHealNow = async (_req, res) => {
+    try {
+        /* Fire-and-forget: don't block the request on a possibly-long heal
+         * cycle. Errors are logged inside runHealingNow. */
+        runHealingNow();
+        ok(res, { message: 'Heal cycle triggered. Poll /heal-queue for status.' });
     } catch (err) { fail(res, err); }
 };
 

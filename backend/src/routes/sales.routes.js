@@ -8,10 +8,12 @@ router.use(requireAuth);
 /* All sales sync operations are admin-only. */
 const allowAdmin = requireRole('super_admin', 'admin');
 
-router.get ('/status',         allowAdmin, ctrl.status);
-router.post('/sync-month',     allowAdmin, ctrl.syncSingleMonth);
-router.post('/sync-current',   allowAdmin, ctrl.syncCurrent);
-router.post('/backfill',       allowAdmin, ctrl.startBackfill);
+router.get ('/status',             allowAdmin, ctrl.status);
+router.post('/sync-month',         allowAdmin, ctrl.syncSingleMonth);
+router.post('/sync-current',       allowAdmin, ctrl.syncCurrent);
+router.post('/backfill',           allowAdmin, ctrl.startBackfill);
+router.get ('/heal-queue',         allowAdmin, ctrl.getHealQueue);
+router.post('/heal-queue/run-now', allowAdmin, ctrl.runHealNow);
 
 /* Analytics endpoints — all authenticated roles; data is branch-scoped
  * server-side for non-admins. */

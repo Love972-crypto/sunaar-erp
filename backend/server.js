@@ -10,8 +10,9 @@ import reportsRoutes from './src/routes/reports.routes.js';
 import stockRoutes   from './src/routes/stock.routes.js';
 import orgRoutes     from './src/routes/org.routes.js';
 import salesRoutes   from './src/routes/sales.routes.js';
-import { startStockCron } from './src/cron/stockDaily.js';
-import { startSalesCron } from './src/cron/salesDaily.js';
+import { startStockCron }        from './src/cron/stockDaily.js';
+import { startSalesCron }        from './src/cron/salesDaily.js';
+import { startSalesHealingCron } from './src/cron/salesHealing.js';
 
 /* ─── Boot-time secret validation ──────────────────────────────────────
  * Refuse to start if JWT_SECRET is missing, too short, or still the
@@ -91,6 +92,8 @@ if (process.env.DISABLE_CRONS === '1') {
     startStockCron();
     // Start sales sync: midnight month refresh + 10-minute intraday refresh.
     startSalesCron();
+    // Start auto-heal: every 5 min, detect + retry missing per-branch cells.
+    if (process.env.DISABLE_HEAL_CRON !== '1') startSalesHealingCron();
 }
 
 // Graceful shutdown — so nodemon restarts (or Ctrl+C) release the port
