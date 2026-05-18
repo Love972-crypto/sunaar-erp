@@ -60,6 +60,42 @@ export const ensureSchema = async () => {
         console.warn('[sales-schema] one-time wipe skipped:', e.message);
     }
 
+    /* One-time backfill of branch_day_sync from existing transactions.
+     * Without this, the table starts empty and the auto-heal detection
+     * would treat every historical (date, branch) cell as "missing".
+     * Runs once per deployment lifetime via system_flags. */
+    try {
+        const seen = await pool.query(
+            `SELECT 1 FROM sales.system_flags WHERE flag = 'branch_day_sync_backfill_v1' LIMIT 1`,
+        );
+        if (seen.rowCount === 0) {
+            const t0 = Date.now();
+            const r = await pool.query(`
+                INSERT INTO sales.branch_day_sync
+                    (sale_date, branch_code, bills_count, pieces_count, value_total, last_sync_at, last_source)
+                SELECT sale_date,
+                       UPPER(code)                                          AS branch_code,
+                       COUNT(DISTINCT invno)::int                           AS bills_count,
+                       COUNT(*)::int                                        AS pieces_count,
+                       COALESCE(SUM(finalsalepricewithtax), 0)::numeric(18,2) AS value_total,
+                       NOW(),
+                       'backfill-initial'
+                  FROM sales.transactions
+                 WHERE code IS NOT NULL AND TRIM(code) <> ''
+                 GROUP BY sale_date, UPPER(code)
+                    ON CONFLICT (sale_date, branch_code) DO NOTHING
+            `);
+            await pool.query(
+                `INSERT INTO sales.system_flags (flag, note)
+                 VALUES ('branch_day_sync_backfill_v1', $1)`,
+                [`Seeded ${r.rowCount} (date, branch) cells from transactions in ${Date.now() - t0}ms.`],
+            );
+            console.log(`[sales-schema] branch_day_sync backfill done — ${r.rowCount} cells seeded in ${Date.now() - t0}ms`);
+        }
+    } catch (e) {
+        console.warn('[sales-schema] branch_day_sync backfill skipped:', e.message);
+    }
+
     schemaReady = true;
 };
 
@@ -418,6 +454,34 @@ const recordSaleAdjustments = async (client, { fromDate, toDate, source, logId }
     return res.rowCount || 0;
 };
 
+/** Refresh sales.branch_day_sync for a date range. Wipes existing snapshot
+ *  rows in [fromDate, toDate) and replaces with fresh per-(date, branch)
+ *  aggregates computed from the just-written transactions rows. MUST be
+ *  called inside the same transaction as the transactions DELETE/INSERT so
+ *  the snapshot can never diverge from the source of truth. */
+const refreshBranchDaySync = async (client, { fromDate, toDate, source }) => {
+    await client.query(
+        `DELETE FROM sales.branch_day_sync
+          WHERE sale_date >= $1 AND sale_date < $2`,
+        [fromDate, toDate],
+    );
+    await client.query(`
+        INSERT INTO sales.branch_day_sync
+            (sale_date, branch_code, bills_count, pieces_count, value_total, last_sync_at, last_source)
+        SELECT sale_date,
+               UPPER(code)                                       AS branch_code,
+               COUNT(DISTINCT invno)::int                        AS bills_count,
+               COUNT(*)::int                                     AS pieces_count,
+               COALESCE(SUM(finalsalepricewithtax), 0)::numeric(18,2) AS value_total,
+               NOW()                                             AS last_sync_at,
+               $3                                                AS last_source
+          FROM sales.transactions
+         WHERE sale_date >= $1 AND sale_date < $2
+           AND code IS NOT NULL AND TRIM(code) <> ''
+         GROUP BY sale_date, UPPER(code)
+    `, [fromDate, toDate, source]);
+};
+
 /** Replace one full month of rows: DELETE existing → INSERT fresh.
  *  Logs to sales.sync_log. Idempotent — safe to re-run. */
 export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', throughDate = null } = {}) => {
@@ -506,6 +570,12 @@ export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', thr
             toDate: deleteToDate,
             source,
             logId,
+        });
+
+        /* Per-branch per-day completeness snapshot. Inside the same tx so it
+         * cannot diverge from the transactions table even if COMMIT fails. */
+        await refreshBranchDaySync(client, {
+            fromDate, toDate: deleteToDate, source,
         });
 
         await client.query('COMMIT');
@@ -627,6 +697,13 @@ export const replaceDay = async (yyyy_mm_dd, spRows = [], { source = 'intraday-c
             toDate: nextDayYMD(yyyy_mm_dd),
             source,
             logId,
+        });
+
+        /* Per-branch per-day completeness snapshot — single-day window. */
+        await refreshBranchDaySync(client, {
+            fromDate: yyyy_mm_dd,
+            toDate:   nextDayYMD(yyyy_mm_dd),
+            source,
         });
 
         await client.query('COMMIT');

@@ -217,6 +217,37 @@ CREATE INDEX IF NOT EXISTS idx_sale_adjustments_bill      ON sales.sale_adjustme
 COMMENT ON TABLE sales.sale_adjustments IS
     'Back-dated sale deltas detected by rolling sales syncs.';
 
+/* ─── Per-branch per-day completeness tracker ──────────────────────────
+   One row per (sale_date, branch_code).  Refreshed atomically inside
+   replaceDay() / replaceMonth() — after the main transactions DELETE +
+   INSERT but before COMMIT — so the snapshot always matches what the
+   transactions table actually holds for that date.
+
+   Used by:
+     - Sync Health UI: "which (date × branch) cells are missing?"
+     - Auto-heal cron: detect cells where other branches have data but
+       this one is empty AND this branch is normally active → queue for
+       re-fetch from MSSQL.
+
+   Absence of a row means "no transactions present for this branch on
+   this date" — could be a real zero-sales day, OR a missed sync.  The
+   detection logic distinguishes by cross-branch + trailing-history
+   comparison, not by this table alone. */
+CREATE TABLE IF NOT EXISTS sales.branch_day_sync (
+    sale_date     DATE        NOT NULL,
+    branch_code   TEXT        NOT NULL,
+    bills_count   INTEGER     NOT NULL DEFAULT 0,
+    pieces_count  INTEGER     NOT NULL DEFAULT 0,
+    value_total   NUMERIC(18, 2) NOT NULL DEFAULT 0,
+    last_sync_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_source   TEXT,
+    PRIMARY KEY (sale_date, branch_code)
+);
+CREATE INDEX IF NOT EXISTS idx_branch_day_sync_date ON sales.branch_day_sync (sale_date);
+CREATE INDEX IF NOT EXISTS idx_branch_day_sync_branch ON sales.branch_day_sync (branch_code);
+COMMENT ON TABLE sales.branch_day_sync IS
+    'Per (sale_date, branch_code) completeness snapshot. Refreshed atomically by replaceDay/replaceMonth. Read by Sync Health UI and auto-heal cron.';
+
 /* ─── RSO change audit ─────────────────────────────────────────────────
    Captures every time the RSO on a (sale_date, invno, tagid) row
    differs from the previous sync.  Used by CEO to spot mid-month
