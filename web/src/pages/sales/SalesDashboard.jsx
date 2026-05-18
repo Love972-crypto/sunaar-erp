@@ -782,7 +782,8 @@ export const SalesDashboard = () => {
                                                                 Loading showroom breakdown…
                                                             </div>
                                                         ) : detail?.branches?.length ? (
-                                                            <table className="data-table" style={{ background: '#fff' }}>
+                                                            <div className="table-wrap" style={{ overflowX: 'auto', maxWidth: '100%' }}>
+                                                                <table className="data-table" style={{ background: '#fff' }}>
                                                                 <thead>
                                                                     <tr>
                                                                         <th>Showroom</th>
@@ -791,12 +792,7 @@ export const SalesDashboard = () => {
                                                                         <th className="num">Sale value</th>
                                                                         <th className="num">Share</th>
                                                                         <th className="num">Avg ticket</th>
-                                                                        {CAT_ORDER.map((slug) => (
-                                                                            <th key={slug} className="num" title={CAT_LABEL(slug)}>
-                                                                                {CAT_LABEL(slug)}
-                                                                            </th>
-                                                                        ))}
-                                                                        <th>Mix</th>
+                                                                        <th style={{ minWidth: 220 }}>Master-cat mix</th>
                                                                     </tr>
                                                                 </thead>
                                                                 <tbody>
@@ -804,6 +800,13 @@ export const SalesDashboard = () => {
                                                                         const v   = Number(b.value) || 0;
                                                                         const pct = dayTot > 0 ? (v / dayTot) * 100 : 0;
                                                                         const code = b.key || b.code || b.name;
+                                                                        /* Build "GP 65.2% · Dia 28.4% · Oth 6.4%" — skip 0% cats. */
+                                                                        const SHORT = { 'gold-plain': 'GP', 'diamond-jewellery': 'Dia', 'pjws': 'PJWS', 'others': 'Oth' };
+                                                                        const chips = CAT_ORDER.map((slug) => {
+                                                                            const c = catMetric(b.byCategory || [], slug);
+                                                                            if (!(c.value > 0)) return null;
+                                                                            return { slug, label: SHORT[slug] || slug, pct: Number(c.pct || 0) };
+                                                                        }).filter(Boolean);
                                                                         return (
                                                                             <tr key={`${d.date}-${code}`}
                                                                                 onClick={(e) => { e.stopPropagation(); openBranchDetail(code); }}
@@ -820,23 +823,29 @@ export const SalesDashboard = () => {
                                                                                 <td className="num" title={fmtRsFull(v)}>{fmtRs(v)}</td>
                                                                                 <td className="num">{pct.toFixed(1)}%</td>
                                                                                 <td className="num" title={fmtRsFull(b.avgTicket)}>{fmtRs(b.avgTicket)}</td>
-                                                                                {CAT_ORDER.map((slug) => {
-                                                                                    const c = catMetric(b.byCategory || [], slug);
-                                                                                    return (
-                                                                                        <td key={slug} className="num"
-                                                                                            title={`${CAT_LABEL(slug)} · ${fmtRsFull(c.value)} (${Number(c.pct || 0).toFixed(1)}%)`}>
-                                                                                            {c.value > 0 ? `${Number(c.pct || 0).toFixed(1)}%` : '—'}
-                                                                                        </td>
-                                                                                    );
-                                                                                })}
-                                                                                <td style={{ minWidth: 120 }}>
-                                                                                    <CategoryMixBar cats={b.byCategory || []} height={8} />
+                                                                                <td>
+                                                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 200 }}>
+                                                                                        <CategoryMixBar cats={b.byCategory || []} height={8} />
+                                                                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', fontSize: 10.5, lineHeight: 1.3 }}>
+                                                                                            {chips.length === 0 && (
+                                                                                                <span style={{ color: 'var(--text-muted)' }}>—</span>
+                                                                                            )}
+                                                                                            {chips.map((c) => (
+                                                                                                <span key={c.slug} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                                                                                    <span style={{ width: 7, height: 7, borderRadius: 2, background: CAT_COLOR(c.slug) }} />
+                                                                                                    <strong>{c.label}</strong>
+                                                                                                    <span style={{ color: 'var(--text-muted)' }}>{c.pct.toFixed(1)}%</span>
+                                                                                                </span>
+                                                                                            ))}
+                                                                                        </div>
+                                                                                    </div>
                                                                                 </td>
                                                                             </tr>
                                                                         );
                                                                     })}
                                                                 </tbody>
-                                                            </table>
+                                                                </table>
+                                                            </div>
                                                         ) : (
                                                             <div style={{ padding: '6px 4px', fontSize: 11, color: 'var(--text-muted)' }}>
                                                                 {detail?.error ? 'Could not load breakdown.' : 'No showroom data for this date.'}
