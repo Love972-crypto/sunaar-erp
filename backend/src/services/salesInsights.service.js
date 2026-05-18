@@ -193,13 +193,33 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
            ${trendScope.sql}
          GROUP BY 1, 2`;
 
-    const [totals, cats, branches, rsos, trend, trendCat] = await Promise.all([
+    /* Daily trend — one row per date in the selected from/to range.
+     * Drives the "Date-wise Trend" panel; values + bills + pieces + avg
+     * ticket per date so the user can see day-to-day movement at a glance. */
+    const dailyTrendScope = branchScope(user, 3);
+    const dailyTrendSql = `
+        SELECT
+            to_char(sale_date, 'YYYY-MM-DD')               AS date,
+            COUNT(*)::int                                  AS pieces,
+            COUNT(DISTINCT invno)::int                     AS bills,
+            COALESCE(SUM(finalsalepricewithtax), 0)::float AS value,
+            CASE WHEN COUNT(DISTINCT invno) > 0
+                 THEN COALESCE(SUM(finalsalepricewithtax), 0) / COUNT(DISTINCT invno)
+                 ELSE 0 END::float                         AS avg_ticket
+          FROM sales.transactions
+         WHERE sale_date >= $1::date AND sale_date <= $2::date
+           ${dailyTrendScope.sql}
+         GROUP BY 1
+         ORDER BY 1`;
+
+    const [totals, cats, branches, rsos, trend, trendCat, dailyTrend] = await Promise.all([
         pool.query(totalsSql, params),
         pool.query(catSql,    params),
         pool.query(branchSql, params),
         pool.query(rsoSql,    params),
         pool.query(trendSql,  [range.from, range.to, ...trendScope.params]),
         pool.query(trendCatSql, [range.from, range.to, ...trendScope.params]),
+        pool.query(dailyTrendSql, [range.from, range.to, ...dailyTrendScope.params]),
     ]);
 
     /* Pivot trendCat → { month → { cat → {value, pieces} } } */
@@ -281,6 +301,15 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
                 pct:    pct(value),
             };
         }),
+        /* Daily trend for the selected from/to range — newest first so the
+         * table reads top-down as recent → older. */
+        dailyTrend: dailyTrend.rows.slice().reverse().map((r) => ({
+            date:      r.date,
+            pieces:    Number(r.pieces)     || 0,
+            bills:     Number(r.bills)      || 0,
+            value:     Number(r.value)      || 0,
+            avgTicket: Number(r.avg_ticket) || 0,
+        })),
         /* Trend returned newest-first (most recent month at index 0) so
          * tables read top-down as recent → older. */
         trend: trend.rows.slice().reverse().map((t) => {

@@ -1,10 +1,22 @@
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+/* Round HALF-AWAY-FROM-ZERO at the requested decimal place, then drop
+ * superfluous trailing zeros (e.g. 25.50 → 25.5, 25.00 → 25). We do the
+ * Math.round step explicitly on a scaled integer so we never rely on
+ * toFixed's rounding which can banker-round in some engines. */
 const trim = (n, places) => {
-    const fixed = Number(n).toFixed(places);
+    const factor = Math.pow(10, places);
+    const rounded = Math.round(Number(n) * factor) / factor;
+    const fixed = rounded.toFixed(places);
     return fixed.replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1');
 };
 
+/* Lakh/Crore compact format. Worked example for an exact value:
+ *   2,579,332 → 2579332 / 100000 = 25.79332
+ *              → round to 2 dp   = 25.79
+ *              → "25.79 L"
+ *   So the headline ALWAYS reflects rounded-to-precision lakhs/crores.
+ *   Hover the value (title="₹XX,XX,XXX") to see the exact rupee figure. */
 export const compactN = (value, precision = 2) => {
     const num = Number(value || 0);
     if (!Number.isFinite(num)) return '0';

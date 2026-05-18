@@ -348,6 +348,21 @@ export const SalesDashboard = () => {
         return { list, total: { ...tot, avgTicket } };
     }, [range?.trend]);
 
+    /* ─── Date-wise (daily) trend + totals — scoped to picked from/to ──── */
+    const dailyTrendWithTotal = useMemo(() => {
+        const list = range?.dailyTrend || [];
+        const tot  = list.reduce(
+            (acc, r) => ({
+                pieces: acc.pieces + (r.pieces || 0),
+                bills:  acc.bills  + (r.bills  || 0),
+                value:  acc.value  + (r.value  || 0),
+            }),
+            { pieces: 0, bills: 0, value: 0 },
+        );
+        const avgTicket = tot.bills > 0 ? tot.value / tot.bills : 0;
+        return { list, total: { ...tot, avgTicket } };
+    }, [range?.dailyTrend]);
+
     const gridMonths = useMemo(
         () => resolveGridMonths(grid?.months),
         [grid?.months],
@@ -668,7 +683,55 @@ export const SalesDashboard = () => {
             </section>
 
             {/* ═══════════════════════════════════════════════════════════ */}
-            {/* 3.  13-MONTH TREND — expandable per month + TOTAL footer    */}
+            {/* 3.  DATE-WISE TREND — one row per date in picked from/to    */}
+            {/* ═══════════════════════════════════════════════════════════ */}
+            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
+                <div className="panel-head">
+                    <h3>Date-wise Trend ({prettyDate(from)} to {prettyDate(to)})</h3>
+                    <p>One row per date in the picked range. Newest first. Re-runs when the From / To picker changes.</p>
+                </div>
+                <div className="table-wrap">
+                    <table className="data-table sales-trend-table">
+                        <thead>
+                            <tr>
+                                <th>Date</th>
+                                <th className="num">Pieces</th>
+                                <th className="num">Bills</th>
+                                <th className="num">Sale value</th>
+                                <th className="num">Avg ticket</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {dailyTrendWithTotal.list.map((d) => (
+                                <tr key={d.date}>
+                                    <td><strong>{prettyDate(d.date)}</strong></td>
+                                    <td className="num">{fmtN(d.pieces)}</td>
+                                    <td className="num">{fmtN(d.bills)}</td>
+                                    <td className="num" title={fmtRsFull(d.value)}>{fmtRs(d.value)}</td>
+                                    <td className="num" title={fmtRsFull(d.avgTicket)}>{fmtRs(d.avgTicket)}</td>
+                                </tr>
+                            ))}
+                            {!dailyTrendWithTotal.list.length && (
+                                <tr><td colSpan={5} className="empty">No sales in this range.</td></tr>
+                            )}
+                        </tbody>
+                        {dailyTrendWithTotal.list.length > 0 && (
+                            <tfoot>
+                                <tr style={{ background: '#f8fafc', fontWeight: 700 }}>
+                                    <td><strong>TOTAL ({dailyTrendWithTotal.list.length} days)</strong></td>
+                                    <td className="num">{fmtN(dailyTrendWithTotal.total.pieces)}</td>
+                                    <td className="num">{fmtN(dailyTrendWithTotal.total.bills)}</td>
+                                    <td className="num" title={fmtRsFull(dailyTrendWithTotal.total.value)}>{fmtRs(dailyTrendWithTotal.total.value)}</td>
+                                    <td className="num" title={fmtRsFull(dailyTrendWithTotal.total.avgTicket)}>{fmtRs(dailyTrendWithTotal.total.avgTicket)}</td>
+                                </tr>
+                            </tfoot>
+                        )}
+                    </table>
+                </div>
+            </section>
+
+            {/* ═══════════════════════════════════════════════════════════ */}
+            {/* 4.  13-MONTH TREND — expandable per month + TOTAL footer    */}
             {/* ═══════════════════════════════════════════════════════════ */}
             <section className="rise d3 panel" style={{ marginBottom: 18 }}>
                 <div className="panel-head">
