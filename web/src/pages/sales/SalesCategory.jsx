@@ -248,9 +248,10 @@ export const SalesCategory = () => {
         setBusy(true);
         try {
             const [p, r, g] = await Promise.all([
-                /* Include TODAY in the pulse so the comparison reflects
-                 * current live picture (user preference). */
-                salesApi.pulse({ asOf: todayYMD(), cat }),
+                /* Pulse follows the from/to picker — default range matches
+                 * MTD; custom range gives like-for-like custom-window
+                 * comparison vs same window last month / last year. */
+                salesApi.pulse({ from, to, cat }),
                 salesApi.category(cat, { from, to }),
                 salesApi.branchesTrend({ from, to, cat }),
             ]);
@@ -467,46 +468,54 @@ export const SalesCategory = () => {
                 </button>
             </section>
 
-            {/* TIME PULSE — MTD vs LM-MTD vs LY-MTD (scoped to this category) */}
-            <SectionHeader accent="var(--accent)">
-                Time Pulse · MTD vs last month / last year (through {prettyDate(pulse?.asOf || todayYMD())})
-            </SectionHeader>
-            <section className="rise d2" style={{ marginBottom: 24 }}>
-                <div className="kpi-grid sales-pulse-grid">
-                    <article className="kpi-card" style={{ borderTop: `3px solid ${meta.color}` }}>
-                        <div className="label">This MTD ({prettyDate(pulse?.thisMtd?.window?.from)} to {prettyDate(pulse?.thisMtd?.window?.to)})</div>
-                        <div className="value" title={fmtRsFull(pulse?.thisMtd?.totals?.value)}>
-                            {fmtRs(pulse?.thisMtd?.totals?.value)}
-                        </div>
-                        <p className="hint">
-                            {fmtN(pulse?.thisMtd?.totals?.bills)} bills · {fmtN(pulse?.thisMtd?.totals?.pieces)} pieces
-                            · avg <span title={fmtRsFull(pulse?.thisMtd?.totals?.avgTicket)}>{fmtRs(pulse?.thisMtd?.totals?.avgTicket)}</span>
-                        </p>
-                        <p className="hint" style={{ marginTop: 2 }}>
-                            {fmtN(pulse?.thisMtd?.totals?.branches)} showrooms · {fmtN(pulse?.thisMtd?.totals?.rsos)} RSOs active
-                        </p>
-                    </article>
-                    <article className="kpi-card">
-                        <div className="label">Last Month MTD ({prettyDate(pulse?.lmMtd?.window?.from)} to {prettyDate(pulse?.lmMtd?.window?.to)})</div>
-                        <div className="value" title={fmtRsFull(pulse?.lmMtd?.totals?.value)}>
-                            {fmtRs(pulse?.lmMtd?.totals?.value)}
-                        </div>
-                        <p className="hint" style={{ display: 'flex', justifyContent: 'space-between' }}>
-                            <span>{fmtN(pulse?.lmMtd?.totals?.bills)} bills</span>
-                            <span>vs this: <GrowthPill pct={pulse?.growth?.mom?.value} /></span>
-                        </p>
-                    </article>
-                    <article className="kpi-card">
-                        <div className="label">Last Year MTD ({prettyDate(pulse?.lyMtd?.window?.from)} to {prettyDate(pulse?.lyMtd?.window?.to)})</div>
-                        <div className="value" title={fmtRsFull(pulse?.lyMtd?.totals?.value)}>
-                            {fmtRs(pulse?.lyMtd?.totals?.value)}
-                        </div>
-                        <p className="hint" style={{ display: 'flex', justifyContent: 'space-between' }}>
-                            <span>{fmtN(pulse?.lyMtd?.totals?.bills)} bills</span>
-                            <span>vs this: <GrowthPill pct={pulse?.growth?.yoy?.value} /></span>
-                        </p>
-                    </article>
-                </div>
+            {/* TIME PULSE — MTD (default) or custom range vs LM / LY */}
+            {(() => {
+                const isRange = !!pulse?.rangeMode;
+                const thisLabel = isRange ? 'This range' : 'This MTD';
+                const lmLabel   = isRange ? 'Last month (same dates)' : 'Last Month MTD';
+                const lyLabel   = isRange ? 'Last year (same dates)'  : 'Last Year MTD';
+                const headerTitle = isRange
+                    ? 'Time Pulse · range vs same window last month / last year'
+                    : `Time Pulse · MTD vs last month / last year (through ${prettyDate(pulse?.asOf || todayYMD())})`;
+                return (
+                    <>
+                        <SectionHeader accent="var(--accent)">{headerTitle}</SectionHeader>
+                        <section className="rise d2" style={{ marginBottom: 24 }}>
+                            <div className="kpi-grid sales-pulse-grid">
+                                <article className="kpi-card" style={{ borderTop: `3px solid ${meta.color}` }}>
+                                    <div className="label">{thisLabel} ({prettyDate(pulse?.thisMtd?.window?.from)} to {prettyDate(pulse?.thisMtd?.window?.to)})</div>
+                                    <div className="value" title={fmtRsFull(pulse?.thisMtd?.totals?.value)}>
+                                        {fmtRs(pulse?.thisMtd?.totals?.value)}
+                                    </div>
+                                    <p className="hint">
+                                        {fmtN(pulse?.thisMtd?.totals?.bills)} bills · {fmtN(pulse?.thisMtd?.totals?.pieces)} pieces
+                                        · avg <span title={fmtRsFull(pulse?.thisMtd?.totals?.avgTicket)}>{fmtRs(pulse?.thisMtd?.totals?.avgTicket)}</span>
+                                    </p>
+                                    <p className="hint" style={{ marginTop: 2 }}>
+                                        {fmtN(pulse?.thisMtd?.totals?.branches)} showrooms · {fmtN(pulse?.thisMtd?.totals?.rsos)} RSOs active
+                                    </p>
+                                </article>
+                                <article className="kpi-card">
+                                    <div className="label">{lmLabel} ({prettyDate(pulse?.lmMtd?.window?.from)} to {prettyDate(pulse?.lmMtd?.window?.to)})</div>
+                                    <div className="value" title={fmtRsFull(pulse?.lmMtd?.totals?.value)}>
+                                        {fmtRs(pulse?.lmMtd?.totals?.value)}
+                                    </div>
+                                    <p className="hint" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                        <span>{fmtN(pulse?.lmMtd?.totals?.bills)} bills</span>
+                                        <span>vs this: <GrowthPill pct={pulse?.growth?.mom?.value} /></span>
+                                    </p>
+                                </article>
+                                <article className="kpi-card">
+                                    <div className="label">{lyLabel} ({prettyDate(pulse?.lyMtd?.window?.from)} to {prettyDate(pulse?.lyMtd?.window?.to)})</div>
+                                    <div className="value" title={fmtRsFull(pulse?.lyMtd?.totals?.value)}>
+                                        {fmtRs(pulse?.lyMtd?.totals?.value)}
+                                    </div>
+                                    <p className="hint" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                        <span>{fmtN(pulse?.lyMtd?.totals?.bills)} bills</span>
+                                        <span>vs this: <GrowthPill pct={pulse?.growth?.yoy?.value} /></span>
+                                    </p>
+                                </article>
+                            </div>
 
                 {pulse?.comparable && (
                     <div className="panel" style={{ marginTop: 14, padding: 14, background: '#fffbf2' }}>
@@ -545,11 +554,13 @@ export const SalesCategory = () => {
                     </div>
                 )}
             </section>
+                    </>
+                );
+            })()}
 
             {/* Yesterday + Today are now rendered as the "Today / Yesterday"
                 cards inside the Daily Showroom Mix block below — no duplicate. */}
 
-            {/* CUSTOM RANGE — KPIs scoped to category */}
             <SectionHeader>Daily Showroom Mix ({prettyDate(daily?.date || dailyDate)} vs {prettyDate(daily?.compareDate || prevDateYMD(dailyDate))})</SectionHeader>
             <section className="rise d2 panel sales-daily-mix-panel" style={{ marginBottom: 24 }}>
                 <div className="panel-head sales-daily-head">

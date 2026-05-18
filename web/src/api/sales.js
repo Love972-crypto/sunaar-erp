@@ -28,9 +28,11 @@ export const salesApi = {
         api.get(`/sales/insights/${cat}${buildQS({ from, to })}`,
                 { timeout: 60_000 }).then(r => r.data),
 
-    /* CEO pulse — MTD vs LM-MTD vs LY-MTD comparison */
-    pulse:        ({ asOf, cat } = {}) =>
-        api.get(`/sales/pulse${buildQS({ asOf, cat })}`, { timeout: 60_000 }).then(r => r.data),
+    /* CEO pulse — MTD vs LM-MTD vs LY-MTD by default.
+     * Pass from + to to compare a custom range vs same range last month
+     * and last year (instead of MTD). */
+    pulse:        ({ asOf, from, to, cat } = {}) =>
+        api.get(`/sales/pulse${buildQS({ asOf, from, to, cat })}`, { timeout: 60_000 }).then(r => r.data),
 
     /* Single-day snapshot (yesterday / today live) */
     day:          ({ date, cat } = {}) =>

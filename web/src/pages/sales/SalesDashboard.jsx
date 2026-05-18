@@ -201,10 +201,11 @@ export const SalesDashboard = () => {
         setBusy(true);
         try {
             const [p, r, g] = await Promise.all([
-                /* User wants the pulse range to include TODAY (current date),
-                 * not closed-at-yesterday. Today is partial but the live
-                 * picture is what they want to see. */
-                salesApi.pulse({ asOf: todayYMD() }),
+                /* Pulse compares the picked date range vs same range last
+                 * month / last year. Default range (1st-of-month → today)
+                 * yields the classic MTD comparison; any other range gives
+                 * a like-for-like custom-window comparison. */
+                salesApi.pulse({ from, to }),
                 salesApi.overview({ from, to }),
                 salesApi.branchesTrend({ from, to }),
             ]);
@@ -390,67 +391,75 @@ export const SalesDashboard = () => {
             </section>
 
             {/* ═══════════════════════════════════════════════════════════ */}
-            {/* 1.  TIME PULSE — MTD vs Last Month MTD vs Last Year MTD     */}
+            {/* 1.  TIME PULSE — MTD (default) or custom range vs LM / LY   */}
             {/* ═══════════════════════════════════════════════════════════ */}
-            <SectionHeader accent="var(--accent)">
-                Time Pulse · MTD vs last month / last year (through {prettyDate(pulse?.asOf || todayYMD())})
-            </SectionHeader>
-            <section className="rise d2" style={{ marginBottom: 24 }}>
-                <div className="kpi-grid sales-pulse-grid">
-                    {/* THIS MTD */}
-                    <article className="kpi-card" style={{ borderTop: '3px solid var(--accent)' }}>
-                        <div className="label">This MTD ({prettyDate(pulse?.thisMtd?.window?.from)} to {prettyDate(pulse?.thisMtd?.window?.to)})</div>
-                        <div className="value" title={fmtRsFull(pulse?.thisMtd?.totals?.value)}>
-                            {fmtRs(pulse?.thisMtd?.totals?.value)}
-                        </div>
-                        <p className="hint">
-                            {fmtN(pulse?.thisMtd?.totals?.bills)} bills · {fmtN(pulse?.thisMtd?.totals?.pieces)} pieces
-                            · avg <span title={fmtRsFull(pulse?.thisMtd?.totals?.avgTicket)}>{fmtRs(pulse?.thisMtd?.totals?.avgTicket)}</span>
-                        </p>
-                        <p className="hint" style={{ marginTop: 2 }}>
-                            {fmtN(pulse?.thisMtd?.totals?.branches)} showrooms · {fmtN(pulse?.thisMtd?.totals?.rsos)} RSOs active
-                        </p>
-                        <div style={{ marginTop: 10 }}>
-                            <CategoryMixBar cats={pulse?.thisMtd?.byCategory || []} height={6} />
-                        </div>
-                    </article>
+            {(() => {
+                const isRange = !!pulse?.rangeMode;
+                const thisLabel = isRange ? 'This range' : 'This MTD';
+                const lmLabel   = isRange ? 'Last month (same dates)' : 'Last Month MTD';
+                const lyLabel   = isRange ? 'Last year (same dates)'  : 'Last Year MTD';
+                const headerTitle = isRange
+                    ? `Time Pulse · range vs same window last month / last year`
+                    : `Time Pulse · MTD vs last month / last year (through ${prettyDate(pulse?.asOf || todayYMD())})`;
+                return (
+                    <>
+                        <SectionHeader accent="var(--accent)">{headerTitle}</SectionHeader>
+                        <section className="rise d2" style={{ marginBottom: 24 }}>
+                            <div className="kpi-grid sales-pulse-grid">
+                                {/* THIS */}
+                                <article className="kpi-card" style={{ borderTop: '3px solid var(--accent)' }}>
+                                    <div className="label">{thisLabel} ({prettyDate(pulse?.thisMtd?.window?.from)} to {prettyDate(pulse?.thisMtd?.window?.to)})</div>
+                                    <div className="value" title={fmtRsFull(pulse?.thisMtd?.totals?.value)}>
+                                        {fmtRs(pulse?.thisMtd?.totals?.value)}
+                                    </div>
+                                    <p className="hint">
+                                        {fmtN(pulse?.thisMtd?.totals?.bills)} bills · {fmtN(pulse?.thisMtd?.totals?.pieces)} pieces
+                                        · avg <span title={fmtRsFull(pulse?.thisMtd?.totals?.avgTicket)}>{fmtRs(pulse?.thisMtd?.totals?.avgTicket)}</span>
+                                    </p>
+                                    <p className="hint" style={{ marginTop: 2 }}>
+                                        {fmtN(pulse?.thisMtd?.totals?.branches)} showrooms · {fmtN(pulse?.thisMtd?.totals?.rsos)} RSOs active
+                                    </p>
+                                    <div style={{ marginTop: 10 }}>
+                                        <CategoryMixBar cats={pulse?.thisMtd?.byCategory || []} height={6} />
+                                    </div>
+                                </article>
 
-                    {/* LM MTD */}
-                    <article className="kpi-card">
-                        <div className="label">Last Month MTD ({prettyDate(pulse?.lmMtd?.window?.from)} to {prettyDate(pulse?.lmMtd?.window?.to)})</div>
-                        <div className="value" title={fmtRsFull(pulse?.lmMtd?.totals?.value)}>
-                            {fmtRs(pulse?.lmMtd?.totals?.value)}
-                        </div>
-                        <p className="hint" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <span>{fmtN(pulse?.lmMtd?.totals?.bills)} bills · {fmtN(pulse?.lmMtd?.totals?.pieces)} pieces</span>
-                            <span>vs this: <GrowthPill pct={pulse?.growth?.mom?.value} /></span>
-                        </p>
-                        <div style={{ marginTop: 10 }}>
-                            <CategoryMixBar cats={pulse?.lmMtd?.byCategory || []} height={6} />
-                        </div>
-                    </article>
+                                {/* LAST MONTH */}
+                                <article className="kpi-card">
+                                    <div className="label">{lmLabel} ({prettyDate(pulse?.lmMtd?.window?.from)} to {prettyDate(pulse?.lmMtd?.window?.to)})</div>
+                                    <div className="value" title={fmtRsFull(pulse?.lmMtd?.totals?.value)}>
+                                        {fmtRs(pulse?.lmMtd?.totals?.value)}
+                                    </div>
+                                    <p className="hint" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                        <span>{fmtN(pulse?.lmMtd?.totals?.bills)} bills · {fmtN(pulse?.lmMtd?.totals?.pieces)} pieces</span>
+                                        <span>vs this: <GrowthPill pct={pulse?.growth?.mom?.value} /></span>
+                                    </p>
+                                    <div style={{ marginTop: 10 }}>
+                                        <CategoryMixBar cats={pulse?.lmMtd?.byCategory || []} height={6} />
+                                    </div>
+                                </article>
 
-                    {/* LY MTD */}
-                    <article className="kpi-card">
-                        <div className="label">Last Year MTD ({prettyDate(pulse?.lyMtd?.window?.from)} to {prettyDate(pulse?.lyMtd?.window?.to)})</div>
-                        <div className="value" title={fmtRsFull(pulse?.lyMtd?.totals?.value)}>
-                            {fmtRs(pulse?.lyMtd?.totals?.value)}
-                        </div>
-                        <p className="hint" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <span>{fmtN(pulse?.lyMtd?.totals?.bills)} bills · {fmtN(pulse?.lyMtd?.totals?.pieces)} pieces</span>
-                            <span>vs this: <GrowthPill pct={pulse?.growth?.yoy?.value} /></span>
-                        </p>
-                        <div style={{ marginTop: 10 }}>
-                            <CategoryMixBar cats={pulse?.lyMtd?.byCategory || []} height={6} />
-                        </div>
-                    </article>
-                </div>
+                                {/* LAST YEAR */}
+                                <article className="kpi-card">
+                                    <div className="label">{lyLabel} ({prettyDate(pulse?.lyMtd?.window?.from)} to {prettyDate(pulse?.lyMtd?.window?.to)})</div>
+                                    <div className="value" title={fmtRsFull(pulse?.lyMtd?.totals?.value)}>
+                                        {fmtRs(pulse?.lyMtd?.totals?.value)}
+                                    </div>
+                                    <p className="hint" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                        <span>{fmtN(pulse?.lyMtd?.totals?.bills)} bills · {fmtN(pulse?.lyMtd?.totals?.pieces)} pieces</span>
+                                        <span>vs this: <GrowthPill pct={pulse?.growth?.yoy?.value} /></span>
+                                    </p>
+                                    <div style={{ marginTop: 10 }}>
+                                        <CategoryMixBar cats={pulse?.lyMtd?.byCategory || []} height={6} />
+                                    </div>
+                                </article>
+                            </div>
 
                 {/* Per-category MoM + YoY growth strip */}
                 <div className="panel" style={{ marginTop: 14, padding: 14 }}>
                     <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase',
                                   letterSpacing: '0.24em', marginBottom: 10, fontWeight: 600 }}>
-                        Category-level growth (MTD value)
+                        Category-level growth ({isRange ? 'range value' : 'MTD value'})
                     </div>
                     <div style={{
                         display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
@@ -532,6 +541,9 @@ export const SalesDashboard = () => {
                     </div>
                 )}
             </section>
+                    </>
+                );
+            })()}
 
             {/* ═══════════════════════════════════════════════════════════ */}
             {/* 2.  YESTERDAY + TODAY snapshot with main-cat ratio          */}

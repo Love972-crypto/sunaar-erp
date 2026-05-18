@@ -194,12 +194,20 @@ export const getBranchesList = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
-// ─── GET /api/sales/pulse?asOf=YYYY-MM-DD&cat=… ──────────────────────
-//     MTD vs same-MTD last month vs same-MTD last year + growth %.
+// ─── GET /api/sales/pulse?asOf=YYYY-MM-DD&from=YYYY-MM-DD&to=YYYY-MM-DD&cat=…
+//     Default: MTD vs same-MTD last month vs same-MTD last year.
+//     When from+to are passed, those become "this window" and LM/LY shift
+//     by the same date range — so the comparison reflects whatever range
+//     the user picked, not a fixed MTD.
 export const getPulse = async (req, res) => {
     try {
+        const range = parseRange(req);
         const data = await insights.pulseInsights({
-            user: req.user, asOf: safeYmd(req.query.asOf), cat: catParam(req),
+            user: req.user,
+            asOf: safeYmd(req.query.asOf),
+            from: range.from,
+            to:   range.to,
+            cat:  catParam(req),
         });
         ok(res, data);
     } catch (err) { fail(res, err); }

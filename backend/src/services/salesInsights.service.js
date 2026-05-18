@@ -469,35 +469,61 @@ const clampDay = (y, m /* 1-12 */, d) => {
 };
 const ymd = (y, m, d) => `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
 
-/** Three same-day-of-month windows: this MTD, last-month-MTD, last-year-MTD.
- *  Used to compute MoM and YoY growth at category granularity.
+/** Three windows: "this", "last month (same window)", "last year (same window)".
+ *  Two modes:
+ *    - MTD mode (default): use asOf (defaults to yesterday IST). Windows are
+ *      1st-of-month → asOf, then shifted back 1 month / 1 year.
+ *    - Range mode: when both `from` and `to` are provided, they are the
+ *      "this" window verbatim. LM/LY windows shift both ends back by
+ *      1 month / 1 year (day clamped to month length).
  *  When `cat` is supplied, all queries are scoped to that main_category. */
-export const pulseInsights = async ({ user, asOf, cat = null } = {}) => {
-    /* asOf defaults to YESTERDAY in IST (today is partial — exclude). */
+export const pulseInsights = async ({ user, asOf, from, to, cat = null } = {}) => {
+    /* asOf defaults to YESTERDAY in IST (today is partial — exclude).
+     * Only used in MTD mode below. */
     const todayIST = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
     let asOfStr = asOf || (() => {
-        const [y, m, d] = todayIST.split('-').map(Number);
-        const dt = new Date(Date.UTC(y, m - 1, d));
+        const [yy, mm, dd] = todayIST.split('-').map(Number);
+        const dt = new Date(Date.UTC(yy, mm - 1, dd));
         dt.setUTCDate(dt.getUTCDate() - 1);
         return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth()+1).padStart(2,'0')}-${String(dt.getUTCDate()).padStart(2,'0')}`;
     })();
 
-    const [y, m, d] = asOfStr.split('-').map(Number);
+    let thisFrom, thisTo, lmFrom, lmTo, lyFrom, lyTo;
+    const rangeMode = !!(from && to);
 
-    /* Window 1 — this MTD: 1st of THIS month → asOf */
-    const thisFrom = ymd(y, m, 1);
-    const thisTo   = asOfStr;
+    if (rangeMode) {
+        /* ─── Range mode — user picked a custom from/to ─────────────────
+         * "Last month" = both ends shifted back 1 month, day clamped.
+         * "Last year"  = both ends shifted back 1 year, day clamped. */
+        const [fy, fm, fd] = from.split('-').map(Number);
+        const [ty, tm, td] = to.split('-').map(Number);
+        thisFrom = from;
+        thisTo   = to;
 
-    /* Window 2 — same MTD last month (clamped) */
-    const lmY = m === 1 ? y - 1 : y;
-    const lmM = m === 1 ? 12    : m - 1;
-    const lmFrom = ymd(lmY, lmM, 1);
-    const lmTo   = ymd(lmY, lmM, clampDay(lmY, lmM, d));
+        const lmFy = fm === 1 ? fy - 1 : fy;
+        const lmFm = fm === 1 ? 12     : fm - 1;
+        const lmTy = tm === 1 ? ty - 1 : ty;
+        const lmTm = tm === 1 ? 12     : tm - 1;
+        lmFrom = ymd(lmFy, lmFm, clampDay(lmFy, lmFm, fd));
+        lmTo   = ymd(lmTy, lmTm, clampDay(lmTy, lmTm, td));
 
-    /* Window 3 — same MTD last year (clamped) */
-    const lyY = y - 1;
-    const lyFrom = ymd(lyY, m, 1);
-    const lyTo   = ymd(lyY, m, clampDay(lyY, m, d));
+        lyFrom = ymd(fy - 1, fm, clampDay(fy - 1, fm, fd));
+        lyTo   = ymd(ty - 1, tm, clampDay(ty - 1, tm, td));
+    } else {
+        /* ─── MTD mode (default) — 1st of month → asOf ─────────────────── */
+        const [y, m, d] = asOfStr.split('-').map(Number);
+        thisFrom = ymd(y, m, 1);
+        thisTo   = asOfStr;
+
+        const lmY = m === 1 ? y - 1 : y;
+        const lmM = m === 1 ? 12    : m - 1;
+        lmFrom = ymd(lmY, lmM, 1);
+        lmTo   = ymd(lmY, lmM, clampDay(lmY, lmM, d));
+
+        const lyY = y - 1;
+        lyFrom = ymd(lyY, m, 1);
+        lyTo   = ymd(lyY, m, clampDay(lyY, m, d));
+    }
 
     /* Query one window — totals + per-category breakdown */
     const windowData = async (from, to) => {
@@ -650,7 +676,7 @@ export const pulseInsights = async ({ user, asOf, cat = null } = {}) => {
         },
     };
 
-    return { asOf: asOfStr, cat, thisMtd, lmMtd, lyMtd, growth, comparable };
+    return { asOf: asOfStr, rangeMode, cat, thisMtd, lmMtd, lyMtd, growth, comparable };
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
