@@ -510,7 +510,9 @@ export const pulseInsights = async ({ user, asOf, cat = null } = {}) => {
                     COALESCE(SUM(finalsalepricewithtax), 0)::float AS value,
                     CASE WHEN COUNT(DISTINCT invno) > 0
                          THEN COALESCE(SUM(finalsalepricewithtax), 0) / COUNT(DISTINCT invno)
-                         ELSE 0 END::float                          AS avg_ticket
+                         ELSE 0 END::float                          AS avg_ticket,
+                    COUNT(DISTINCT _branch_id) FILTER (WHERE _branch_id IS NOT NULL)::int AS branches,
+                    COUNT(DISTINCT rsoname) FILTER (WHERE rsoname IS NOT NULL AND TRIM(rsoname) <> '')::int AS rsos
                   FROM sales.transactions ${whereSql}`, params),
             pool.query(`
                 SELECT COALESCE(_main_category, 'others')          AS cat,
@@ -538,6 +540,8 @@ export const pulseInsights = async ({ user, asOf, cat = null } = {}) => {
                 bills:     Number(t.bills)      || 0,
                 value:     grandValue,
                 avgTicket: Number(t.avg_ticket) || 0,
+                branches:  Number(t.branches)   || 0,
+                rsos:      Number(t.rsos)       || 0,
             },
             byCategory,
         };

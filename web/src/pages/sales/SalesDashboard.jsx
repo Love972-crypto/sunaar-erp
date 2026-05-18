@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState, Fragment } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { salesApi } from '../../api/sales.js';
 import {
-    IconBox, IconLayers, IconRing, IconGem, IconCircle,
     IconCalendar, IconRotate, IconSearch, IconDownload, IconReports,
     IconChevR, IconChevD,
 } from '../../components/ui/Icons.jsx';
@@ -57,10 +56,6 @@ const CAT_META = {
 const CAT_ORDER  = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
 const CAT_LABEL  = (slug) => CAT_META[slug]?.label || slug;
 const CAT_COLOR  = (slug) => CAT_META[slug]?.color || '#999';
-const CAT_ICON   = { 'gold-plain': IconRing, 'diamond': IconGem, 'pjws': IconCircle, 'other': IconBox };
-const CAT_ROUTE  = (shortSlug) =>
-    ({ 'gold-plain': '/sales/gold-plain', 'diamond': '/sales/diamond',
-       'pjws':       '/sales/pjws',       'other':   '/sales/other' }[shortSlug] || '/sales');
 
 /* ─── Tiny presentational components ───────────────────────────────── */
 
@@ -412,6 +407,9 @@ export const SalesDashboard = () => {
                             {fmtN(pulse?.thisMtd?.totals?.bills)} bills · {fmtN(pulse?.thisMtd?.totals?.pieces)} pieces
                             · avg <span title={fmtRsFull(pulse?.thisMtd?.totals?.avgTicket)}>{fmtRs(pulse?.thisMtd?.totals?.avgTicket)}</span>
                         </p>
+                        <p className="hint" style={{ marginTop: 2 }}>
+                            {fmtN(pulse?.thisMtd?.totals?.branches)} showrooms · {fmtN(pulse?.thisMtd?.totals?.rsos)} RSOs active
+                        </p>
                         <div style={{ marginTop: 10 }}>
                             <CategoryMixBar cats={pulse?.thisMtd?.byCategory || []} height={6} />
                         </div>
@@ -462,14 +460,24 @@ export const SalesDashboard = () => {
                             const t = pulse?.thisMtd?.byCategory?.find((c) => c.slug === slug);
                             const mom = pulse?.growth?.mom?.byCategory?.find((c) => c.slug === slug)?.pct;
                             const yoy = pulse?.growth?.yoy?.byCategory?.find((c) => c.slug === slug)?.pct;
+                            const share = Number(t?.pct || 0);
                             return (
                                 <div key={slug} style={{
                                     padding: '10px 12px', border: '1px solid var(--border)',
                                     borderRadius: 8, background: '#fff',
                                 }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-                                        <span style={{ width: 10, height: 10, borderRadius: 2, background: CAT_COLOR(slug) }} />
-                                        <strong style={{ fontSize: 13 }}>{CAT_LABEL(slug)}</strong>
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                                            <span style={{ width: 10, height: 10, borderRadius: 2, background: CAT_COLOR(slug) }} />
+                                            <strong style={{ fontSize: 13 }}>{CAT_LABEL(slug)}</strong>
+                                        </span>
+                                        <span style={{
+                                            fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999,
+                                            background: 'rgba(42, 29, 16, 0.06)', color: 'var(--text-muted)',
+                                            fontFamily: 'var(--font)', fontVariantNumeric: 'tabular-nums',
+                                        }} title={`${share.toFixed(1)}% of MTD total`}>
+                                            {share.toFixed(1)}%
+                                        </span>
                                     </div>
                                     <div style={{ fontSize: 16, fontWeight: 700, fontFamily: 'var(--font)', marginBottom: 4 }}
                                          title={fmtRsFull(t?.value)}>
@@ -648,80 +656,7 @@ export const SalesDashboard = () => {
             </section>
 
             {/* ═══════════════════════════════════════════════════════════ */}
-            {/* 3.  CUSTOM RANGE — KPI strip + category cards               */}
-            {/* ═══════════════════════════════════════════════════════════ */}
-            <SectionHeader>Custom Range ({prettyDate(from)} to {prettyDate(to)})</SectionHeader>
-            <section className="kpi-grid rise d2" style={{ marginBottom: 18 }}>
-                <article className="kpi-card">
-                    <div className="label">Sale value</div>
-                    <div className="value" title={fmtRsFull(range?.totals?.value)}>{fmtRs(range?.totals?.value)}</div>
-                    <p className="hint">Total in selected range.</p>
-                </article>
-                <article className="kpi-card">
-                    <div className="label">Pieces</div>
-                    <div className="value">{fmtN(range?.totals?.pieces)}</div>
-                    <p className="hint">Tag-level line items.</p>
-                </article>
-                <article className="kpi-card">
-                    <div className="label">Bills</div>
-                    <div className="value">{fmtN(range?.totals?.bills)}</div>
-                    <p className="hint">Unique invoices.</p>
-                </article>
-                <article className="kpi-card">
-                    <div className="label">Avg ticket</div>
-                    <div className="value" title={fmtRsFull(range?.totals?.avgTicket)}>{fmtRs(range?.totals?.avgTicket)}</div>
-                    <p className="hint">Per-bill average.</p>
-                </article>
-                <article className="kpi-card">
-                    <div className="label">Showrooms</div>
-                    <div className="value">{fmtN(range?.totals?.branches)}</div>
-                    <p className="hint">Branches with sales.</p>
-                </article>
-                <article className="kpi-card">
-                    <div className="label">RSOs active</div>
-                    <div className="value">{fmtN(range?.totals?.rsos)}</div>
-                    <p className="hint">{fmtN(range?.totals?.newCustRows)} new · {fmtN(range?.totals?.existingCustRows)} existing</p>
-                </article>
-            </section>
-
-            {/* Category cards (clickable) */}
-            <section className="rise d3" style={{ marginBottom: 18 }}>
-                <div className="cat-grid">
-                    {(range?.categories || []).map((c) => {
-                        const Icon = CAT_ICON[c.slug] || IconBox;
-                        return (
-                            <Link key={c.key} to={CAT_ROUTE(c.slug)} className="cat-card">
-                                <div className="cat-head">
-                                    <span className="cat-icon"><Icon size={16}/></span>
-                                    <span className="cat-label">{c.label}</span>
-                                    <span className="cat-arrow">›</span>
-                                </div>
-                                <div className="cat-stats">
-                                    <div className="cat-stat">
-                                        <span className="cs-num" title={fmtRsFull(c.value)}>{fmtRs(c.value)}</span>
-                                        <span className="cs-unit">sale value</span>
-                                    </div>
-                                    <div className="cat-stat">
-                                        <span className="cs-num">{fmtN(c.pieces)}</span>
-                                        <span className="cs-unit">pieces</span>
-                                    </div>
-                                </div>
-                                {c.pieces > 0 ? (
-                                    <div className="cat-age-meta">
-                                        <span className="age-pill is-fresh">{Number(c.pct || 0).toFixed(1)}%</span>
-                                        <span className="cat-avg">avg <span title={fmtRsFull(c.avgTicket)}>{fmtRs(c.avgTicket)}</span></span>
-                                    </div>
-                                ) : (
-                                    <div className="cat-empty">No sales in this range.</div>
-                                )}
-                            </Link>
-                        );
-                    })}
-                </div>
-            </section>
-
-            {/* ═══════════════════════════════════════════════════════════ */}
-            {/* 4.  13-MONTH TREND — expandable per month + TOTAL footer    */}
+            {/* 3.  13-MONTH TREND — expandable per month + TOTAL footer    */}
             {/* ═══════════════════════════════════════════════════════════ */}
             <section className="rise d3 panel" style={{ marginBottom: 18 }}>
                 <div className="panel-head">
