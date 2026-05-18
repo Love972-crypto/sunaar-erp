@@ -5,8 +5,15 @@
  * Usage:  node backend/scripts/diagnose-may-1-17.mjs
  * Safe to re-run; read-only. */
 
-import 'dotenv/config';
+import { config as loadEnv } from 'dotenv';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import pg from 'pg';
+
+/* .env lives at backend/.env. Resolve absolute path so the script works
+ * regardless of CWD (cron / repo root / backend dir / whatever). */
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+loadEnv({ path: path.resolve(__dirname, '..', '.env') });
 
 const { Pool } = pg;
 const pool = new Pool({

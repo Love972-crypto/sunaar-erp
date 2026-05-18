@@ -10,9 +10,18 @@
  *
  * Safe to re-run; replaceMonth is idempotent (delete + insert in a single tx). */
 
-import 'dotenv/config';
-import { syncMonth } from '../src/services/sales.service.js';
-import { pool } from '../src/config/db.js';
+import { config as loadEnv } from 'dotenv';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+/* .env lives at backend/.env. Load it BEFORE importing the backend
+ * services below, otherwise mssql.js / db.js will see undefined env
+ * vars at module-evaluation time. */
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+loadEnv({ path: path.resolve(__dirname, '..', '.env') });
+
+const { syncMonth } = await import('../src/services/sales.service.js');
+const { pool }      = await import('../src/config/db.js');
 
 const MONTH = '2026-05';
 
