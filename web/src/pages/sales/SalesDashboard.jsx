@@ -192,6 +192,11 @@ export const SalesDashboard = () => {
     const [openBranches, setOpenBranches] = useState({});
     const [openMonths, setOpenMonths]     = useState({});
 
+    /* Date-wise trend per-row expansion: open flag + lazy-loaded
+     * per-branch breakdown cache keyed by YYYY-MM-DD. */
+    const [openDates, setOpenDates]       = useState({});
+    const [dateDetails, setDateDetails]   = useState({});
+
     const [busyExport, setBusyExport]   = useState(null);
 
     /* (yesterdayStr removed — pulse now uses today as asOf) */
@@ -373,6 +378,39 @@ export const SalesDashboard = () => {
         setOpenBranches((s) => ({ ...s, [key]: !s[key] }));
     const toggleMonth = (m) =>
         setOpenMonths((s) => ({ ...s, [m]: !s[m] }));
+
+    /* Toggle a date row in the Date-wise Trend table. First open per date
+     * lazy-fetches per-branch totals for that single day (cached under
+     * dateDetails[date] so re-opens are free). */
+    const toggleDate = async (date) => {
+        const isOpen = !!openDates[date];
+        setOpenDates((s) => ({ ...s, [date]: !isOpen }));
+        if (isOpen) return;                         // closing — no fetch
+        if (dateDetails[date]?.branches) return;    // already cached
+        setDateDetails((s) => ({ ...s, [date]: { busy: true, branches: null } }));
+        try {
+            const r = await salesApi.branches({
+                from: date, to: date, page: 1, perPage: 100, sortBy: 'value',
+            });
+            setDateDetails((s) => ({
+                ...s,
+                [date]: { busy: false, branches: r.rows || [] },
+            }));
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Could not load date breakdown.'));
+            setDateDetails((s) => ({
+                ...s,
+                [date]: { busy: false, branches: [], error: true },
+            }));
+        }
+    };
+
+    /* When the range picker changes, the daily-trend list changes so old
+     * cached per-date branch data is no longer relevant; reset both. */
+    useEffect(() => {
+        setOpenDates({});
+        setDateDetails({});
+    }, [from, to]);
 
     /* Open RSO detail page; keep current from/to so Back returns here. */
     const openRsoDetail = (name) => {
@@ -702,15 +740,89 @@ export const SalesDashboard = () => {
                             </tr>
                         </thead>
                         <tbody>
-                            {dailyTrendWithTotal.list.map((d) => (
-                                <tr key={d.date}>
-                                    <td><strong>{prettyDate(d.date)}</strong></td>
-                                    <td className="num">{fmtN(d.pieces)}</td>
-                                    <td className="num">{fmtN(d.bills)}</td>
-                                    <td className="num" title={fmtRsFull(d.value)}>{fmtRs(d.value)}</td>
-                                    <td className="num" title={fmtRsFull(d.avgTicket)}>{fmtRs(d.avgTicket)}</td>
-                                </tr>
-                            ))}
+                            {dailyTrendWithTotal.list.map((d) => {
+                                const isOpen  = !!openDates[d.date];
+                                const detail  = dateDetails[d.date];
+                                const dayTot  = Number(d.value) || 0;
+                                return (
+                                    <Fragment key={d.date}>
+                                        <tr style={{ cursor: 'pointer' }}
+                                            onClick={() => toggleDate(d.date)}
+                                            title={isOpen ? 'Hide showroom breakdown' : 'Show showroom breakdown'}>
+                                            <td>
+                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                                                    {isOpen ? <IconChevD size={12}/> : <IconChevR size={12}/>}
+                                                    <strong>{prettyDate(d.date)}</strong>
+                                                </span>
+                                            </td>
+                                            <td className="num">{fmtN(d.pieces)}</td>
+                                            <td className="num">{fmtN(d.bills)}</td>
+                                            <td className="num" title={fmtRsFull(d.value)}>{fmtRs(d.value)}</td>
+                                            <td className="num" title={fmtRsFull(d.avgTicket)}>{fmtRs(d.avgTicket)}</td>
+                                        </tr>
+                                        {isOpen && (
+                                            <tr style={{ background: '#fafbfc' }}>
+                                                <td colSpan={5}>
+                                                    <div style={{ padding: '8px 6px 12px' }}>
+                                                        <div style={{ fontSize: 9.5, color: 'var(--text-muted)',
+                                                                       textTransform: 'uppercase', letterSpacing: '0.22em',
+                                                                       marginBottom: 8, fontWeight: 600 }}>
+                                                            {prettyDate(d.date)} — showroom breakdown
+                                                        </div>
+                                                        {detail?.busy ? (
+                                                            <div style={{ padding: '6px 4px', fontSize: 11, color: 'var(--text-muted)' }}>
+                                                                Loading showroom breakdown…
+                                                            </div>
+                                                        ) : detail?.branches?.length ? (
+                                                            <table className="data-table" style={{ background: '#fff' }}>
+                                                                <thead>
+                                                                    <tr>
+                                                                        <th>Showroom</th>
+                                                                        <th className="num">Bills</th>
+                                                                        <th className="num">Pieces</th>
+                                                                        <th className="num">Sale value</th>
+                                                                        <th className="num">Share</th>
+                                                                        <th className="num">Avg ticket</th>
+                                                                    </tr>
+                                                                </thead>
+                                                                <tbody>
+                                                                    {detail.branches.map((b) => {
+                                                                        const v   = Number(b.value) || 0;
+                                                                        const pct = dayTot > 0 ? (v / dayTot) * 100 : 0;
+                                                                        const code = b.key || b.code || b.name;
+                                                                        return (
+                                                                            <tr key={`${d.date}-${code}`}
+                                                                                onClick={(e) => { e.stopPropagation(); openBranchDetail(code); }}
+                                                                                style={{ cursor: code && code !== '—' ? 'pointer' : 'default' }}
+                                                                                title={code && code !== '—' ? 'Open showroom profile' : ''}>
+                                                                                <td>
+                                                                                    <strong style={{ color: code && code !== '—' ? 'var(--accent)' : 'inherit' }}>{code}</strong>
+                                                                                    {b.name && b.name !== code && (
+                                                                                        <span style={{ color: 'var(--text-muted)', marginLeft: 6 }}>— {b.name}</span>
+                                                                                    )}
+                                                                                </td>
+                                                                                <td className="num">{fmtN(b.bills)}</td>
+                                                                                <td className="num">{fmtN(b.pieces)}</td>
+                                                                                <td className="num" title={fmtRsFull(v)}>{fmtRs(v)}</td>
+                                                                                <td className="num">{pct.toFixed(1)}%</td>
+                                                                                <td className="num" title={fmtRsFull(b.avgTicket)}>{fmtRs(b.avgTicket)}</td>
+                                                                            </tr>
+                                                                        );
+                                                                    })}
+                                                                </tbody>
+                                                            </table>
+                                                        ) : (
+                                                            <div style={{ padding: '6px 4px', fontSize: 11, color: 'var(--text-muted)' }}>
+                                                                {detail?.error ? 'Could not load breakdown.' : 'No showroom data for this date.'}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        )}
+                                    </Fragment>
+                                );
+                            })}
                             {!dailyTrendWithTotal.list.length && (
                                 <tr><td colSpan={5} className="empty">No sales in this range.</td></tr>
                             )}
