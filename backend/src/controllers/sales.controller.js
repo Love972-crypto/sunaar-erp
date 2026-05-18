@@ -325,55 +325,6 @@ export const getRsoAuditSummary = async (req, res) => {
 // ─── POST /api/sales/rso-audit/review ────────────────────────────────
 //     Admin marks a (sale_date, invno, tagid) as reviewed/OK.
 //     Body: { sale_date, invno, tagid, note? }
-export const getSaleAdjustments = async (req, res) => {
-    try {
-        const data = await insights.saleAdjustmentsSummary({
-            user: req.user,
-            from: safeYmd(req.query.from),
-            to: safeYmd(req.query.to),
-            detectedFrom: safeYmd(req.query.detectedFrom),
-            detectedTo: safeYmd(req.query.detectedTo),
-            page: Math.max(1, Number(req.query.page) || 1),
-            perPage: Math.min(Math.max(1, Number(req.query.perPage) || 20),
-                              isAdminRole(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER),
-        });
-        ok(res, data);
-    } catch (err) { fail(res, err); }
-};
-
-// ─── GET /api/sales/sale-adjustments/drill?saleDate&code&detectedFrom&detectedTo
-//     Per-bill + per-RSO breakdown for one (sale_date, code) backdate group.
-export const getSaleAdjustmentsDrill = async (req, res) => {
-    try {
-        const data = await insights.saleAdjustmentsDrill({
-            user: req.user,
-            saleDate:     safeYmd(req.query.saleDate),
-            code:         String(req.query.code || '').trim(),
-            detectedFrom: safeYmd(req.query.detectedFrom),
-            detectedTo:   safeYmd(req.query.detectedTo),
-        });
-        ok(res, data);
-    } catch (err) { fail(res, err); }
-};
-
-// ─── POST /api/sales/sale-adjustments/wipe  (admin only)
-//     Truncate sales.sale_adjustments. Used to reset the back-date table
-//     when accumulated cumulative-bug data needs a clean slate. Going
-//     forward the dedupe + 7-day retention keep it healthy.
-export const wipeSaleAdjustments = async (req, res) => {
-    try {
-        const { pool } = await import('../config/db.js');
-        const before = await pool.query(`SELECT COUNT(*)::int AS n FROM sales.sale_adjustments`);
-        await pool.query(`TRUNCATE sales.sale_adjustments RESTART IDENTITY`);
-        ok(res, {
-            wiped: true,
-            rows_before: before.rows[0].n,
-            rows_after:  0,
-            message: 'Back-date history cleared. Future syncs will repopulate cleanly.',
-        });
-    } catch (err) { fail(res, err); }
-};
-
 export const postRsoAuditReview = async (req, res) => {
     try {
         const sale_date = String(req.body?.sale_date || '').slice(0, 10);

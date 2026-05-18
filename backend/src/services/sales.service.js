@@ -205,7 +205,7 @@ export const syncDate = async (yyyyMMdd, { source = 'intraday-cron' } = {}) => {
     const ms = Date.now() - t0;
     console.log(`[sales-intraday] ${yyyyMMdd}  ${spRows.length} SP rows in ${ms}ms`);
     const result = await replaceDay(yyyyMMdd, spRows, { source });
-    console.log(`[sales-intraday] ${yyyyMMdd}  deleted=${result.deleted} inserted=${result.inserted} adjustments=${result.saleAdjustmentsDetected || 0}`);
+    console.log(`[sales-intraday] ${yyyyMMdd}  deleted=${result.deleted} inserted=${result.inserted}`);
     return { ...result, spMs: ms };
 };
 
@@ -223,7 +223,6 @@ export const syncRecentWindow = async ({
         results,
         inserted: results.reduce((sum, r) => sum + (Number(r.inserted) || 0), 0),
         deleted:  results.reduce((sum, r) => sum + (Number(r.deleted) || 0), 0),
-        saleAdjustmentsDetected: results.reduce((sum, r) => sum + (Number(r.saleAdjustmentsDetected) || 0), 0),
         success: results.every((r) => r.success),
     };
 };

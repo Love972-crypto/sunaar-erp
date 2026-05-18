@@ -390,8 +390,7 @@ textarea {
 
 .kpi-card .value,
 .cat-stat .cs-num,
-.sales-daily-card-value,
-.sales-adjustment-total {
+.sales-daily-card-value {
     font-size: var(--fs-kpi);
     line-height: var(--lh-tight);
     font-weight: 850;
@@ -561,8 +560,7 @@ textarea {
 
 .table-wrap,
 .dt-wrap,
-.norms-grid-wrap,
-.sales-adjustments-table {
+.norms-grid-wrap {
     width: 100%;
     max-width: 100%;
     min-width: 0;

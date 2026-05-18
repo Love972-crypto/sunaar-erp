@@ -58,18 +58,6 @@ export const salesApi = {
     vendors:      (args = {}) => paginated('/sales/vendors',      args),
     transactions: (args = {}) => paginated('/sales/transactions', args),
 
-    saleAdjustmentsDrill: ({ saleDate, code, detectedFrom, detectedTo } = {}) =>
-        api.get(`/sales/sale-adjustments/drill${buildQS({ saleDate, code, detectedFrom, detectedTo })}`,
-                { timeout: 60_000 }).then(r => r.data),
-
-    /* Admin-only — wipe entire back-date history table. */
-    saleAdjustmentsWipe: () =>
-        api.post('/sales/sale-adjustments/wipe', {}).then(r => r.data),
-
-    saleAdjustments: ({ from, to, detectedFrom, detectedTo, page, perPage } = {}) =>
-        api.get(`/sales/sale-adjustments${buildQS({ from, to, detectedFrom, detectedTo, page, perPage })}`,
-                { timeout: 60_000 }).then(r => r.data),
-
     rsoAudit: ({ from, to, page, perPage, q, rso, sale_date, invno, tagid } = {}) =>
         api.get(`/sales/rso-audit${buildQS({ from, to, page, perPage, q, rso, sale_date, invno, tagid })}`,
                 { timeout: 60_000 }).then(r => r.data),

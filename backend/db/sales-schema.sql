@@ -188,35 +188,6 @@ COMMENT ON SCHEMA sales IS 'Sales transactions partitioned by month (sale_date)'
 COMMENT ON TABLE  sales.transactions IS 'Per-line-item sales from SP_GetTagWiseSaleDetailsHo. Monthly partitions auto-created.';
 COMMENT ON TABLE  sales.sync_log IS 'Audit log of each month backfill / daily sync.';
 
-/* Back-dated sale audit.
-   When a later sync discovers that an older sale_date gained/removed/changed
-   rows, this table stores the delta. The main transactions table remains the
-   source of truth, so sale_date totals stay correct; this table answers
-   "what was posted later, and when did we detect it?". */
-CREATE TABLE IF NOT EXISTS sales.sale_adjustments (
-    id                     BIGSERIAL   PRIMARY KEY,
-    sale_date              DATE        NOT NULL,
-    detected_business_date DATE        NOT NULL,
-    detected_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    source                 TEXT,
-    change_type            TEXT        NOT NULL, -- late_add | removed | value_change
-    code                   TEXT,
-    invno                  TEXT        NOT NULL,
-    tagid                  TEXT        NOT NULL,
-    qty                    INTEGER     NOT NULL DEFAULT 0,
-    old_value              NUMERIC(14,2),
-    new_value              NUMERIC(14,2),
-    delta_value            NUMERIC(14,2),
-    old_rso                TEXT,
-    new_rso                TEXT,
-    sync_log_id            BIGINT
-);
-CREATE INDEX IF NOT EXISTS idx_sale_adjustments_sale_date ON sales.sale_adjustments (sale_date);
-CREATE INDEX IF NOT EXISTS idx_sale_adjustments_detected  ON sales.sale_adjustments (detected_business_date, detected_at DESC);
-CREATE INDEX IF NOT EXISTS idx_sale_adjustments_bill      ON sales.sale_adjustments (invno, tagid);
-COMMENT ON TABLE sales.sale_adjustments IS
-    'Back-dated sale deltas detected by rolling sales syncs.';
-
 /* ─── Per-branch per-day completeness tracker ──────────────────────────
    One row per (sale_date, branch_code).  Refreshed atomically inside
    replaceDay() / replaceMonth() — after the main transactions DELETE +

@@ -31,7 +31,7 @@ const sep  = (ch = '─') => console.log('  ' + ch.repeat(60));
 try {
     console.log(`\n  Force re-syncing ${MONTH} from MSSQL SP → PG ...`);
     console.log('  This deletes all rows for the month and re-inserts fresh from SP.');
-    console.log('  Existing sale_adjustments / rso_changes will be re-detected.\n');
+    console.log('  Existing rso_changes will be re-detected.\n');
 
     const t0 = Date.now();
     const r = await syncMonth(MONTH, { source: 'manual-force' });
@@ -45,7 +45,6 @@ try {
     console.log(`  Deleted       : ${fmtN(r.deleted)}`);
     console.log(`  Inserted      : ${fmtN(r.inserted)}`);
     console.log(`  RSO changes   : ${fmtN(r.rsoChangesDetected)}`);
-    console.log(`  Sale adjusts  : ${fmtN(r.saleAdjustmentsDetected)}`);
     console.log(`  SP duration   : ${(r.spMs / 1000).toFixed(1)}s`);
     console.log(`  Total runtime : ${(ms / 1000).toFixed(1)}s`);
     sep();

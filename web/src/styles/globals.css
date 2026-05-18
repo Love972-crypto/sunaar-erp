@@ -8453,23 +8453,6 @@ textarea {
     color: var(--text-muted);
 }
 .rso-audit-error { border: 1px solid rgba(185, 28, 28, 0.22); color: #b91c1c; }
-.sales-adjustment-total {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 42px;
-    padding: 0 14px;
-    border-radius: 9px;
-    border: 1px solid rgba(42, 29, 16, 0.12);
-    background: #fbf6ec;
-    font-family: var(--font);
-    font-size: 18px;
-    font-weight: 900;
-    font-variant-numeric: tabular-nums;
-}
-.sales-adjustments-table {
-    max-height: 320px;
-}
 
 @media (min-width: 981px) {
     .sales-page .sales-range-controls,
@@ -9946,7 +9929,7 @@ body { font-size: var(--fs-body-3) !important; }
 }
 
 /* ════════════════════════════════════════════════════════════════════════
-   R4.4 — Section eyebrows (Time Pulse / Daily Showroom Mix / Back-date Watch …)
+   R4.4 — Section eyebrows (Time Pulse / Daily Showroom Mix / Custom Range …)
    ~60% smaller than before. These are the all-caps tracking-wide lines
    between panels.
    ──────────────────────────────────────────────────────────────────────── */

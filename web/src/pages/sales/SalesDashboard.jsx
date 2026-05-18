@@ -9,7 +9,6 @@ import {
     IconChevR, IconChevD,
 } from '../../components/ui/Icons.jsx';
 import { Pagination } from '../../components/ui/Pagination.jsx';
-import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
 import { SalesGridColGroup } from '../../components/sales/SalesGridColGroup.jsx';
 import {
@@ -184,13 +183,6 @@ export const SalesDashboard = () => {
     const [dailyDate, setDailyDate]     = useState(todayYMD());
     const [daily, setDaily]             = useState(null);
     const [busyDaily, setBusyDaily]     = useState(false);
-    const [adjustments, setAdjustments] = useState(null);
-    /* Back-date row expansion: key = "saleDate::code", value = { busy, rows } */
-    const [adjDrill, setAdjDrill]       = useState({});
-    /* Reset back-date history modal state (admin / super_admin only) */
-    const [resetOpen, setResetOpen]     = useState(false);
-    const [resetBusy, setResetBusy]     = useState(false);
-    const canResetAdjustments           = ['super_admin', 'admin'].includes(user?.role);
 
     /* RSO + Branch leaderboards (with cat mix) */
     const [rs, setRs]                   = useState(null);
@@ -224,16 +216,6 @@ export const SalesDashboard = () => {
             setPulse(p);
             setRange(r);
             setGrid(g);
-            const today = todayYMD();
-            const adj = await salesApi.saleAdjustments({
-                from,
-                to,
-                detectedFrom: today,
-                detectedTo: today,
-                page: 1,
-                perPage: 6,
-            });
-            setAdjustments(adj);
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not load sales dashboard.'));
         } finally { setBusy(false); }
@@ -389,47 +371,6 @@ export const SalesDashboard = () => {
     const openBranchDetail = (code) => {
         if (!code || code === '—') return;
         navigate(`/sales/branch/${encodeURIComponent(code)}?from=${from}&to=${to}`);
-    };
-
-    /* Toggle one expanded row in the Back-date Watch panel; fetch drill
-     * data on first open and cache it under the (sale_date::code) key. */
-    const toggleAdjDrill = async (saleDate, code) => {
-        const key = `${saleDate}::${code}`;
-        const cur = adjDrill[key];
-        if (cur && cur.open) {
-            setAdjDrill((s) => ({ ...s, [key]: { ...s[key], open: false } }));
-            return;
-        }
-        if (cur && cur.rows) {
-            setAdjDrill((s) => ({ ...s, [key]: { ...s[key], open: true } }));
-            return;
-        }
-        setAdjDrill((s) => ({ ...s, [key]: { open: true, busy: true, rows: null } }));
-        try {
-            const today = todayYMD();
-            const r = await salesApi.saleAdjustmentsDrill({
-                saleDate, code, detectedFrom: today, detectedTo: today,
-            });
-            setAdjDrill((s) => ({ ...s, [key]: { open: true, busy: false, rows: r.rows || [] } }));
-        } catch (err) {
-            setAdjDrill((s) => ({ ...s, [key]: { open: false, busy: false, rows: null } }));
-            toast.error(getApiErrorMessage(err, 'Could not load drill-down.'));
-        }
-    };
-
-    /* Reset back-date history — admin/super_admin only.
-     * Truncates sales.sale_adjustments on backend, reloads dashboard data. */
-    const confirmResetAdjustments = async () => {
-        if (!canResetAdjustments || resetBusy) return;
-        setResetBusy(true);
-        try {
-            const r = await salesApi.saleAdjustmentsWipe();
-            toast.success(`${r.rows_before} legacy rows cleared. Fresh tracking starts now.`);
-            setResetOpen(false);
-            await loadCore();
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Reset failed.'));
-        } finally { setResetBusy(false); }
     };
 
     /* ═══════════════════════════════════════════════════════════════════ */
@@ -709,164 +650,6 @@ export const SalesDashboard = () => {
             {/* ═══════════════════════════════════════════════════════════ */}
             {/* 3.  CUSTOM RANGE — KPI strip + category cards               */}
             {/* ═══════════════════════════════════════════════════════════ */}
-            <SectionHeader>Back-date Watch ({prettyDate(todayYMD())})</SectionHeader>
-            <section className="rise d2 panel sales-adjustments-panel" style={{ marginBottom: 24 }}>
-                <div className="panel-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
-                    <div style={{ flex: 1, minWidth: 200 }}>
-                        <h3>Sales back-dated today</h3>
-                        <p>Showrooms that posted sales today for earlier dates. Net change only.</p>
-                    </div>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                        {canResetAdjustments && (
-                            <button type="button"
-                                    onClick={() => setResetOpen(true)}
-                                    className="btn btn-ghost"
-                                    title="Reset back-date history (admin only)"
-                                    style={{ padding: '7px 14px', fontSize: 10 }}>
-                                Reset history
-                            </button>
-                        )}
-                        <strong className="sales-adjustment-total" title={fmtRsFull(adjustments?.head?.delta_value)}>
-                            {(adjustments?.head?.delta_value ?? 0) >= 0 ? '+' : '−'}
-                            {fmtRs(Math.abs(adjustments?.head?.delta_value || 0))}
-                        </strong>
-                    </div>
-                </div>
-                {(() => {
-                    /* Collapse late_add + removed + value_change for the same
-                     * (detected, sale_date, code) into ONE net row.
-                     * Filter micro-noise from SP shuffling. */
-                    const NOISE_THRESHOLD = 10_000;
-                    const groups = new Map();
-                    for (const r of (adjustments?.rows || [])) {
-                        const key = `${r.detected_business_date}::${r.sale_date}::${r.code}`;
-                        if (!groups.has(key)) {
-                            groups.set(key, {
-                                detected: r.detected_business_date,
-                                sale_date: r.sale_date,
-                                code: r.code,
-                                added_value: 0, removed_value: 0, changed_value: 0,
-                                bills: 0,
-                            });
-                        }
-                        const g = groups.get(key);
-                        g.bills = Math.max(g.bills, Number(r.bills) || 0);
-                        const v = Number(r.delta_value) || 0;
-                        if (r.change_type === 'late_add')     g.added_value   += v;
-                        else if (r.change_type === 'removed') g.removed_value += v;
-                        else                                  g.changed_value += v;
-                    }
-                    const collapsed = [...groups.values()]
-                        .map((g) => ({ ...g, net: g.added_value + g.removed_value + g.changed_value }))
-                        .filter((g) => Math.abs(g.net) >= NOISE_THRESHOLD)
-                        .sort((a, b) => Math.abs(b.net) - Math.abs(a.net));
-
-                    if (!collapsed.length) {
-                        return <div className="empty">No material back-date sales detected today.</div>;
-                    }
-
-                    return (
-                        <div className="table-wrap sales-adjustments-table">
-                            <table className="data-table">
-                                <thead>
-                                    <tr>
-                                        <th></th>
-                                        <th>Sale date</th>
-                                        <th>Showroom</th>
-                                        <th className="num">Bills</th>
-                                        <th className="num">Net change</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {collapsed.map((g, i) => {
-                                        const isPositive = g.net >= 0;
-                                        const sign       = isPositive ? '+' : '−';
-                                        const color      = isPositive ? '#16a34a' : '#dc2626';
-                                        const breakdown  = `Added ${fmtRsFull(g.added_value)} · Removed ${fmtRsFull(g.removed_value)}${g.changed_value ? ' · Adjusted ' + fmtRsFull(g.changed_value) : ''}`;
-                                        const drillKey   = `${g.sale_date}::${g.code}`;
-                                        const drill      = adjDrill[drillKey];
-                                        const isOpen     = !!drill?.open;
-                                        return (
-                                            <Fragment key={`${g.detected}-${g.sale_date}-${g.code}-${i}`}>
-                                                <tr style={{ cursor: 'pointer' }}
-                                                    onClick={() => toggleAdjDrill(g.sale_date, g.code)}
-                                                    title={isOpen ? 'Hide bill-level breakdown' : 'Show bill / RSO breakdown'}>
-                                                    <td style={{ width: 22 }}>
-                                                        {isOpen ? <IconChevD size={11}/> : <IconChevR size={11}/>}
-                                                    </td>
-                                                    <td>{prettyDate(g.sale_date)}</td>
-                                                    <td><strong>{g.code}</strong></td>
-                                                    <td className="num">{fmtN(g.bills)}</td>
-                                                    <td className="num" style={{ color, fontWeight: 700 }} title={fmtRsFull(g.net) + ' — ' + breakdown}>
-                                                        {sign}{fmtRs(Math.abs(g.net))}
-                                                    </td>
-                                                </tr>
-                                                {isOpen && (
-                                                    <tr style={{ background: '#fafbfc' }}>
-                                                        <td></td>
-                                                        <td colSpan={4}>
-                                                            {drill?.busy ? (
-                                                                <div style={{ padding: '10px 6px', color: 'var(--text-muted)', fontSize: 11 }}>
-                                                                    Loading bill / RSO breakdown…
-                                                                </div>
-                                                            ) : (drill?.rows?.length ? (
-                                                                <div style={{ padding: '8px 4px 12px' }}>
-                                                                    <div style={{ fontSize: 9.5, color: 'var(--text-muted)',
-                                                                                  textTransform: 'uppercase', letterSpacing: '0.22em',
-                                                                                  marginBottom: 6, fontWeight: 600 }}>
-                                                                        Per-bill breakdown · {drill.rows.length} rows
-                                                                    </div>
-                                                                    <table className="data-table" style={{ background: '#fff' }}>
-                                                                        <thead>
-                                                                            <tr>
-                                                                                <th>Bill</th>
-                                                                                <th>RSO</th>
-                                                                                <th className="num">+Added</th>
-                                                                                <th className="num">−Removed</th>
-                                                                                <th className="num">Net</th>
-                                                                            </tr>
-                                                                        </thead>
-                                                                        <tbody>
-                                                                            {drill.rows.map((d, j) => {
-                                                                                const np = (d.net || 0) >= 0;
-                                                                                return (
-                                                                                    <tr key={`${d.invno}-${d.rso}-${j}`}>
-                                                                                        <td><strong>{d.invno}</strong></td>
-                                                                                        <td>{d.rso}</td>
-                                                                                        <td className="num" title={fmtRsFull(d.added)}>
-                                                                                            {d.added > 0 ? `+${fmtRs(d.added)}` : '—'}
-                                                                                        </td>
-                                                                                        <td className="num" title={fmtRsFull(d.removed)}>
-                                                                                            {d.removed < 0 ? fmtRs(d.removed) : '—'}
-                                                                                        </td>
-                                                                                        <td className="num" style={{ color: np ? '#16a34a' : '#dc2626', fontWeight: 700 }}
-                                                                                            title={fmtRsFull(d.net)}>
-                                                                                            {np ? '+' : '−'}{fmtRs(Math.abs(d.net))}
-                                                                                        </td>
-                                                                                    </tr>
-                                                                                );
-                                                                            })}
-                                                                        </tbody>
-                                                                    </table>
-                                                                </div>
-                                                            ) : (
-                                                                <div style={{ padding: '10px 6px', color: 'var(--text-muted)', fontSize: 11 }}>
-                                                                    No per-bill data for this group.
-                                                                </div>
-                                                            ))}
-                                                        </td>
-                                                    </tr>
-                                                )}
-                                            </Fragment>
-                                        );
-                                    })}
-                                </tbody>
-                            </table>
-                        </div>
-                    );
-                })()}
-            </section>
-
             <SectionHeader>Custom Range ({prettyDate(from)} to {prettyDate(to)})</SectionHeader>
             <section className="kpi-grid rise d2" style={{ marginBottom: 18 }}>
                 <article className="kpi-card">
@@ -1236,18 +1019,6 @@ export const SalesDashboard = () => {
                 )}
             </section>
 
-            {/* Reset back-date history confirmation (admin / super_admin only) */}
-            <ConfirmDialog
-                open={resetOpen}
-                title="Reset back-date history?"
-                message="All back-date change records will be cleared. Sales totals stay intact. Tracking restarts from the next sync."
-                confirmLabel="Reset"
-                cancelLabel="Cancel"
-                tone="danger"
-                busy={resetBusy}
-                onConfirm={confirmResetAdjustments}
-                onCancel={() => !resetBusy && setResetOpen(false)}
-            />
         </div>
     );
 };

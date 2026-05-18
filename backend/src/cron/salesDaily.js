@@ -71,23 +71,6 @@ const runMidnightWithRetries = async () => {
         const source = attempt === 0 ? 'midnight-cron' : 'midnight-cron-retry';
         const r = await syncCurrentMonth({ source });
         console.log(`[sales-cron] midnight complete — month=${r.yyyyMM} ins=${r.inserted} del=${r.deleted}`);
-
-        /* AUTO-RETENTION — keep sale_adjustments table small + relevant.
-         * The diff table accumulates rows on every sync; with the dedupe on
-         * the read side, only the last 7 days really matter. Prune anything
-         * older so the table doesn't bloat and SP shuffle noise from
-         * pre-fix days can't resurface in reports. */
-        try {
-            const pruneRes = await pool.query(`
-                DELETE FROM sales.sale_adjustments
-                 WHERE detected_business_date < (CURRENT_DATE - INTERVAL '7 days')
-            `);
-            if (pruneRes.rowCount > 0) {
-                console.log(`[sales-cron] pruned ${pruneRes.rowCount} stale sale_adjustments rows (>7 days old)`);
-            }
-        } catch (pruneErr) {
-            console.warn(`[sales-cron] prune failed (non-fatal): ${pruneErr.message}`);
-        }
         attempt = 0;
     } catch (err) {
         const delay = BACKOFF_LADDER_SEC[Math.min(attempt, BACKOFF_LADDER_SEC.length - 1)];
