@@ -391,6 +391,8 @@ export const SalesDashboard = () => {
         try {
             const r = await salesApi.branches({
                 from: date, to: date, page: 1, perPage: 100, sortBy: 'value',
+                /* withMix=1 → per-branch byCategory[] for master-cat ratio. */
+                withMix: 1,
             });
             setDateDetails((s) => ({
                 ...s,
@@ -783,6 +785,12 @@ export const SalesDashboard = () => {
                                                                         <th className="num">Sale value</th>
                                                                         <th className="num">Share</th>
                                                                         <th className="num">Avg ticket</th>
+                                                                        {CAT_ORDER.map((slug) => (
+                                                                            <th key={slug} className="num" title={CAT_LABEL(slug)}>
+                                                                                {CAT_LABEL(slug)}
+                                                                            </th>
+                                                                        ))}
+                                                                        <th>Mix</th>
                                                                     </tr>
                                                                 </thead>
                                                                 <tbody>
@@ -806,6 +814,18 @@ export const SalesDashboard = () => {
                                                                                 <td className="num" title={fmtRsFull(v)}>{fmtRs(v)}</td>
                                                                                 <td className="num">{pct.toFixed(1)}%</td>
                                                                                 <td className="num" title={fmtRsFull(b.avgTicket)}>{fmtRs(b.avgTicket)}</td>
+                                                                                {CAT_ORDER.map((slug) => {
+                                                                                    const c = catMetric(b.byCategory || [], slug);
+                                                                                    return (
+                                                                                        <td key={slug} className="num"
+                                                                                            title={`${CAT_LABEL(slug)} · ${fmtRsFull(c.value)} (${Number(c.pct || 0).toFixed(1)}%)`}>
+                                                                                            {c.value > 0 ? `${Number(c.pct || 0).toFixed(1)}%` : '—'}
+                                                                                        </td>
+                                                                                    );
+                                                                                })}
+                                                                                <td style={{ minWidth: 120 }}>
+                                                                                    <CategoryMixBar cats={b.byCategory || []} height={8} />
+                                                                                </td>
                                                                             </tr>
                                                                         );
                                                                     })}
