@@ -501,8 +501,11 @@ export const SalesCategory = () => {
                                         {fmtRs(pulse?.lmMtd?.totals?.value)}
                                     </div>
                                     <p className="hint" style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                        <span>{fmtN(pulse?.lmMtd?.totals?.bills)} bills</span>
+                                        <span>{fmtN(pulse?.lmMtd?.totals?.bills)} bills · {fmtN(pulse?.lmMtd?.totals?.pieces)} pieces</span>
                                         <span>vs this: <GrowthPill pct={pulse?.growth?.mom?.value} /></span>
+                                    </p>
+                                    <p className="hint" style={{ marginTop: 2 }}>
+                                        {fmtN(pulse?.lmMtd?.totals?.branches)} showrooms · {fmtN(pulse?.lmMtd?.totals?.rsos)} RSOs active
                                     </p>
                                 </article>
                                 <article className="kpi-card">
@@ -511,8 +514,11 @@ export const SalesCategory = () => {
                                         {fmtRs(pulse?.lyMtd?.totals?.value)}
                                     </div>
                                     <p className="hint" style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                        <span>{fmtN(pulse?.lyMtd?.totals?.bills)} bills</span>
+                                        <span>{fmtN(pulse?.lyMtd?.totals?.bills)} bills · {fmtN(pulse?.lyMtd?.totals?.pieces)} pieces</span>
                                         <span>vs this: <GrowthPill pct={pulse?.growth?.yoy?.value} /></span>
+                                    </p>
+                                    <p className="hint" style={{ marginTop: 2 }}>
+                                        {fmtN(pulse?.lyMtd?.totals?.branches)} showrooms · {fmtN(pulse?.lyMtd?.totals?.rsos)} RSOs active
                                     </p>
                                 </article>
                             </div>

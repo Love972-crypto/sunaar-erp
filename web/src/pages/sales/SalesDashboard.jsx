@@ -489,6 +489,9 @@ export const SalesDashboard = () => {
                                         <span>{fmtN(pulse?.lmMtd?.totals?.bills)} bills · {fmtN(pulse?.lmMtd?.totals?.pieces)} pieces</span>
                                         <span>vs this: <GrowthPill pct={pulse?.growth?.mom?.value} /></span>
                                     </p>
+                                    <p className="hint" style={{ marginTop: 2 }}>
+                                        {fmtN(pulse?.lmMtd?.totals?.branches)} showrooms · {fmtN(pulse?.lmMtd?.totals?.rsos)} RSOs active
+                                    </p>
                                     <div style={{ marginTop: 10 }}>
                                         <CategoryMixBar cats={pulse?.lmMtd?.byCategory || []} height={6} />
                                     </div>
@@ -503,6 +506,9 @@ export const SalesDashboard = () => {
                                     <p className="hint" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                         <span>{fmtN(pulse?.lyMtd?.totals?.bills)} bills · {fmtN(pulse?.lyMtd?.totals?.pieces)} pieces</span>
                                         <span>vs this: <GrowthPill pct={pulse?.growth?.yoy?.value} /></span>
+                                    </p>
+                                    <p className="hint" style={{ marginTop: 2 }}>
+                                        {fmtN(pulse?.lyMtd?.totals?.branches)} showrooms · {fmtN(pulse?.lyMtd?.totals?.rsos)} RSOs active
                                     </p>
                                     <div style={{ marginTop: 10 }}>
                                         <CategoryMixBar cats={pulse?.lyMtd?.byCategory || []} height={6} />
