@@ -758,8 +758,8 @@ export const SalesDashboard = () => {
                                             onClick={() => toggleDate(d.date)}
                                             title={isOpen ? 'Hide showroom breakdown' : 'Show showroom breakdown'}>
                                             <td>
-                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                                                    {isOpen ? <IconChevD size={12}/> : <IconChevR size={12}/>}
+                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--text)' }}>
+                                                    {isOpen ? <IconChevD size={16}/> : <IconChevR size={16}/>}
                                                     <strong>{prettyDate(d.date)}</strong>
                                                 </span>
                                             </td>
@@ -903,8 +903,8 @@ export const SalesDashboard = () => {
                                     <Fragment key={t.month}>
                                         <tr style={{ cursor: 'pointer' }} onClick={() => toggleMonth(t.month)}>
                                             <td>
-                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                                                    {open ? <IconChevD size={12}/> : <IconChevR size={12}/>}
+                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--text)' }}>
+                                                    {open ? <IconChevD size={16}/> : <IconChevR size={16}/>}
                                                     <strong>{prettyMonth(t.month)}</strong>
                                                 </span>
                                             </td>
