@@ -8,6 +8,9 @@ import {
     IconExpand,
 } from '../../components/ui/Icons.jsx';
 import { Pagination } from '../../components/ui/Pagination.jsx';
+import { AsyncTableRegion } from '../../components/ui/AsyncTableRegion.jsx';
+import { AsyncContentRegion, CardGridSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
+import { TableSkeleton } from '../../components/ui/TableSkeleton.jsx';
 import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
 import { SalesGridColGroup } from '../../components/sales/SalesGridColGroup.jsx';
 import {
@@ -564,9 +567,12 @@ export const SalesDashboard = () => {
                 </div>
 
                 {/* COMPARABLE-SET GROWTH — only showrooms present in BOTH periods.
-                    Cuts out the inflation when new showrooms opened in between. */}
+                    Cuts out the inflation when new showrooms opened in between.
+                    Wrapped in a min-height shell so it doesn't pop-in and push
+                    everything below when pulse data arrives. */}
+                <div style={{ minHeight: 140, marginTop: 14 }}>
                 {pulse?.comparable && (
-                    <div className="panel" style={{ marginTop: 14, padding: 14, background: '#fffbf2' }}>
+                    <div className="panel" style={{ padding: 14, background: '#fffbf2' }}>
                         <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase',
                                       letterSpacing: '0.24em', marginBottom: 4, fontWeight: 600 }}>
                             Fair growth (only old showrooms counted)
@@ -601,6 +607,7 @@ export const SalesDashboard = () => {
                         </div>
                     </div>
                 )}
+                </div>
             </section>
                     </>
                 );
@@ -650,8 +657,13 @@ export const SalesDashboard = () => {
                     </article>
                 </div>
 
-                {busyDaily && <div className="empty">Loading showroom mix...</div>}
-                {!busyDaily && daily && (
+                <AsyncContentRegion
+                    busy={busyDaily}
+                    ready={!!daily}
+                    minHeight={360}
+                    skeleton={<CardGridSkeleton cards={5} />}
+                >
+                {daily && (
                     <>
                         <div className="sales-daily-cards">
                             {(daily.rows || []).map((r) => (
@@ -726,6 +738,7 @@ export const SalesDashboard = () => {
                         </div>
                     </>
                 )}
+                </AsyncContentRegion>
             </section>
 
             {/* ═══════════════════════════════════════════════════════════ */}
@@ -736,7 +749,24 @@ export const SalesDashboard = () => {
                     <h3>Date-wise Trend ({prettyDate(from)} to {prettyDate(to)})</h3>
                     <p>One row per date in the picked range. Newest first. Re-runs when the From / To picker changes.</p>
                 </div>
-                <div className="table-wrap">
+                <div
+                    className={[
+                        'table-wrap',
+                        'sales-panel-table',
+                        busy && !range ? 'is-loading-shell' : '',
+                        busy && range ? 'is-busy' : '',
+                    ].filter(Boolean).join(' ')}
+                    style={busy && !range ? { minHeight: 320 } : undefined}
+                    aria-busy={busy || undefined}
+                >
+                    {busy && !range && (
+                        <TableSkeleton
+                            columns={['Date', 'Pieces', 'Bills', 'Sale value', 'Avg ticket']}
+                            rows={8}
+                            className="data-table sales-trend-table"
+                        />
+                    )}
+                    {range && (
                     <table className="data-table sales-trend-table">
                         <thead>
                             <tr>
@@ -874,6 +904,7 @@ export const SalesDashboard = () => {
                             </tfoot>
                         )}
                     </table>
+                    )}
                 </div>
             </section>
 
@@ -885,7 +916,24 @@ export const SalesDashboard = () => {
                     <h3>Monthly Trend (13 months)</h3>
                     <p>Click a month for main-category mix + showroom breakdown. Rolled-up total at the bottom.</p>
                 </div>
-                <div className="table-wrap">
+                <div
+                    className={[
+                        'table-wrap',
+                        'sales-panel-table',
+                        busy && !range ? 'is-loading-shell' : '',
+                        busy && range ? 'is-busy' : '',
+                    ].filter(Boolean).join(' ')}
+                    style={busy && !range ? { minHeight: 360 } : undefined}
+                    aria-busy={busy || undefined}
+                >
+                    {busy && !range && (
+                        <TableSkeleton
+                            columns={['Month', 'Pieces', 'Bills', 'Sale value', 'Avg ticket']}
+                            rows={10}
+                            className="data-table sales-trend-table"
+                        />
+                    )}
+                    {range && (
                     <table className="data-table sales-trend-table">
                         <thead>
                             <tr>
@@ -953,6 +1001,7 @@ export const SalesDashboard = () => {
                             </tfoot>
                         )}
                     </table>
+                    )}
                 </div>
             </section>
 
@@ -971,7 +1020,24 @@ export const SalesDashboard = () => {
                         </button>
                     )}
                 </div>
-                <div className="table-wrap">
+                <div
+                    className={[
+                        'table-wrap',
+                        'sales-panel-table',
+                        busy && !grid ? 'is-loading-shell' : '',
+                        busy && grid ? 'is-busy' : '',
+                    ].filter(Boolean).join(' ')}
+                    style={busy && !grid ? { minHeight: 320 } : undefined}
+                    aria-busy={busy || undefined}
+                >
+                    {busy && !grid && (
+                        <TableSkeleton
+                            columns={['Showroom', ...gridMonths.map((m) => prettyMonth(m)), '13-mo total']}
+                            rows={6}
+                            className="data-table sales-trend-table sales-wide-table sales-grid-table"
+                        />
+                    )}
+                    {grid && (
                     <table className="data-table sales-trend-table sales-wide-table sales-grid-table">
                         <SalesGridColGroup months={gridMonths} />
                         <thead>
@@ -1067,6 +1133,7 @@ export const SalesDashboard = () => {
                             </tfoot>
                         )}
                     </table>
+                    )}
                 </div>
             </section>
 
@@ -1109,72 +1176,76 @@ export const SalesDashboard = () => {
                         </button>
                     )}
                 </div>
-                {busyRs && !rs && <div className="empty">Loading RSOs…</div>}
-                {rs && (
-                    <>
+<AsyncTableRegion
+                    busy={busyRs}
+                    ready={!!rs}
+                    skeletonColumns={['RSO', 'Showroom (now)', 'Pieces', 'Bills', 'Sale value', 'Share', 'Avg ticket', 'Category mix']}
+                    skeletonRows={10}
+                    tableClassName="data-table sales-rso-table"
+                    meta={rs ? (
                         <div className="result-meta" style={{ marginBottom: 8 }}>
                             <span><strong>{fmtN(rs.total)}</strong> RSOs</span>
                             {rsDQ && <span>matching "{rsDQ}"</span>}
                             <span>Showing {rs.rows.length} on this page</span>
                         </div>
-                        <div className={`table-wrap ${busyRs ? 'is-busy' : ''}`}>
-                            <table className="data-table sales-rso-table">
-                                <thead>
-                                    <tr>
-                                        <th>RSO</th>
-                                        <th>Showroom (now)</th>
-                                        <th className="num">Pieces</th>
-                                        <th className="num">Bills</th>
-                                        <th className="num">Sale value</th>
-                                        <th className="num">Share</th>
-                                        <th className="num">Avg ticket</th>
-                                        <th style={{ minWidth: 220 }}>Category mix</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {(rs.rows || []).map((r, i) => {
-                                        const clickable = r.name && r.name !== '(UNASSIGNED)';
-                                        return (
-                                            <tr key={`${r.name || '_'}-${i}`}
-                                                onClick={() => clickable && openRsoDetail(r.name)}
-                                                style={{ cursor: clickable ? 'pointer' : 'default' }}
-                                                title={clickable ? 'Click for 13-month profile' : ''}>
-                                                <td><strong style={{ color: clickable ? 'var(--accent)' : 'inherit' }}>{r.name}</strong></td>
-                                                <td>
-                                                    {r.currentBranch ? (
-                                                        <span title={r.currentBranch.name || r.currentBranch.code}
-                                                              style={{
-                                                                  display: 'inline-block', padding: '2px 7px',
-                                                                  background: '#f1f5f9', borderRadius: 4,
-                                                                  fontSize: 11, fontWeight: 600,
-                                                              }}>{r.currentBranch.code}</span>
-                                                    ) : <span style={{ color: 'var(--text-muted)' }}>—</span>}
-                                                </td>
-                                                <td className="num">{fmtN(r.pieces)}</td>
-                                                <td className="num">{fmtN(r.bills)}</td>
-                                                <td className="num" title={fmtRsFull(r.value)}>{fmtRs(r.value)}</td>
-                                                <td className="num">{Number(r.pct || 0).toFixed(1)}%</td>
-                                                <td className="num" title={fmtRsFull(r.avgTicket)}>{fmtRs(r.avgTicket)}</td>
-                                                <td>
-                                                    <CategoryMixBar cats={r.byCategory || []} height={8} />
-                                                    <CategoryMixLegend cats={r.byCategory || []} compact />
-                                                </td>
-                                            </tr>
-                                        );
-                                    })}
-                                    {(!rs.rows || rs.rows.length === 0) && (
-                                        <tr><td colSpan={8} className="empty">No RSOs found.</td></tr>
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
-                        {rs.total > 0 && (
-                            <Pagination page={rs.page} pages={rs.pages} total={rs.total}
-                                        perPage={rs.perPage} onPage={handleRsPage}
-                                        onPerPage={(v) => { setRsPage(1); setRsPerPage(v); }} />
-                        )}
-                    </>
-                )}
+                    ) : null}
+                    footer={rs && rs.total > 0 ? (
+                        <Pagination page={rs.page} pages={rs.pages} total={rs.total}
+                                    perPage={rs.perPage} onPage={handleRsPage}
+                                    onPerPage={(v) => { setRsPage(1); setRsPerPage(v); }} />
+                    ) : null}
+                    renderTable={() => (
+                        <table className="data-table sales-rso-table">
+                            <thead>
+                                <tr>
+                                    <th>RSO</th>
+                                    <th>Showroom (now)</th>
+                                    <th className="num">Pieces</th>
+                                    <th className="num">Bills</th>
+                                    <th className="num">Sale value</th>
+                                    <th className="num">Share</th>
+                                    <th className="num">Avg ticket</th>
+                                    <th style={{ minWidth: 220 }}>Category mix</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {(rs.rows || []).map((r, i) => {
+                                    const clickable = r.name && r.name !== '(UNASSIGNED)';
+                                    return (
+                                        <tr key={`${r.name || '_'}-${i}`}
+                                            onClick={() => clickable && openRsoDetail(r.name)}
+                                            style={{ cursor: clickable ? 'pointer' : 'default' }}
+                                            title={clickable ? 'Click for 13-month profile' : ''}>
+                                            <td><strong style={{ color: clickable ? 'var(--accent)' : 'inherit' }}>{r.name}</strong></td>
+                                            <td>
+                                                {r.currentBranch ? (
+                                                    <span title={r.currentBranch.name || r.currentBranch.code}
+                                                          style={{
+                                                              display: 'inline-block', padding: '2px 7px',
+                                                              background: '#f1f5f9', borderRadius: 4,
+                                                              fontSize: 11, fontWeight: 600,
+                                                          }}>{r.currentBranch.code}</span>
+                                                ) : <span style={{ color: 'var(--text-muted)' }}>—</span>}
+                                            </td>
+                                            <td className="num">{fmtN(r.pieces)}</td>
+                                            <td className="num">{fmtN(r.bills)}</td>
+                                            <td className="num" title={fmtRsFull(r.value)}>{fmtRs(r.value)}</td>
+                                            <td className="num">{Number(r.pct || 0).toFixed(1)}%</td>
+                                            <td className="num" title={fmtRsFull(r.avgTicket)}>{fmtRs(r.avgTicket)}</td>
+                                            <td>
+                                                <CategoryMixBar cats={r.byCategory || []} height={8} />
+                                                <CategoryMixLegend cats={r.byCategory || []} compact />
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                                {(!rs.rows || rs.rows.length === 0) && (
+                                    <tr><td colSpan={8} className="empty">No RSOs found.</td></tr>
+                                )}
+                            </tbody>
+                        </table>
+                    )}
+                />
             </section>
 
         </div>
