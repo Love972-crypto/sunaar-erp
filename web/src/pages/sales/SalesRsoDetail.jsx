@@ -102,6 +102,7 @@ export const SalesRsoDetail = () => {
     const [data, setData] = useState(null);
     const [busy, setBusy] = useState(false);
     const [openMonths, setOpenMonths] = useState({});
+    const [openMasters, setOpenMasters] = useState({});
 
     const load = async () => {
         setBusy(true);
@@ -322,76 +323,127 @@ export const SalesRsoDetail = () => {
                 </div>
             </section>
 
-            {/* Showroom breakdown for this RSO */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
-                <div className="panel-head">
-                    <h3>Showroom Performance (this RSO)</h3>
-                    <p>Where this RSO booked sales in the selected range.</p>
-                </div>
-                <div className={`table-wrap${busy ? ' is-busy' : ''}`}>
-                    <table className="data-table">
-                        <thead>
-                            <tr>
-                                <th>Showroom</th>
-                                <th className="num">Pieces</th>
-                                <th className="num">Bills</th>
-                                <th className="num">Sale value</th>
-                                <th className="num">Share</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {(data?.branches || []).map((b) => (
-                                <tr key={`${b.branchId}-${b.code}`}>
-                                    <td>
-                                        <strong>{b.code}</strong>
-                                        {b.name && <span style={{ color: 'var(--text-muted)', marginLeft: 6 }}>— {b.name}</span>}
-                                    </td>
-                                    <td className="num">{fmtN(b.pieces)}</td>
-                                    <td className="num">{fmtN(b.bills)}</td>
-                                    <td className="num" title={fmtRsFull(b.value)}>{fmtRs(b.value)}</td>
-                                    <td className="num">{Number(b.pct || 0).toFixed(1)}%</td>
-                                </tr>
-                            ))}
-                            {!data?.branches?.length && (
-                                <tr><td colSpan={5} className="empty">No branches in range.</td></tr>
-                            )}
-                        </tbody>
-                    </table>
-                </div>
-            </section>
-
-            {/* Sub-category breakdown */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
-                <div className="panel-head">
-                    <h3>Product Mix (sub-category)</h3>
-                    <p>What this RSO sold most of — by product type (Finger Ring, Chain, etc.).</p>
-                </div>
-                <div className={`table-wrap${busy ? ' is-busy' : ''}`}>
-                    <table className="data-table">
-                        <thead>
-                            <tr>
-                                <th>Sub-category</th>
-                                <th className="num">Pieces</th>
-                                <th className="num">Sale value</th>
-                                <th className="num">Share</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {(data?.subCategories || []).map((s) => (
-                                <tr key={s.subcat}>
-                                    <td><strong>{s.subcat}</strong></td>
-                                    <td className="num">{fmtN(s.pieces)}</td>
-                                    <td className="num" title={fmtRsFull(s.value)}>{fmtRs(s.value)}</td>
-                                    <td className="num">{Number(s.pct || 0).toFixed(1)}%</td>
-                                </tr>
-                            ))}
-                            {!data?.subCategories?.length && (
-                                <tr><td colSpan={4} className="empty">No data.</td></tr>
-                            )}
-                        </tbody>
-                    </table>
-                </div>
-            </section>
+            {/* Product Mix — grouped by master category, expandable to sub-cats.
+             * Replaced the old flat sub-category table; "Showroom Performance"
+             * section removed entirely per product decision. */}
+            {(() => {
+                const subs = data?.subCategories || [];
+                /* Group sub-cats by master cat. Use the same fixed CAT_ORDER so
+                 * masters always render in a stable visual order (Gold / Diamond
+                 * / PJWS / Others). Some sub-cats may carry a master not in the
+                 * canonical list — bucket them under 'others'. */
+                const KNOWN = new Set(CAT_ORDER);
+                const subsByMaster = new Map();
+                for (const s of subs) {
+                    const key = KNOWN.has(s.mainCat) ? s.mainCat : 'others';
+                    if (!subsByMaster.has(key)) subsByMaster.set(key, []);
+                    subsByMaster.get(key).push(s);
+                }
+                const grandValue = (data?.totals?.value) || 0;
+                const toggleMaster = (slug) =>
+                    setOpenMasters((m) => ({ ...m, [slug]: !m[slug] }));
+                return (
+                    <section className="rise d3 panel" style={{ marginBottom: 18 }}>
+                        <div className="panel-head">
+                            <h3>Product Mix (master category)</h3>
+                            <p>Click a category to drill into its sub-categories (Finger Ring, Chain, etc.).</p>
+                        </div>
+                        <div className={`table-wrap${busy ? ' is-busy' : ''}`}>
+                            <table className="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>Master category</th>
+                                        <th className="num">Pieces</th>
+                                        <th className="num">Bills</th>
+                                        <th className="num">Sale value</th>
+                                        <th className="num">Share</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {CAT_ORDER.map((slug) => {
+                                        const mc      = (data?.byCategory || []).find((c) => c.slug === slug) || { value: 0, pieces: 0, pct: 0 };
+                                        const childs  = subsByMaster.get(slug) || [];
+                                        const bills   = childs.reduce((acc, s) => acc + (s.bills || 0), 0);
+                                        const isOpen  = !!openMasters[slug];
+                                        const hasData = (mc.value || 0) > 0 || childs.length > 0;
+                                        return (
+                                            <Fragment key={slug}>
+                                                <tr style={{ cursor: hasData ? 'pointer' : 'default', background: hasData ? undefined : '#fafafa' }}
+                                                    onClick={() => hasData && toggleMaster(slug)}
+                                                    title={hasData ? (isOpen ? 'Hide sub-categories' : 'Show sub-categories') : 'No sales in this category'}>
+                                                    <td>
+                                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--accent)' }}>
+                                                            {hasData ? <IconExpand open={isOpen} /> : <span style={{ width: 14 }} />}
+                                                            <span style={{ width: 10, height: 10, borderRadius: 2, background: CAT_COLOR(slug) }} />
+                                                            <strong style={{ color: 'var(--text)' }}>{CAT_LABEL(slug)}</strong>
+                                                        </span>
+                                                    </td>
+                                                    <td className="num">{fmtN(mc.pieces)}</td>
+                                                    <td className="num">{fmtN(bills)}</td>
+                                                    <td className="num" title={fmtRsFull(mc.value)}>{fmtRs(mc.value)}</td>
+                                                    <td className="num">{Number(mc.pct || 0).toFixed(1)}%</td>
+                                                </tr>
+                                                {isOpen && childs.length > 0 && (
+                                                    <tr style={{ background: '#fafbfc' }}>
+                                                        <td colSpan={5}>
+                                                            <div style={{ padding: '8px 6px 12px' }}>
+                                                                <div style={{ fontSize: 9.5, color: 'var(--text-muted)',
+                                                                              textTransform: 'uppercase', letterSpacing: '0.22em',
+                                                                              marginBottom: 8, fontWeight: 600 }}>
+                                                                    {CAT_LABEL(slug)} — sub-category breakdown · {childs.length} item(s)
+                                                                </div>
+                                                                <table className="data-table" style={{ background: '#fff' }}>
+                                                                    <thead>
+                                                                        <tr>
+                                                                            <th>Sub-category</th>
+                                                                            <th className="num">Pieces</th>
+                                                                            <th className="num">Bills</th>
+                                                                            <th className="num">Sale value</th>
+                                                                            <th className="num">Share (within {CAT_LABEL(slug)})</th>
+                                                                            <th className="num">Share (overall)</th>
+                                                                        </tr>
+                                                                    </thead>
+                                                                    <tbody>
+                                                                        {childs.map((s) => {
+                                                                            const within = (mc.value || 0) > 0
+                                                                                ? (s.value / mc.value) * 100 : 0;
+                                                                            const overall = grandValue > 0
+                                                                                ? (s.value / grandValue) * 100 : 0;
+                                                                            return (
+                                                                                <tr key={`${slug}-${s.subcat}`}>
+                                                                                    <td><strong>{s.subcat}</strong></td>
+                                                                                    <td className="num">{fmtN(s.pieces)}</td>
+                                                                                    <td className="num">{fmtN(s.bills)}</td>
+                                                                                    <td className="num" title={fmtRsFull(s.value)}>{fmtRs(s.value)}</td>
+                                                                                    <td className="num">{within.toFixed(1)}%</td>
+                                                                                    <td className="num">{overall.toFixed(1)}%</td>
+                                                                                </tr>
+                                                                            );
+                                                                        })}
+                                                                    </tbody>
+                                                                </table>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                )}
+                                            </Fragment>
+                                        );
+                                    })}
+                                </tbody>
+                                <tfoot>
+                                    <tr style={{ background: '#f8fafc', fontWeight: 700 }}>
+                                        <td><strong>TOTAL</strong></td>
+                                        <td className="num">{fmtN(data?.totals?.pieces)}</td>
+                                        <td className="num">{fmtN(data?.totals?.bills)}</td>
+                                        <td className="num" title={fmtRsFull(grandValue)}>{fmtRs(grandValue)}</td>
+                                        <td className="num">100%</td>
+                                    </tr>
+                                </tfoot>
+                            </table>
+                        </div>
+                    </section>
+                );
+            })()}
         </div>
     );
 };

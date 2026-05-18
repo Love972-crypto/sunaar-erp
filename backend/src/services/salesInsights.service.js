@@ -1265,12 +1265,19 @@ export const rsoDetail = async ({ user, name, from, to } = {}) => {
          GROUP BY 1, 2
     `, trendParams);
 
-    /* Sub-category (cat) breakdown — top sellers for this RSO in the range. */
+    /* Sub-category (cat) breakdown — top sellers for this RSO in the range.
+     * Also emits the resolved master-category (_main_category) so the UI can
+     * group sub-cats under their parent master and offer expand-to-show. */
     const subRes = await pool.query(`
         SELECT COALESCE(NULLIF(TRIM(cat), ''), '(UNCLASSIFIED)') AS subcat,
-               COUNT(*)::int                                  AS pieces,
-               COALESCE(SUM(finalsalepricewithtax), 0)::float AS value
-          FROM sales.transactions ${where} GROUP BY 1 ORDER BY value DESC LIMIT 50
+               COALESCE(_main_category, 'others')                AS main_cat,
+               COUNT(*)::int                                     AS pieces,
+               COUNT(DISTINCT invno)::int                        AS bills,
+               COALESCE(SUM(finalsalepricewithtax), 0)::float    AS value
+          FROM sales.transactions ${where}
+         GROUP BY 1, 2
+         ORDER BY value DESC
+         LIMIT 200
     `, params);
 
     /* "Current showroom" — the RSO's most recent sale's branch (ALL-TIME,
@@ -1351,7 +1358,14 @@ export const rsoDetail = async ({ user, name, from, to } = {}) => {
         }),
         subCategories: subRes.rows.map((s) => {
             const v = Number(s.value) || 0;
-            return { subcat: s.subcat, pieces: Number(s.pieces) || 0, value: v, pct: pct(v) };
+            return {
+                subcat:  s.subcat,
+                mainCat: s.main_cat,
+                pieces:  Number(s.pieces) || 0,
+                bills:   Number(s.bills)  || 0,
+                value:   v,
+                pct:     pct(v),
+            };
         }),
         /* Newest-first (matches dashboard / showroom ordering). */
         trend: trendRes.rows.slice().reverse().map((t) => {
