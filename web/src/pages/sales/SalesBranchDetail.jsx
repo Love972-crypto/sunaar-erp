@@ -241,7 +241,7 @@ export const SalesBranchDetail = () => {
                         </button>
                     )}
                 </div>
-                <div className="table-wrap">
+                <div className={`table-wrap${busy ? ' is-busy' : ''}`}>
                     <table className="data-table sales-trend-table">
                         <thead>
                             <tr>
@@ -309,7 +309,7 @@ export const SalesBranchDetail = () => {
                     <h3>RSO Performance (this branch)</h3>
                     <p>Top sellers at this showroom in the selected range. Click an RSO for their 13-month profile.</p>
                 </div>
-                <div className="table-wrap">
+                <div className={`table-wrap${busy ? ' is-busy' : ''}`}>
                     <table className="data-table">
                         <thead>
                             <tr>
@@ -350,7 +350,7 @@ export const SalesBranchDetail = () => {
                     <h3>Product Mix (sub-category)</h3>
                     <p>What this showroom sells most of.</p>
                 </div>
-                <div className="table-wrap">
+                <div className={`table-wrap${busy ? ' is-busy' : ''}`}>
                     <table className="data-table">
                         <thead>
                             <tr>

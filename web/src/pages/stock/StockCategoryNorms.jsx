@@ -306,7 +306,7 @@ export const StockCategoryNorms = () => {
                         </div>
                     </header>
 
-                    {busy && !grid && <div className="np-empty">Loading grid...</div>}
+                    {busy && !grid && <div className="norms-grid-wrap is-loading-shell" aria-busy="true" />}
 
                     {!busy && loadErr && (
                         <div className="norms-empty">

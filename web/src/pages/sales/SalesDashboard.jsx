@@ -11,7 +11,13 @@ import {
 import { Pagination } from '../../components/ui/Pagination.jsx';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
+import { SalesGridColGroup } from '../../components/sales/SalesGridColGroup.jsx';
+import {
+    SalesMonthTrendExpand,
+    SalesShowroomTrendExpand,
+} from '../../components/sales/SalesTrendDrillPanel.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { resolveGridMonths } from '../../utils/salesMonths.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
@@ -363,6 +369,11 @@ export const SalesDashboard = () => {
         const avgTicket = tot.bills > 0 ? tot.value / tot.bills : 0;
         return { list, total: { ...tot, avgTicket } };
     }, [range?.trend]);
+
+    const gridMonths = useMemo(
+        () => resolveGridMonths(grid?.months),
+        [grid?.months],
+    );
 
     /* ─── Toggles + navigation ─────────────────────────────────────────── */
     const toggleBranch = (key) =>
@@ -932,7 +943,7 @@ export const SalesDashboard = () => {
             <section className="rise d3 panel" style={{ marginBottom: 18 }}>
                 <div className="panel-head">
                     <h3>Monthly Trend (13 months)</h3>
-                    <p>Click a month for showroom-wise breakdown. Rolled-up total at the bottom.</p>
+                    <p>Click a month for main-category mix + showroom breakdown. Rolled-up total at the bottom.</p>
                 </div>
                 <div className="table-wrap">
                     <table className="data-table sales-trend-table">
@@ -948,19 +959,6 @@ export const SalesDashboard = () => {
                         <tbody>
                             {trendWithTotal.list.map((t) => {
                                 const open = !!openMonths[t.month];
-                                /* Derive per-showroom slice for this month from grid.rows. */
-                                const rowsForMonth = (grid?.rows || [])
-                                    .map((b) => {
-                                        const m = (b.monthly || []).find((x) => x.month === t.month);
-                                        return {
-                                            code: b.code, name: b.name,
-                                            value: m?.value || 0,
-                                            pieces: m?.pieces || 0,
-                                            bills: m?.bills || 0,
-                                        };
-                                    })
-                                    .filter((r) => r.value > 0 || r.pieces > 0)
-                                    .sort((a, b) => b.value - a.value);
                                 return (
                                     <Fragment key={t.month}>
                                         <tr style={{ cursor: 'pointer' }} onClick={() => toggleMonth(t.month)}>
@@ -982,46 +980,16 @@ export const SalesDashboard = () => {
                                                         <div style={{ fontSize: 9.5, color: 'var(--text-muted)',
                                                                        textTransform: 'uppercase', letterSpacing: '0.22em',
                                                                        marginBottom: 8, fontWeight: 600 }}>
-                                                            {prettyMonth(t.month)} — showroom breakdown
+                                                            {prettyMonth(t.month)} — breakdown
                                                         </div>
-                                                        {rowsForMonth.length ? (
-                                                            <>
-                                                                <CategoryMixBar cats={t.byCategory || []} height={8} />
-                                                                <CategoryMixLegend cats={t.byCategory || []} />
-                                                                <table className="data-table" style={{ marginTop: 10, background: '#fff' }}>
-                                                                    <thead>
-                                                                        <tr>
-                                                                            <th>Showroom</th>
-                                                                            <th className="num">Sale value</th>
-                                                                            <th className="num">Share %</th>
-                                                                            <th className="num">Pieces</th>
-                                                                            <th className="num">Bills</th>
-                                                                        </tr>
-                                                                    </thead>
-                                                                    <tbody>
-                                                                        {rowsForMonth.map((r) => {
-                                                                            const pct = t.value > 0 ? (r.value / t.value) * 100 : 0;
-                                                                            return (
-                                                                                <tr key={`${t.month}-${r.code}`}>
-                                                                                    <td>
-                                                                                        <strong>{r.code}</strong>
-                                                                                        {r.name && <span style={{ color: 'var(--text-muted)', marginLeft: 5 }}>— {r.name}</span>}
-                                                                                    </td>
-                                                                                    <td className="num" title={fmtRsFull(r.value)}>{fmtRs(r.value)}</td>
-                                                                                    <td className="num">{pct.toFixed(1)}%</td>
-                                                                                    <td className="num">{fmtN(r.pieces)}</td>
-                                                                                    <td className="num">{fmtN(r.bills)}</td>
-                                                                                </tr>
-                                                                            );
-                                                                        })}
-                                                                    </tbody>
-                                                                </table>
-                                                            </>
-                                                        ) : (
-                                                            <div style={{ color: 'var(--text-muted)', fontSize: 11 }}>
-                                                                Showroom data load nahi hua — Showroom Trend grid se aata hai.
-                                                            </div>
-                                                        )}
+                                                        <SalesMonthTrendExpand
+                                                            month={t.month}
+                                                            grid={grid}
+                                                            monthTotal={t.value}
+                                                            onOpenBranch={openBranchDetail}
+                                                            categoryMixBar={<CategoryMixBar cats={t.byCategory || []} height={8} />}
+                                                            categoryMixLegend={<CategoryMixLegend cats={t.byCategory || []} />}
+                                                        />
                                                     </div>
                                                 </td>
                                             </tr>
@@ -1055,7 +1023,7 @@ export const SalesDashboard = () => {
                 <div className="panel-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                     <div>
                         <h3>Showroom Trend (last 13 months)</h3>
-                        <p>Newest month first. Click the chevron to expand category mix; click the code to open the showroom profile.</p>
+                        <p>Newest month first. Chevron → main-category mix; code → showroom profile.</p>
                     </div>
                     {allowExport && (
                         <button className="btn-download" onClick={exportBranchesGrid}>
@@ -1064,14 +1032,15 @@ export const SalesDashboard = () => {
                     )}
                 </div>
                 <div className="table-wrap">
-                    <table className="data-table sales-wide-table">
+                    <table className="data-table sales-trend-table sales-wide-table sales-grid-table">
+                        <SalesGridColGroup months={gridMonths} />
                         <thead>
                             <tr>
                                 <th>Showroom</th>
-                                {(grid?.months || []).map((m) => (
+                                {gridMonths.map((m) => (
                                     <th key={m} className="num" title={m}>{prettyMonth(m)}</th>
                                 ))}
-                                <th className="num" style={{ background: '#f8fafc' }}>13-mo total</th>
+                                <th className="num sales-grid-total-col">13-mo total</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -1083,15 +1052,29 @@ export const SalesDashboard = () => {
                                     <Fragment key={key}>
                                         <tr>
                                             <td>
-                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                                                    <span onClick={(e) => { e.stopPropagation(); toggleBranch(key); }}
-                                                          style={{ cursor: 'pointer', display: 'inline-flex' }}
-                                                          title="Toggle category mix">
+                                                <span className="sales-grid-showroom-cell">
+                                                    <span
+                                                        className="sales-grid-chev"
+                                                        role="button"
+                                                        tabIndex={0}
+                                                        onClick={(e) => { e.stopPropagation(); toggleBranch(key); }}
+                                                        onKeyDown={(e) => {
+                                                            if (e.key === 'Enter' || e.key === ' ') {
+                                                                e.preventDefault();
+                                                                toggleBranch(key);
+                                                            }
+                                                        }}
+                                                        title="Toggle category mix"
+                                                        aria-expanded={open}
+                                                    >
                                                         {open ? <IconChevD size={12}/> : <IconChevR size={12}/>}
                                                     </span>
-                                                    <span onClick={() => clickable && openBranchDetail(r.code)}
-                                                          style={{ cursor: clickable ? 'pointer' : 'default' }}
-                                                          title={clickable ? 'Open showroom profile' : ''}>
+                                                    <span
+                                                        className="sales-grid-label"
+                                                        onClick={() => clickable && openBranchDetail(r.code)}
+                                                        style={{ cursor: clickable ? 'pointer' : 'default' }}
+                                                        title={clickable ? 'Open showroom profile' : ''}
+                                                    >
                                                         <strong style={{ color: clickable ? 'var(--accent)' : 'inherit' }}>{r.code}</strong>
                                                         {r.name && <span style={{ color: 'var(--text-muted)', marginLeft: 6 }}>— {r.name}</span>}
                                                     </span>
@@ -1103,22 +1086,21 @@ export const SalesDashboard = () => {
                                                     {m.value > 0 ? fmtRs(m.value) : '—'}
                                                 </td>
                                             ))}
-                                            <td className="num" style={{ background: '#f8fafc', fontWeight: 700 }}
+                                            <td className="num sales-grid-total-col"
                                                 title={fmtRsFull(r.total.value)}>
                                                 {fmtRs(r.total.value)}
                                             </td>
                                         </tr>
                                         {open && (
-                                            <tr style={{ background: '#fafbfc' }}>
-                                                <td colSpan={(grid?.months?.length || 0) + 2}>
+                                            <tr className="sales-grid-expand" style={{ background: '#fafbfc' }}>
+                                                <td colSpan={gridMonths.length + 2}>
                                                     <div style={{ padding: '8px 6px 12px' }}>
-                                                        <div style={{ fontSize: 11, color: 'var(--text-muted)',
-                                                                       textTransform: 'uppercase', letterSpacing: '0.2em',
-                                                                       marginBottom: 8, fontWeight: 600 }}>
-                                                            Category mix for {prettyDate(from)} to {prettyDate(to)}
-                                                        </div>
-                                                        <CategoryMixBar cats={r.byCategory || []} height={12} />
-                                                        <CategoryMixLegend cats={r.byCategory || []} />
+                                                        <SalesShowroomTrendExpand
+                                                            from={from}
+                                                            to={to}
+                                                            categoryMixBar={<CategoryMixBar cats={r.byCategory || []} height={12} />}
+                                                            categoryMixLegend={<CategoryMixLegend cats={r.byCategory || []} />}
+                                                        />
                                                     </div>
                                                 </td>
                                             </tr>
@@ -1127,7 +1109,9 @@ export const SalesDashboard = () => {
                                 );
                             })}
                             {!grid?.rows?.length && (
-                                <tr><td colSpan={(grid?.months?.length || 0) + 2} className="empty">No showroom data.</td></tr>
+                                <tr className="sales-grid-empty">
+                                    <td colSpan={gridMonths.length + 2} className="empty">No showroom data.</td>
+                                </tr>
                             )}
                         </tbody>
                         {grid?.monthlyTotals?.length > 0 && (
@@ -1137,7 +1121,7 @@ export const SalesDashboard = () => {
                                     {grid.monthlyTotals.map((m) => (
                                         <td key={m.month} className="num" title={fmtRsFull(m.value)}>{fmtRs(m.value)}</td>
                                     ))}
-                                    <td className="num" title={fmtRsFull(grid.grandTotal.value)}>{fmtRs(grid.grandTotal.value)}</td>
+                                    <td className="num sales-grid-total-col" title={fmtRsFull(grid.grandTotal.value)}>{fmtRs(grid.grandTotal.value)}</td>
                                 </tr>
                             </tfoot>
                         )}

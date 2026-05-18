@@ -9,8 +9,8 @@ const buildQS = (params = {}) => {
     return s ? `?${s}` : '';
 };
 
-const paginated = (path, { from, to, cat, page, perPage, q, sortBy, withMix, withBranch } = {}) =>
-    api.get(`${path}${buildQS({ from, to, cat, page, perPage, q, sortBy, withMix, withBranch })}`,
+const paginated = (path, { from, to, cat, page, perPage, q, sortBy, withMix, withBranch, branchCode } = {}) =>
+    api.get(`${path}${buildQS({ from, to, cat, page, perPage, q, sortBy, withMix, withBranch, branchCode })}`,
             { timeout: 60_000 }).then((r) => r.data);
 
 export const salesApi = {

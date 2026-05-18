@@ -166,11 +166,13 @@ const withBranch = (req) => String(req.query.withBranch || '') === '1';
 // ─── GET /api/sales/rsos ─────────────────────────────────────────────
 export const getRsos = async (req, res) => {
     try {
+        const branchCode = String(req.query.branchCode || req.query.branch || '').trim() || null;
         const data = await insights.rsoList({
             user: req.user, ...parseRange(req), cat: catParam(req),
             ...parsePaginated(req),
             includeCategoryMix: withMix(req),
             includeCurrentBranch: withBranch(req),
+            branchCode,
         });
         ok(res, data);
     } catch (err) { fail(res, err); }

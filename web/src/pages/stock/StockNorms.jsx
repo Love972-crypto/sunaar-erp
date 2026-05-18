@@ -1084,7 +1084,7 @@ export const StockNorms = () => {
                                 </div>
                             </header>
 
-                            {productTab === 'product' && busyGrid && !grid && <div className="np-empty">Loading grid...</div>}
+                            {productTab === 'product' && busyGrid && !grid && <div className="norms-grid-wrap is-loading-shell" aria-busy="true" />}
 
                             {productTab === 'product' && grid && grid.slabs.length === 0 && (
                                 <div className="norms-empty">
@@ -1349,7 +1349,7 @@ export const StockNorms = () => {
                                         )
                                     )}
 
-                                    {busyMfgGrid && !mfgGrid && <div className="np-empty">Loading MFG types...</div>}
+                                    {busyMfgGrid && !mfgGrid && <div className="norms-grid-wrap is-loading-shell" aria-busy="true" />}
 
                                     {mfgGrid && (mfgGrid.slabs || []).length === 0 && (
                                         <div className="norms-empty">

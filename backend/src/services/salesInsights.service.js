@@ -742,7 +742,8 @@ export const branchTrendGrid = async ({ user, monthsBack = 12, from, to, cat = n
                  grandTotal: { value: 0, pieces: 0, bills: 0 }, range: { from: gridFrom, to: gridTo } };
     }
 
-    const gridRes = await pool.query(`
+    const [gridRes, gridCatRes] = await Promise.all([
+        pool.query(`
         SELECT
             ss._branch_id                                       AS branch_id,
             COALESCE(b.code, ss.code, '—')                      AS code,
@@ -757,7 +758,22 @@ export const branchTrendGrid = async ({ user, monthsBack = 12, from, to, cat = n
          ${branchScopeSql}
          ${catClause}
          GROUP BY ss._branch_id, b.code, ss.code, b.name, 4
-    `, params);
+    `, params),
+        /* Per-branch × month × main-category — powers Monthly Trend showroom expand. */
+        pool.query(`
+        SELECT
+            ss._branch_id                                       AS branch_id,
+            to_char(date_trunc('month', ss.sale_date), 'YYYY-MM') AS month,
+            COALESCE(ss._main_category, 'others')               AS cat,
+            COUNT(*)::int                                       AS pieces,
+            COALESCE(SUM(ss.finalsalepricewithtax), 0)::float   AS value
+          FROM sales.transactions ss
+         WHERE ss.sale_date >= $1::date AND ss.sale_date <= $2::date
+         ${branchScopeSql}
+         ${catClause}
+         GROUP BY 1, 2, 3
+    `, params),
+    ]);
 
     /* Per-branch × main-category split for the user-selected (or current-MTD) range.
      * When `cat` is set, this collapses to one slug — still useful for showing 100%. */
@@ -807,34 +823,63 @@ export const branchTrendGrid = async ({ user, monthsBack = 12, from, to, cat = n
         row.total.bills  += Number(r.bills)  || 0;
     }
 
-    /* Inject byCategory using the same _branch_id key. */
+    /* Inject byCategory (selected range) using the same _branch_id key. */
     const catByBranch = new Map();   // _branch_id (or 0) → cat → value
     for (const r of catRes.rows) {
         const k = r.branch_id ?? 0;
         if (!catByBranch.has(k)) catByBranch.set(k, {});
         catByBranch.get(k)[r.cat] = { value: Number(r.value) || 0, pieces: Number(r.pieces) || 0 };
     }
-    for (const row of byBranch.values()) {
-        const k = row.branchId ?? 0;
-        const m = catByBranch.get(k) || {};
-        const branchTot = CATEGORY_SLUGS.reduce((acc, slug) => acc + (m[slug]?.value || 0), 0);
-        row.byCategory = CATEGORY_SLUGS.map((slug) => {
+
+    /* Pivot branch × month × category for Monthly Trend expand. */
+    const catByBranchMonth = new Map(); // branch_id → month → cat → { value, pieces }
+    for (const r of gridCatRes.rows) {
+        const k = r.branch_id ?? 0;
+        if (!catByBranchMonth.has(k)) catByBranchMonth.set(k, new Map());
+        const byM = catByBranchMonth.get(k);
+        if (!byM.has(r.month)) byM.set(r.month, {});
+        byM.get(r.month)[r.cat] = {
+            value:  Number(r.value)  || 0,
+            pieces: Number(r.pieces) || 0,
+        };
+    }
+
+    const buildByCategory = (m, totalHint = 0) => {
+        const total = totalHint > 0
+            ? totalHint
+            : CATEGORY_SLUGS.reduce((acc, slug) => acc + (m[slug]?.value || 0), 0);
+        return CATEGORY_SLUGS.map((slug) => {
             const v = m[slug]?.value || 0;
             const p = m[slug]?.pieces || 0;
             return {
                 slug,
                 value:  v,
                 pieces: p,
-                pct:    branchTot > 0 ? Number(((v / branchTot) * 100).toFixed(1)) : 0,
+                pct:    total > 0 ? Number(((v / total) * 100).toFixed(1)) : 0,
             };
         });
+    };
+
+    for (const row of byBranch.values()) {
+        const k = row.branchId ?? 0;
+        const m = catByBranch.get(k) || {};
+        const branchTot = CATEGORY_SLUGS.reduce((acc, slug) => acc + (m[slug]?.value || 0), 0);
+        row.byCategory = buildByCategory(m, branchTot);
     }
 
     /* Sort branches by 13-month total value, build avg ticket. */
     const rows = [...byBranch.values()]
         .map((r) => ({
             ...r,
-            monthly: months.map((m) => ({ month: m, ...(r.monthly[m] || { value: 0, pieces: 0, bills: 0 }) })),
+            monthly: months.map((m) => {
+                const base = r.monthly[m] || { value: 0, pieces: 0, bills: 0 };
+                const cm = catByBranchMonth.get(r.branchId ?? 0)?.get(m) || {};
+                return {
+                    month: m,
+                    ...base,
+                    byCategory: buildByCategory(cm, base.value),
+                };
+            }),
             total: {
                 ...r.total,
                 avgTicket: r.total.bills > 0 ? r.total.value / r.total.bills : 0,
@@ -873,12 +918,19 @@ const paginatedList = async ({
     searchExprs = [],
     includeCategoryMix = false,
     includeCurrentBranch = false,
+    branchCode = null,
 } = {}) => {
     const range = dateRangeBounds(from, to);
     const { sql: whereSql, params, nextIdx } = buildWhere(user, range.from, range.to, cat);
     let where = whereSql;
     let idx   = nextIdx;
     const args = [...params];
+
+    if (branchCode) {
+        where += ` AND UPPER(COALESCE(b.code, ss.code, '')) = $${idx}`;
+        args.push(String(branchCode).trim().toUpperCase());
+        idx += 1;
+    }
 
     if (q && q.trim() && searchExprs.length) {
         const trimmed = q.trim();
@@ -906,9 +958,11 @@ const paginatedList = async ({
     const total = totalRes.rows[0]?.total || 0;
 
     const grandRes = await pool.query(
-        `SELECT COALESCE(SUM(finalsalepricewithtax), 0)::float AS grand
-           FROM sales.transactions ss ${whereSql}`,
-        params,
+        `SELECT COALESCE(SUM(ss.finalsalepricewithtax), 0)::float AS grand
+           FROM sales.transactions ss
+      LEFT JOIN branches b ON b.id = ss._branch_id
+          ${where}`,
+        args,
     );
     const grand = Number(grandRes.rows[0]?.grand) || 0;
 

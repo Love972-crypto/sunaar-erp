@@ -260,7 +260,7 @@ export const SalesRsoDetail = () => {
                         </button>
                     )}
                 </div>
-                <div className="table-wrap">
+                <div className={`table-wrap${busy ? ' is-busy' : ''}`}>
                     <table className="data-table sales-trend-table">
                         <thead>
                             <tr>
@@ -328,7 +328,7 @@ export const SalesRsoDetail = () => {
                     <h3>Showroom Performance (this RSO)</h3>
                     <p>Where this RSO booked sales in the selected range.</p>
                 </div>
-                <div className="table-wrap">
+                <div className={`table-wrap${busy ? ' is-busy' : ''}`}>
                     <table className="data-table">
                         <thead>
                             <tr>
@@ -366,7 +366,7 @@ export const SalesRsoDetail = () => {
                     <h3>Product Mix (sub-category)</h3>
                     <p>What this RSO sold most of — by product type (Finger Ring, Chain, etc.).</p>
                 </div>
-                <div className="table-wrap">
+                <div className={`table-wrap${busy ? ' is-busy' : ''}`}>
                     <table className="data-table">
                         <thead>
                             <tr>

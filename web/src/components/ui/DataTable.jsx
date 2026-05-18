@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { IconChevD, IconSearch, IconX } from './Icons.jsx';
 import { Pagination } from './Pagination.jsx';
+import { TableSkeleton } from './TableSkeleton.jsx';
+import { CardGridSkeleton } from './AsyncContentRegion.jsx';
 
 /**
  * Professional table with built-in search + pagination.
@@ -93,7 +95,15 @@ export const DataTable = ({
             )}
 
             {/* Desktop / tablet table */}
-            <div className={`dt-wrap ${loading ? 'is-busy' : ''}`}>
+            <div className={`dt-wrap async-table-region ${loading ? 'is-busy' : ''}`}>
+                {loading && rows.length === 0 && (
+                    <TableSkeleton
+                        columns={columns.map((c) => c.header)}
+                        rows={8}
+                        className="dt-table table-skeleton"
+                    />
+                )}
+                {(!loading || rows.length > 0) && (
                 <table className="dt-table">
                     <thead>
                         <tr>
@@ -107,10 +117,6 @@ export const DataTable = ({
                         </tr>
                     </thead>
                     <tbody>
-                        {loading && rows.length === 0 && (
-                            <tr><td colSpan={columns.length + (actions ? 1 : 0)} className="dt-state-row" />
-                            </tr>
-                        )}
                         {!loading && rows.length === 0 && (
                             <tr><td colSpan={columns.length + (actions ? 1 : 0)} className="dt-state">{emptyText}</td></tr>
                         )}
@@ -130,11 +136,15 @@ export const DataTable = ({
                         ))}
                     </tbody>
                 </table>
+                )}
             </div>
 
             {/* Mobile cards */}
-            <div className={`dt-cards ${loading ? 'is-busy' : ''}`}>
-                {loading && rows.length === 0 && <div className="dt-state-row" />}
+            <div
+                className={`dt-cards async-content-region ${loading ? 'is-busy' : ''} ${loading && rows.length === 0 ? 'is-loading-shell' : ''}`}
+                style={loading && rows.length === 0 ? { minHeight: 240 } : undefined}
+            >
+                {loading && rows.length === 0 && <CardGridSkeleton cards={5} />}
                 {!loading && rows.length === 0 && <div className="dt-state">{emptyText}</div>}
                 {rows.map((row, i) => (
                     <div key={row.id ?? row._key ?? i} className="dt-card">
