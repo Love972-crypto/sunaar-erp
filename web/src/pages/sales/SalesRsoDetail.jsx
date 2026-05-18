@@ -5,7 +5,7 @@ import toast from 'react-hot-toast';
 import { salesApi } from '../../api/sales.js';
 import {
     IconArrowL, IconCalendar, IconRotate, IconDownload,
-    IconChevR, IconChevD, IconShield,
+    IconExpand, IconShield,
 } from '../../components/ui/Icons.jsx';
 import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
@@ -277,9 +277,9 @@ export const SalesRsoDetail = () => {
                                     <Fragment key={t.month}>
                                         <tr style={{ cursor: 'pointer' }} onClick={() => toggleMonth(t.month)}>
                                             <td>
-                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                                                    {open ? <IconChevD size={12}/> : <IconChevR size={12}/>}
-                                                    <strong>{prettyMonth(t.month)}</strong>
+                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--accent)' }}>
+                                                    <IconExpand open={open} />
+                                                    <strong style={{ color: 'var(--text)' }}>{prettyMonth(t.month)}</strong>
                                                 </span>
                                             </td>
                                             <td className="num">{fmtN(t.pieces)}</td>

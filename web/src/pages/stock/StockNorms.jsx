@@ -11,7 +11,7 @@ import { StockDrilldownModal } from '../../components/stock/StockDrilldownModal.
 import {
     IconPlus, IconEdit, IconTrash, IconCheck, IconX,
     IconLayers, IconRotate, IconRing, IconGem, IconCircle,
-    IconChevR, IconChevD,
+    IconExpand,
 } from '../../components/ui/Icons.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -1141,7 +1141,7 @@ export const StockNorms = () => {
                                                                         <strong>{branch.code} - {branch.name}</strong>
                                                                     </div>
                                                                     <span className="mobile-branch-chev" aria-hidden>
-                                                                        {bOpen ? <IconChevD size={12}/> : <IconChevR size={12}/>}
+                                                                        <IconExpand open={bOpen} />
                                                                     </span>
                                                                 </button>
                                                                 <div className="mobile-showroom-decision">
@@ -1396,7 +1396,7 @@ export const StockNorms = () => {
                                                                                 <strong>{branch.code} - {branch.name}</strong>
                                                                             </div>
                                                                             <span className="mobile-branch-chev" aria-hidden>
-                                                                                {bOpen ? <IconChevD size={12}/> : <IconChevR size={12}/>}
+                                                                                <IconExpand open={bOpen} />
                                                                             </span>
                                                                         </button>
                                                                         <div className="mobile-norm-total is-branch">
@@ -1429,7 +1429,7 @@ export const StockNorms = () => {
                                                                                                 <strong>{mfg.name}</strong>
                                                                                             </div>
                                                                                             <span className="mobile-branch-chev" aria-hidden>
-                                                                                                {mOpen ? <IconChevD size={12}/> : <IconChevR size={12}/>}
+                                                                                                <IconExpand open={mOpen} />
                                                                                             </span>
                                                                                         </button>
                                                                                         {mOpen && (
@@ -1503,7 +1503,7 @@ export const StockNorms = () => {
                                                                                         {status === 'ok' ? 'All match' : `${offCount} off`}
                                                                                     </span>
                                                                                     <span className="mobile-branch-chev" aria-hidden>
-                                                                                        {cOpen ? <IconChevD size={12}/> : <IconChevR size={12}/>}
+                                                                                        <IconExpand open={cOpen} />
                                                                                     </span>
                                                                                 </button>
                                                                                 {cOpen && (

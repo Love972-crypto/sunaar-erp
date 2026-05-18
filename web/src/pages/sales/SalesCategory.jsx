@@ -6,7 +6,7 @@ import { salesApi } from '../../api/sales.js';
 import {
     IconRing, IconGem, IconCircle, IconBox, IconLayers,
     IconSearch, IconRotate, IconDownload, IconCalendar,
-    IconChevR, IconChevD,
+    IconExpand,
 } from '../../components/ui/Icons.jsx';
 import { Pagination } from '../../components/ui/Pagination.jsx';
 import { AsyncTableRegion } from '../../components/ui/AsyncTableRegion.jsx';
@@ -730,9 +730,9 @@ export const SalesCategory = () => {
                                     <Fragment key={t.month}>
                                         <tr style={{ cursor: 'pointer' }} onClick={() => toggleMonth(t.month)}>
                                             <td>
-                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                                                    {open ? <IconChevD size={12}/> : <IconChevR size={12}/>}
-                                                    <strong>{prettyMonth(t.month)}</strong>
+                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--accent)' }}>
+                                                    <IconExpand open={open} />
+                                                    <strong style={{ color: 'var(--text)' }}>{prettyMonth(t.month)}</strong>
                                                 </span>
                                             </td>
                                             <td className="num">{fmtN(t.pieces)}</td>
@@ -851,8 +851,9 @@ export const SalesCategory = () => {
                                                         }}
                                                         title="Toggle breakdown"
                                                         aria-expanded={open}
+                                                        style={{ color: 'var(--accent)' }}
                                                     >
-                                                        {open ? <IconChevD size={12}/> : <IconChevR size={12}/>}
+                                                        <IconExpand open={open} />
                                                     </span>
                                                     <span
                                                         className="sales-grid-label"

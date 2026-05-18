@@ -7,7 +7,7 @@ import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
 import { DateDisplayField } from '../../components/ui/DateDisplayField.jsx';
 import {
     IconCheck, IconRotate, IconEdit, IconX,
-    IconChevR, IconChevD,
+    IconExpand,
     IconRing, IconGem, IconCircle,
 } from '../../components/ui/Icons.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
@@ -411,7 +411,7 @@ export const StockCategoryNorms = () => {
                                                                 <strong>{branch.code} - {branch.name}</strong>
                                                             </div>
                                                             <span className="mobile-branch-chev" aria-hidden>
-                                                                {bOpen ? <IconChevD size={12}/> : <IconChevR size={12}/>}
+                                                                <IconExpand open={bOpen} />
                                                             </span>
                                                         </button>
                                                         <div className="mobile-norm-total is-branch">

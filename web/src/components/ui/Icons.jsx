@@ -35,6 +35,23 @@ export const IconAt       = (p) => <Svg {...p}><circle cx="12" cy="12" r="4"/><p
 export const IconMenu     = (p) => <Svg {...p}><path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h18"/></Svg>;
 export const IconChevR    = (p) => <Svg {...p}><path d="M9 18l6-6-6-6"/></Svg>;
 export const IconChevD    = (p) => <Svg {...p}><path d="M6 9l6 6 6-6"/></Svg>;
+
+/** Expand/collapse indicator for table rows. Unicode triangles render
+ *  reliably across viewports & engines (SVG chevrons were appearing as
+ *  tiny dots in some narrow views). Color inherits via currentColor —
+ *  set the parent's `color` to override. */
+export const IconExpand = ({ open = false, size = 13 }) => (
+    <span aria-hidden style={{
+        display: 'inline-block',
+        width: 14,
+        fontSize: size,
+        lineHeight: 1,
+        color: 'currentColor',
+        textAlign: 'center',
+    }}>
+        {open ? '▼' : '▶'}
+    </span>
+);
 export const IconBox      = (p) => <Svg {...p}><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.27 6.96L12 12.01l8.73-5.05"/><path d="M12 22.08V12"/></Svg>;
 export const IconLayers   = (p) => <Svg {...p}><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></Svg>;
 export const IconGem      = (p) => <Svg {...p}><path d="M6 3h12l4 6-10 13L2 9l4-6z"/><path d="M11 3L8 9l4 13 4-13-3-6"/><path d="M2 9h20"/></Svg>;

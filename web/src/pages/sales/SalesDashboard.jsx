@@ -5,7 +5,7 @@ import toast from 'react-hot-toast';
 import { salesApi } from '../../api/sales.js';
 import {
     IconCalendar, IconRotate, IconSearch, IconDownload, IconReports,
-    IconChevR, IconChevD,
+    IconExpand,
 } from '../../components/ui/Icons.jsx';
 import { Pagination } from '../../components/ui/Pagination.jsx';
 import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
@@ -758,11 +758,9 @@ export const SalesDashboard = () => {
                                             onClick={() => toggleDate(d.date)}
                                             title={isOpen ? 'Hide showroom breakdown' : 'Show showroom breakdown'}>
                                             <td>
-                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--text)' }}>
-                                                    <span style={{ display: 'inline-block', width: 14, fontSize: 13, lineHeight: 1, color: 'var(--accent)', textAlign: 'center' }}>
-                                                        {isOpen ? '▼' : '▶'}
-                                                    </span>
-                                                    <strong>{prettyDate(d.date)}</strong>
+                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--accent)' }}>
+                                                    <IconExpand open={isOpen} />
+                                                    <strong style={{ color: 'var(--text)' }}>{prettyDate(d.date)}</strong>
                                                 </span>
                                             </td>
                                             <td className="num">{fmtN(d.pieces)}</td>
@@ -905,11 +903,9 @@ export const SalesDashboard = () => {
                                     <Fragment key={t.month}>
                                         <tr style={{ cursor: 'pointer' }} onClick={() => toggleMonth(t.month)}>
                                             <td>
-                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--text)' }}>
-                                                    <span style={{ display: 'inline-block', width: 14, fontSize: 13, lineHeight: 1, color: 'var(--accent)', textAlign: 'center' }}>
-                                                        {open ? '▼' : '▶'}
-                                                    </span>
-                                                    <strong>{prettyMonth(t.month)}</strong>
+                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--accent)' }}>
+                                                    <IconExpand open={open} />
+                                                    <strong style={{ color: 'var(--text)' }}>{prettyMonth(t.month)}</strong>
                                                 </span>
                                             </td>
                                             <td className="num">{fmtN(t.pieces)}</td>
@@ -1010,8 +1006,9 @@ export const SalesDashboard = () => {
                                                         }}
                                                         title="Toggle category mix"
                                                         aria-expanded={open}
+                                                        style={{ color: 'var(--accent)' }}
                                                     >
-                                                        {open ? <IconChevD size={12}/> : <IconChevR size={12}/>}
+                                                        <IconExpand open={open} />
                                                     </span>
                                                     <span
                                                         className="sales-grid-label"
