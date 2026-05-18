@@ -474,11 +474,17 @@ export const SalesCategory = () => {
             <section className="rise d2" style={{ marginBottom: 24 }}>
                 <div className="kpi-grid sales-pulse-grid">
                     <article className="kpi-card" style={{ borderTop: `3px solid ${meta.color}` }}>
-                        <div className="label">This MTD</div>
+                        <div className="label">This MTD ({prettyDate(pulse?.thisMtd?.window?.from)} to {prettyDate(pulse?.thisMtd?.window?.to)})</div>
                         <div className="value" title={fmtRsFull(pulse?.thisMtd?.totals?.value)}>
                             {fmtRs(pulse?.thisMtd?.totals?.value)}
                         </div>
-                        <p className="hint">{fmtN(pulse?.thisMtd?.totals?.bills)} bills · {fmtN(pulse?.thisMtd?.totals?.pieces)} pieces</p>
+                        <p className="hint">
+                            {fmtN(pulse?.thisMtd?.totals?.bills)} bills · {fmtN(pulse?.thisMtd?.totals?.pieces)} pieces
+                            · avg <span title={fmtRsFull(pulse?.thisMtd?.totals?.avgTicket)}>{fmtRs(pulse?.thisMtd?.totals?.avgTicket)}</span>
+                        </p>
+                        <p className="hint" style={{ marginTop: 2 }}>
+                            {fmtN(pulse?.thisMtd?.totals?.branches)} showrooms · {fmtN(pulse?.thisMtd?.totals?.rsos)} RSOs active
+                        </p>
                     </article>
                     <article className="kpi-card">
                         <div className="label">Last Month MTD ({prettyDate(pulse?.lmMtd?.window?.from)} to {prettyDate(pulse?.lmMtd?.window?.to)})</div>
@@ -661,40 +667,6 @@ export const SalesCategory = () => {
                     </>
                 )}
                 </AsyncContentRegion>
-            </section>
-
-            <SectionHeader>Custom Range ({prettyDate(from)} to {prettyDate(to)})</SectionHeader>
-            <section className="kpi-grid rise d2" style={{ marginBottom: 18 }}>
-                <article className="kpi-card">
-                    <div className="label">Sale value</div>
-                    <div className="value" title={fmtRsFull(range?.totals?.value)}>{fmtRs(range?.totals?.value)}</div>
-                    <p className="hint">In selected range.</p>
-                </article>
-                <article className="kpi-card">
-                    <div className="label">Pieces</div>
-                    <div className="value">{fmtN(range?.totals?.pieces)}</div>
-                    <p className="hint">Tag line items.</p>
-                </article>
-                <article className="kpi-card">
-                    <div className="label">Bills</div>
-                    <div className="value">{fmtN(range?.totals?.bills)}</div>
-                    <p className="hint">Invoices.</p>
-                </article>
-                <article className="kpi-card">
-                    <div className="label">Avg ticket</div>
-                    <div className="value" title={fmtRsFull(range?.totals?.avgTicket)}>{fmtRs(range?.totals?.avgTicket)}</div>
-                    <p className="hint">Per bill.</p>
-                </article>
-                <article className="kpi-card">
-                    <div className="label">Showrooms</div>
-                    <div className="value">{fmtN(range?.totals?.branches)}</div>
-                    <p className="hint">Branches.</p>
-                </article>
-                <article className="kpi-card">
-                    <div className="label">RSOs / Vendors</div>
-                    <div className="value">{fmtN(range?.totals?.rsos)} / {fmtN(range?.totals?.vendors)}</div>
-                    <p className="hint">{fmtN(range?.totals?.newCustRows)} new · {fmtN(range?.totals?.existingCustRows)} existing</p>
-                </article>
             </section>
 
             {/* 13-MONTH TREND for this category — pieces / bills / value /
