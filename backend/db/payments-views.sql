@@ -28,6 +28,26 @@
 
 
 /* ═══════════════════════════════════════════════════════════════════════
+   0) DROP existing views in reverse-dependency order.
+
+   PostgreSQL's CREATE OR REPLACE VIEW rejects column ordering changes —
+   it only allows APPENDING new columns at the end. When we add columns
+   in the middle of a view (e.g. inserting total_paid before net_app),
+   CREATE OR REPLACE fails silently inside the bootstrap try/catch, the
+   old view definition stays, and analytics queries that reference the
+   new columns fail with "column does not exist" → 500.
+
+   Dropping first sidesteps this entirely. CASCADE drops any dependent
+   views which we re-create below. VIEWs hold no data so this is safe.
+   ═══════════════════════════════════════════════════════════════════════ */
+DROP VIEW IF EXISTS sales.v_bill_payment_check CASCADE;
+DROP VIEW IF EXISTS sales.v_bill_net           CASCADE;
+DROP VIEW IF EXISTS sales.v_transactions       CASCADE;
+DROP VIEW IF EXISTS payments.v_bill_net        CASCADE;
+DROP VIEW IF EXISTS payments.v_collections     CASCADE;
+
+
+/* ═══════════════════════════════════════════════════════════════════════
    1) PAYMENTS — resolved row view
    ═══════════════════════════════════════════════════════════════════════ */
 CREATE OR REPLACE VIEW payments.v_collections AS
