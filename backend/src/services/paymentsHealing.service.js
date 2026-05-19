@@ -1,0 +1,217 @@
+/* ───────────────────────────────────────────────────────────────────────
+   Payments auto-heal — same design as sales auto-heal.
+
+   Problem:
+     A showroom server / network can be down at sync time. HO MSSQL
+     returns no rows for that (date, branch) cell. PG sync looks
+     "successful" because OTHER branches arrived. The cell stays empty
+     until someone notices.
+
+   ALSO solves the "EOD-tomorrow corrects today's bills" case:
+     RSO updates yesterday's bills today before EOD → heal runs
+     again on yesterday's date → fresh syncDate(yesterday) pulls
+     the corrected rows. branch_day_sync value_total updates,
+     cell marked healed.
+
+   Solution mirrors sales:
+     1. detectAndQueueMissing() — scan payments.branch_day_sync for
+        cells that look missing (cross-branch + trailing-activity).
+        Upsert into payments.branch_heal_queue.
+     2. processHealQueue() — pick due `pending` cells, call
+        syncDate(invoice_date). After sync, recheck branch_day_sync —
+        if value > 0 → healed, else exponential backoff next attempt.
+
+   Backoff ladder (minutes): 10, 30, 60, 120, 360, 720, 1440.
+   After MAX_ATTEMPTS → status='stuck' (admin investigates).
+   ─────────────────────────────────────────────────────────────────── */
+
+import { pool } from '../config/db.js';
+import { syncDate } from './payments.service.js';
+
+const BACKOFF_MINUTES = [10, 30, 60, 120, 360, 720, 1440];
+const MAX_ATTEMPTS    = BACKOFF_MINUTES.length;
+
+const LOOKBACK_DAYS     = Number(process.env.PAYMENTS_HEAL_LOOKBACK_DAYS     || 30);
+const ACTIVITY_WINDOW   = Number(process.env.PAYMENTS_HEAL_ACTIVITY_WINDOW   || 14);
+const MIN_PEERS_ON_DATE = Number(process.env.PAYMENTS_HEAL_MIN_PEERS_ON_DATE || 2);
+const MAX_HEALS_PER_CYCLE = Number(process.env.PAYMENTS_HEAL_MAX_PER_CYCLE || 5);
+
+/** Find missing (date, branch) cells and queue them. */
+export const detectAndQueueMissing = async () => {
+    const sql = `
+        WITH active_branches AS (
+            SELECT DISTINCT branch_code
+              FROM payments.branch_day_sync
+             WHERE invoice_date >= CURRENT_DATE - ($2 || ' days')::interval
+               AND value_total > 0
+        ),
+        peer_dates AS (
+            SELECT invoice_date
+              FROM payments.branch_day_sync
+             WHERE invoice_date BETWEEN CURRENT_DATE - ($1 || ' days')::interval
+                                    AND CURRENT_DATE - INTERVAL '1 day'
+               AND value_total > 0
+             GROUP BY invoice_date
+            HAVING COUNT(DISTINCT branch_code) >= $3
+        ),
+        expected AS (
+            SELECT pd.invoice_date, ab.branch_code
+              FROM peer_dates pd
+             CROSS JOIN active_branches ab
+        ),
+        missing AS (
+            SELECT e.invoice_date, e.branch_code
+              FROM expected e
+         LEFT JOIN payments.branch_day_sync s
+                ON s.invoice_date = e.invoice_date
+               AND s.branch_code  = e.branch_code
+             WHERE s.branch_code IS NULL
+                OR COALESCE(s.value_total, 0) = 0
+        )
+        INSERT INTO payments.branch_heal_queue (invoice_date, branch_code)
+        SELECT invoice_date, branch_code FROM missing
+            ON CONFLICT (invoice_date, branch_code) DO NOTHING
+        RETURNING invoice_date, branch_code
+    `;
+    const r = await pool.query(sql, [LOOKBACK_DAYS, ACTIVITY_WINDOW, MIN_PEERS_ON_DATE]);
+    return { queued: r.rowCount || 0 };
+};
+
+/** Mark already-healed cells (manual fix or prior cycle) as healed. */
+const reapHealedRows = async () => {
+    const r = await pool.query(`
+        UPDATE payments.branch_heal_queue q
+           SET status       = 'healed',
+               healed_at    = NOW(),
+               healed_value = s.value_total
+          FROM payments.branch_day_sync s
+         WHERE q.status      = 'pending'
+           AND s.invoice_date = q.invoice_date
+           AND s.branch_code  = q.branch_code
+           AND s.value_total  > 0
+    `);
+    return r.rowCount || 0;
+};
+
+/** Process due heal jobs — grouped by date so one syncDate() heals
+ *  multiple branches sharing the same date in one MSSQL hit. */
+export const processHealQueue = async () => {
+    const reaped = await reapHealedRows();
+
+    const dueRes = await pool.query(`
+        SELECT invoice_date, branch_code, attempt_count
+          FROM payments.branch_heal_queue
+         WHERE status = 'pending'
+           AND next_attempt_at <= NOW()
+         ORDER BY next_attempt_at ASC
+         LIMIT $1
+    `, [MAX_HEALS_PER_CYCLE]);
+
+    if (dueRes.rowCount === 0) {
+        return { reaped, attempts: 0, healed: 0, stillPending: 0, stuck: 0 };
+    }
+
+    const dueByDate = new Map();
+    for (const row of dueRes.rows) {
+        const dateKey = row.invoice_date.toISOString().slice(0, 10);
+        if (!dueByDate.has(dateKey)) dueByDate.set(dateKey, []);
+        dueByDate.get(dateKey).push({
+            branch_code:   row.branch_code,
+            attempt_count: row.attempt_count,
+        });
+    }
+
+    let healed = 0, stillPending = 0, stuck = 0, attempts = 0;
+
+    for (const [date, cells] of dueByDate) {
+        attempts += cells.length;
+        let syncError = null;
+        try {
+            await syncDate(date, { source: 'auto-heal' });
+        } catch (err) {
+            syncError = err.message || String(err);
+            console.warn(`[payments-heal] syncDate(${date}) failed: ${syncError}`);
+        }
+
+        for (const cell of cells) {
+            const checkRes = await pool.query(`
+                SELECT COALESCE(value_total, 0)::numeric(18,2) AS v
+                  FROM payments.branch_day_sync
+                 WHERE invoice_date = $1 AND branch_code = $2
+            `, [date, cell.branch_code]);
+            const value = Number(checkRes.rows[0]?.v || 0);
+
+            if (value > 0) {
+                await pool.query(`
+                    UPDATE payments.branch_heal_queue
+                       SET status       = 'healed',
+                           healed_at    = NOW(),
+                           healed_value = $3,
+                           last_attempt_at = NOW(),
+                           attempt_count   = attempt_count + 1,
+                           last_error      = NULL
+                     WHERE invoice_date = $1 AND branch_code = $2
+                `, [date, cell.branch_code, value]);
+                healed += 1;
+            } else {
+                const nextAttempt = cell.attempt_count + 1;
+                if (nextAttempt >= MAX_ATTEMPTS) {
+                    await pool.query(`
+                        UPDATE payments.branch_heal_queue
+                           SET status          = 'stuck',
+                               last_attempt_at = NOW(),
+                               attempt_count   = $3,
+                               last_error      = $4
+                         WHERE invoice_date = $1 AND branch_code = $2
+                    `, [date, cell.branch_code, nextAttempt,
+                        syncError || `Cell still empty after ${nextAttempt} attempts — likely HO replication issue.`]);
+                    stuck += 1;
+                } else {
+                    const minutes = BACKOFF_MINUTES[nextAttempt] || BACKOFF_MINUTES[BACKOFF_MINUTES.length - 1];
+                    await pool.query(`
+                        UPDATE payments.branch_heal_queue
+                           SET last_attempt_at = NOW(),
+                               attempt_count   = $3,
+                               next_attempt_at = NOW() + ($4 || ' minutes')::interval,
+                               last_error      = $5
+                         WHERE invoice_date = $1 AND branch_code = $2
+                    `, [date, cell.branch_code, nextAttempt, minutes,
+                        syncError || `Still empty after attempt ${nextAttempt} — retrying in ${minutes}m.`]);
+                    stillPending += 1;
+                }
+            }
+        }
+    }
+
+    return { reaped, attempts, healed, stillPending, stuck };
+};
+
+/** List queue for admin diagnostics — same shape as sales listHealQueue. */
+export const listHealQueue = async ({ status = 'active', limit = 200 } = {}) => {
+    const cap = Math.min(Math.max(1, Number(limit) || 200), 1000);
+    let where = '';
+    if (status === 'pending')      where = `WHERE status = 'pending'`;
+    else if (status === 'stuck')   where = `WHERE status = 'stuck'`;
+    else if (status === 'healed')  where = `WHERE status = 'healed'`;
+    else if (status === 'active')  where = `WHERE status IN ('pending', 'stuck')`;
+
+    const { rows } = await pool.query(`
+        SELECT invoice_date, branch_code, status, attempt_count,
+               first_detected_at, last_attempt_at, next_attempt_at,
+               healed_at, healed_value, last_error
+          FROM payments.branch_heal_queue
+          ${where}
+         ORDER BY status ASC,
+                  CASE WHEN status = 'pending' THEN next_attempt_at END ASC NULLS LAST,
+                  first_detected_at DESC
+         LIMIT $1
+    `, [cap]);
+
+    const summary = await pool.query(`
+        SELECT status, COUNT(*)::int AS n FROM payments.branch_heal_queue GROUP BY status
+    `);
+    const counts = { pending: 0, healed: 0, stuck: 0 };
+    for (const r of summary.rows) counts[r.status] = Number(r.n) || 0;
+
+    return { rows, counts };
+};

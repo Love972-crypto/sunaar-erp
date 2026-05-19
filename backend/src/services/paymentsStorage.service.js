@@ -1,0 +1,418 @@
+/* ───────────────────────────────────────────────────────────────────────
+   Payments storage — schema bootstrap + monthly partition management +
+   bulk insert of `sp_PaymentWiseCollection` rows into the right
+   partition. Mirrors the sales-storage service.
+
+   Public API:
+     - ensureSchema()                 idempotent: creates `payments` schema
+     - ensurePartition(yyyyMM)        creates month partition if missing
+     - replaceMonth(yyyyMM, rows, source)
+                                      DELETE all rows for month → INSERT.
+     - replaceDay(yyyyMMdd, rows, source)
+                                      DELETE all rows for the day → INSERT.
+     - logSync({ ... })               append to payments.sync_log
+   ─────────────────────────────────────────────────────────────────── */
+
+import fs from 'fs/promises';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { pool } from '../config/db.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SCHEMA_SQL_PATH = path.join(__dirname, '..', '..', 'db', 'payments-schema.sql');
+
+let schemaReady = false;
+
+export const ensureSchema = async () => {
+    if (schemaReady) return;
+    const sql = await fs.readFile(SCHEMA_SQL_PATH, 'utf8');
+    await pool.query(sql);
+
+    /* system_flags = shared infra for one-shot migrations. Mirrors
+       sales.system_flags. */
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS payments.system_flags (
+            flag       TEXT PRIMARY KEY,
+            applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            note       TEXT
+        )
+    `);
+
+    /* Auto-create the CURRENT month partition so the table is usable
+       immediately after migrate (before any cron has fired). Idempotent. */
+    try {
+        const now = new Date();
+        const yyyyMM = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        await ensurePartition(yyyyMM);
+    } catch (e) {
+        console.warn('[payments-schema] current-month partition skipped:', e.message);
+    }
+
+    /* One-shot backfill of branch_day_sync from any existing
+       payments.collections rows (e.g. user imported via Reports UI before
+       the heal cron was wired). Runs once per deployment via system_flags. */
+    try {
+        const seen = await pool.query(
+            `SELECT 1 FROM payments.system_flags WHERE flag = 'branch_day_sync_backfill_v1' LIMIT 1`,
+        );
+        if (seen.rowCount === 0) {
+            const t0 = Date.now();
+            const r = await pool.query(`
+                INSERT INTO payments.branch_day_sync
+                    (invoice_date, branch_code, bills_count, value_total, last_sync_at, last_source)
+                SELECT invoice_date,
+                       UPPER(code)                              AS branch_code,
+                       COUNT(DISTINCT invoice_no)::int          AS bills_count,
+                       COALESCE(SUM(invoice_amt), 0)::numeric(18,2) AS value_total,
+                       NOW(),
+                       'backfill-initial'
+                  FROM payments.collections
+                 WHERE code IS NOT NULL AND TRIM(code) <> ''
+                 GROUP BY invoice_date, UPPER(code)
+                    ON CONFLICT (invoice_date, branch_code) DO NOTHING
+            `);
+            await pool.query(
+                `INSERT INTO payments.system_flags (flag, note) VALUES ('branch_day_sync_backfill_v1', $1)`,
+                [`Seeded ${r.rowCount} (date, branch) cells from payments.collections in ${Date.now() - t0}ms.`],
+            );
+            console.log(`[payments-schema] branch_day_sync backfill done — ${r.rowCount} cells seeded in ${Date.now() - t0}ms`);
+        }
+    } catch (e) {
+        console.warn('[payments-schema] branch_day_sync backfill skipped:', e.message);
+    }
+
+    schemaReady = true;
+};
+
+/** Resolve branch code → branch id via the existing branches table. */
+let branchByCode = new Map();
+let branchCacheAt = 0;
+const BRANCH_TTL_MS = 5 * 60 * 1000;
+
+const refreshBranchCache = async () => {
+    const now = Date.now();
+    if (now - branchCacheAt < BRANCH_TTL_MS && branchByCode.size > 0) return;
+    const { rows } = await pool.query(
+        `SELECT id, UPPER(TRIM(code)) AS code FROM branches WHERE is_active = TRUE`,
+    );
+    const next = new Map();
+    for (const r of rows) if (r.code) next.set(r.code, r.id);
+    branchByCode = next;
+    branchCacheAt = now;
+};
+
+const resolveBranchId = (code) => {
+    if (!code) return null;
+    const key = String(code).trim().toUpperCase();
+    return branchByCode.get(key) || null;
+};
+
+/* ─── Partition management ────────────────────────────────────────── */
+
+const partitionName = (yyyyMM) => `collections_${yyyyMM.replace('-', '_')}`;
+
+export const ensurePartition = async (yyyyMM) => {
+    /* yyyyMM = "2026-05" */
+    const [yy, mm] = yyyyMM.split('-').map(Number);
+    if (!yy || !mm) throw new Error(`Invalid month key: ${yyyyMM}`);
+    const start = `${yy}-${String(mm).padStart(2, '0')}-01`;
+    const nextY = mm === 12 ? yy + 1 : yy;
+    const nextM = mm === 12 ? 1     : mm + 1;
+    const end   = `${nextY}-${String(nextM).padStart(2, '0')}-01`;
+    const part  = partitionName(yyyyMM);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS payments.${part}
+            PARTITION OF payments.collections
+            FOR VALUES FROM ('${start}') TO ('${end}')
+    `);
+};
+
+/* ─── Row normalization ───────────────────────────────────────────── */
+
+/** Convert raw SP row → DB column object.
+ *  SP returns column names in mixed case; we lowercase + map. */
+const NUMERIC_FIELDS = [
+    'invoice_amt', 'app', 'cash', 'cc', 'cheque', 'cn', 'credit',
+    'neft', 'upi', 'adv', 'bok', 'coa', 'gep', 'grn', 'ibt', 'sep', 'sls',
+];
+
+const parseInvoiceDate = (raw) => {
+    if (!raw) return null;
+    /* SP returns formats like "18-May-2026" OR "2026-05-18" OR Date object. */
+    if (raw instanceof Date) return raw.toISOString().slice(0, 10);
+    const s = String(raw).trim();
+    /* "18-May-2026" → 2026-05-18 */
+    const m = s.match(/^(\d{1,2})-([A-Za-z]+)-(\d{4})$/);
+    if (m) {
+        const months = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+        const mon = months[m[2].slice(0, 3).toLowerCase()];
+        if (mon) return `${m[3]}-${String(mon).padStart(2, '0')}-${String(Number(m[1])).padStart(2, '0')}`;
+    }
+    /* Already ISO */
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    /* "18/05/2026" → 2026-05-18 */
+    const m2 = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/);
+    if (m2) return `${m2[3]}-${String(Number(m2[2])).padStart(2, '0')}-${String(Number(m2[1])).padStart(2, '0')}`;
+    return null;
+};
+
+const numOrNull = (v) => {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+};
+
+const pickCi = (row, ...names) => {
+    /* Case-insensitive column lookup over the SP row keys. */
+    const keys = Object.keys(row);
+    for (const want of names) {
+        const k = keys.find((kk) => kk.toLowerCase() === want.toLowerCase());
+        if (k !== undefined && row[k] !== null && row[k] !== undefined && row[k] !== '') return row[k];
+    }
+    return null;
+};
+
+const normaliseRow = (raw) => {
+    const branchCode = pickCi(raw, 'branch', 'code', 'brcode') || '';
+    const docId = pickCi(raw, 'doc_id', 'docid');
+    const invoiceDate = parseInvoiceDate(pickCi(raw, 'invoice_date', 'invdate', 'date'));
+    if (!docId || !branchCode || !invoiceDate) return null;
+    const obj = {
+        invoice_date: invoiceDate,
+        code:         String(branchCode).trim().toUpperCase(),
+        invoice_no:   pickCi(raw, 'invoice_no', 'invno') ? String(pickCi(raw, 'invoice_no', 'invno')) : null,
+        doc_id:       String(docId),
+        rownumber:    Number(pickCi(raw, 'rownumber', 'rowno', 'row')) || null,
+        customer_id:  pickCi(raw, 'customerid', 'customer_id') ? String(pickCi(raw, 'customerid', 'customer_id')) : null,
+        cut_name:     pickCi(raw, 'cut_name', 'cutname', 'customer_name', 'cname') || null,
+        rso_name:     pickCi(raw, 'rso_name', 'rsoname', 'rso') || null,
+        invoice_amt:  numOrNull(pickCi(raw, 'invoice_amt', 'invamt', 'amount')),
+        app:          numOrNull(pickCi(raw, 'app')),
+        cash:         numOrNull(pickCi(raw, 'cash')),
+        cc:           numOrNull(pickCi(raw, 'cc')),
+        cheque:       numOrNull(pickCi(raw, 'cheque')),
+        cn:           numOrNull(pickCi(raw, 'cn')),
+        credit:       numOrNull(pickCi(raw, 'credit')),
+        neft:         numOrNull(pickCi(raw, 'neft')),
+        upi:          numOrNull(pickCi(raw, 'upi')),
+        adv:          numOrNull(pickCi(raw, 'adv')),
+        bok:          numOrNull(pickCi(raw, 'bok')),
+        coa:          numOrNull(pickCi(raw, 'coa')),
+        gep:          numOrNull(pickCi(raw, 'gep')),
+        grn:          numOrNull(pickCi(raw, 'grn')),
+        ibt:          numOrNull(pickCi(raw, 'ibt')),
+        sep:          numOrNull(pickCi(raw, 'sep')),
+        sls:          numOrNull(pickCi(raw, 'sls')),
+        raw_row:      raw,
+    };
+    return obj;
+};
+
+/* ─── Bulk insert ─────────────────────────────────────────────────── */
+
+const COLUMN_LIST = [
+    'invoice_date', 'code', 'invoice_no', 'doc_id', 'rownumber',
+    'customer_id', 'cut_name', 'rso_name', 'invoice_amt',
+    'app', 'cash', 'cc', 'cheque', 'cn', 'credit', 'neft', 'upi',
+    'adv', 'bok', 'coa', 'gep', 'grn', 'ibt', 'sep', 'sls',
+    '_branch_id', 'raw_row',
+];
+
+const bulkInsert = async (client, rows) => {
+    if (!rows.length) return 0;
+    /* Build a single multi-VALUES INSERT. PostgreSQL caps params at
+       65535, so chunk into batches of ~500 rows × 27 cols. */
+    const CHUNK = 500;
+    let inserted = 0;
+    for (let i = 0; i < rows.length; i += CHUNK) {
+        const slice = rows.slice(i, i + CHUNK);
+        const values = [];
+        const params = [];
+        let p = 1;
+        for (const r of slice) {
+            const placeholders = [];
+            for (const col of COLUMN_LIST) {
+                placeholders.push(`$${p++}`);
+                if (col === 'raw_row') params.push(JSON.stringify(r.raw_row));
+                else params.push(r[col] ?? null);
+            }
+            values.push(`(${placeholders.join(',')})`);
+        }
+        const sql = `
+            INSERT INTO payments.collections (${COLUMN_LIST.join(', ')})
+            VALUES ${values.join(', ')}
+            ON CONFLICT (invoice_date, code, doc_id) DO NOTHING
+        `;
+        const r = await client.query(sql, params);
+        inserted += r.rowCount;
+    }
+    return inserted;
+};
+
+/* ─── Public sync helpers ─────────────────────────────────────────── */
+
+export const replaceMonth = async (yyyyMM, rawRows = [], source = 'sp_PaymentWiseCollection') => {
+    await ensureSchema();
+    await ensurePartition(yyyyMM);
+    await refreshBranchCache();
+    /* Normalise + resolve branch_id */
+    const cleaned = [];
+    for (const r of rawRows) {
+        const n = normaliseRow(r);
+        if (!n) continue;
+        n._branch_id = resolveBranchId(n.code);
+        cleaned.push(n);
+    }
+    /* Replace month wholesale. */
+    const [yy, mm] = yyyyMM.split('-').map(Number);
+    const start = `${yy}-${String(mm).padStart(2, '0')}-01`;
+    const nextY = mm === 12 ? yy + 1 : yy;
+    const nextM = mm === 12 ? 1     : mm + 1;
+    const end   = `${nextY}-${String(nextM).padStart(2, '0')}-01`;
+
+    const client = await pool.connect();
+    let started = new Date();
+    let deleted = 0, inserted = 0;
+    try {
+        await client.query('BEGIN');
+        const d = await client.query(
+            `DELETE FROM payments.collections
+              WHERE invoice_date >= $1::date AND invoice_date < $2::date`,
+            [start, end],
+        );
+        deleted = d.rowCount;
+        inserted = await bulkInsert(client, cleaned);
+        /* Refresh branch_day_sync presence tracker for the whole month so
+           the heal cron can detect missing (date, branch) cells. */
+        await client.query(
+            `DELETE FROM payments.branch_day_sync
+              WHERE invoice_date >= $1::date AND invoice_date < $2::date`,
+            [start, end],
+        );
+        await client.query(
+            `INSERT INTO payments.branch_day_sync
+                (invoice_date, branch_code, bills_count, value_total, last_sync_at, last_source)
+             SELECT invoice_date,
+                    UPPER(code)                              AS branch_code,
+                    COUNT(DISTINCT invoice_no)::int           AS bills_count,
+                    COALESCE(SUM(invoice_amt), 0)::numeric(18,2) AS value_total,
+                    NOW(),
+                    $3
+               FROM payments.collections
+              WHERE invoice_date >= $1::date AND invoice_date < $2::date
+                AND code IS NOT NULL AND TRIM(code) <> ''
+              GROUP BY invoice_date, UPPER(code)`,
+            [start, end, source],
+        );
+        await client.query(
+            `INSERT INTO payments.sync_log
+                (month_key, sync_kind, source, sp_rows, inserted, deleted, status, started_at, finished_at)
+             VALUES ($1, 'month', $2, $3, $4, $5, 'ok', $6, NOW())`,
+            [yyyyMM, source, rawRows.length, inserted, deleted, started],
+        );
+        await client.query('COMMIT');
+    } catch (e) {
+        await client.query('ROLLBACK');
+        await pool.query(
+            `INSERT INTO payments.sync_log (month_key, sync_kind, source, sp_rows, status, error, started_at, finished_at)
+             VALUES ($1, 'month', $2, $3, 'error', $4, $5, NOW())`,
+            [yyyyMM, source, rawRows.length, e.message?.slice(0, 500), started],
+        );
+        throw e;
+    } finally {
+        client.release();
+    }
+    return { inserted, deleted, sp_rows: rawRows.length };
+};
+
+/** Smart store-by-date for ad-hoc report runs.
+ *  Groups rows by invoice_date and calls replaceDay for each. Dates
+ *  not present in the result set are untouched (so running a 2-day
+ *  report doesn't blow away the rest of the month). */
+export const storeReportRows = async (rawRows = [], source = 'report-trigger') => {
+    if (!Array.isArray(rawRows) || rawRows.length === 0) {
+        return { dates: 0, inserted: 0, deleted: 0, sp_rows: 0 };
+    }
+    const byDate = new Map();
+    for (const r of rawRows) {
+        const norm = normaliseRow(r);
+        if (!norm) continue;
+        if (!byDate.has(norm.invoice_date)) byDate.set(norm.invoice_date, []);
+        byDate.get(norm.invoice_date).push(r);
+    }
+    let inserted = 0, deleted = 0;
+    for (const [yyyyMMdd, dayRows] of byDate) {
+        try {
+            const r = await replaceDay(yyyyMMdd, dayRows, source);
+            inserted += r.inserted;
+            deleted  += r.deleted;
+        } catch (e) {
+            console.error(`[payments.storeReportRows] ${yyyyMMdd} failed:`, e.message);
+        }
+    }
+    return { dates: byDate.size, inserted, deleted, sp_rows: rawRows.length };
+};
+
+export const replaceDay = async (yyyyMMdd, rawRows = [], source = 'sp_PaymentWiseCollection') => {
+    await ensureSchema();
+    const yyyyMM = yyyyMMdd.slice(0, 7);
+    await ensurePartition(yyyyMM);
+    await refreshBranchCache();
+    const cleaned = [];
+    for (const r of rawRows) {
+        const n = normaliseRow(r);
+        if (!n || n.invoice_date !== yyyyMMdd) continue;
+        n._branch_id = resolveBranchId(n.code);
+        cleaned.push(n);
+    }
+    const client = await pool.connect();
+    let started = new Date();
+    let deleted = 0, inserted = 0;
+    try {
+        await client.query('BEGIN');
+        const d = await client.query(
+            `DELETE FROM payments.collections WHERE invoice_date = $1::date`,
+            [yyyyMMdd],
+        );
+        deleted = d.rowCount;
+        inserted = await bulkInsert(client, cleaned);
+        /* Refresh presence tracker for this single day. */
+        await client.query(
+            `DELETE FROM payments.branch_day_sync WHERE invoice_date = $1::date`,
+            [yyyyMMdd],
+        );
+        await client.query(
+            `INSERT INTO payments.branch_day_sync
+                (invoice_date, branch_code, bills_count, value_total, last_sync_at, last_source)
+             SELECT invoice_date,
+                    UPPER(code)                              AS branch_code,
+                    COUNT(DISTINCT invoice_no)::int           AS bills_count,
+                    COALESCE(SUM(invoice_amt), 0)::numeric(18,2) AS value_total,
+                    NOW(),
+                    $2
+               FROM payments.collections
+              WHERE invoice_date = $1::date
+                AND code IS NOT NULL AND TRIM(code) <> ''
+              GROUP BY invoice_date, UPPER(code)`,
+            [yyyyMMdd, source],
+        );
+        await client.query(
+            `INSERT INTO payments.sync_log
+                (day_key, sync_kind, source, sp_rows, inserted, deleted, status, started_at, finished_at)
+             VALUES ($1, 'day', $2, $3, $4, $5, 'ok', $6, NOW())`,
+            [yyyyMMdd, source, rawRows.length, inserted, deleted, started],
+        );
+        await client.query('COMMIT');
+    } catch (e) {
+        await client.query('ROLLBACK');
+        await pool.query(
+            `INSERT INTO payments.sync_log (day_key, sync_kind, source, sp_rows, status, error, started_at, finished_at)
+             VALUES ($1, 'day', $2, $3, 'error', $4, $5, NOW())`,
+            [yyyyMMdd, source, rawRows.length, e.message?.slice(0, 500), started],
+        );
+        throw e;
+    } finally {
+        client.release();
+    }
+    return { inserted, deleted, sp_rows: rawRows.length };
+};

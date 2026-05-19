@@ -95,6 +95,21 @@ const NAV = [
         ],
     },
     {
+        type: 'group',
+        label: 'Payment Method',
+        icon: IconLayers,
+        match: '/payments',
+        children: [
+            { type: 'item', to: '/payments/dashboard',       label: 'Dashboard',       icon: IconLayers },
+            { type: 'item', to: '/payments/gep',             label: 'GEP',             icon: IconLayers },
+            { type: 'item', to: '/payments/sls',             label: 'SLS',             icon: IconLayers },
+            { type: 'item', to: '/payments/advance',         label: 'Advance',         icon: IconLayers },
+            { type: 'item', to: '/payments/booking',         label: 'Booking',         icon: IconLayers },
+            { type: 'item', to: '/payments/customer-order',  label: 'Customer Order',  icon: IconLayers },
+            { type: 'item', to: '/payments/others',          label: 'Others',          icon: IconLayers },
+        ],
+    },
+    {
         type: 'item',
         to: '/reports',
         label: 'Reports',

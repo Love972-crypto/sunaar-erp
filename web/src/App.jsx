@@ -13,6 +13,7 @@ import StockCategoryNorms  from './pages/stock/StockCategoryNorms.jsx';
 
 import SalesDashboard      from './pages/sales/SalesDashboard.jsx';
 import SalesCategory       from './pages/sales/SalesCategory.jsx';
+import PaymentMethodPage   from './pages/payments/PaymentMethodPage.jsx';
 import SalesAudit          from './pages/sales/SalesAudit.jsx';
 import SalesRsoDetail      from './pages/sales/SalesRsoDetail.jsx';
 import SalesBranchDetail   from './pages/sales/SalesBranchDetail.jsx';
@@ -98,6 +99,12 @@ export default function App() {
 
                 <Route path="/reports"          element={
                     <ProtectedRoute roles={PRIV_ROLES}><Reports /></ProtectedRoute>
+                }/>
+
+                {/* Payment Method — placeholder pages; data pipeline TBD. */}
+                <Route path="/payments"            element={<Navigate to="/payments/dashboard" replace />}/>
+                <Route path="/payments/:view"      element={
+                    <ProtectedRoute><PaymentMethodPage /></ProtectedRoute>
                 }/>
             </Route>
 

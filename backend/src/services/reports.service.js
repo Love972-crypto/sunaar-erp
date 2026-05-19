@@ -130,11 +130,35 @@ export const stockAllBranches = async ({
 };
 
 // ─── 2) sp_PaymentWiseCollection  @FromDate, @ToDate ──────────────────
-export const paymentWiseCollection = ({ fromDate, toDate }) =>
-    exec('sp_PaymentWiseCollection', {
+/* When the report runs interactively (Reports → "Payment-Wise Collection"),
+   also persist the rows into `payments.collections` in the background —
+   same fire-and-forget pattern as the stock report uses. The cron writes
+   the canonical day/month copies; report-driven writes use
+   storeReportRows() which only touches the SPECIFIC dates that came back
+   (won't blow away other days in the same month). */
+export const paymentWiseCollection = async ({ fromDate, toDate }) => {
+    const result = await exec('sp_PaymentWiseCollection', {
         FromDate: { type: sql.VarChar(20), value: fromDate },
         ToDate:   { type: sql.VarChar(20), value: toDate   },
     });
+    if (Array.isArray(result?.rows) && result.rows.length) {
+        try {
+            const paymentsStorage = await import('./paymentsStorage.service.js');
+            const savePromise = paymentsStorage.storeReportRows(result.rows, 'report-trigger')
+                .then((saved) => {
+                    console.log(
+                        `  · payments-store  dates=${saved.dates}  inserted=${saved.inserted}  deleted=${saved.deleted}  sp_rows=${saved.sp_rows}  source=report-trigger`,
+                    );
+                });
+            savePromise.catch((err) =>
+                console.error('  · payments-store FAILED:', err.message),
+            );
+        } catch (err) {
+            console.error('  · payments-store import FAILED:', err.message);
+        }
+    }
+    return result;
+};
 
 // ─── 3) SP_RSO_Daily_Performance  @FromDateInput, @ToDateInput ────────
 export const rsoDailyPerformance = ({ fromDate, toDate }) =>

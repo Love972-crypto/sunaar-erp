@@ -13,6 +13,8 @@ import salesRoutes   from './src/routes/sales.routes.js';
 import { startStockCron }        from './src/cron/stockDaily.js';
 import { startSalesCron }        from './src/cron/salesDaily.js';
 import { startSalesHealingCron } from './src/cron/salesHealing.js';
+import { startPaymentsCron }        from './src/cron/paymentsDaily.js';
+import { startPaymentsHealingCron } from './src/cron/paymentsHealing.js';
 
 /* ─── Boot-time secret validation ──────────────────────────────────────
  * Refuse to start if JWT_SECRET is missing, too short, or still the
@@ -94,6 +96,10 @@ if (process.env.DISABLE_CRONS === '1') {
     startSalesCron();
     // Start auto-heal: every 5 min, detect + retry missing per-branch cells.
     if (process.env.DISABLE_HEAL_CRON !== '1') startSalesHealingCron();
+    // Start payments sync (mirrors sales schedule, offset by 5 min).
+    startPaymentsCron();
+    // Payments auto-heal — same as sales healing pattern, every 5 min.
+    if (process.env.DISABLE_PAYMENTS_HEAL_CRON !== '1') startPaymentsHealingCron();
 }
 
 // Graceful shutdown — so nodemon restarts (or Ctrl+C) release the port
