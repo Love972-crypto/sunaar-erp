@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Norm Weight Calculation — Sunaar ERP</title>
+<style>
+    @page { size: A4; margin: 18mm 16mm; }
+    * { box-sizing: border-box; }
+    html, body {
+        margin: 0;
+        padding: 0;
+        font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+        font-size: 11pt;
+        line-height: 1.55;
+        color: #1d1d1d;
+        background: #fff;
+    }
+    .page {
+        max-width: 800px;
+        margin: 0 auto;
+        padding: 28px 32px 48px;
+    }
+    h1 {
+        font-size: 22pt;
+        margin: 0 0 6px;
+        color: #1a1a1a;
+        letter-spacing: -0.01em;
+    }
+    h2 {
+        font-size: 14pt;
+        margin: 28px 0 10px;
+        padding-bottom: 6px;
+        border-bottom: 2px solid #d4a23a;
+        color: #1a1a1a;
+        page-break-after: avoid;
+    }
+    h3 {
+        font-size: 12pt;
+        margin: 18px 0 6px;
+        color: #2a2a2a;
+        page-break-after: avoid;
+    }
+    .meta {
+        background: #fffaf0;
+        border: 1px solid #e8d4a8;
+        border-left: 4px solid #c9982a;
+        padding: 10px 14px;
+        border-radius: 4px;
+        margin: 14px 0 22px;
+        font-size: 10pt;
+        color: #4a3a1a;
+    }
+    .meta strong { color: #1a1a1a; }
+    p { margin: 6px 0 10px; }
+    code, .code {
+        font-family: 'SF Mono', Menlo, Consolas, monospace;
+        font-size: 10pt;
+        background: #f5f0e6;
+        color: #5a3a0a;
+        padding: 1px 5px;
+        border-radius: 3px;
+    }
+    pre {
+        background: #f8f3e8;
+        border: 1px solid #e3d2a8;
+        border-left: 3px solid #c9982a;
+        padding: 10px 14px;
+        border-radius: 4px;
+        overflow-x: auto;
+        font-family: 'SF Mono', Menlo, Consolas, monospace;
+        font-size: 9.5pt;
+        line-height: 1.45;
+        margin: 8px 0 14px;
+        color: #2a1f0f;
+        page-break-inside: avoid;
+    }
+    table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 10pt;
+        margin: 8px 0 14px;
+        page-break-inside: avoid;
+    }
+    th, td {
+        border: 1px solid #d4cdb8;
+        padding: 6px 9px;
+        text-align: left;
+        vertical-align: top;
+    }
+    th {
+        background: #f0e6c8;
+        color: #3a2a0a;
+        font-weight: 700;
+    }
+    td.num { text-align: right; font-family: 'SF Mono', Menlo, Consolas, monospace; }
+    .verdict {
+        font-weight: 700;
+        padding: 4px 8px;
+        border-radius: 3px;
+        display: inline-block;
+        margin-top: 4px;
+    }
+    .verdict.good { background: #d4f0d8; color: #1f5a2a; }
+    .verdict.warn { background: #fff0c8; color: #6a4a0a; }
+    .verdict.bad  { background: #f8d4d0; color: #6a1f1a; }
+    .verdict.best { background: #f2b730; color: #2a1f0f; padding: 4px 12px; }
+    .callout {
+        background: linear-gradient(180deg, #fef8e4 0%, #fbedc4 100%);
+        border: 1px solid #d4a23a;
+        border-radius: 6px;
+        padding: 14px 18px;
+        margin: 16px 0;
+        page-break-inside: avoid;
+    }
+    .callout strong { color: #5a3a0a; }
+    .callout .tldr-label {
+        font-size: 9pt;
+        font-weight: 800;
+        color: #8d6528;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        margin-bottom: 4px;
+        display: block;
+    }
+    .pros-cons {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        margin: 8px 0 12px;
+    }
+    .pros, .cons {
+        padding: 8px 12px;
+        border-radius: 4px;
+        font-size: 10pt;
+    }
+    .pros { background: #e8f5e8; border-left: 3px solid #2e8b57; }
+    .cons { background: #fbe8e6; border-left: 3px solid #b54a3a; }
+    .pros::before { content: "PROS"; font-size: 8.5pt; font-weight: 800; letter-spacing: 0.1em; color: #1f5a2a; display: block; margin-bottom: 4px; }
+    .cons::before { content: "CONS"; font-size: 8.5pt; font-weight: 800; letter-spacing: 0.1em; color: #6a1f1a; display: block; margin-bottom: 4px; }
+    .pros ul, .cons ul { margin: 0; padding-left: 18px; }
+    .pros li, .cons li { margin: 2px 0; }
+    .star {
+        color: #d4a23a;
+        font-size: 14pt;
+        vertical-align: -2px;
+    }
+    .formula {
+        background: #f0f7fb;
+        border: 1px solid #b8d4e6;
+        border-radius: 4px;
+        padding: 12px 16px;
+        margin: 8px 0;
+        font-family: 'SF Mono', Menlo, Consolas, monospace;
+        font-size: 10pt;
+        color: #1a3a5a;
+        page-break-inside: avoid;
+    }
+    .step {
+        display: inline-block;
+        background: #c9982a;
+        color: #fff;
+        width: 22px;
+        height: 22px;
+        line-height: 22px;
+        text-align: center;
+        border-radius: 50%;
+        font-size: 10pt;
+        font-weight: 800;
+        margin-right: 8px;
+    }
+    .footer {
+        margin-top: 36px;
+        padding-top: 14px;
+        border-top: 1px solid #d4cdb8;
+        font-size: 8.5pt;
+        color: #777;
+        text-align: center;
+    }
+    .page-break { page-break-before: always; }
+    ul, ol { margin: 6px 0 12px 0; padding-left: 22px; }
+    li { margin: 3px 0; }
+    .highlight-row { background: #fff8e0 !important; }
+    @media print {
+        body { font-size: 10.5pt; }
+        .page { padding: 0; max-width: 100%; }
+        h2 { font-size: 13pt; }
+    }
+</style>
+</head>
+<body>
+<div class="page">
+
+<h1>Jewelry Norm Weight — Calculation Guide</h1>
+<div class="meta">
+    <strong>Project:</strong> Sunaar The Jeweller ERP &nbsp;·&nbsp;
+    <strong>Module:</strong> Stock Norms (Product / MFG Type) &nbsp;·&nbsp;
+    <strong>Date:</strong> 2026-05-19 &nbsp;·&nbsp;
+    <strong>Status:</strong> Design proposal
+</div>
+
+<h2>1. The Problem</h2>
+<p>Each product has weight slabs (e.g. <code>0-5</code>, <code>5-10</code>, <code>10-15</code>, <code>15-20</code>, <code>20-1000</code> grams). User sets a <strong>norm in pieces</strong> (<code>norm_pcs</code>) per slab × branch. We need to derive a <strong>norm in weight</strong>:</p>
+<div class="formula">
+    norm_weight[slab][branch] = norm_pcs[slab][branch] × avg_weight[slab][branch]
+</div>
+<p>The hard part: computing <strong><code>avg_weight</code></strong> reliably. Six approaches considered below.</p>
+
+<h2>2. Approaches Considered</h2>
+
+<h3>A. Slab Midpoint</h3>
+<div class="formula">avg_weight = (slab_min + slab_max) / 2</div>
+<div class="pros-cons">
+    <div class="pros"><ul><li>Trivially simple</li><li>Deterministic</li></ul></div>
+    <div class="cons"><ul><li>Wrong for jewelry — sales cluster on lower side</li><li>Top slab <code>20-1000</code> → midpoint = 510 (nonsense)</li></ul></div>
+</div>
+<div class="verdict bad">Verdict: Last-resort fallback only</div>
+
+<h3>B. Stock-based Actual Average</h3>
+<div class="formula">avg_weight = stock_NW[slab][branch] / stock_pcs[slab][branch]</div>
+<div class="pros-cons">
+    <div class="pros"><ul><li>Reflects what is actually on shelf</li><li>No extra schema (data already returned)</li></ul></div>
+    <div class="cons"><ul><li>Biased toward UNSOLD items — heavy/slow movers linger and inflate the avg</li><li>Empty slab × branch combos have no data</li></ul></div>
+</div>
+<div class="verdict warn">Verdict: Useful but biased high — secondary signal</div>
+
+<h3>C. Sales-based Actual Average (Previous FY)</h3>
+<div class="formula">avg_weight = sales_NW[slab][branch] / sales_pcs[slab][branch]</div>
+<div class="pros-cons">
+    <div class="pros"><ul><li>Demand-driven — reflects what truly sold</li><li>Returns net out via signed sums</li><li>Already in <code>sales</code> field</li></ul></div>
+    <div class="cons"><ul><li>Low-volume slabs (1-2 pcs) → unreliable</li><li>Outliers in top slab break the mean</li><li>Empty branches drop out</li></ul></div>
+</div>
+<div class="verdict warn">Verdict: Best primary signal — needs guardrails</div>
+
+<h3>D. Median (Robust Statistic)</h3>
+<div class="formula">avg_weight = median weight of all rows in slab × branch</div>
+<div class="pros-cons">
+    <div class="pros"><ul><li>Outliers don't shift it</li><li>Great for skewed distributions</li></ul></div>
+    <div class="cons"><ul><li>Needs row-level data (not just sum/count)</li><li>Slightly more SQL (<code>percentile_cont</code>)</li></ul></div>
+</div>
+<div class="verdict warn">Verdict: Use ONLY for top open-ended slab</div>
+
+<h3>E. Trimmed Mean (p5 – p95)</h3>
+<div class="formula">Drop top 5% and bottom 5% of weights, then take mean.</div>
+<div class="pros-cons">
+    <div class="pros"><ul><li>Removes outliers without going fully median</li></ul></div>
+    <div class="cons"><ul><li>Trimming complexity</li><li>Same row-level data requirement</li></ul></div>
+</div>
+<div class="verdict bad">Verdict: Overkill — skip for now</div>
+
+<h3 style="background: linear-gradient(180deg, #f8e8a8 0%, #f0d472 100%); padding: 8px 12px; border-radius: 6px; border: 2px solid #d4a23a;">F. Hybrid (RECOMMENDED) <span class="star">★</span></h3>
+<p>Try sales first, fall back to stock, then to slab geometry. Special-case the top open-ended slab.</p>
+<pre>function avgWeight(slab, branch):
+    salesPcs = sales_pcs[slab][branch]
+    salesNW  = sales_NW [slab][branch]
+    stockPcs = stock_pcs[slab][branch]
+    stockNW  = stock_NW [slab][branch]
+
+    # ── Tier 1 — enough sales data to trust the mean ──
+    if salesPcs >= 5:
+        return salesNW / salesPcs
+
+    # ── Tier 2 — enough stock data ──
+    if stockPcs >= 5:
+        return stockNW / stockPcs
+
+    # ── Tier 3 — any sales/stock data, even thin ──
+    if salesPcs > 0:  return salesNW / salesPcs
+    if stockPcs > 0:  return stockNW / stockPcs
+
+    # ── Tier 4 — pure geometry fallback ──
+    if isTopSlab(slab):           # max_weight is very large
+        # Anchor at slab.min + small buffer, NEVER raw midpoint
+        return slab.min_weight + 0.25 × prev_slab_step
+        # e.g. for 20-1000 with prev slab 15-20, step = 5
+        # → avg = 20 + 5 × 0.25 = 21.25g
+    else:
+        return (slab.min_weight + slab.max_weight) / 2</pre>
+<div class="pros-cons">
+    <div class="pros"><ul><li>Best signal available, always</li><li>Handles sparse data + outliers gracefully</li><li>No new SQL needed</li><li>Predictable + auditable</li></ul></div>
+    <div class="cons"><ul><li>Tiered logic is slightly opaque — cell tooltip needed</li></ul></div>
+</div>
+<div class="verdict best">Verdict: ★ RECOMMENDED</div>
+
+<div class="page-break"></div>
+
+<h2>3. Edge-Case Rules</h2>
+<table>
+<tr><th>Situation</th><th>Behavior</th></tr>
+<tr><td>0 stock + 0 sales in slab × branch</td><td>Falls to Tier 4 geometry (midpoint or top-slab anchor)</td></tr>
+<tr><td>Top slab is open-ended (max > 100g)</td><td>Anchor at <code>min + 25% × prev_step</code> — NEVER raw midpoint</td></tr>
+<tr><td>Diamond category</td><td>Use <code>carat</code> (<code>dmdwt</code>) instead of <code>nw</code></td></tr>
+<tr><td>Returns (negative NW)</td><td>Already netted out by signed SUMs</td></tr>
+<tr><td>Sales has 1-2 pcs only</td><td>Drops to Tier 3 — UI flags it with a "low-confidence" badge</td></tr>
+</table>
+
+<h2>4. Worked Example — CHK BABY BANGLE</h2>
+<table>
+<tr><th>Slab</th><th>Stock pcs</th><th>Stock NW</th><th>FY pcs</th><th>FY NW</th><th>Norm pcs</th><th>Tier used</th><th>Avg weight</th><th class="num">Norm weight</th></tr>
+<tr><td>0-5</td><td class="num">17</td><td class="num">65.17g</td><td class="num">23</td><td class="num">90.46g</td><td class="num">10</td><td>T1 sales</td><td class="num">3.93g</td><td class="num"><strong>39.3g</strong></td></tr>
+<tr><td>5-10</td><td class="num">6</td><td class="num">37.96g</td><td class="num">31</td><td class="num">202.48g</td><td class="num">10</td><td>T1 sales</td><td class="num">6.53g</td><td class="num"><strong>65.3g</strong></td></tr>
+<tr><td>10-15</td><td class="num">2</td><td class="num">24.50g</td><td class="num">4</td><td class="num">50.10g</td><td class="num">5</td><td>T2 stock</td><td class="num">12.25g</td><td class="num"><strong>61.25g</strong></td></tr>
+<tr><td>15-20</td><td class="num">0</td><td class="num">0</td><td class="num">1</td><td class="num">18.00g</td><td class="num">3</td><td>T3 thin sales</td><td class="num">18.00g</td><td class="num"><strong>54.0g</strong></td></tr>
+<tr class="highlight-row"><td>20-1000</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">2</td><td>T4 anchor</td><td class="num">21.25g</td><td class="num"><strong>42.5g</strong></td></tr>
+</table>
+<div class="callout">
+    <span class="tldr-label">Key insight</span>
+    <strong>The top slab (20-1000) is anchored at 21.25g, NOT 510g.</strong> A single rule that turns a nonsensical norm into a usable one. Without this, the top slab would dominate everything.
+</div>
+
+<h2>5. Implementation Plan</h2>
+
+<h3>Backend (<code>norm.service.js</code>)</h3>
+<ul>
+    <li><strong>No new SQL needed</strong> — <code>actualMetrics</code> (stock NW) and <code>sales</code> (FY sales NW) per slab × branch are already returned.</li>
+    <li>Add a small computed field <code>meta.slabConfig</code> with the topmost slab id + pre-computed anchor.</li>
+</ul>
+
+<h3>Frontend (<code>StockNorms.jsx</code>)</h3>
+<ol>
+    <li><strong>Helper functions:</strong> <code>avgWeight(slabId, branchId)</code> implementing the 4-tier hybrid; <code>normWeight(slabId, branchId) = normPcs × avgWeight</code>.</li>
+    <li><strong>Cell display:</strong> add a small italic gray line below the norm input:
+        <pre>[Norm pcs: 10]
+≈ 39.3g           ← computed norm weight
+17 pcs            ← actual
++7                ← diff
+SALE FY 25-26 ... ← existing sales row</pre></li>
+    <li><strong>Tooltip</strong> on the <code>≈ 39.3g</code>:
+        <pre>Norm weight = 10 pcs × 3.93g avg
+Avg from: FY 25-26 sales (23 pcs / 90.46g)</pre>
+        Builds trust by showing exactly which tier was picked.</li>
+    <li><strong>Optional override</strong> — small pencil icon next to <code>≈</code> lets the user override avg per slab × branch (saved in new <code>stock_norm_avg_override</code> table).</li>
+</ol>
+
+<h2>6. Why Hybrid Beats Simpler Approaches</h2>
+<table>
+<tr><th>Approach</th><th>Risk</th></tr>
+<tr><td>Sales avg only</td><td>Top slab outliers break it</td></tr>
+<tr><td>Stock avg only</td><td>Slow movers heavy bias</td></tr>
+<tr><td>Midpoint only</td><td>Top slab → 510g (nonsense)</td></tr>
+<tr><td>Manual entry per cell</td><td>5 slabs × 5 branches × 30 products = 750 entries — does not scale</td></tr>
+<tr class="highlight-row"><td><strong>Hybrid + anchored top slab</strong></td><td><strong>✓ Demand-aware  ✓ Stable  ✓ No nonsense defaults  ✓ Override allowed</strong></td></tr>
+</table>
+
+<h2>7. Open Questions</h2>
+<ol>
+    <li><strong>Top slab anchor formula</strong> — <code>min + 25% × prev_step</code> default, or fixed cap (<code>min + 5g</code>), or per-category anchor?</li>
+    <li><strong>Tier-1 threshold</strong> — <code>5 pcs</code> for "trust sales avg"? Or <code>3</code> / <code>10</code>?</li>
+    <li><strong>Manual override</strong> — allow per cell? (Adds <code>stock_norm_avg_override</code> table.)</li>
+    <li><strong>Display style</strong> — inline (<code>≈ 39.3g</code> below norm) vs separate column vs tooltip-only?</li>
+    <li><strong>Diamond carat</strong> — confirmed: same formula, swap <code>nw</code> → <code>dmdwt</code>.</li>
+</ol>
+
+<div class="callout">
+    <span class="tldr-label">TL;DR</span>
+    Compute <code>avg_weight</code> per slab × branch using a 4-tier fallback (Sales-good → Stock-good → Sales-thin → Stock-thin → Geometry). Then <strong>norm_weight = norm_pcs × avg_weight</strong>. The single most important rule: <strong>never use raw midpoint for the open-ended top slab</strong> — anchor it at <code>min + small_buffer</code> instead.
+</div>
+
+<div class="footer">
+    Sunaar The Jeweller ERP &nbsp;·&nbsp; Norm Weight Design Proposal &nbsp;·&nbsp; 2026-05-19
+</div>
+
+</div>
+</body>
+</html>

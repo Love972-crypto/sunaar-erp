@@ -40,8 +40,8 @@ const NAV = [
                 match: ['/stock/gold-plain', '/stock/norms/gold-plain', '/stock/cat-norms/gold-plain'],
                 children: [
                     { to: '/stock/gold-plain',            label: 'Gold Plain Dashboard',     icon: IconLayers },
-                    { to: '/stock/norms/gold-plain',      label: 'Gold Plain Product Norms', icon: IconRing   },
-                    { to: '/stock/cat-norms/gold-plain',  label: 'Gold Plain Norms',         icon: IconLayers },
+                    { to: '/stock/cat-norms/gold-plain',  label: 'Gold Plain Weight Norm',   icon: IconLayers },
+                    { to: '/stock/norms/gold-plain',      label: "Gold Plain Product Pcs's Norms", icon: IconRing   },
                 ],
             },
             {
@@ -51,8 +51,8 @@ const NAV = [
                 match: ['/stock/diamond', '/stock/norms/diamond-jewellery', '/stock/cat-norms/diamond-jewellery'],
                 children: [
                     { to: '/stock/diamond',                       label: 'Diamond Dashboard',     icon: IconLayers },
-                    { to: '/stock/norms/diamond-jewellery',       label: 'Diamond Product Norms', icon: IconGem    },
-                    { to: '/stock/cat-norms/diamond-jewellery',   label: 'Diamond Norms',         icon: IconLayers },
+                    { to: '/stock/cat-norms/diamond-jewellery',   label: 'Diamond Carat Norm',    icon: IconLayers },
+                    { to: '/stock/norms/diamond-jewellery',       label: "Diamond Product Pcs's Norms", icon: IconGem    },
                 ],
             },
             {
@@ -62,8 +62,8 @@ const NAV = [
                 match: ['/stock/pjws', '/stock/norms/pjws', '/stock/cat-norms/pjws'],
                 children: [
                     { to: '/stock/pjws',            label: 'PJWS Dashboard',     icon: IconLayers },
-                    { to: '/stock/norms/pjws',      label: 'PJWS Product Norms', icon: IconCircle },
-                    { to: '/stock/cat-norms/pjws',  label: 'PJWS Norms',         icon: IconLayers },
+                    { to: '/stock/cat-norms/pjws',  label: 'PJWS Weight Norm',   icon: IconLayers },
+                    { to: '/stock/norms/pjws',      label: "PJWS Product Pcs's Norms", icon: IconCircle },
                 ],
             },
             {
@@ -73,8 +73,8 @@ const NAV = [
                 match: ['/stock/other', '/stock/norms/others', '/stock/cat-norms/others'],
                 children: [
                     { to: '/stock/other',             label: 'Others Dashboard',     icon: IconLayers },
-                    { to: '/stock/norms/others',      label: 'Others Product Norms', icon: IconBox    },
-                    { to: '/stock/cat-norms/others',  label: 'Others Norms',         icon: IconLayers },
+                    { to: '/stock/cat-norms/others',  label: 'Others Weight Norm',   icon: IconLayers },
+                    { to: '/stock/norms/others',      label: "Others Product Pcs's Norms", icon: IconBox    },
                 ],
             },
         ],

@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import { orgApi } from '../../api/org.js';
 import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
 import { DateDisplayField } from '../../components/ui/DateDisplayField.jsx';
+import { StockDrilldownModal } from '../../components/stock/StockDrilldownModal.jsx';
 import {
     IconCheck, IconRotate, IconEdit, IconX,
     IconExpand,
@@ -12,9 +13,17 @@ import {
 } from '../../components/ui/Icons.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { canEditNorms, filterAllowedBranches } from '../../utils/permissions.js';
+import { canEditNorms, canExportStock, filterAllowedBranches } from '../../utils/permissions.js';
 import { IconEye, IconEyeOff } from '../../components/ui/Icons.jsx';
 import { prettyDate } from '../../utils/numberFormat.js';
+
+/* Maps norm main_category → stock drill cat (used by StockDrilldownModal). */
+const STOCK_CAT_BY_MAIN = {
+    'gold-plain': 'gold-plain',
+    'diamond-jewellery': 'diamond',
+    pjws: 'pjws',
+    others: 'other',
+};
 
 /* Same shape as StockNorms — reuse the .stock-norms-page styling. */
 const CAT_META = {
@@ -50,6 +59,20 @@ export const StockCategoryNorms = () => {
        effectiveEdit gates the actual cell inputs; canEdit alone still
        controls structural actions (hide/unhide). */
     const [editing, setEditing] = useState(false);
+    /* Drill modal state — opened by clicking actual pcs in a cell. */
+    const [drill, setDrill] = useState(null);
+    const allowExport = canExportStock(user);
+    const openMatrixDrill = ({ product, branch }) => {
+        if (!product || !branch) return;
+        const isMfg = normType === 'mfg_type';
+        setDrill({
+            title: `${branch.code} ${product.name} actual stock`,
+            subtitle: `${product.name} | ${branch.code} - ${branch.name}`,
+            filters: isMfg
+                ? { mfgType: product.name, branchId: branch.id, branchCode: branch.code }
+                : { product: product.name, branchId: branch.id, branchCode: branch.code },
+        });
+    };
     const effectiveEdit = canEdit && editing;
     /* Per-branch expand state for mobile collapsible cards. */
     const [openMobBranch, setOpenMobBranch] = useState({});
@@ -112,6 +135,45 @@ export const StockCategoryNorms = () => {
     };
     const getActual = (productId, branchId) =>
         Number(grid?.actuals?.[productId]?.[branchId] || 0);
+    /* Auto norm = sum across slabs of (norm_pcs × avg_weight) — computed
+       by backend from Product Norms data. Read-only reference value. */
+    const getAutoNorm = (productId, branchId) =>
+        Number(grid?.autoNorms?.[productId]?.[branchId] || 0);
+
+    /* FY sales per (product, branch). Divided by the product's
+       stock_turn_divisor (when set) so the cell shows target stock. */
+    const isDiamond = (grid?.meta?.unit || meta.unit) === 'ct';
+    const getSalesMetric = (productId, branchId) =>
+        grid?.sales?.[productId]?.[branchId] || { count: 0, qty: 0, netWeight: 0, carat: 0 };
+    const productById = useMemo(() => {
+        const m = {};
+        for (const p of grid?.products || []) m[p.id] = p;
+        return m;
+    }, [grid]);
+    const productDivisor = (productId) =>
+        Math.max(0, Number(productById[productId]?.stock_turn_divisor) || 0);
+    const getSalesValue = (productId, branchId) => {
+        const m = getSalesMetric(productId, branchId);
+        const raw = Number((isDiamond ? m.carat : m.netWeight) || 0);
+        const d = productDivisor(productId);
+        return d > 0 ? raw / d : raw;
+    };
+    /* Base FY label (e.g. "FY 25-26") from the data range. Per-cell label
+       prefixes TURN (divisor set on that product) or SALE (raw FY sales). */
+    const baseFyLabel = (() => {
+        const from = grid?.meta?.salesRange?.from;
+        const to   = grid?.meta?.salesRange?.to;
+        if (from && to) {
+            const fm = String(from).match(/^(\d{4})-04-01$/);
+            const tm = String(to).match(/^(\d{4})-03-31$/);
+            if (fm && tm && Number(tm[1]) === Number(fm[1]) + 1) {
+                return `FY ${String(fm[1]).slice(-2)}-${String(tm[1]).slice(-2)}`;
+            }
+        }
+        return grid?.meta?.salesFyLabel || 'FY';
+    })();
+    const salesWinLabel = (productId) =>
+        `${productDivisor(productId) > 0 ? 'TURN' : 'SALE'} ${baseFyLabel}`;
 
     // Split products into visible (matrix shows) and hidden (panel shows)
     const visibleProducts = useMemo(
@@ -127,28 +189,36 @@ export const StockCategoryNorms = () => {
         if (!grid) return {
             norm:   { byBranch: {}, byProd: {}, grand: 0 },
             actual: { byBranch: {}, byProd: {}, grand: 0 },
+            sales:  { byBranch: {}, byProd: {}, grand: 0 },
         };
         const nByBranch = {}, nByProd = {};
         const aByBranch = {}, aByProd = {};
-        let nGrand = 0, aGrand = 0;
-        // Totals exclude hidden products
+        const sByBranch = {}, sByProd = {};
+        let nGrand = 0, aGrand = 0, sGrand = 0;
+        /* Norm column is now AUTO (computed) — manual norm is no longer
+           editable in matrix. Totals use auto values too. */
         for (const p of visibleProducts) {
-            let nRow = 0, aRow = 0;
+            let nRow = 0, aRow = 0, sRow = 0;
             for (const b of grid.branches) {
-                const n = numericNorm(p.id, b.id);
+                const n = getAutoNorm(p.id, b.id);    // AUTO instead of manual
                 const a = getActual(p.id, b.id);
-                nRow += n; aRow += a;
+                const s = getSalesValue(p.id, b.id);   // already /divisor when set
+                nRow += n; aRow += a; sRow += s;
                 nByBranch[b.id] = (nByBranch[b.id] || 0) + n;
                 aByBranch[b.id] = (aByBranch[b.id] || 0) + a;
+                sByBranch[b.id] = (sByBranch[b.id] || 0) + s;
             }
             nByProd[p.id] = nRow;
             aByProd[p.id] = aRow;
+            sByProd[p.id] = sRow;
             nGrand += nRow;
             aGrand += aRow;
+            sGrand += sRow;
         }
         return {
             norm:   { byBranch: nByBranch, byProd: nByProd, grand: nGrand },
             actual: { byBranch: aByBranch, byProd: aByProd, grand: aGrand },
+            sales:  { byBranch: sByBranch, byProd: sByProd, grand: sGrand },
         };
         // eslint-disable-next-line
     }, [grid, dirty, visibleProducts]);
@@ -277,32 +347,9 @@ export const StockCategoryNorms = () => {
                                     style={{ padding: '9px 14px', fontSize: 11 }}>
                                 <IconRotate size={12}/> <span className="norm-action-text">Reload</span>
                             </button>
-                            {canEdit && !editing && (
-                                <button className="btn btn-ghost norm-icon-action" onClick={() => setEditing(true)}
-                                        aria-label="Edit norms" title="Edit"
-                                        style={{ padding: '9px 14px', fontSize: 11 }}>
-                                    <IconEdit size={12}/> <span className="norm-action-text">Edit</span>
-                                </button>
-                            )}
-                            {canEdit && editing && (
-                                <button className="btn btn-ghost norm-icon-action"
-                                        onClick={() => { setDirty({}); setEditing(false); }}
-                                        disabled={saving}
-                                        aria-label="Cancel editing" title="Cancel"
-                                        style={{ padding: '9px 14px', fontSize: 11 }}>
-                                    <IconX size={12}/> <span className="norm-action-text">Cancel</span>
-                                </button>
-                            )}
-                            {canEdit && editing && (
-                                <button className="btn btn-primary norm-icon-action" onClick={onSave}
-                                        disabled={!dirtyCount || saving}
-                                        aria-label={saving ? 'Saving norms' : `Save norms${dirtyCount ? ` (${dirtyCount})` : ''}`}
-                                        title={saving ? 'Saving...' : `Save${dirtyCount ? ` (${dirtyCount})` : ''}`}
-                                        style={{ padding: '9px 16px', fontSize: 11 }}>
-                                    <IconCheck size={12}/> <span className="norm-action-text">{saving ? 'Saving...' : `Save${dirtyCount ? ` (${dirtyCount})` : ''}`}</span>
-                                    {!!dirtyCount && <span className="norm-action-badge">{dirtyCount}</span>}
-                                </button>
-                            )}
+                            {/* Edit / Cancel / Save removed — matrix Norm is now AUTO
+                                (computed from Product Norms), no manual entry needed.
+                                To edit norms, use the Product Norms page. */}
                         </div>
                     </header>
 
@@ -422,13 +469,11 @@ export const StockCategoryNorms = () => {
                                                         {bOpen && (
                                                         <div className="mobile-norm-list">
                                                             {visibleProducts.map((p) => {
-                                                                const key = `${p.id}-${branch.id}`;
-                                                                const isDirty = dirty[key] !== undefined;
-                                                                const normV = numericNorm(p.id, branch.id);
+                                                                const autoNormV = getAutoNorm(p.id, branch.id);
                                                                 const actV = getActual(p.id, branch.id);
-                                                                const diffV = actV - normV;
+                                                                const diffV = actV - autoNormV;
                                                                 return (
-                                                                    <article key={p.id} className={`mobile-norm-card ${isDirty ? 'is-dirty' : ''}`}>
+                                                                    <article key={p.id} className="mobile-norm-card">
                                                                         <div className="mobile-norm-card-head">
                                                                             <div>
                                                                                 <span className="mobile-norm-kicker">Product</span>
@@ -436,19 +481,18 @@ export const StockCategoryNorms = () => {
                                                                             </div>
                                                                         </div>
                                                                         <div className="mobile-norm-metrics">
-                                                                            <label>
-                                                                                <span>Norm ({meta.unit})</span>
-                                                                                <input
-                                                                                    type="text"
-                                                                                    inputMode="decimal"
-                                                                                    value={String(getNorm(p.id, branch.id))}
-                                                                                    onChange={(e) => effectiveEdit && setNorm(p.id, branch.id, e.target.value)}
-                                                                                    onFocus={(e) => e.target.select()}
-                                                                                    readOnly={!effectiveEdit}
-                                                                                />
-                                                                            </label>
-                                                                            <span><em>Actual</em>{fmt(actV)}</span>
+                                                                            <span><em>Auto Norm</em>{fmt(autoNormV, 3)} {meta.unit}</span>
+                                                                            <button type="button"
+                                                                                    className="mobile-norm-act-btn"
+                                                                                    onClick={() => openMatrixDrill({ product: p, branch })}>
+                                                                                <em>Actual</em>{fmt(actV)}
+                                                                            </button>
                                                                             <span className={diffClass(diffV)}><em>Diff</em>{diffFmt(diffV)}</span>
+                                                                        </div>
+                                                                        <div className={`mobile-norm-sales ng-stack-sales ${getSalesValue(p.id, branch.id) <= 0 ? 'is-zero' : ''}`}
+                                                                             title={productDivisor(p.id) > 0 ? `${salesWinLabel(p.id)} (raw / ${productDivisor(p.id)})` : salesWinLabel(p.id)}>
+                                                                            <span className="ng-sales-label">{salesWinLabel(p.id)}</span>
+                                                                            <span className="ng-sales-wt">{fmt(getSalesValue(p.id, branch.id), 3)} {meta.unit}</span>
                                                                         </div>
                                                                     </article>
                                                                 );
@@ -502,29 +546,31 @@ export const StockCategoryNorms = () => {
                                                 </div>
                                             </td>
                                             {grid.branches.map((b) => {
-                                                const key = `${p.id}-${b.id}`;
-                                                const isDirty = dirty[key] !== undefined;
-                                                const normV = numericNorm(p.id, b.id);
+                                                const autoNormV = getAutoNorm(p.id, b.id);
                                                 const actV  = getActual(p.id, b.id);
-                                                const diffV = actV - normV;
+                                                const diffV = actV - autoNormV;
                                                 return (
-                                                    <td key={b.id} className={`ng-cell ${isDirty ? 'is-dirty' : ''} ${effectiveEdit ? '' : 'is-readonly'}`}>
+                                                    <td key={b.id} className="ng-cell is-readonly">
                                                         <div className="ng-stack">
-                                                            <input
-                                                                className="ng-stack-norm"
-                                                                type="text"
-                                                                inputMode="decimal"
-                                                                value={String(getNorm(p.id, b.id))}
-                                                                onChange={(e) => effectiveEdit && setNorm(p.id, b.id, e.target.value)}
-                                                                onFocus={(e) => e.target.select()}
-                                                                readOnly={!effectiveEdit}
-                                                                title={!canEdit ? 'Read only - your role cannot edit norms' : (effectiveEdit ? `Norm (${meta.unitLong})` : 'Click Edit to change')}
-                                                            />
-                                                            <span className="ng-stack-act" title={`Actual stock (${meta.unitLong})`}>
-                                                                {fmt(actV)}
+                                                            <span className="ng-stack-norm-ro"
+                                                                  title={autoNormV > 0
+                                                                      ? `Auto norm = sum across slabs of (Product Norm pcs × avg weight). Computed from Product Norms page.`
+                                                                      : `Auto = 0. Set Product Norms (slab × branch pcs) first to populate this.`}>
+                                                                {fmt(autoNormV, 3)} {meta.unit}
                                                             </span>
-                                                            <span className={`ng-stack-diff ${diffClass(diffV)}`} title="Actual - Norm">
+                                                            <button type="button"
+                                                                    className="ng-stack-act stock-metric-link"
+                                                                    title="Open tag-level actual stock"
+                                                                    onClick={() => openMatrixDrill({ product: p, branch: b })}>
+                                                                {fmt(actV)}
+                                                            </button>
+                                                            <span className={`ng-stack-diff ${diffClass(diffV)}`} title="Actual - Auto Norm">
                                                                 {diffFmt(diffV)}
+                                                            </span>
+                                                            <span className={`ng-stack-sales ${getSalesValue(p.id, b.id) <= 0 ? 'is-zero' : ''}`}
+                                                                  title={productDivisor(p.id) > 0 ? `${salesWinLabel(p.id)} (raw / ${productDivisor(p.id)})` : salesWinLabel(p.id)}>
+                                                                <span className="ng-sales-label">{salesWinLabel(p.id)}</span>
+                                                                <span className="ng-sales-wt">{fmt(getSalesValue(p.id, b.id), 3)} {meta.unit}</span>
                                                             </span>
                                                         </div>
                                                     </td>
@@ -535,6 +581,10 @@ export const StockCategoryNorms = () => {
                                                     <span className="ng-stack-norm-ro">{fmt(rN)}</span>
                                                     <span className="ng-stack-act">{fmt(rA)}</span>
                                                     <span className={`ng-stack-diff ${diffClass(rD)}`}>{diffFmt(rD)}</span>
+                                                    <span className={`ng-stack-sales ${(totals.sales.byProd[p.id] || 0) <= 0 ? 'is-zero' : ''}`}>
+                                                        <span className="ng-sales-label">{salesWinLabel(p.id)}</span>
+                                                        <span className="ng-sales-wt">{fmt(totals.sales.byProd[p.id] || 0, 3)} {meta.unit}</span>
+                                                    </span>
                                                 </div>
                                             </td>
                                         </tr>
@@ -546,12 +596,17 @@ export const StockCategoryNorms = () => {
                                             const n = totals.norm.byBranch[b.id]   || 0;
                                             const a = totals.actual.byBranch[b.id] || 0;
                                             const d = a - n;
+                                            const s = totals.sales.byBranch[b.id]  || 0;
                                             return (
                                                 <td key={b.id} className="ng-total">
                                                     <div className="ng-stack ng-stack-total">
                                                         <span className="ng-stack-norm-ro">{fmt(n)}</span>
                                                         <span className="ng-stack-act">{fmt(a)}</span>
                                                         <span className={`ng-stack-diff ${diffClass(d)}`}>{diffFmt(d)}</span>
+                                                        <span className={`ng-stack-sales ${s <= 0 ? 'is-zero' : ''}`}>
+                                                            <span className="ng-sales-label">{baseFyLabel}</span>
+                                                            <span className="ng-sales-wt">{fmt(s, 3)} {meta.unit}</span>
+                                                        </span>
                                                     </div>
                                                 </td>
                                             );
@@ -563,6 +618,10 @@ export const StockCategoryNorms = () => {
                                                 <span className={`ng-stack-diff ${diffClass(totals.actual.grand - totals.norm.grand)}`}>
                                                     {diffFmt(totals.actual.grand - totals.norm.grand)}
                                                 </span>
+                                                <span className={`ng-stack-sales ${(totals.sales.grand || 0) <= 0 ? 'is-zero' : ''}`}>
+                                                    <span className="ng-sales-label">{baseFyLabel}</span>
+                                                    <span className="ng-sales-wt">{fmt(totals.sales.grand, 3)} {meta.unit}</span>
+                                                </span>
                                             </div>
                                         </td>
                                     </tr>
@@ -572,6 +631,18 @@ export const StockCategoryNorms = () => {
                     )}
                 </section>
             </div>
+
+            <StockDrilldownModal
+                open={!!drill}
+                onClose={() => setDrill(null)}
+                cat={STOCK_CAT_BY_MAIN[main]}
+                date={asOfDate}
+                unit={meta.unit}
+                allowExport={allowExport}
+                title={drill?.title}
+                subtitle={drill?.subtitle}
+                filters={drill?.filters || {}}
+            />
         </div>
     );
 };

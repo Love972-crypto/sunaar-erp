@@ -291,6 +291,13 @@ ALTER TABLE stock_norm_products
 CREATE UNIQUE INDEX IF NOT EXISTS uq_norm_products_scope_name
     ON stock_norm_products (main_category, norm_type, COALESCE(parent_product_id, 0), name);
 
+-- Stock-turn divisor: per-product number. When set, the frontend divides
+-- previous-FY sales (pcs / weight / carat) by this value to display a
+-- target stock-on-hand for that product. NULL or 0 = no division (raw
+-- FY sales shown).
+ALTER TABLE stock_norm_products
+    ADD COLUMN IF NOT EXISTS stock_turn_divisor INTEGER;
+
 -- Per-MFG-type values: same shape as stock_norm_values but keyed by
 -- mfg_type_id (= child product id). Slabs come from the parent product.
 CREATE TABLE IF NOT EXISTS stock_norm_mfg_values (

@@ -11365,15 +11365,141 @@ table td.empty {
 }
 
 .ng-stack .ng-stack-sales {
-    border-radius: var(--r-sm);
-    background: var(--surface-3);
-    color: var(--emerald);
+    /* Visually distinct from the stack of numbers (norm / actual / diff)
+       above it: italic, subtle gold/amber tint, top border separator.
+       Internal sub-spans (label / pcs / weight) are color-coded so the
+       three values are scannable at a glance. */
+    border-top: 1px dashed rgba(141, 101, 40, 0.30);
+    margin-top: 4px;
+    padding: 4px 6px 2px;
+    background: rgba(255, 247, 224, 0.55);
     font-family: var(--font);
-    font-size: var(--app-font-xs);
+    font-style: italic;
+    font-size: 10.5px;
     font-weight: 700;
     line-height: 1.25;
-    padding: var(--app-space-1) var(--app-space-2);
     text-align: center;
+    letter-spacing: 0.01em;
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: baseline;
+    gap: 4px;
+    width: 100%;
+}
+/* Always render the sales row as a 2-line block: label on top, then
+   pcs + weight side-by-side. This stays consistent in both wide branch
+   cells and narrow Total cells — no awkward mid-row wrapping. */
+.ng-stack .ng-stack-sales {
+    display: block !important;
+}
+.ng-stack-sales .ng-sales-label {
+    display: block;
+    color: var(--gold-deep, #8d6528);
+    font-style: normal;
+    font-weight: 900;
+    letter-spacing: 0.04em;
+    font-size: 9.5px;
+    text-transform: uppercase;
+    white-space: nowrap;
+    margin-bottom: 1px;
+}
+.ng-stack-sales .ng-sales-pcs,
+.ng-stack-sales .ng-sales-wt {
+    font-style: normal;
+    font-weight: 800;
+    white-space: nowrap;
+}
+.ng-stack-sales .ng-sales-pcs {
+    color: #275a82;            /* matches the Actual blue */
+    margin-right: 6px;
+}
+.ng-stack-sales .ng-sales-wt {
+    color: #2e8b57;            /* emerald for weight/carat */
+}
+.ng-stack-sales .ng-sales-sep {  /* legacy, in case rendered anywhere else */
+    display: none;
+}
+
+/* Zero-state: when FY sales pcs AND weight (or carat) are both 0 for a
+   cell, the parent .ng-stack-sales gets .is-zero — all sub-spans flip
+   to red so "no sales activity" cells stand out at a glance. */
+.ng-stack-sales.is-zero {
+    background: rgba(180, 74, 58, 0.08);
+    border-top-color: rgba(180, 74, 58, 0.42);
+}
+.ng-stack-sales.is-zero .ng-sales-label {
+    color: #a02a23;
+    background: rgba(180, 74, 58, 0.18);
+}
+.ng-stack-sales.is-zero .ng-sales-pcs,
+.ng-stack-sales.is-zero .ng-sales-wt {
+    color: #a02a23;
+}
+
+/* Computed norm weight (≈ X.X g) line, sits right below the norm input.
+   Confidence tint:
+     • high (sales / stock real data)  → blue
+     • low (thin data)                  → muted gray
+     • fallback (geometry)              → faded amber */
+.ng-stack .ng-norm-weight {
+    display: block;
+    text-align: center;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 800;
+    line-height: 1.2;
+    padding: 2px 4px;
+    margin-top: 2px;
+    border-radius: 4px;
+    cursor: default;
+}
+.ng-stack .ng-norm-weight.is-high {
+    color: #1a4b78;
+    background: rgba(39, 90, 130, 0.08);
+    border: 1px dashed rgba(39, 90, 130, 0.30);
+}
+.ng-stack .ng-norm-weight.is-low {
+    color: #5a5a5a;
+    background: rgba(80, 80, 80, 0.06);
+    border: 1px dashed rgba(80, 80, 80, 0.22);
+}
+.ng-stack .ng-norm-weight.is-fallback {
+    color: #8a6a20;
+    background: rgba(200, 161, 90, 0.10);
+    border: 1px dashed rgba(200, 161, 90, 0.30);
+    opacity: 0.85;
+}
+
+/* Auto-computed norm (Cat Norms matrix only) — sits below the manual
+   norm input and shows reference value derived from Product Norms.
+   Distinctly styled so user knows it's NOT the editable value.
+   Bigger + bolder than other rows so it can't be missed. */
+.ng-stack .ng-stack-auto-norm {
+    display: block;
+    text-align: center;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 800;
+    line-height: 1.25;
+    padding: 4px 6px;
+    margin: 3px 0;
+    border-radius: 4px;
+    color: #1a4b78;
+    background: linear-gradient(180deg, rgba(39, 90, 130, 0.12) 0%, rgba(39, 90, 130, 0.06) 100%);
+    border: 1px dashed rgba(39, 90, 130, 0.45);
+    cursor: default;
+}
+.ng-stack .ng-stack-auto-norm::before {
+    content: 'AUTO ';
+    font-size: 9px;
+    font-weight: 900;
+    letter-spacing: 0.12em;
+    color: #275a82;
+    margin-right: 4px;
+    background: rgba(39, 90, 130, 0.18);
+    padding: 1px 5px;
+    border-radius: 3px;
 }
 
 .ng-stack .ng-stack-act-detail {
@@ -12418,3 +12544,104 @@ table td.empty {
         flex: 1 1 auto;
     }
 }
+
+/* ════════════════════════════════════════════════════════════════════════
+   R6.17 — Stock-turn divisor input + header one-row layout (PC)
+   ──────────────────────────────────────────────────────────────────────── */
+
+/* Divisor field: small inline input under the product title. */
+.norms-divisor-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+    font-family: var(--font);
+}
+.norms-divisor-field label {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+.norms-divisor-field input {
+    width: 72px;
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid rgba(141, 101, 40, 0.32);
+    border-radius: 6px;
+    background: #fffefa;
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 800;
+    text-align: center;
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+}
+.norms-divisor-field input:focus {
+    border-color: rgba(141, 101, 40, 0.6);
+    box-shadow: 0 0 0 3px rgba(200, 161, 90, 0.18);
+}
+.norms-divisor-field input::-webkit-outer-spin-button,
+.norms-divisor-field input::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+.norms-divisor-field input { -moz-appearance: textfield; }
+.norms-divisor-hint {
+    font-size: 10px;
+    color: var(--gold-deep);
+    font-weight: 700;
+    letter-spacing: 0.02em;
+}
+
+/* "Avg weight kaise nikalti hai?" help button — opens HTML guide in a new
+   tab. Compact icon-only circle so it never overflows the header row. */
+.norms-help-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid rgba(141, 101, 40, 0.42);
+    border-radius: 50%;
+    background: rgba(255, 247, 224, 0.50);
+    color: var(--gold-deep, #8d6528);
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.1s;
+    margin-left: 6px;
+    flex: 0 0 auto;
+    text-decoration: none;
+}
+.norms-help-btn:hover {
+    background: rgba(255, 232, 175, 0.95);
+    border-color: rgba(141, 101, 40, 0.85);
+    color: #5a3a0a;
+    transform: scale(1.05);
+}
+.norms-help-btn:active {
+    background: rgba(255, 220, 150, 1);
+    transform: scale(0.95);
+}
+.norms-help-btn svg {
+    flex: 0 0 auto;
+}
+
+/* PC header: keep tabs + date + buttons on ONE row. Earlier flex-wrap was
+   letting Reload/Edit drop to a second row even when there was space. */
+@media (min-width: 721px) {
+    .stock-norms-page .norms-main-actions {
+        flex-wrap: nowrap !important;
+        align-items: center;
+        gap: 8px;
+    }
+    .stock-norms-page .norms-main-actions > * {
+        flex: 0 0 auto;
+    }
+    .stock-norms-page .norms-main-actions .norms-date-picker {
+        flex: 0 0 auto !important;
+    }
+}
+
