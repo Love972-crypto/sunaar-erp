@@ -1,8 +1,0 @@
-{
-  "permissions": {
-    "allow": [
-      "Bash(Get-ChildItem -Path \"D:\\\\Apps\\\\Sunaar The Jeweller ERP\\\\backend\" -Directory)",
-      "Bash(Select-Object Name)"
-    ]
-  }
-}
