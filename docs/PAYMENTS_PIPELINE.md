@@ -92,6 +92,41 @@ Both rows share the same `invoice_no` and therefore the same `unique_bill_id`.
 | **Fully returned bills**| Bills where `Net = 0` but `Gross > 0`              |
 | **Partial return bills**| Bills where `Gross > Net > 0`                      |
 
+### 2.2 Why we use `total_paid` (SUM of mode columns) — not `SUM(invoice_amt)`
+
+The SP `sp_PaymentWiseCollection` returns ONE ROW PER VOUCHER for a bill. A bill paid in 5 separate vouchers → 5 rows. Each row carries a fragment of the bill amount in the relevant mode column (`gep`, `cash`, etc.).
+
+The `invoice_amt` column behaviour is ambiguous across schemas — it may be the **per-voucher amount** OR the **full bill amount repeated on every row**. If it's the latter, `SUM(invoice_amt)` will multiply by the row count and inflate totals by lakhs/crores when aggregating across many bills.
+
+**The mathematically safe number is `total_paid`**:
+
+```
+total_paid(bill) = SUM(app) + SUM(cash) + SUM(cc) + SUM(cheque) + SUM(cn)
+                 + SUM(credit) + SUM(neft) + SUM(upi) + SUM(adv) + SUM(bok)
+                 + SUM(coa) + SUM(gep) + SUM(grn) + SUM(ibt) + SUM(sep) + SUM(sls)
+```
+
+Sums each mode column across all voucher rows of the bill. Returns flow as negative naturally because mode columns are signed. No double-count risk.
+
+`total_paid` lives on `payments.v_bill_net`. The dashboard's Reconciliation panel uses it. The legacy `net_invoice_amt` (`SUM(invoice_amt)`) is still surfaced for debugging only.
+
+### 2.3 Reconciliation against sales
+
+Sales side's authoritative value is `SUM(qty × finalsalepricewithtax)` per bill (qty is signed: +1 sale, −1 return). The dashboard's Reconciliation panel compares:
+
+| Side       | Source                                                            |
+|------------|-------------------------------------------------------------------|
+| Sales      | `SUM(qty × finalsalepricewithtax)` from `sales.v_bill_net.net_value` |
+| Payments   | `SUM` of all 16 mode columns from `payments.v_bill_net.total_paid` |
+| Diff       | Sales Net − Payments Net                                          |
+
+A non-zero `diff` indicates one of:
+- Bills present in sales but not in payments (sync lag, MSSQL gap)
+- Bills present in payments but not in sales (rare, usually a data integrity issue)
+- Per-bill value mismatch (look at `match_status='DIFF'` in `sales.v_bill_payment_check`)
+
+`is_fully_returned` and `has_return` flags are **anchored on `total_paid`** rather than `invoice_amt` — so SP quirks in `invoice_amt` sign don't corrupt the status.
+
 ### 2.2 The Gross / Net toggle
 
 - **Gross mode** (default): include every bill. Returns net out via signed SUM.

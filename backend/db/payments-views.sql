@@ -76,6 +76,19 @@ SELECT
 
 /* ═══════════════════════════════════════════════════════════════════════
    2) PAYMENTS — net per bill (sale + return collapsed)
+
+   IMPORTANT: SP `sp_PaymentWiseCollection` returns ONE ROW PER VOUCHER for
+   a bill. Each row carries a fragment of the bill in the mode columns
+   (gep/cash/cc/...). The `invoice_amt` column behaviour varies by source
+   schema — it may be the per-voucher amount OR the full bill amount
+   repeated on every row.
+
+   To avoid the "invoice_amt × row_count" inflation, we compute the
+   authoritative `total_paid` as the SUM of all 16 mode columns across
+   all rows of the bill. This is mathematically guaranteed to equal the
+   actual money flow regardless of how the SP shapes `invoice_amt`.
+
+   Returns flow naturally as negative because the mode columns are signed.
    ═══════════════════════════════════════════════════════════════════════ */
 CREATE OR REPLACE VIEW payments.v_bill_net AS
 SELECT
@@ -92,10 +105,38 @@ SELECT
     MAX(unique_customer_id)                             AS unique_customer_id,
     MAX(rso_name)                                       AS rso_name,
     COUNT(*)::int                                       AS doc_count,
+
+    /* Legacy raw-invoice metrics — kept for backward compat + debugging.
+       MAY OVERSTATE if SP repeats full bill amount on every row. */
     SUM(COALESCE(invoice_amt, 0))::numeric(18,2)        AS net_invoice_amt,
     SUM(GREATEST(COALESCE(invoice_amt, 0), 0))::numeric(18,2) AS gross_invoice_amt,
     SUM(LEAST(COALESCE(invoice_amt, 0), 0))::numeric(18,2)    AS return_invoice_amt,
-    /* Net per payment mode */
+
+    /* AUTHORITATIVE total paid for this bill — signed SUM across all 16
+       mode columns. This is the number to compare with sales net. */
+    (
+        SUM(COALESCE(app,    0)) + SUM(COALESCE(cash,   0)) +
+        SUM(COALESCE(cc,     0)) + SUM(COALESCE(cheque, 0)) +
+        SUM(COALESCE(cn,     0)) + SUM(COALESCE(credit, 0)) +
+        SUM(COALESCE(neft,   0)) + SUM(COALESCE(upi,    0)) +
+        SUM(COALESCE(adv,    0)) + SUM(COALESCE(bok,    0)) +
+        SUM(COALESCE(coa,    0)) + SUM(COALESCE(gep,    0)) +
+        SUM(COALESCE(grn,    0)) + SUM(COALESCE(ibt,    0)) +
+        SUM(COALESCE(sep,    0)) + SUM(COALESCE(sls,    0))
+    )::numeric(18,2)                                    AS total_paid,
+    /* Positive-only portion of total_paid */
+    (
+        GREATEST(SUM(COALESCE(app,    0)), 0) + GREATEST(SUM(COALESCE(cash,   0)), 0) +
+        GREATEST(SUM(COALESCE(cc,     0)), 0) + GREATEST(SUM(COALESCE(cheque, 0)), 0) +
+        GREATEST(SUM(COALESCE(cn,     0)), 0) + GREATEST(SUM(COALESCE(credit, 0)), 0) +
+        GREATEST(SUM(COALESCE(neft,   0)), 0) + GREATEST(SUM(COALESCE(upi,    0)), 0) +
+        GREATEST(SUM(COALESCE(adv,    0)), 0) + GREATEST(SUM(COALESCE(bok,    0)), 0) +
+        GREATEST(SUM(COALESCE(coa,    0)), 0) + GREATEST(SUM(COALESCE(gep,    0)), 0) +
+        GREATEST(SUM(COALESCE(grn,    0)), 0) + GREATEST(SUM(COALESCE(ibt,    0)), 0) +
+        GREATEST(SUM(COALESCE(sep,    0)), 0) + GREATEST(SUM(COALESCE(sls,    0)), 0)
+    )::numeric(18,2)                                    AS total_paid_gross,
+
+    /* Per-mode signed net */
     SUM(COALESCE(app,   0))::numeric(18,2)              AS net_app,
     SUM(COALESCE(cash,  0))::numeric(18,2)              AS net_cash,
     SUM(COALESCE(cc,    0))::numeric(18,2)              AS net_cc,
@@ -112,15 +153,43 @@ SELECT
     SUM(COALESCE(ibt,   0))::numeric(18,2)              AS net_ibt,
     SUM(COALESCE(sep,   0))::numeric(18,2)              AS net_sep,
     SUM(COALESCE(sls,   0))::numeric(18,2)              AS net_sls,
-    /* Status flags */
-    (COUNT(*) FILTER (WHERE COALESCE(invoice_amt, 0) < 0) > 0)  AS has_return,
+
+    /* Status flags — anchored on total_paid (the mathematically correct
+       number) so SP quirks in `invoice_amt` don't corrupt flags. */
     (
-        SUM(COALESCE(invoice_amt, 0)) = 0
-        AND COUNT(*) FILTER (WHERE COALESCE(invoice_amt, 0) <> 0) > 0
+        COUNT(*) FILTER (WHERE
+            COALESCE(app,0)+COALESCE(cash,0)+COALESCE(cc,0)+COALESCE(cheque,0)+
+            COALESCE(cn,0)+COALESCE(credit,0)+COALESCE(neft,0)+COALESCE(upi,0)+
+            COALESCE(adv,0)+COALESCE(bok,0)+COALESCE(coa,0)+COALESCE(gep,0)+
+            COALESCE(grn,0)+COALESCE(ibt,0)+COALESCE(sep,0)+COALESCE(sls,0) < 0
+        ) > 0
+    )                                                   AS has_return,
+    (
+        (
+            SUM(COALESCE(app,0)) + SUM(COALESCE(cash,0)) + SUM(COALESCE(cc,0)) +
+            SUM(COALESCE(cheque,0)) + SUM(COALESCE(cn,0)) + SUM(COALESCE(credit,0)) +
+            SUM(COALESCE(neft,0)) + SUM(COALESCE(upi,0)) + SUM(COALESCE(adv,0)) +
+            SUM(COALESCE(bok,0)) + SUM(COALESCE(coa,0)) + SUM(COALESCE(gep,0)) +
+            SUM(COALESCE(grn,0)) + SUM(COALESCE(ibt,0)) + SUM(COALESCE(sep,0)) +
+            SUM(COALESCE(sls,0))
+        ) = 0
+        AND COUNT(*) > 0
     )                                                   AS is_fully_returned,
     (
-        SUM(COALESCE(invoice_amt, 0)) > 0
-        AND COUNT(*) FILTER (WHERE COALESCE(invoice_amt, 0) < 0) > 0
+        (
+            SUM(COALESCE(app,0)) + SUM(COALESCE(cash,0)) + SUM(COALESCE(cc,0)) +
+            SUM(COALESCE(cheque,0)) + SUM(COALESCE(cn,0)) + SUM(COALESCE(credit,0)) +
+            SUM(COALESCE(neft,0)) + SUM(COALESCE(upi,0)) + SUM(COALESCE(adv,0)) +
+            SUM(COALESCE(bok,0)) + SUM(COALESCE(coa,0)) + SUM(COALESCE(gep,0)) +
+            SUM(COALESCE(grn,0)) + SUM(COALESCE(ibt,0)) + SUM(COALESCE(sep,0)) +
+            SUM(COALESCE(sls,0))
+        ) > 0
+        AND COUNT(*) FILTER (WHERE
+            COALESCE(app,0)+COALESCE(cash,0)+COALESCE(cc,0)+COALESCE(cheque,0)+
+            COALESCE(cn,0)+COALESCE(credit,0)+COALESCE(neft,0)+COALESCE(upi,0)+
+            COALESCE(adv,0)+COALESCE(bok,0)+COALESCE(coa,0)+COALESCE(gep,0)+
+            COALESCE(grn,0)+COALESCE(ibt,0)+COALESCE(sep,0)+COALESCE(sls,0) < 0
+        ) > 0
     )                                                   AS is_partial_return
   FROM payments.v_collections
  WHERE invoice_no IS NOT NULL AND TRIM(invoice_no) <> ''
@@ -232,22 +301,26 @@ SELECT
 
     p.first_date                                AS pay_first_date,
     p.last_date                                 AS pay_last_date,
-    p.net_invoice_amt                           AS pay_net_value,
-    p.gross_invoice_amt                         AS pay_gross_value,
-    p.return_invoice_amt                        AS pay_return_value,
+    /* total_paid is the AUTHORITATIVE payment net (SUM of mode columns).
+       Use this for the match comparison, not the legacy net_invoice_amt
+       which may be inflated by SP repeating full bill amount per voucher row. */
+    p.total_paid                                AS pay_net_value,
+    p.total_paid_gross                          AS pay_gross_value,
+    (p.total_paid - p.total_paid_gross)         AS pay_return_value,
+    p.net_invoice_amt                           AS pay_legacy_invoice_net,
     p.is_fully_returned                         AS pay_fully_returned,
     p.is_partial_return                         AS pay_partial_return,
 
-    /* Health flags — surface mismatches to the dashboard. */
+    /* Health flags — anchored on total_paid for reliable diffs. */
     (p.unique_bill_id IS NULL)                  AS missing_in_payments,
     CASE
         WHEN p.unique_bill_id IS NULL THEN NULL
-        ELSE (s.net_value - p.net_invoice_amt)
+        ELSE (s.net_value - p.total_paid)
     END                                         AS net_value_diff,
     CASE
         WHEN p.unique_bill_id IS NULL THEN 'MISSING'
-        WHEN ABS(s.net_value - p.net_invoice_amt) < 1 THEN 'MATCH'
         WHEN s.is_fully_returned AND p.is_fully_returned THEN 'MATCH'
+        WHEN ABS(s.net_value - p.total_paid) < 1 THEN 'MATCH'
         ELSE 'DIFF'
     END                                         AS match_status
   FROM sales.v_bill_net s

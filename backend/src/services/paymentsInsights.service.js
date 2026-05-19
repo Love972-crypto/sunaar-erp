@@ -260,9 +260,9 @@ export const overviewInsights = async ({
          LIMIT 25`;
 
     /* 8) Returns summary — uses the net VIEW restricted to this range.
-          Always reported (independent of netOnly) so the user can SEE
-          how much is being netted. Honours the branchCode scope when
-          provided. */
+          Anchored on `total_paid` (SUM of mode columns) which is the
+          mathematically correct number — SP's `invoice_amt` may be
+          inflated if it repeats the full bill amount on every voucher row. */
     const returnsParams = [range.from, range.to];
     let returnsBranchClause = '';
     if (safeBranch) {
@@ -275,13 +275,65 @@ export const overviewInsights = async ({
             COUNT(*) FILTER (WHERE has_return)::int                  AS bills_with_return,
             COUNT(*) FILTER (WHERE is_fully_returned)::int           AS bills_fully_returned,
             COUNT(*) FILTER (WHERE is_partial_return)::int           AS bills_partial_return,
-            COALESCE(SUM(gross_invoice_amt), 0)::float               AS gross_value,
-            COALESCE(SUM(return_invoice_amt), 0)::float              AS return_value,
-            COALESCE(SUM(net_invoice_amt), 0)::float                 AS net_value
+            COALESCE(SUM(total_paid_gross), 0)::float                AS gross_value,
+            COALESCE(SUM(total_paid - total_paid_gross), 0)::float   AS return_value,
+            COALESCE(SUM(total_paid), 0)::float                      AS net_value,
+            /* Legacy invoice_amt-based numbers, for cross-comparison */
+            COALESCE(SUM(net_invoice_amt), 0)::float                 AS legacy_net_invoice_amt
           FROM payments.v_bill_net n
          WHERE first_date <= $2::date
            AND last_date  >= $1::date
            ${returnsBranchClause}`;
+
+    /* 8b) Reconciliation — sales net vs payments net for the same window.
+           Goal: numbers should match. Diff > 0 means sales recorded more
+           value than payments captured (or sync gap). Diff < 0 means
+           payments has more than sales (rare, usually duplicate row issue). */
+    const reconParams = [range.from, range.to];
+    let reconBranchSales = '';
+    let reconBranchPays  = '';
+    if (safeBranch) {
+        reconParams.push(safeBranch);
+        const ph = `$${reconParams.length}`;
+        reconBranchSales = ` AND UPPER(branch_code) = ${ph}`;
+        reconBranchPays  = ` AND UPPER(branch_code) = ${ph}`;
+    }
+    const reconSql = `
+        WITH sales_side AS (
+            SELECT COUNT(*)::int                              AS bills,
+                   COALESCE(SUM(net_value), 0)::float         AS net_value,
+                   COALESCE(SUM(gross_value), 0)::float       AS gross_value,
+                   COALESCE(SUM(return_value), 0)::float      AS return_value
+              FROM sales.v_bill_net
+             WHERE last_date  >= $1::date
+               AND first_date <= $2::date
+               ${reconBranchSales}
+        ),
+        payments_side AS (
+            SELECT COUNT(*)::int                              AS bills,
+                   COALESCE(SUM(total_paid), 0)::float        AS net_value,
+                   COALESCE(SUM(total_paid_gross), 0)::float  AS gross_value,
+                   COALESCE(SUM(total_paid - total_paid_gross), 0)::float
+                                                              AS return_value,
+                   COALESCE(SUM(net_invoice_amt), 0)::float   AS legacy_invoice_net
+              FROM payments.v_bill_net
+             WHERE last_date  >= $1::date
+               AND first_date <= $2::date
+               ${reconBranchPays}
+        )
+        SELECT
+            s.bills        AS sales_bills,
+            p.bills        AS pay_bills,
+            s.net_value    AS sales_net,
+            s.gross_value  AS sales_gross,
+            s.return_value AS sales_return,
+            p.net_value    AS pay_net,
+            p.gross_value  AS pay_gross,
+            p.return_value AS pay_return,
+            p.legacy_invoice_net,
+            (s.net_value - p.net_value)   AS diff_net,
+            (s.gross_value - p.gross_value) AS diff_gross
+          FROM sales_side s, payments_side p`;
 
     /* 9) Per-showroom health rollup — sales↔payments match counts.
           Restricted to the date window. Honours the branchCode scope. */
@@ -309,7 +361,7 @@ export const overviewInsights = async ({
          ORDER BY bills_missing DESC, ABS(COALESCE(SUM(net_value_diff), 0)) DESC
          LIMIT 100`;
 
-    const [totals, modes, branches, rsos, daily, monthly, customers, returns, showroomHealth]
+    const [totals, modes, branches, rsos, daily, monthly, customers, returns, showroomHealth, reconciliation]
         = await Promise.all([
         pool.query(totalsSql,        params).then((r) => r.rows[0]),
         pool.query(modeSql,          params).then((r) => r.rows[0]),
@@ -322,6 +374,10 @@ export const overviewInsights = async ({
         pool.query(showroomHealthSql, showroomHealthParams).then((r) => r.rows).catch((e) => {
             console.warn('[payments-insights] showroom health skipped:', e.message);
             return [];
+        }),
+        pool.query(reconSql,         reconParams).then((r) => r.rows[0]).catch((e) => {
+            console.warn('[payments-insights] reconciliation skipped:', e.message);
+            return null;
         }),
     ]);
 
@@ -350,8 +406,10 @@ export const overviewInsights = async ({
             bills_total: 0, bills_with_return: 0,
             bills_fully_returned: 0, bills_partial_return: 0,
             gross_value: 0, return_value: 0, net_value: 0,
+            legacy_net_invoice_amt: 0,
         },
         showroomHealth,
+        reconciliation,
     };
 };
 

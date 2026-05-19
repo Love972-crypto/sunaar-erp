@@ -13155,6 +13155,90 @@ table td.empty {
     .payments-kpi-grid { grid-template-columns: 1fr; }
 }
 
+/* Reconciliation panel — sales vs payments value check */
+.payments-recon-panel {
+    background: var(--glass-fill, rgba(255, 253, 248, 0.82));
+    border: 1px solid var(--glass-border, rgba(39, 32, 24, 0.12));
+    border-radius: 16px;
+    padding: 18px 22px;
+    backdrop-filter: blur(20px) saturate(150%);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+}
+.payments-recon-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    margin-bottom: 14px;
+}
+.payments-recon-head h3 {
+    margin: 0;
+    font-family: var(--font-display, 'Oswald', sans-serif);
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    color: var(--text, #24221e);
+}
+.payments-recon-head span {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+}
+.payments-recon-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+}
+.payments-recon-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 14px 18px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.55);
+    border: 1px solid rgba(39, 32, 24, 0.08);
+}
+.payments-recon-cell.sales { background: rgba(59, 130, 246, 0.08);   border-color: rgba(59, 130, 246, 0.22); }
+.payments-recon-cell.pay   { background: rgba(16, 185, 129, 0.08);  border-color: rgba(16, 185, 129, 0.22); }
+.payments-recon-cell.diff.good { background: rgba(21, 128, 61, 0.10); border-color: rgba(21, 128, 61, 0.28); }
+.payments-recon-cell.diff.bad  { background: rgba(220, 38, 38, 0.10); border-color: rgba(220, 38, 38, 0.30); }
+
+.payments-recon-cell .head {
+    font-size: 10px;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    font-weight: 700;
+    color: var(--text-muted, rgba(36, 34, 30, 0.56));
+}
+.payments-recon-cell .big {
+    font-family: var(--font-display, 'Oswald', sans-serif);
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: var(--text, #24221e);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+}
+.payments-recon-cell.diff.bad .big { color: #dc2626; }
+.payments-recon-cell.diff.good .big { color: #15803d; }
+.payments-recon-cell .sub {
+    font-size: 11.5px;
+    color: var(--text-soft, rgba(36, 34, 30, 0.74));
+    letter-spacing: 0.01em;
+    line-height: 1.4;
+}
+.payments-recon-cell .meta {
+    margin-top: 2px;
+    font-size: 10.5px;
+    color: var(--text-muted, rgba(36, 34, 30, 0.56));
+    letter-spacing: 0.02em;
+    font-style: italic;
+}
+
+@media (max-width: 900px) {
+    .payments-recon-grid { grid-template-columns: 1fr; }
+}
+
 /* ═══════════════════════════════════════════════════════════════════════
    Colorful KPI cards — vibrant gradient palette
    Applies to every `.kpi-card` across the app (sales, payments, stock,
@@ -13213,7 +13297,34 @@ table td.empty {
     font-weight: 600 !important;
 }
 .kpi-card .hint {
-    color: rgba(255, 255, 255, 0.88) !important;
+    color: rgba(255, 255, 255, 0.92) !important;
+}
+
+/* Catch-all: any nested text inside a KPI card — including the
+   CategoryMixLegend (which sets `color: var(--text-muted)` inline) —
+   must inherit white so it's visible on the gradient. The colored
+   category dots use `background:` not `color:` so they stay vibrant.
+   Specific overrides above (.label/.value/.hint) win on specificity. */
+.kpi-card div,
+.kpi-card span,
+.kpi-card p,
+.kpi-card a,
+.kpi-card small,
+.kpi-card strong,
+.kpi-card em,
+.kpi-card li {
+    color: rgba(255, 255, 255, 0.92) !important;
+}
+
+/* Inline SVG icons inherit currentColor — make them white too */
+.kpi-card svg { color: rgba(255, 255, 255, 0.85); }
+
+/* CategoryMixBar's grey track on white backgrounds is too low-contrast
+   on a vibrant gradient. Darken to a translucent backdrop. */
+.kpi-card div[style*="background: rgb(238, 240, 243)"],
+.kpi-card div[style*="background:#eef0f3"],
+.kpi-card div[style*="background: #eef0f3"] {
+    background: rgba(0, 0, 0, 0.18) !important;
 }
 
 .kpi-card:hover {

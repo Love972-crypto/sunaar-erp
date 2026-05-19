@@ -176,6 +176,7 @@ export const PaymentMethodPage = () => {
     const monthlyTrend = data?.monthlyTrend || [];
     const returns = data?.returns || {};
     const showroomHealth = data?.showroomHealth || [];
+    const recon = data?.reconciliation || null;
 
     const selectedShowroom = branchCode
         ? showrooms.find((s) => s.code === branchCode) || { code: branchCode, name: branchCode }
@@ -320,6 +321,52 @@ export const PaymentMethodPage = () => {
                     </div>
                 </AsyncContentRegion>
             </section>
+
+            {/* ── Reconciliation: Sales ↔ Payments value match ── */}
+            {recon && (
+                <section className="rise d2 payments-recon-panel" style={{ marginBottom: 18 }}>
+                    <AsyncContentRegion busy={busy} ready={ready} minHeight={120}>
+                        <div className="payments-recon-head">
+                            <h3>Reconciliation — Sales vs Payments</h3>
+                            <span>
+                                {Math.abs(recon.diff_net || 0) < 1
+                                    ? <span style={{ color: '#15803d' }}>✓ Match</span>
+                                    : <span style={{ color: '#dc2626' }}>⚠ Diff {compactRs(Math.abs(recon.diff_net))}</span>}
+                            </span>
+                        </div>
+                        <div className="payments-recon-grid">
+                            <div className="payments-recon-cell sales">
+                                <span className="head">SALES SIDE</span>
+                                <span className="big" title={fullRs(recon.sales_net)}>{compactRs(recon.sales_net)}</span>
+                                <span className="sub">
+                                    {fullN(recon.sales_bills)} bills · gross {compactRs(recon.sales_gross)} · return {compactRs(recon.sales_return)}
+                                </span>
+                                <span className="meta">Source: SUM(qty × finalsalepricewithtax)</span>
+                            </div>
+                            <div className="payments-recon-cell pay">
+                                <span className="head">PAYMENTS SIDE</span>
+                                <span className="big" title={fullRs(recon.pay_net)}>{compactRs(recon.pay_net)}</span>
+                                <span className="sub">
+                                    {fullN(recon.pay_bills)} bills · gross {compactRs(recon.pay_gross)} · return {compactRs(recon.pay_return)}
+                                </span>
+                                <span className="meta">Source: SUM of 16 mode columns (signed)</span>
+                            </div>
+                            <div className={`payments-recon-cell diff ${Math.abs(recon.diff_net || 0) < 1 ? 'good' : 'bad'}`}>
+                                <span className="head">DIFF</span>
+                                <span className="big" title={fullRs(recon.diff_net)}>{compactRs(recon.diff_net)}</span>
+                                <span className="sub">
+                                    {Math.abs(recon.diff_net || 0) < 1
+                                        ? 'Sales aur Payments match kar rahe hain.'
+                                        : 'Sales aur Payments alag values dikha rahe hain. Showroom Health panel me check karo.'}
+                                </span>
+                                <span className="meta">
+                                    Legacy invoice_amt SUM: {compactRs(recon.legacy_invoice_net)} (debug only)
+                                </span>
+                            </div>
+                        </div>
+                    </AsyncContentRegion>
+                </section>
+            )}
 
             {/* ── KPI cards ── */}
             <section className="rise d2" style={{ marginBottom: 24 }}>
