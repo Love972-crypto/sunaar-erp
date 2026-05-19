@@ -141,10 +141,10 @@ export const paymentWiseCollection = async ({ fromDate, toDate }) => {
         FromDate: { type: sql.VarChar(20), value: fromDate },
         ToDate:   { type: sql.VarChar(20), value: toDate   },
     });
-    if (Array.isArray(result?.rows) && result.rows.length) {
+    if (result?.recordset?.length) {
         try {
             const paymentsStorage = await import('./paymentsStorage.service.js');
-            const savePromise = paymentsStorage.storeReportRows(result.rows, 'report-trigger')
+            const savePromise = paymentsStorage.storeReportRows(result.recordset, 'report-trigger')
                 .then((saved) => {
                     console.log(
                         `  · payments-store  dates=${saved.dates}  inserted=${saved.inserted}  deleted=${saved.deleted}  sp_rows=${saved.sp_rows}  source=report-trigger`,
