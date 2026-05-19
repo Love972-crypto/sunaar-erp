@@ -37,19 +37,46 @@ const MAX_PER_PAGE_USER  = 1000;
 const isAdminRole = (req) =>
     ['super_admin', 'admin'].includes(req.user?.role);
 
-/* ── GET /api/payments/insights?view=…&from=&to= ─────────────────────── */
+/* ── GET /api/payments/insights?view=…&from=&to=&net=1&branchCode=… ──── */
 export const getInsights = async (req, res) => {
     try {
         const range = parseRange(req);
         const view  = safeView(req.query.view);
+        const netOnly = String(req.query.net || '') === '1';
+        const branchCode = String(req.query.branchCode || '').trim() || null;
         const data  = await insights.overviewInsights({
-            user: req.user, view, ...range,
+            user: req.user, view, ...range, netOnly, branchCode,
         });
         ok(res, data);
     } catch (err) { fail(res, err); }
 };
 
-/* ── GET /api/payments/transactions?view=…&from=&to=&page=&perPage=&q= ─ */
+/* ── GET /api/payments/showrooms — list available showrooms ──────────── */
+export const getShowrooms = async (req, res) => {
+    try {
+        const rows = await insights.listShowrooms({ user: req.user });
+        ok(res, { showrooms: rows });
+    } catch (err) { fail(res, err); }
+};
+
+/* ── GET /api/payments/bill-health?from=&to=&status=&q=&page= ────────── */
+export const getBillHealth = async (req, res) => {
+    try {
+        const cap = isAdminRole(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER;
+        const data = await insights.billHealth({
+            user:    req.user,
+            ...parseRange(req),
+            status:  ['all', 'MATCH', 'DIFF', 'MISSING'].includes(req.query.status)
+                        ? req.query.status : 'all',
+            page:    Math.max(1, Number(req.query.page) || 1),
+            perPage: Math.min(Math.max(1, Number(req.query.perPage) || 100), cap),
+            q:       (req.query.q || '').trim(),
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+/* ── GET /api/payments/transactions?view=…&from=&to=&page=&perPage=&q=&branchCode= */
 export const getTransactions = async (req, res) => {
     try {
         const cap = isAdminRole(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER;
@@ -60,6 +87,7 @@ export const getTransactions = async (req, res) => {
             page:    Math.max(1, Number(req.query.page) || 1),
             perPage: Math.min(Math.max(1, Number(req.query.perPage) || 50), cap),
             q:       (req.query.q || '').trim(),
+            branchCode: String(req.query.branchCode || '').trim() || null,
         });
         ok(res, data);
     } catch (err) { fail(res, err); }

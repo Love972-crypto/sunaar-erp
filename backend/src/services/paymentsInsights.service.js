@@ -1,13 +1,16 @@
 /* ───────────────────────────────────────────────────────────────────────
-   Payments insights — analytics over payments.collections.
+   Payments insights — analytics over the rename-safe VIEW
+   `payments.v_collections` (which projects `branch_code` and
+   `branch_name` resolved through the current `branches` table, so any
+   showroom rename in `branches` cascades to every dashboard without
+   touching historical rows).
 
    Public API:
-     - overviewInsights({ user, view, from, to })   per-view dashboard data
+     - overviewInsights({ user, view, from, to })   per-view dashboard
      - transactionsList(...)                        paginated raw rows
+     - billHealth({ user, from, to })               sales↔payments match
 
-   The `view` slug controls which payment-mode bucket is highlighted and
-   which rows are included:
-
+   View slugs:
      dashboard       all rows; headline = SUM(invoice_amt)
      gep             rows where gep <> 0    ; headline = SUM(gep)
      sls             rows where sls <> 0    ; headline = SUM(sls)
@@ -18,7 +21,12 @@
                      headline = SUM(cash+cheque+upi+neft+cc+app+credit+
                                     cn+grn+ibt+sep)
 
-   Branch scope: super_admin/admin see ALL; others limited to user.branch_ids.
+   Branch scope: super_admin/admin see ALL; others limited to
+   user.branch_ids (resolved via stable `_branch_id`).
+
+   Returns handling:
+     - SUM is signed: a sale row + return row of the same bill net to 0.
+     - Returns KPI surfaces fully-returned bills + total return value.
    ─────────────────────────────────────────────────────────────────── */
 
 import { pool } from '../config/db.js';
@@ -35,8 +43,6 @@ const OTHERS_MODES = ['cash', 'cheque', 'upi', 'neft', 'cc', 'app', 'credit',
 export const VALID_VIEWS = ['dashboard', 'gep', 'sls', 'advance', 'booking',
                             'customer-order', 'others'];
 
-/** Headline SUM expression for the given view, optionally qualified
- *  with a table alias (e.g. 'c.'). */
 const amountExprFor = (view, alias = '') => {
     const p = alias ? `${alias}.` : '';
     switch (view) {
@@ -51,8 +57,6 @@ const amountExprFor = (view, alias = '') => {
     }
 };
 
-/** Row filter — dashboard sees all rows, specific views only see rows where
- *  the relevant column is non-zero. */
 const rowFilterFor = (view, alias = '') => {
     const p = alias ? `${alias}.` : '';
     switch (view) {
@@ -91,13 +95,17 @@ const dateRangeBounds = (from, to) => {
     return { from: from || firstOfMonth, to: to || today };
 };
 
-/** Build WHERE clause + params bound to a specific table alias. */
-const buildWhere = (user, from, to, view, alias = '') => {
+const buildWhere = (user, from, to, view, alias = '', branchCode = null) => {
     const params = [from, to];
     let idx = 3;
     const p = alias ? `${alias}.` : '';
     let sql = `WHERE ${p}invoice_date >= $1 AND ${p}invoice_date <= $2`
             + ` AND ${rowFilterFor(view, alias)}`;
+    if (branchCode) {
+        sql += ` AND UPPER(${p}branch_code) = $${idx}`;
+        params.push(String(branchCode).trim().toUpperCase());
+        idx += 1;
+    }
     const bs = branchScope(user, idx, alias);
     sql += ` ${bs.sql}`;
     params.push(...bs.params);
@@ -107,20 +115,32 @@ const buildWhere = (user, from, to, view, alias = '') => {
 
 /* ─── Main entry ─────────────────────────────────────────────────────── */
 
-export const overviewInsights = async ({ user, view = 'dashboard', from, to } = {}) => {
+export const overviewInsights = async ({
+    user, view = 'dashboard', from, to, netOnly = false, branchCode = null,
+} = {}) => {
     await ensurePaymentsSchema();
     const v = VALID_VIEWS.includes(view) ? view : 'dashboard';
     const range = dateRangeBounds(from, to);
+    const safeBranch = branchCode ? String(branchCode).trim().toUpperCase() : null;
 
-    /* Unaliased WHERE for the plain queries (totals, modes, daily, customer, rso). */
-    const { sql: whereSql, params } = buildWhere(user, range.from, range.to, v);
+    const { sql: whereSql, params } = buildWhere(user, range.from, range.to, v, '', safeBranch);
     const amount = amountExprFor(v);
 
-    /* Aliased WHERE for the branch query that JOINs branches. */
-    const { sql: whereSqlC, params: paramsC } = buildWhere(user, range.from, range.to, v, 'c');
-    const amountC = amountExprFor(v, 'c');
+    /* When netOnly=true, hide fully-returned bills from the lists so the
+       dashboard surfaces real, current collection. We achieve this with
+       a NOT EXISTS subquery against payments.v_bill_net. */
+    const netFilter = netOnly
+        ? `AND NOT EXISTS (
+               SELECT 1 FROM payments.v_bill_net n
+                WHERE n.unique_bill_id = c.unique_bill_id
+                  AND n.is_fully_returned
+           )`
+        : '';
 
-    /* Headline totals */
+    /* All queries below select FROM the resolved VIEW so branch codes are
+       always current. Alias `c` is used wherever we add subqueries. */
+
+    /* 1) Headline totals */
     const totalsSql = `
         SELECT
             COALESCE(SUM(${amount}), 0)::float                       AS value,
@@ -128,7 +148,7 @@ export const overviewInsights = async ({ user, view = 'dashboard', from, to } = 
             COUNT(DISTINCT customer_id)
                 FILTER (WHERE customer_id IS NOT NULL
                         AND TRIM(customer_id) <> '')::int            AS customers,
-            COUNT(DISTINCT UPPER(code))::int                         AS branches,
+            COUNT(DISTINCT branch_code)::int                         AS branches,
             COUNT(DISTINCT rso_name)
                 FILTER (WHERE rso_name IS NOT NULL
                         AND TRIM(rso_name) <> '')::int               AS rsos,
@@ -136,34 +156,33 @@ export const overviewInsights = async ({ user, view = 'dashboard', from, to } = 
             CASE WHEN COUNT(DISTINCT invoice_no) > 0
                  THEN COALESCE(SUM(${amount}), 0) / COUNT(DISTINCT invoice_no)
                  ELSE 0 END::float                                   AS avg_bill
-          FROM payments.collections
-         ${whereSql}`;
+          FROM payments.v_collections c
+         ${whereSql} ${netFilter}`;
 
-    /* Per-mode breakdown — full mix even inside a specific view. */
+    /* 2) Per-mode breakdown */
     const modeSelects = ALL_MODES
         .map((m) => `COALESCE(SUM(${m}), 0)::float AS ${m}`).join(',\n            ');
     const modeSql = `
         SELECT ${modeSelects}
-          FROM payments.collections
-         ${whereSql}`;
+          FROM payments.v_collections c
+         ${whereSql} ${netFilter}`;
 
-    /* Top branches — JOIN to branches for friendly name. */
+    /* 3) Top branches — group by resolved branch_code (rename-safe). */
     const branchSql = `
-        SELECT UPPER(c.code)                                         AS code,
-               COALESCE(b.name, c.code)                              AS name,
-               COALESCE(SUM(${amountC}), 0)::float                    AS value,
-               COUNT(DISTINCT c.invoice_no)::int                      AS bills,
-               COUNT(DISTINCT c.customer_id)
-                   FILTER (WHERE c.customer_id IS NOT NULL
-                           AND TRIM(c.customer_id) <> '')::int        AS customers
-          FROM payments.collections c
-          LEFT JOIN branches b ON b.id = c._branch_id
-         ${whereSqlC}
-         GROUP BY UPPER(c.code), COALESCE(b.name, c.code)
+        SELECT branch_code                                           AS code,
+               MAX(branch_name)                                      AS name,
+               COALESCE(SUM(${amount}), 0)::float                     AS value,
+               COUNT(DISTINCT invoice_no)::int                        AS bills,
+               COUNT(DISTINCT customer_id)
+                   FILTER (WHERE customer_id IS NOT NULL
+                           AND TRIM(customer_id) <> '')::int          AS customers
+          FROM payments.v_collections c
+         ${whereSql} ${netFilter}
+         GROUP BY branch_code
          ORDER BY value DESC
          LIMIT 50`;
 
-    /* Top RSOs */
+    /* 4) Top RSOs */
     const rsoSql = `
         SELECT rso_name                                              AS name,
                COALESCE(SUM(${amount}), 0)::float                     AS value,
@@ -171,25 +190,25 @@ export const overviewInsights = async ({ user, view = 'dashboard', from, to } = 
                COUNT(DISTINCT customer_id)
                    FILTER (WHERE customer_id IS NOT NULL
                            AND TRIM(customer_id) <> '')::int          AS customers
-          FROM payments.collections
-         ${whereSql}
+          FROM payments.v_collections c
+         ${whereSql} ${netFilter}
            AND rso_name IS NOT NULL AND TRIM(rso_name) <> ''
          GROUP BY rso_name
          ORDER BY value DESC
          LIMIT 25`;
 
-    /* Daily trend over the selected window */
+    /* 5) Daily trend */
     const dailySql = `
         SELECT invoice_date::text                                    AS date,
                COALESCE(SUM(${amount}), 0)::float                     AS value,
                COUNT(DISTINCT invoice_no)::int                        AS bills
-          FROM payments.collections
-         ${whereSql}
+          FROM payments.v_collections c
+         ${whereSql} ${netFilter}
          GROUP BY invoice_date
          ORDER BY invoice_date DESC
          LIMIT 90`;
 
-    /* Monthly trend — last 13 months (independent of selected window) */
+    /* 6) Monthly trend (13 months from selected `to` going back) */
     const monthlyParams = [range.from, range.to];
     let monthlyIdx = 3;
     let monthlyBranchClause = '';
@@ -203,42 +222,107 @@ export const overviewInsights = async ({ user, view = 'dashboard', from, to } = 
             monthlyBranchClause = ' AND 1=0';
         }
     }
+    const monthlyNetFilter = netOnly
+        ? `AND NOT EXISTS (
+               SELECT 1 FROM payments.v_bill_net n
+                WHERE n.unique_bill_id = v_collections.unique_bill_id
+                  AND n.is_fully_returned
+           )`
+        : '';
     const monthlySql = `
         SELECT TO_CHAR(invoice_date, 'YYYY-MM')                      AS month,
                COALESCE(SUM(${amount}), 0)::float                     AS value,
                COUNT(DISTINCT invoice_no)::int                        AS bills
-          FROM payments.collections
+          FROM payments.v_collections
          WHERE invoice_date >= (DATE_TRUNC('month', $1::date) - INTERVAL '12 months')
            AND invoice_date <= $2::date
            AND ${rowFilterFor(v)}
            ${monthlyBranchClause}
+           ${monthlyNetFilter}
          GROUP BY TO_CHAR(invoice_date, 'YYYY-MM')
          ORDER BY month DESC
          LIMIT 13`;
 
-    /* Top customers */
+    /* 7) Top customers — grouped by unique_customer_id (rename-safe). */
     const customerSql = `
-        SELECT customer_id                                           AS id,
+        SELECT unique_customer_id                                    AS id,
+               MAX(customer_id)                                      AS customer_id,
                MAX(cut_name)                                         AS name,
-               UPPER(MAX(code))                                      AS branch_code,
+               MAX(branch_code)                                      AS branch_code,
                COALESCE(SUM(${amount}), 0)::float                     AS value,
                COUNT(DISTINCT invoice_no)::int                        AS bills,
                MAX(invoice_date)::text                               AS last_date
-          FROM payments.collections
-         ${whereSql}
+          FROM payments.v_collections c
+         ${whereSql} ${netFilter}
            AND customer_id IS NOT NULL AND TRIM(customer_id) <> ''
-         GROUP BY customer_id
+         GROUP BY unique_customer_id
          ORDER BY value DESC
          LIMIT 25`;
 
-    const [totals, modes, branches, rsos, daily, monthly, customers] = await Promise.all([
-        pool.query(totalsSql,   params).then((r) => r.rows[0]),
-        pool.query(modeSql,     params).then((r) => r.rows[0]),
-        pool.query(branchSql,   paramsC).then((r) => r.rows),
-        pool.query(rsoSql,      params).then((r) => r.rows),
-        pool.query(dailySql,    params).then((r) => r.rows),
-        pool.query(monthlySql,  monthlyParams).then((r) => r.rows),
-        pool.query(customerSql, params).then((r) => r.rows),
+    /* 8) Returns summary — uses the net VIEW restricted to this range.
+          Always reported (independent of netOnly) so the user can SEE
+          how much is being netted. Honours the branchCode scope when
+          provided. */
+    const returnsParams = [range.from, range.to];
+    let returnsBranchClause = '';
+    if (safeBranch) {
+        returnsParams.push(safeBranch);
+        returnsBranchClause = ` AND UPPER(branch_code) = $${returnsParams.length}`;
+    }
+    const returnsSql = `
+        SELECT
+            COUNT(*)::int                                            AS bills_total,
+            COUNT(*) FILTER (WHERE has_return)::int                  AS bills_with_return,
+            COUNT(*) FILTER (WHERE is_fully_returned)::int           AS bills_fully_returned,
+            COUNT(*) FILTER (WHERE is_partial_return)::int           AS bills_partial_return,
+            COALESCE(SUM(gross_invoice_amt), 0)::float               AS gross_value,
+            COALESCE(SUM(return_invoice_amt), 0)::float              AS return_value,
+            COALESCE(SUM(net_invoice_amt), 0)::float                 AS net_value
+          FROM payments.v_bill_net n
+         WHERE first_date <= $2::date
+           AND last_date  >= $1::date
+           ${returnsBranchClause}`;
+
+    /* 9) Per-showroom health rollup — sales↔payments match counts.
+          Restricted to the date window. Honours the branchCode scope. */
+    const showroomHealthParams = [range.from, range.to];
+    let showroomHealthBranch = '';
+    if (safeBranch) {
+        showroomHealthParams.push(safeBranch);
+        showroomHealthBranch = ` AND UPPER(branch_code) = $${showroomHealthParams.length}`;
+    }
+    const showroomHealthSql = `
+        SELECT branch_code                                           AS code,
+               MAX(branch_name)                                      AS name,
+               COUNT(*)::int                                         AS bills_total,
+               COUNT(*) FILTER (WHERE match_status = 'MATCH')::int   AS bills_match,
+               COUNT(*) FILTER (WHERE match_status = 'DIFF')::int    AS bills_diff,
+               COUNT(*) FILTER (WHERE match_status = 'MISSING')::int AS bills_missing,
+               COALESCE(SUM(sale_net_value), 0)::float                AS sale_net_value,
+               COALESCE(SUM(pay_net_value),  0)::float                AS pay_net_value,
+               COALESCE(SUM(net_value_diff), 0)::float                AS value_diff
+          FROM sales.v_bill_payment_check
+         WHERE sale_last_date  >= $1::date
+           AND sale_first_date <= $2::date
+           ${showroomHealthBranch}
+         GROUP BY branch_code
+         ORDER BY bills_missing DESC, ABS(COALESCE(SUM(net_value_diff), 0)) DESC
+         LIMIT 100`;
+
+    const [totals, modes, branches, rsos, daily, monthly, customers, returns, showroomHealth]
+        = await Promise.all([
+        pool.query(totalsSql,        params).then((r) => r.rows[0]),
+        pool.query(modeSql,          params).then((r) => r.rows[0]),
+        pool.query(branchSql,        params).then((r) => r.rows),
+        pool.query(rsoSql,           params).then((r) => r.rows),
+        pool.query(dailySql,         params).then((r) => r.rows),
+        pool.query(monthlySql,       monthlyParams).then((r) => r.rows),
+        pool.query(customerSql,      params).then((r) => r.rows),
+        pool.query(returnsSql,       returnsParams).then((r) => r.rows[0]),
+        pool.query(showroomHealthSql, showroomHealthParams).then((r) => r.rows).catch((e) => {
+            console.warn('[payments-insights] showroom health skipped:', e.message);
+            return [];
+        }),
     ]);
 
     /* Per-mode mix as % of total absolute amount (so refunds don't break it). */
@@ -253,29 +337,63 @@ export const overviewInsights = async ({ user, view = 'dashboard', from, to } = 
     return {
         view: v,
         range,
-        totals: totals || {
-            value: 0, bills: 0, customers: 0, branches: 0,
-            rsos: 0, rows: 0, avg_bill: 0,
-        },
+        netOnly,
+        branchCode: safeBranch,
+        totals: totals || { value: 0, bills: 0, customers: 0, branches: 0, rsos: 0, rows: 0, avg_bill: 0 },
         byMode,
         branches,
         rsos,
         customers,
         dailyTrend:   daily.slice().reverse(),
         monthlyTrend: monthly.slice().reverse(),
+        returns: returns || {
+            bills_total: 0, bills_with_return: 0,
+            bills_fully_returned: 0, bills_partial_return: 0,
+            gross_value: 0, return_value: 0, net_value: 0,
+        },
+        showroomHealth,
     };
+};
+
+/* ─── Showroom catalog — for filter dropdown ─────────────────────────── */
+export const listShowrooms = async ({ user } = {}) => {
+    await ensurePaymentsSchema();
+    const params = [];
+    let where = `WHERE b.is_active = TRUE`;
+    if (user && !['super_admin', 'admin'].includes(user.role)) {
+        const ids = Array.isArray(user.branch_ids)
+            ? user.branch_ids.map(Number).filter(Boolean) : [];
+        if (ids.length) {
+            params.push(ids);
+            where += ` AND b.id = ANY($1::int[])`;
+        } else {
+            where += ` AND 1=0`;
+        }
+    }
+    const sql = `
+        SELECT b.id, UPPER(b.code) AS code, b.name,
+               (SELECT MAX(invoice_date) FROM payments.collections p
+                 WHERE p._branch_id = b.id) AS last_payment_date,
+               (SELECT COUNT(*)::int FROM payments.collections p
+                 WHERE p._branch_id = b.id) AS payment_rows
+          FROM branches b
+         ${where}
+         ORDER BY UPPER(b.code)`;
+    const { rows } = await pool.query(sql, params);
+    return rows;
 };
 
 /* ─── Paginated transactions list ────────────────────────────────────── */
 
 export const transactionsList = async ({
     user, view = 'dashboard', from, to,
-    page = 1, perPage = 50, q = '',
+    page = 1, perPage = 50, q = '', branchCode = null,
 } = {}) => {
     await ensurePaymentsSchema();
     const v = VALID_VIEWS.includes(view) ? view : 'dashboard';
     const range = dateRangeBounds(from, to);
-    const { sql: whereSql, params } = buildWhere(user, range.from, range.to, v);
+    const safeBranch = branchCode ? String(branchCode).trim().toUpperCase() : null;
+    const { sql: whereSql, params } = buildWhere(user, range.from, range.to, v, '', safeBranch);
     let idx = params.length + 1;
 
     const allParams = [...params];
@@ -285,7 +403,7 @@ export const transactionsList = async ({
                           OR  UPPER(invoice_no)  LIKE $${idx}
                           OR  UPPER(customer_id) LIKE $${idx}
                           OR  UPPER(rso_name)    LIKE $${idx}
-                          OR  UPPER(code)        LIKE $${idx})`;
+                          OR  UPPER(branch_code) LIKE $${idx})`;
         allParams.push(`%${q.toUpperCase()}%`);
         idx += 1;
     }
@@ -297,17 +415,19 @@ export const transactionsList = async ({
 
     const countSql = `
         SELECT COUNT(*)::int AS total
-          FROM payments.collections
+          FROM payments.v_collections
          ${whereSql} ${searchClause}`;
 
     const rowsSql = `
         SELECT invoice_date::text                                    AS date,
-               UPPER(code)                                           AS branch_code,
+               branch_code,
+               branch_name,
                invoice_no, doc_id, customer_id, cut_name, rso_name,
+               unique_bill_id, unique_customer_id, fy_year,
                COALESCE(invoice_amt, 0)::float                        AS invoice_amt,
                ${ALL_MODES.map((m) => `COALESCE(${m}, 0)::float AS ${m}`).join(',\n               ')},
                (${amount})::float                                    AS view_amount
-          FROM payments.collections
+          FROM payments.v_collections
          ${whereSql} ${searchClause}
          ORDER BY invoice_date DESC, view_amount DESC
          LIMIT ${safePer} OFFSET ${offset}`;
@@ -321,6 +441,87 @@ export const transactionsList = async ({
         view: v,
         range,
         total: countRows[0]?.total || 0,
+        page: safePage,
+        perPage: safePer,
+        rows,
+    };
+};
+
+/* ─── Sales↔Payments cross-check ────────────────────────────────────────
+   For a given date window, report which sales bills are MISSING in
+   payments, which match net values, and which have a diff. Backed by
+   `sales.v_bill_payment_check`. */
+export const billHealth = async ({
+    user, from, to, status = 'all', page = 1, perPage = 100, q = '',
+} = {}) => {
+    await ensurePaymentsSchema();
+    const range = dateRangeBounds(from, to);
+    const params = [range.from, range.to];
+    let idx = 3;
+    let where = `WHERE sale_last_date >= $1::date AND sale_first_date <= $2::date`;
+
+    if (user && !['super_admin', 'admin'].includes(user.role)) {
+        const ids = Array.isArray(user.branch_ids)
+            ? user.branch_ids.map(Number).filter(Boolean) : [];
+        if (ids.length) {
+            where += ` AND branch_code IN (
+                SELECT UPPER(code) FROM branches WHERE id = ANY($${idx}::int[])
+            )`;
+            params.push(ids);
+            idx += 1;
+        } else {
+            where += ' AND 1=0';
+        }
+    }
+
+    if (['MATCH', 'DIFF', 'MISSING'].includes(status)) {
+        where += ` AND match_status = $${idx}`;
+        params.push(status);
+        idx += 1;
+    }
+
+    if (q) {
+        where += ` AND (UPPER(invno) LIKE $${idx} OR UPPER(branch_code) LIKE $${idx})`;
+        params.push(`%${String(q).toUpperCase()}%`);
+        idx += 1;
+    }
+
+    const safePage = Math.max(1, page);
+    const safePer  = Math.min(Math.max(1, perPage), 500);
+    const offset = (safePage - 1) * safePer;
+
+    const summarySql = `
+        SELECT match_status,
+               COUNT(*)::int                            AS bills,
+               COALESCE(SUM(sale_net_value), 0)::float  AS sale_net_value,
+               COALESCE(SUM(pay_net_value),  0)::float  AS pay_net_value
+          FROM sales.v_bill_payment_check
+         ${where}
+         GROUP BY match_status`;
+
+    const rowsSql = `
+        SELECT *
+          FROM sales.v_bill_payment_check
+         ${where}
+         ORDER BY ABS(COALESCE(net_value_diff, 999999999)) DESC NULLS FIRST,
+                  sale_last_date DESC
+         LIMIT ${safePer} OFFSET ${offset}`;
+
+    const countSql = `
+        SELECT COUNT(*)::int AS total
+          FROM sales.v_bill_payment_check
+         ${where}`;
+
+    const [summary, rows, count] = await Promise.all([
+        pool.query(summarySql, params).then((r) => r.rows),
+        pool.query(rowsSql,    params).then((r) => r.rows),
+        pool.query(countSql,   params).then((r) => r.rows[0]?.total || 0),
+    ]);
+
+    return {
+        range,
+        summary,
+        total: count,
         page: safePage,
         perPage: safePer,
         rows,

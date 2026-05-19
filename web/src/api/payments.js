@@ -11,15 +11,26 @@ const buildQS = (params = {}) => {
 
 export const paymentsApi = {
     /* Analytics — one call returns KPIs + mode mix + branches + rsos +
-       daily trend + monthly trend + top customers for the given view. */
-    insights: ({ view, from, to } = {}) =>
-        api.get(`/payments/insights${buildQS({ view, from, to })}`,
+       daily trend + monthly trend + top customers + returns summary +
+       per-showroom health for the given view. Pass net=1 to filter out
+       fully-returned bills, branchCode to scope to one showroom. */
+    insights: ({ view, from, to, net, branchCode } = {}) =>
+        api.get(`/payments/insights${buildQS({ view, from, to, net, branchCode })}`,
                 { timeout: 60_000 }).then((r) => r.data),
 
     /* Paginated raw transactions */
-    transactions: ({ view, from, to, page, perPage, q } = {}) =>
-        api.get(`/payments/transactions${buildQS({ view, from, to, page, perPage, q })}`,
+    transactions: ({ view, from, to, page, perPage, q, branchCode } = {}) =>
+        api.get(`/payments/transactions${buildQS({ view, from, to, page, perPage, q, branchCode })}`,
                 { timeout: 60_000 }).then((r) => r.data),
+
+    /* Showroom catalog — for filter dropdown */
+    showrooms: () =>
+        api.get('/payments/showrooms').then((r) => r.data),
+
+    /* Sales ↔ Payments cross-check — match/diff/missing per bill */
+    billHealth: ({ from, to, status, page, perPage, q } = {}) =>
+        api.get(`/payments/bill-health${buildQS({ from, to, status, page, perPage, q })}`,
+                { timeout: 90_000 }).then((r) => r.data),
 
     /* Admin */
     status:       ()       => api.get('/payments/status').then((r) => r.data),

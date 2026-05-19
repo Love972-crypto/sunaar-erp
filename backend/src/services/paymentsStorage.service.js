@@ -20,6 +20,7 @@ import { pool } from '../config/db.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_SQL_PATH = path.join(__dirname, '..', '..', 'db', 'payments-schema.sql');
+const VIEWS_SQL_PATH  = path.join(__dirname, '..', '..', 'db', 'payments-views.sql');
 
 let schemaReady = false;
 
@@ -27,6 +28,17 @@ export const ensureSchema = async () => {
     if (schemaReady) return;
     const sql = await fs.readFile(SCHEMA_SQL_PATH, 'utf8');
     await pool.query(sql);
+
+    /* Apply rename-safe analytical VIEWs (payments + sales). Idempotent
+       via CREATE OR REPLACE. The sales views read from sales.transactions
+       which is owned by the sales pipeline; the JOIN to branches is the
+       only cross-schema dependency. */
+    try {
+        const viewsSql = await fs.readFile(VIEWS_SQL_PATH, 'utf8');
+        await pool.query(viewsSql);
+    } catch (e) {
+        console.warn('[payments-schema] views skipped:', e.message);
+    }
 
     /* system_flags = shared infra for one-shot migrations. Mirrors
        sales.system_flags. */

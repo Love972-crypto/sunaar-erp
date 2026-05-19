@@ -11,6 +11,8 @@ const allowRead  = requireRole('super_admin', 'admin', 'branch_manager', 'manage
 /* Analytics */
 router.get('/insights',     allowRead, ctrl.getInsights);
 router.get('/transactions', allowRead, ctrl.getTransactions);
+router.get('/bill-health',  allowRead, ctrl.getBillHealth);
+router.get('/showrooms',    allowRead, ctrl.getShowrooms);
 
 /* Admin / ops */
 router.get ('/status',       allowAdmin, ctrl.getStatus);

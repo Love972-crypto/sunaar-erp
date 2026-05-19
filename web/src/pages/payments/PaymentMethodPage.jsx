@@ -125,18 +125,34 @@ export const PaymentMethodPage = () => {
 
     const [from, setFrom] = useState(firstOfMonth());
     const [to,   setTo]   = useState(todayYMD());
+    const [netOnly, setNetOnly] = useState(false);
+    const [branchCode, setBranchCode] = useState('');     // '' = all showrooms
+    const [showrooms, setShowrooms] = useState([]);
     const [busy, setBusy] = useState(false);
     const [ready, setReady] = useState(false);
     const [data, setData] = useState(null);
     const [refreshKey, setRefreshKey] = useState(0);
 
-    /* Fetch insights whenever view / range / refreshKey changes. */
+    /* Load showroom catalog once. */
+    useEffect(() => {
+        let cancelled = false;
+        paymentsApi.showrooms()
+            .then((r) => { if (!cancelled) setShowrooms(r.showrooms || []); })
+            .catch(() => { /* non-fatal — dropdown falls back to "All" */ });
+        return () => { cancelled = true; };
+    }, []);
+
+    /* Fetch insights whenever view / range / netOnly / branch / refresh changes. */
     useEffect(() => {
         let cancelled = false;
         const fetchData = async () => {
             setBusy(true);
             try {
-                const r = await paymentsApi.insights({ view, from, to });
+                const r = await paymentsApi.insights({
+                    view, from, to,
+                    net: netOnly ? 1 : undefined,
+                    branchCode: branchCode || undefined,
+                });
                 if (cancelled) return;
                 setData(r);
                 setReady(true);
@@ -149,7 +165,7 @@ export const PaymentMethodPage = () => {
         };
         fetchData();
         return () => { cancelled = true; };
-    }, [view, from, to, refreshKey]);
+    }, [view, from, to, netOnly, branchCode, refreshKey]);
 
     const totals = data?.totals || {};
     const byMode = data?.byMode || [];
@@ -158,6 +174,12 @@ export const PaymentMethodPage = () => {
     const customers = data?.customers || [];
     const dailyTrend = data?.dailyTrend || [];
     const monthlyTrend = data?.monthlyTrend || [];
+    const returns = data?.returns || {};
+    const showroomHealth = data?.showroomHealth || [];
+
+    const selectedShowroom = branchCode
+        ? showrooms.find((s) => s.code === branchCode) || { code: branchCode, name: branchCode }
+        : null;
 
     /* Max values for visual scaling */
     const maxBranch   = Math.max(1, ...branches.map((b) => Math.abs(b.value || 0)));
@@ -199,24 +221,104 @@ export const PaymentMethodPage = () => {
                 </div>
             </section>
 
-            {/* ── Date range controls ── */}
+            {/* ── Date range + Showroom selector ── */}
             <section className="rise d2 payments-range-controls">
                 <div className="payments-range-row">
                     <SalesDateField label="From" value={from} onChange={setFrom} />
                     <SalesDateField label="To"   value={to}   onChange={setTo} />
+                    <div className="payments-showroom-picker">
+                        <label className="payments-picker-label">Showroom</label>
+                        <select className="payments-picker-select"
+                                value={branchCode}
+                                onChange={(e) => setBranchCode(e.target.value)}>
+                            <option value="">All Showrooms</option>
+                            {showrooms.map((s) => (
+                                <option key={s.code} value={s.code}>
+                                    {s.code} — {s.name}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
                     <button type="button" className="btn btn-secondary" onClick={onApply} disabled={busy}>
                         Apply
                     </button>
                     <button type="button" className="btn btn-ghost" onClick={onReset} disabled={busy}>
                         <IconRotate size={13} /> MTD
                     </button>
+                    <div className="payments-mode-toggle" role="tablist">
+                        <button type="button"
+                                role="tab"
+                                aria-selected={!netOnly}
+                                className={`payments-toggle-btn ${!netOnly ? 'is-active' : ''}`}
+                                onClick={() => setNetOnly(false)}
+                                title="Show all bills including fully-returned ones. Returns net out via signed SUM.">
+                            Gross
+                        </button>
+                        <button type="button"
+                                role="tab"
+                                aria-selected={netOnly}
+                                className={`payments-toggle-btn ${netOnly ? 'is-active' : ''}`}
+                                onClick={() => setNetOnly(true)}
+                                title="Hide fully-returned bills (where sale and return cancel out to 0). Live collection only.">
+                            Net
+                        </button>
+                    </div>
                 </div>
                 <div className="payments-range-meta">
                     {data && (
-                        <span>{prettyDate(data.range?.from)} → {prettyDate(data.range?.to)}
-                              · {fullN(totals.rows || 0)} rows</span>
+                        <span>
+                            {prettyDate(data.range?.from)} → {prettyDate(data.range?.to)}
+                            {' · '}{fullN(totals.rows || 0)} rows
+                            {selectedShowroom && (
+                                <> · scope: <strong>{selectedShowroom.code}</strong>{' '}
+                                   {selectedShowroom.name && <span>({selectedShowroom.name})</span>}</>
+                            )}
+                            {netOnly ? ' · fully-returned bills hidden' : ''}
+                        </span>
                     )}
                 </div>
+            </section>
+
+            {/* ── Returns / Health strip ── */}
+            <section className="rise d2 payments-returns-strip" style={{ marginBottom: 18 }}>
+                <AsyncContentRegion busy={busy} ready={ready} minHeight={56}>
+                    <div className="payments-returns-row">
+                        <div className="payments-returns-cell">
+                            <span className="label">Total Bills</span>
+                            <span className="value">{fullN(returns.bills_total || 0)}</span>
+                        </div>
+                        <div className="payments-returns-cell">
+                            <span className="label">With Return</span>
+                            <span className="value">{fullN(returns.bills_with_return || 0)}</span>
+                        </div>
+                        <div className="payments-returns-cell warn">
+                            <span className="label">Fully Returned</span>
+                            <span className="value">{fullN(returns.bills_fully_returned || 0)}</span>
+                        </div>
+                        <div className="payments-returns-cell">
+                            <span className="label">Partial Return</span>
+                            <span className="value">{fullN(returns.bills_partial_return || 0)}</span>
+                        </div>
+                        <div className="payments-returns-cell">
+                            <span className="label">Gross</span>
+                            <span className="value" title={fullRs(returns.gross_value)}>
+                                {compactRs(returns.gross_value || 0)}
+                            </span>
+                        </div>
+                        <div className="payments-returns-cell danger">
+                            <span className="label">Returns</span>
+                            <span className="value" title={fullRs(returns.return_value)}>
+                                {compactRs(returns.return_value || 0)}
+                            </span>
+                        </div>
+                        <div className="payments-returns-cell strong">
+                            <span className="label">Net</span>
+                            <span className="value" title={fullRs(returns.net_value)}>
+                                {compactRs(returns.net_value || 0)}
+                            </span>
+                        </div>
+                    </div>
+                </AsyncContentRegion>
             </section>
 
             {/* ── KPI cards ── */}
@@ -363,11 +465,14 @@ export const PaymentMethodPage = () => {
                                     <tr><td colSpan={6} className="empty-cell">No showroom data.</td></tr>
                                 )}
                                 {branches.map((b, i) => (
-                                    <tr key={b.code}>
+                                    <tr key={b.code}
+                                        className="payments-row-clickable"
+                                        onClick={() => setBranchCode(b.code === branchCode ? '' : b.code)}
+                                        title={b.code === branchCode ? 'Click to clear filter' : `Filter dashboard to ${b.code}`}>
                                         <td className="dim">{i + 1}</td>
                                         <td>
                                             <div className="payments-cell-primary">{b.name}</div>
-                                            <div className="payments-cell-sub">{b.code}</div>
+                                            <div className="payments-cell-sub">{b.code}{b.code === branchCode ? ' · selected' : ''}</div>
                                         </td>
                                         <td style={{ textAlign: 'right' }} title={fullRs(b.value)}>
                                             {compactRs(b.value)}
@@ -379,6 +484,92 @@ export const PaymentMethodPage = () => {
                                         </td>
                                     </tr>
                                 ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </AsyncContentRegion>
+            </section>
+
+            {/* ── Showroom Health (sales ↔ payments match per showroom) ── */}
+            <section className="rise d2 panel payments-panel" style={{ marginTop: 18 }}>
+                <div className="payments-panel-head">
+                    <h3>Showroom Health — Sales ↔ Payments Match</h3>
+                    <span>{showroomHealth.length} showrooms</span>
+                </div>
+                <AsyncContentRegion busy={busy} ready={ready} minHeight={200}>
+                    <div className="payments-table-wrap">
+                        <table className="payments-table payments-health-table">
+                            <colgroup>
+                                <col style={{ width: 56 }} />
+                                <col />
+                                <col style={{ width: 80 }} />
+                                <col style={{ width: 80 }} />
+                                <col style={{ width: 80 }} />
+                                <col style={{ width: 80 }} />
+                                <col style={{ width: 120 }} />
+                                <col style={{ width: 120 }} />
+                                <col style={{ width: 120 }} />
+                            </colgroup>
+                            <thead>
+                                <tr>
+                                    <th>#</th>
+                                    <th>Showroom</th>
+                                    <th style={{ textAlign: 'right' }}>Bills</th>
+                                    <th style={{ textAlign: 'right' }}>Match</th>
+                                    <th style={{ textAlign: 'right' }}>Diff</th>
+                                    <th style={{ textAlign: 'right' }}>Missing</th>
+                                    <th style={{ textAlign: 'right' }}>Sales Net</th>
+                                    <th style={{ textAlign: 'right' }}>Payments Net</th>
+                                    <th style={{ textAlign: 'right' }}>Diff (₹)</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {showroomHealth.length === 0 && (
+                                    <tr><td colSpan={9} className="empty-cell">
+                                        No sales-vs-payments cross-check data for this window.
+                                    </td></tr>
+                                )}
+                                {showroomHealth.map((s, i) => {
+                                    const matchPct = s.bills_total > 0
+                                        ? (s.bills_match / s.bills_total) * 100 : 0;
+                                    return (
+                                        <tr key={s.code}
+                                            className="payments-row-clickable"
+                                            onClick={() => setBranchCode(s.code === branchCode ? '' : s.code)}
+                                            title={s.code === branchCode ? 'Click to clear filter' : `Filter dashboard to ${s.code}`}>
+                                            <td className="dim">{i + 1}</td>
+                                            <td>
+                                                <div className="payments-cell-primary">{s.name}</div>
+                                                <div className="payments-cell-sub">
+                                                    {s.code} · {matchPct.toFixed(1)}% match
+                                                </div>
+                                            </td>
+                                            <td style={{ textAlign: 'right' }}>{fullN(s.bills_total)}</td>
+                                            <td style={{ textAlign: 'right', color: '#15803d' }}>
+                                                {fullN(s.bills_match)}
+                                            </td>
+                                            <td style={{ textAlign: 'right', color: s.bills_diff > 0 ? '#b45309' : 'inherit' }}>
+                                                {fullN(s.bills_diff)}
+                                            </td>
+                                            <td style={{ textAlign: 'right', color: s.bills_missing > 0 ? '#dc2626' : 'inherit' }}>
+                                                {fullN(s.bills_missing)}
+                                            </td>
+                                            <td style={{ textAlign: 'right' }} title={fullRs(s.sale_net_value)}>
+                                                {compactRs(s.sale_net_value)}
+                                            </td>
+                                            <td style={{ textAlign: 'right' }} title={fullRs(s.pay_net_value)}>
+                                                {compactRs(s.pay_net_value)}
+                                            </td>
+                                            <td style={{
+                                                textAlign: 'right',
+                                                color: Math.abs(s.value_diff) > 1 ? '#dc2626' : 'inherit',
+                                                fontWeight: Math.abs(s.value_diff) > 1 ? 600 : 400,
+                                            }} title={fullRs(s.value_diff)}>
+                                                {compactRs(s.value_diff)}
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
                             </tbody>
                         </table>
                     </div>

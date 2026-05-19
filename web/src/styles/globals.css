@@ -12753,6 +12753,141 @@ table td.empty {
     letter-spacing: 0.02em;
 }
 
+/* Showroom selector */
+.payments-showroom-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 220px;
+}
+.payments-picker-label {
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-muted, rgba(36, 34, 30, 0.56));
+}
+.payments-picker-select {
+    appearance: none;
+    -webkit-appearance: none;
+    background: var(--surface, #fffdf8);
+    border: 1px solid var(--glass-border, rgba(39, 32, 24, 0.18));
+    border-radius: 10px;
+    padding: 9px 32px 9px 12px;
+    font-size: 13px;
+    font-family: var(--font, inherit);
+    color: var(--text, #24221e);
+    cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2324221e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+.payments-picker-select:hover  { border-color: rgba(39, 32, 24, 0.32); }
+.payments-picker-select:focus  {
+    outline: none;
+    border-color: var(--gold, #c8a15a);
+    box-shadow: 0 0 0 3px rgba(200, 161, 90, 0.16);
+}
+
+/* Clickable rows in payments tables */
+.payments-row-clickable { cursor: pointer; }
+.payments-row-clickable:hover { background: rgba(200, 161, 90, 0.08); }
+
+/* Showroom health table — tighter columns + flag colours via inline style */
+.payments-health-table tbody tr td:nth-child(4),
+.payments-health-table tbody tr td:nth-child(5),
+.payments-health-table tbody tr td:nth-child(6) {
+    font-weight: 500;
+}
+
+/* Gross / Net toggle */
+.payments-mode-toggle {
+    display: inline-flex;
+    background: rgba(39, 32, 24, 0.06);
+    border-radius: 999px;
+    padding: 3px;
+    margin-left: auto;
+}
+.payments-toggle-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    padding: 6px 16px;
+    font-size: 11.5px;
+    font-family: var(--font, inherit);
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    color: var(--text-muted, rgba(36, 34, 30, 0.56));
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 160ms ease;
+}
+.payments-toggle-btn.is-active {
+    background: var(--surface, #fffdf8);
+    color: var(--text, #24221e);
+    box-shadow: 0 1px 4px rgba(39, 32, 24, 0.08);
+}
+
+/* Returns / Health strip */
+.payments-returns-strip {
+    background: var(--glass-fill, rgba(255, 253, 248, 0.82));
+    border: 1px solid var(--glass-border, rgba(39, 32, 24, 0.12));
+    border-radius: 14px;
+    padding: 14px 18px;
+    backdrop-filter: blur(20px) saturate(150%);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+}
+.payments-returns-row {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 14px;
+}
+.payments-returns-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 4px 0;
+    border-left: 1px solid rgba(39, 32, 24, 0.06);
+    padding-left: 14px;
+}
+.payments-returns-cell:first-child {
+    border-left: 0;
+    padding-left: 0;
+}
+.payments-returns-cell .label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-muted, rgba(36, 34, 30, 0.56));
+}
+.payments-returns-cell .value {
+    font-family: var(--font-display, 'Oswald', sans-serif);
+    font-size: 17px;
+    font-weight: 500;
+    color: var(--text, #24221e);
+    letter-spacing: 0.01em;
+    line-height: 1.05;
+    font-variant-numeric: tabular-nums;
+}
+.payments-returns-cell.warn   .value { color: #b45309; }
+.payments-returns-cell.danger .value { color: #dc2626; }
+.payments-returns-cell.strong .value { color: #15803d; font-weight: 600; }
+
+@media (max-width: 900px) {
+    .payments-returns-row {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+    }
+    .payments-returns-cell {
+        border-left: 0;
+        padding-left: 0;
+    }
+}
+@media (max-width: 480px) {
+    .payments-returns-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .payments-mode-toggle { margin-left: 0; }
+}
+
 /* ── KPI grid ─────────────────────────────────────────────────────── */
 .payments-kpi-grid {
     display: grid;
@@ -13018,4 +13153,105 @@ table td.empty {
 }
 @media (max-width: 480px) {
     .payments-kpi-grid { grid-template-columns: 1fr; }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Colorful KPI cards — vibrant gradient palette
+   Applies to every `.kpi-card` across the app (sales, payments, stock,
+   org, dashboard). Six gradient slots auto-rotate via :nth-child so any
+   KPI grid gets a consistent rainbow without JSX changes.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+.kpi-card {
+    position: relative;
+    color: #ffffff !important;
+    border: 0 !important;
+    background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
+    box-shadow:
+        0 14px 32px -10px rgba(20, 19, 17, 0.28),
+        0 4px 12px -4px rgba(20, 19, 17, 0.14) !important;
+    overflow: hidden;
+    isolation: isolate;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    min-height: 132px;
+    transition: transform 220ms ease, box-shadow 220ms ease;
+}
+
+/* Override the existing radial highlight + accent top-bar — replace with
+   a softer dimensional shading that works on a vibrant base colour. */
+.kpi-card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background:
+        radial-gradient(80% 60% at 0% 0%, rgba(255, 255, 255, 0.22), transparent 60%),
+        radial-gradient(120% 100% at 100% 100%, rgba(0, 0, 0, 0.20), transparent 70%);
+    pointer-events: none;
+    opacity: 1;
+    top: 0; left: 0; right: 0; bottom: 0;
+    width: auto; height: auto;
+    z-index: 0;
+}
+.kpi-card:hover::after { opacity: 0.85; }
+.kpi-card > * {
+    position: relative;
+    z-index: 1;
+}
+
+.kpi-card .label {
+    color: rgba(255, 255, 255, 0.85) !important;
+    letter-spacing: 0.1em !important;
+    font-size: 11px !important;
+    font-weight: 600 !important;
+    text-transform: uppercase;
+}
+.kpi-card .value {
+    color: #ffffff !important;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+    font-weight: 600 !important;
+}
+.kpi-card .hint {
+    color: rgba(255, 255, 255, 0.88) !important;
+}
+
+.kpi-card:hover {
+    transform: translateY(-3px);
+    box-shadow:
+        0 26px 50px -10px rgba(20, 19, 17, 0.38),
+        0 10px 22px -6px rgba(20, 19, 17, 0.20) !important;
+}
+
+/* ── Six-slot color rotation ──────────────────────────────────────── */
+
+/* Slot 1 — Royal Blue (also the standalone default above) */
+.kpi-card:nth-child(6n+1) {
+    background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
+}
+/* Slot 2 — Emerald */
+.kpi-card:nth-child(6n+2) {
+    background: linear-gradient(135deg, #10b981 0%, #047857 100%);
+}
+/* Slot 3 — Violet */
+.kpi-card:nth-child(6n+3) {
+    background: linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%);
+}
+/* Slot 4 — Sunset Orange */
+.kpi-card:nth-child(6n+4) {
+    background: linear-gradient(135deg, #f97316 0%, #c2410c 100%);
+}
+/* Slot 5 — Rose */
+.kpi-card:nth-child(6n+5) {
+    background: linear-gradient(135deg, #ec4899 0%, #be185d 100%);
+}
+/* Slot 6 — Teal */
+.kpi-card:nth-child(6n) {
+    background: linear-gradient(135deg, #14b8a6 0%, #0f766e 100%);
+}
+
+/* Mobile — keep gradients but tighten padding/sizes */
+@media (max-width: 480px) {
+    .kpi-card { min-height: 116px; padding: 16px; }
+    .kpi-card .value { font-size: 24px !important; }
 }
