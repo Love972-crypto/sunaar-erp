@@ -11003,6 +11003,7 @@ table td.empty {
 @media (max-width: 720px) {
     .mobile-norm-metrics > span,
     .mobile-norm-metrics > label,
+    .mobile-norm-metrics > button,
     .mobile-norm-total > span {
         min-height: 44px !important;
         max-height: 44px !important;
@@ -11010,6 +11011,9 @@ table td.empty {
         padding: 4px 4px !important;
         gap: 0 !important;
         justify-content: center !important;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
     }
     .mobile-norm-metrics label input {
         height: 16px !important;
@@ -11021,6 +11025,7 @@ table td.empty {
     }
     .mobile-norm-metrics > span > em,
     .mobile-norm-metrics > label > span,
+    .mobile-norm-metrics > button > em,
     .mobile-norm-total > span > em {
         margin-bottom: 1px !important;
     }
@@ -11435,6 +11440,46 @@ table td.empty {
 .ng-stack-sales.is-zero .ng-sales-pcs,
 .ng-stack-sales.is-zero .ng-sales-wt {
     color: #a02a23;
+}
+
+/* Mobile matrix cell — Actual is a clickable button (opens drill modal).
+   Match the look of the sibling spans (border + padding + font) so the
+   grid stays uniform; em (label) displays as block like other cells. */
+@media (max-width: 720px) {
+    .mobile-norm-metrics .mobile-norm-act-btn {
+        appearance: none;
+        cursor: pointer;
+        min-width: 0;
+        border: 1px solid rgba(39, 32, 24, 0.09);
+        border-radius: 8px;
+        background: rgba(255, 253, 248, 0.96);
+        padding: 8px;
+        color: var(--ink);
+        font-family: var(--font-mono);
+        font-size: 13px;
+        font-weight: 800;
+        text-align: center;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+        transition: background 0.15s, border-color 0.15s;
+    }
+    .mobile-norm-metrics .mobile-norm-act-btn em {
+        display: block;
+        margin-bottom: 4px;
+        font-family: var(--font);
+        font-size: 10px;
+        font-style: normal;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+    }
+    .mobile-norm-metrics .mobile-norm-act-btn:hover {
+        background: rgba(223, 241, 234, 0.55);
+        border-color: rgba(17, 116, 95, 0.30);
+    }
+    .mobile-norm-metrics .mobile-norm-act-btn:active {
+        background: rgba(200, 230, 220, 0.85);
+    }
 }
 
 /* Computed norm weight (≈ X.X g) line, sits right below the norm input.
