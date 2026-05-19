@@ -12690,3 +12690,332 @@ table td.empty {
     }
 }
 
+/* ═══════════════════════════════════════════════════════════════════════
+   Payments Method dashboards — first-pass styling. Mirrors the sales
+   dashboard rhythm: greet → tab strip → range controls → KPI grid →
+   two-column panels → trend bars → tables.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+.payments-page { padding-bottom: 32px; }
+
+/* ── Tab strip (7 sub-views) ───────────────────────────────────────── */
+.payments-tabstrip {
+    margin-top: -6px;
+}
+.payments-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.payments-tab {
+    padding: 7px 14px;
+    border-radius: 999px;
+    background: var(--glass-fill, rgba(255, 253, 248, 0.82));
+    border: 1.5px solid var(--glass-border, rgba(39, 32, 24, 0.12));
+    font-family: var(--font, inherit);
+    font-size: 12.5px;
+    letter-spacing: 0.04em;
+    color: var(--text-soft, rgba(36, 34, 30, 0.74));
+    text-decoration: none;
+    backdrop-filter: blur(14px) saturate(140%);
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+    transition: all 180ms ease;
+    white-space: nowrap;
+}
+.payments-tab:hover {
+    color: var(--text, #24221e);
+    border-color: rgba(39, 32, 24, 0.22);
+    transform: translateY(-1px);
+}
+.payments-tab.is-active {
+    background: rgba(200, 161, 90, 0.12);
+    color: var(--text, #24221e);
+    font-weight: 600;
+    border-width: 1.5px;
+}
+
+/* ── Range controls (reuses sales pattern, isolated class) ────────── */
+.payments-range-controls {
+    margin-bottom: 18px;
+}
+.payments-range-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.payments-range-row .date-field { flex: 0 1 180px; }
+.payments-range-row .btn        { flex: 0 0 auto; min-height: 38px; }
+.payments-range-meta {
+    margin-top: 6px;
+    font-size: 11.5px;
+    color: var(--text-muted, rgba(36, 34, 30, 0.56));
+    letter-spacing: 0.02em;
+}
+
+/* ── KPI grid ─────────────────────────────────────────────────────── */
+.payments-kpi-grid {
+    display: grid;
+    gap: 14px;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+.payments-kpi {
+    padding: 18px 18px 16px;
+}
+.payments-kpi .label {
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-muted, rgba(36, 34, 30, 0.56));
+    margin-bottom: 8px;
+}
+.payments-kpi .value {
+    font-family: var(--font-display, 'Oswald', sans-serif);
+    font-size: 28px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    color: var(--text, #24221e);
+    line-height: 1.05;
+}
+.payments-kpi .hint {
+    margin: 8px 0 0;
+    font-size: 11.5px;
+    color: var(--text-muted, rgba(36, 34, 30, 0.56));
+    line-height: 1.35;
+}
+
+/* ── Two-column section (mode mix + monthly trend) ────────────────── */
+.payments-twocol {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+    margin-bottom: 0;
+}
+@media (max-width: 900px) {
+    .payments-twocol { grid-template-columns: 1fr; }
+}
+
+/* ── Panel + heading ──────────────────────────────────────────────── */
+.payments-panel {
+    padding: 18px 20px 20px;
+    background: var(--glass-fill, rgba(255, 253, 248, 0.82));
+    border-radius: 18px;
+    border: 1px solid var(--glass-border, rgba(39, 32, 24, 0.12));
+    backdrop-filter: blur(20px) saturate(150%);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+}
+.payments-panel-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 14px;
+    gap: 12px;
+}
+.payments-panel-head h3 {
+    margin: 0;
+    font-family: var(--font-display, 'Oswald', sans-serif);
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    color: var(--text, #24221e);
+}
+.payments-panel-head span {
+    font-size: 11px;
+    letter-spacing: 0.05em;
+    color: var(--text-muted, rgba(36, 34, 30, 0.56));
+    text-transform: uppercase;
+}
+
+/* ── Mode mix list ────────────────────────────────────────────────── */
+.payments-mode-list {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+.payments-mode-row {
+    display: grid;
+    grid-template-columns: 18px 1fr auto auto;
+    align-items: center;
+    gap: 10px;
+    font-size: 12.5px;
+}
+.payments-mode-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+}
+.payments-mode-label {
+    color: var(--text, #24221e);
+    font-weight: 500;
+    letter-spacing: 0.02em;
+}
+.payments-mode-value {
+    font-variant-numeric: tabular-nums;
+    color: var(--text, #24221e);
+    font-weight: 500;
+}
+.payments-mode-pct {
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted, rgba(36, 34, 30, 0.56));
+    font-size: 11.5px;
+    min-width: 48px;
+    text-align: right;
+}
+
+/* ── Monthly bar chart ────────────────────────────────────────────── */
+.payments-month-bars {
+    display: grid;
+    grid-template-columns: repeat(13, 1fr);
+    align-items: end;
+    gap: 6px;
+    height: 180px;
+    padding: 0 4px;
+}
+.payments-month-bar {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    height: 100%;
+    cursor: default;
+}
+.payments-month-fill {
+    width: 100%;
+    border-radius: 4px 4px 2px 2px;
+    min-height: 2px;
+    transition: opacity 180ms ease;
+}
+.payments-month-bar:hover .payments-month-fill { opacity: 0.78; }
+.payments-month-label {
+    position: absolute;
+    bottom: -18px;
+    font-size: 9.5px;
+    color: var(--text-muted, rgba(36, 34, 30, 0.56));
+    font-variant-numeric: tabular-nums;
+}
+.payments-month-meta {
+    margin-top: 26px;
+    font-size: 11.5px;
+    color: var(--text-muted, rgba(36, 34, 30, 0.56));
+    letter-spacing: 0.02em;
+}
+
+/* ── Daily mini-bars ──────────────────────────────────────────────── */
+.payments-daily-bars {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(6px, 1fr);
+    align-items: end;
+    gap: 3px;
+    height: 100px;
+    padding: 4px 0;
+}
+.payments-daily-bar {
+    height: 100%;
+    display: flex;
+    align-items: flex-end;
+}
+.payments-daily-fill {
+    width: 100%;
+    border-radius: 3px 3px 1px 1px;
+    min-height: 2px;
+    opacity: 0.85;
+    transition: opacity 180ms ease;
+}
+.payments-daily-bar:hover .payments-daily-fill { opacity: 1; }
+
+/* ── Table styling ────────────────────────────────────────────────── */
+.payments-table-wrap {
+    overflow-x: auto;
+    margin: 0 -4px;
+}
+.payments-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    font-family: var(--font, inherit);
+}
+.payments-table th {
+    text-align: left;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    font-size: 10.5px;
+    color: var(--text-muted, rgba(36, 34, 30, 0.56));
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--glass-border, rgba(39, 32, 24, 0.12));
+    white-space: nowrap;
+}
+.payments-table td {
+    padding: 10px;
+    border-bottom: 1px solid rgba(39, 32, 24, 0.06);
+    color: var(--text, #24221e);
+    font-variant-numeric: tabular-nums;
+}
+.payments-table tbody tr:hover {
+    background: rgba(200, 161, 90, 0.04);
+}
+.payments-table .dim {
+    color: var(--text-muted, rgba(36, 34, 30, 0.56));
+}
+.payments-table .empty-cell {
+    text-align: center;
+    color: var(--text-muted, rgba(36, 34, 30, 0.56));
+    padding: 36px;
+    font-style: italic;
+}
+.payments-cell-primary {
+    font-weight: 500;
+    color: var(--text, #24221e);
+    line-height: 1.25;
+}
+.payments-cell-sub {
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--text-muted, rgba(36, 34, 30, 0.56));
+    letter-spacing: 0.02em;
+}
+
+.empty-text {
+    text-align: center;
+    color: var(--text-muted, rgba(36, 34, 30, 0.56));
+    font-style: italic;
+    padding: 24px;
+    margin: 0;
+    font-size: 12.5px;
+}
+
+/* ── Mobile tweaks ────────────────────────────────────────────────── */
+@media (max-width: 768px) {
+    .payments-tabs { gap: 6px; }
+    .payments-tab { font-size: 11.5px; padding: 6px 10px; }
+
+    .payments-range-row {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 8px;
+    }
+    .payments-range-row .date-field { flex: 1 1 auto !important; width: 100%; }
+    .payments-range-row .btn {
+        grid-column: 1 / -1;
+        width: 100%;
+        min-height: 40px;
+    }
+
+    .payments-kpi-grid {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 10px;
+    }
+    .payments-kpi .value { font-size: 22px; }
+
+    .payments-month-bars { height: 140px; }
+    .payments-month-label { font-size: 9px; }
+
+    .payments-table { font-size: 12px; }
+    .payments-table th { font-size: 9.5px; padding: 7px 8px; }
+    .payments-table td { padding: 8px; }
+}
+@media (max-width: 480px) {
+    .payments-kpi-grid { grid-template-columns: 1fr; }
+}
