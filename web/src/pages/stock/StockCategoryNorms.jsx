@@ -7,12 +7,14 @@ import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
 import { DateDisplayField } from '../../components/ui/DateDisplayField.jsx';
 import { StockDrilldownModal } from '../../components/stock/StockDrilldownModal.jsx';
 import {
-    IconCheck, IconRotate, IconEdit, IconX,
+    IconRotate,
     IconExpand,
-    IconRing, IconGem, IconCircle,
+    IconLayers, IconBox, IconCircle,
 } from '../../components/ui/Icons.jsx';
+import { AppButton, EntityEmptyState } from '../../components/shared/index.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canEditNorms, canExportStock, filterAllowedBranches } from '../../utils/permissions.js';
 import { IconEye, IconEyeOff } from '../../components/ui/Icons.jsx';
 import { prettyDate } from '../../utils/numberFormat.js';
@@ -27,10 +29,10 @@ const STOCK_CAT_BY_MAIN = {
 
 /* Same shape as StockNorms — reuse the .stock-norms-page styling. */
 const CAT_META = {
-    'gold-plain':         { label: 'Gold Plain', desc: 'Branch-wise weight targets per product.', icon: IconRing,   unit: 'g',  unitLong: 'grams' },
-    'diamond-jewellery':  { label: 'Diamond',    desc: 'Branch-wise carat targets per product.',  icon: IconGem,    unit: 'ct', unitLong: 'carat' },
+    'gold-plain':         { label: 'Gold Plain', desc: 'Branch-wise weight targets per product.', icon: IconCircle, unit: 'g',  unitLong: 'grams' },
+    'diamond-jewellery':  { label: 'Diamond',    desc: 'Branch-wise carat targets per product.',  icon: IconLayers, unit: 'ct', unitLong: 'carat' },
     'pjws':               { label: 'PJWS',       desc: 'Branch-wise weight targets per product.', icon: IconCircle, unit: 'g',  unitLong: 'grams' },
-    'others':             { label: 'Others',     desc: 'Branch-wise weight targets per product.', icon: IconCircle, unit: 'g',  unitLong: 'grams' },
+    'others':             { label: 'Others',     desc: 'Branch-wise weight targets per product.', icon: IconBox,    unit: 'g',  unitLong: 'grams' },
 };
 
 const fmt = (n, dp = 3) => {
@@ -46,10 +48,15 @@ export const StockCategoryNorms = () => {
     const { main } = useParams();
     if (!CAT_META[main]) return <Navigate to="/stock/cat-norms/gold-plain" replace />;
     const meta = CAT_META[main];
-    const Icon = meta.icon;
 
     const { user } = useAuth();
     const canEdit  = canEditNorms(user);
+
+    usePageHeaderSet({
+        label: 'Stock',
+        title: `${meta.label} Category Norms`,
+        tag: `${meta.desc} Unit: ${meta.unitLong}.`,
+    });
 
     const [grid, setGrid]     = useState(null);
     const [busy, setBusy]     = useState(false);
@@ -175,6 +182,112 @@ export const StockCategoryNorms = () => {
     const salesWinLabel = (productId) =>
         `${productDivisor(productId) > 0 ? 'TURN' : 'SALE'} ${baseFyLabel}`;
 
+    /* Render a two-column "Stock vs Sales" mini-card for a Cat-Norms
+       grid cell or total. Mirrors the Product-Norms cell shape so the
+       page reads consistently across grids.
+
+       Important: in the Cat-Norms grid, `actV` arrives as WEIGHT (or
+       carat for diamond), not pcs — the backend already computes
+       SUM(NW)/SUM(Carat) per (product/mfg, branch). Diff is therefore
+       a same-unit weight subtraction (Actual WT − Auto Norm WT).
+
+       LEFT (Stock side):
+         - AUTO NORM        (weight target — sum across slabs of Product Norm × avg)
+         - ACTUAL WT/Carat  (clickable drill into tag-level stock)
+         - DIFFERENCE       (Actual WT − Auto Norm, same unit)
+
+       RIGHT (Sales side):
+         - ACTUAL SALE  raw FY sales pcs
+         - ACTUAL WT/Ct raw FY sales weight (or carat for diamond)
+         - TURN SALES   pcs ÷ stock_turn_divisor   (only when divisor > 0)
+         - TURN WT/Ct   weight ÷ stock_turn_divisor (only when divisor > 0)
+       Long FY labels truncate via the shared ng-row-label CSS. */
+    const renderCatNormCell = ({
+        autoNormV, actV, diffV,
+        salesMetric,
+        divisor,
+        onDrill,
+        drillTitle,
+        autoNormTitle,
+    }) => {
+        const unit       = meta.unit;
+        const isDiamondCt = isDiamond;
+        const wtLabel     = isDiamondCt ? 'Carat' : 'Weight';
+        const saleQty     = Math.abs(Number(salesMetric?.qty || 0));
+        const saleWt      = Number((isDiamondCt ? salesMetric?.carat : salesMetric?.netWeight) || 0);
+        const d           = Number(divisor || 0);
+        const turnQty     = d > 0 ? Math.ceil(saleQty / d) : 0;
+        const turnWt      = d > 0 ? saleWt / d : 0;
+        const salesZero   = saleQty <= 0 && Math.abs(saleWt) <= 0;
+        return (
+            <div className="ng-stack ng-stack-2col is-viewing">
+                {/* LEFT — Stock side */}
+                <div className="ng-col ng-col-stock">
+                    <div className="ng-row">
+                        <span className="ng-row-label">AUTO NORM</span>
+                        <span className="ng-row-value ng-stack-norm-ro"
+                              title={autoNormTitle || `Auto norm = sum across slabs of (Product Norm pcs × avg weight). Computed from Product Norms.`}>
+                            {fmt(autoNormV, 3)} {unit}
+                        </span>
+                    </div>
+                    <div className="ng-row">
+                        <span className="ng-row-label">ACTUAL {wtLabel.toUpperCase()}</span>
+                        {onDrill ? (
+                            <button type="button"
+                                    className="ng-row-value ng-stack-act stock-metric-link"
+                                    title={drillTitle || `Open tag-level actual stock — total ${fmt(actV, 3)} ${unit}`}
+                                    onClick={onDrill}>
+                                {fmt(actV, 3)} {unit}
+                            </button>
+                        ) : (
+                            <span className="ng-row-value ng-stack-act"
+                                  title={`Current stock ${wtLabel.toLowerCase()} = ${fmt(actV, 3)} ${unit}`}>
+                                {fmt(actV, 3)} {unit}
+                            </span>
+                        )}
+                    </div>
+                    <div className="ng-row ng-row-diff-last">
+                        <span className="ng-row-label">DIFFERENCE</span>
+                        <span className={`ng-row-value ng-stack-diff ${diffClass(diffV)}`}
+                              title={`Actual ${wtLabel.toLowerCase()} − Auto Norm (same unit)`}>
+                            {diffFmt(diffV, 3)} {unit}
+                        </span>
+                    </div>
+                </div>
+
+                {/* RIGHT — Sales side (FY) */}
+                <div className={`ng-col ng-col-sales ${salesZero ? 'is-zero' : ''}`}>
+                    <div className="ng-row">
+                        <span className="ng-row-label">ACTUAL SALE ({baseFyLabel})</span>
+                        <span className="ng-row-value ng-sale-pcs">{fmt(saleQty, 0)} pcs</span>
+                    </div>
+                    <div className="ng-row">
+                        <span className="ng-row-label">ACTUAL {wtLabel.toUpperCase()}</span>
+                        <span className="ng-row-value ng-sale-wt">{fmt(saleWt, 3)} {unit}</span>
+                    </div>
+                    {d > 0 && (
+                        <>
+                            <div className="ng-row">
+                                <span className="ng-row-label">TURN SALES (÷ {d})</span>
+                                <span className="ng-row-value ng-turn-pcs"
+                                      title={`Sale pcs ÷ ${d} (rounded up)`}>
+                                    {fmt(turnQty, 0)} pcs
+                                </span>
+                            </div>
+                            <div className="ng-row">
+                                <span className="ng-row-label">TURN {wtLabel.toUpperCase()} (÷ {d})</span>
+                                <span className="ng-row-value ng-turn-wt"
+                                      title={`Sale ${wtLabel.toLowerCase()} ÷ ${d}`}>
+                                    {fmt(turnWt, 3)} {unit}
+                                </span>
+                            </div>
+                        </>
+                    )}
+                </div>
+            </div>
+        );
+    };
+
     // Split products into visible (matrix shows) and hidden (panel shows)
     const visibleProducts = useMemo(
         () => (grid?.products || []).filter((p) => !p.is_hidden),
@@ -294,18 +407,12 @@ export const StockCategoryNorms = () => {
     };
 
     return (
-        <div className="page stock-norms-page">
-            <section className="greet rise d1">
-                <div className="label"><Icon size={11}/> &nbsp;Norms - {meta.label}</div>
-                <h1 className="name">{meta.label} Norms</h1>
-                <p className="tag">{meta.desc} (Unit: {meta.unitLong})</p>
-            </section>
-
+        <div className="page stock-norms-page stock-matrix-page stock-overview-page">
             <div className="norms-layout rise d2">
-                <section className="norms-main" style={{ gridColumn: '1 / -1' }}>
+                <section className="norms-main stock-matrix-main is-full">
                     <header className="norms-main-head">
                         <div>
-                            <h3>{meta.label} Norm Matrix</h3>
+                            <h3>{meta.label} Category Matrix</h3>
                             <p>
                                 {grid?.products?.length || 0} {normType === 'mfg_type' ? 'MFG types' : 'products'}
                                 {' '}· {grid?.branches?.length || 0} branches · unit <b>{meta.unit}</b>
@@ -332,21 +439,30 @@ export const StockCategoryNorms = () => {
                                 onChange={(value) => setAsOfDate(value || maxToday())}
                                 className="norms-date-picker"
                             />
-                            <button className="btn btn-ghost norm-icon-action"
-                                    onClick={() => setShowHidden((s) => !s)}
-                                    aria-label={showHidden ? 'Hide hidden products panel' : `Show hidden products (${hiddenProducts.length})`}
-                                    title={showHidden ? 'Hide hidden products panel' : `Hidden (${hiddenProducts.length})`}
-                                    style={{ padding: '9px 14px', fontSize: 11 }}
+                            <AppButton
+                                variant="secondary"
+                                size="sm"
+                                className="norm-icon-action"
+                                icon={showHidden ? <IconEyeOff size={12}/> : <IconEye size={12}/>}
+                                onClick={() => setShowHidden((s) => !s)}
+                                aria-label={showHidden ? 'Hide hidden products panel' : `Show hidden products (${hiddenProducts.length})`}
+                                title={showHidden ? 'Hide hidden products panel' : `Hidden (${hiddenProducts.length})`}
                             >
-                                {showHidden ? <IconEyeOff size={12}/> : <IconEye size={12}/>}
-                                <span className="norm-action-text">{showHidden ? 'Hide panel' : `Hidden (${hiddenProducts.length})`}</span>
+                                {showHidden ? 'Hide panel' : `Hidden (${hiddenProducts.length})`}
                                 {!!hiddenProducts.length && <span className="norm-action-badge">{hiddenProducts.length}</span>}
-                            </button>
-                            <button className="btn btn-ghost norm-icon-action" onClick={load} disabled={busy}
-                                    aria-label="Reload norms" title="Reload"
-                                    style={{ padding: '9px 14px', fontSize: 11 }}>
-                                <IconRotate size={12}/> <span className="norm-action-text">Reload</span>
-                            </button>
+                            </AppButton>
+                            <AppButton
+                                variant="secondary"
+                                size="sm"
+                                className="norm-icon-action"
+                                icon={<IconRotate size={12}/>}
+                                onClick={load}
+                                loading={busy}
+                                aria-label="Reload norms"
+                                title="Reload"
+                            >
+                                Reload
+                            </AppButton>
                             {/* Edit / Cancel / Save removed — matrix Norm is now AUTO
                                 (computed from Product Norms), no manual entry needed.
                                 To edit norms, use the Product Norms page. */}
@@ -356,18 +472,15 @@ export const StockCategoryNorms = () => {
                     {busy && !grid && <div className="norms-grid-wrap is-loading-shell" aria-busy="true" />}
 
                     {!busy && loadErr && (
-                        <div className="norms-empty">
-                            <p><b>Could not load the grid.</b></p>
-                            <p style={{ color: 'var(--text-muted)', marginTop: 6 }}>{loadErr}</p>
-                            <p style={{ marginTop: 12, fontSize: 12 }}>
-                                Check that the backend is running and the DB migration has been applied
-                                (<code>npm run migrate</code> from the backend folder).
-                            </p>
-                            <button className="btn btn-ghost" onClick={load}
-                                    style={{ marginTop: 12, padding: '9px 16px', fontSize: 11 }}>
-                                <IconRotate size={12}/> Retry
-                            </button>
-                        </div>
+                        <EntityEmptyState
+                            title="Could not load the grid"
+                            hint={loadErr}
+                            action={(
+                                <AppButton variant="secondary" size="sm" icon={<IconRotate size={12}/>} onClick={load}>
+                                    Retry
+                                </AppButton>
+                            )}
+                        />
                     )}
 
                     {grid && grid.products.length === 0 && (
@@ -388,18 +501,6 @@ export const StockCategoryNorms = () => {
 
                     {grid && grid.products.length > 0 && (
                         <div className="norms-grid-wrap">
-                            {grid.meta?.snapshotDate ? (
-                                <div className="ng-legend">
-                                    <span className="ng-legend-item"><span className="ng-dot ng-dot-norm"/> Norm ({meta.unit})</span>
-                                    <span className="ng-legend-item"><span className="ng-dot ng-dot-act"/> Actual <em>(stock as of {prettyDate(grid.meta.snapshotDate)})</em></span>
-                                    <span className="ng-legend-item"><span className="ng-dot ng-dot-diff"/> Diff = Actual - Norm</span>
-                                </div>
-                            ) : (
-                                <div className="ng-legend ng-legend-warn">
-                                    Actuals not available - run the Stock report at least once.
-                                </div>
-                            )}
-
                             {showHidden && (
                                 <div className="cn-hidden-panel">
                                     <div className="cn-hidden-head">
@@ -510,17 +611,14 @@ export const StockCategoryNorms = () => {
                             <table className="norms-grid">
                                 <thead>
                                     <tr>
-                                        <th className="ng-slab-col" rowSpan={2}>Product</th>
-                                        <th colSpan={grid.branches.length} className="ng-group">Norm / Actual / Diff ({meta.unit}) - per branch</th>
-                                        <th rowSpan={2} className="ng-total-col">Total</th>
-                                    </tr>
-                                    <tr>
+                                        <th className="ng-slab-col">Product</th>
                                         {grid.branches.map((b) => (
                                             <th key={b.id} className="ng-branch">
                                                 <span className="ng-branch-code">{b.code}</span>
                                                 <span className="ng-branch-name">{b.name}</span>
                                             </th>
                                         ))}
+                                        <th className="ng-total-col">Total</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -551,41 +649,45 @@ export const StockCategoryNorms = () => {
                                                 const diffV = actV - autoNormV;
                                                 return (
                                                     <td key={b.id} className="ng-cell is-readonly">
-                                                        <div className="ng-stack">
-                                                            <span className="ng-stack-norm-ro"
-                                                                  title={autoNormV > 0
-                                                                      ? `Auto norm = sum across slabs of (Product Norm pcs × avg weight). Computed from Product Norms page.`
-                                                                      : `Auto = 0. Set Product Norms (slab × branch pcs) first to populate this.`}>
-                                                                {fmt(autoNormV, 3)} {meta.unit}
-                                                            </span>
-                                                            <button type="button"
-                                                                    className="ng-stack-act stock-metric-link"
-                                                                    title="Open tag-level actual stock"
-                                                                    onClick={() => openMatrixDrill({ product: p, branch: b })}>
-                                                                {fmt(actV)}
-                                                            </button>
-                                                            <span className={`ng-stack-diff ${diffClass(diffV)}`} title="Actual - Auto Norm">
-                                                                {diffFmt(diffV)}
-                                                            </span>
-                                                            <span className={`ng-stack-sales ${getSalesValue(p.id, b.id) <= 0 ? 'is-zero' : ''}`}
-                                                                  title={productDivisor(p.id) > 0 ? `${salesWinLabel(p.id)} (raw / ${productDivisor(p.id)})` : salesWinLabel(p.id)}>
-                                                                <span className="ng-sales-label">{salesWinLabel(p.id)}</span>
-                                                                <span className="ng-sales-wt">{fmt(getSalesValue(p.id, b.id), 3)} {meta.unit}</span>
-                                                            </span>
-                                                        </div>
+                                                        {renderCatNormCell({
+                                                            autoNormV,
+                                                            actV,
+                                                            diffV,
+                                                            salesMetric: getSalesMetric(p.id, b.id),
+                                                            divisor: productDivisor(p.id),
+                                                            onDrill: () => openMatrixDrill({ product: p, branch: b }),
+                                                            drillTitle: `${b.code} ${p.name} actual stock`,
+                                                            autoNormTitle: autoNormV > 0
+                                                                ? 'Auto norm = sum across slabs of (Product Norm pcs × avg weight). Computed from Product Norms page.'
+                                                                : 'Auto = 0. Set Product Norms (slab × branch pcs) first to populate this.',
+                                                        })}
                                                     </td>
                                                 );
                                             })}
-                                            <td className="ng-total">
-                                                <div className="ng-stack ng-stack-total">
-                                                    <span className="ng-stack-norm-ro">{fmt(rN)}</span>
-                                                    <span className="ng-stack-act">{fmt(rA)}</span>
-                                                    <span className={`ng-stack-diff ${diffClass(rD)}`}>{diffFmt(rD)}</span>
-                                                    <span className={`ng-stack-sales ${(totals.sales.byProd[p.id] || 0) <= 0 ? 'is-zero' : ''}`}>
-                                                        <span className="ng-sales-label">{salesWinLabel(p.id)}</span>
-                                                        <span className="ng-sales-wt">{fmt(totals.sales.byProd[p.id] || 0, 3)} {meta.unit}</span>
-                                                    </span>
-                                                </div>
+                                            <td className="ng-total ng-total-decision">
+                                                {renderCatNormCell({
+                                                    autoNormV: rN,
+                                                    actV: rA,
+                                                    diffV: rD,
+                                                    /* Per-product row total — sum sales across branches.
+                                                       We don't have a per-product aggregated metric, so
+                                                       reconstruct from the totals helper. The weight
+                                                       portion uses the existing sum; qty is approximated
+                                                       from getSalesMetric.qty summed across branches. */
+                                                    salesMetric: (() => {
+                                                        let qty = 0, nw = 0, ct = 0;
+                                                        for (const b of grid.branches) {
+                                                            const m = getSalesMetric(p.id, b.id);
+                                                            qty += Math.abs(Number(m.qty || 0));
+                                                            nw  += Number(m.netWeight || 0);
+                                                            ct  += Number(m.carat || 0);
+                                                        }
+                                                        return { qty, netWeight: nw, carat: ct };
+                                                    })(),
+                                                    divisor: productDivisor(p.id),
+                                                    onDrill: null,
+                                                    autoNormTitle: `Per-product total across visible branches.`,
+                                                })}
                                             </td>
                                         </tr>
                                         );
@@ -596,33 +698,54 @@ export const StockCategoryNorms = () => {
                                             const n = totals.norm.byBranch[b.id]   || 0;
                                             const a = totals.actual.byBranch[b.id] || 0;
                                             const d = a - n;
-                                            const s = totals.sales.byBranch[b.id]  || 0;
+                                            /* Per-branch totals — sum sales metric across visible products. */
+                                            const branchSales = (() => {
+                                                let qty = 0, nw = 0, ct = 0;
+                                                for (const p of visibleProducts) {
+                                                    const m = getSalesMetric(p.id, b.id);
+                                                    qty += Math.abs(Number(m.qty || 0));
+                                                    nw  += Number(m.netWeight || 0);
+                                                    ct  += Number(m.carat || 0);
+                                                }
+                                                return { qty, netWeight: nw, carat: ct };
+                                            })();
                                             return (
-                                                <td key={b.id} className="ng-total">
-                                                    <div className="ng-stack ng-stack-total">
-                                                        <span className="ng-stack-norm-ro">{fmt(n)}</span>
-                                                        <span className="ng-stack-act">{fmt(a)}</span>
-                                                        <span className={`ng-stack-diff ${diffClass(d)}`}>{diffFmt(d)}</span>
-                                                        <span className={`ng-stack-sales ${s <= 0 ? 'is-zero' : ''}`}>
-                                                            <span className="ng-sales-label">{baseFyLabel}</span>
-                                                            <span className="ng-sales-wt">{fmt(s, 3)} {meta.unit}</span>
-                                                        </span>
-                                                    </div>
+                                                <td key={b.id} className="ng-total ng-total-decision">
+                                                    {renderCatNormCell({
+                                                        autoNormV: n,
+                                                        actV: a,
+                                                        diffV: d,
+                                                        salesMetric: branchSales,
+                                                        /* Branch totals roll up across products; no single
+                                                           divisor applies. Skip the TURN rows for clarity. */
+                                                        divisor: 0,
+                                                        onDrill: null,
+                                                        autoNormTitle: `${b.code} ${b.name} — column total across visible products.`,
+                                                    })}
                                                 </td>
                                             );
                                         })}
-                                        <td className="ng-grand">
-                                            <div className="ng-stack ng-stack-total">
-                                                <span className="ng-stack-norm-ro">{fmt(totals.norm.grand)}</span>
-                                                <span className="ng-stack-act">{fmt(totals.actual.grand)}</span>
-                                                <span className={`ng-stack-diff ${diffClass(totals.actual.grand - totals.norm.grand)}`}>
-                                                    {diffFmt(totals.actual.grand - totals.norm.grand)}
-                                                </span>
-                                                <span className={`ng-stack-sales ${(totals.sales.grand || 0) <= 0 ? 'is-zero' : ''}`}>
-                                                    <span className="ng-sales-label">{baseFyLabel}</span>
-                                                    <span className="ng-sales-wt">{fmt(totals.sales.grand, 3)} {meta.unit}</span>
-                                                </span>
-                                            </div>
+                                        <td className="ng-grand ng-total-decision">
+                                            {renderCatNormCell({
+                                                autoNormV: totals.norm.grand,
+                                                actV: totals.actual.grand,
+                                                diffV: totals.actual.grand - totals.norm.grand,
+                                                salesMetric: (() => {
+                                                    let qty = 0, nw = 0, ct = 0;
+                                                    for (const p of visibleProducts) {
+                                                        for (const b of grid.branches) {
+                                                            const m = getSalesMetric(p.id, b.id);
+                                                            qty += Math.abs(Number(m.qty || 0));
+                                                            nw  += Number(m.netWeight || 0);
+                                                            ct  += Number(m.carat || 0);
+                                                        }
+                                                    }
+                                                    return { qty, netWeight: nw, carat: ct };
+                                                })(),
+                                                divisor: 0,
+                                                onDrill: null,
+                                                autoNormTitle: `Grand total across all visible products and branches.`,
+                                            })}
                                         </td>
                                     </tr>
                                 </tbody>

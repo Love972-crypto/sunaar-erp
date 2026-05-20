@@ -178,6 +178,20 @@ export const PaymentMethodPage = () => {
     const showroomHealth = data?.showroomHealth || [];
     const recon = data?.reconciliation || null;
 
+    /* For the "dashboard" view (all collections) the headline number is the
+       SALES-MATCHED net: payment gross + sales returns. The user's payment
+       SP doesn't emit return rows, so without this correction the dashboard
+       total would always exceed sales by the return amount.
+       Mode-specific views (GEP/SLS/...) can't be corrected mode-by-mode
+       since sales doesn't carry per-mode return info — they keep showing
+       gross with a hint. */
+    const headlineValue = view === 'dashboard'
+        ? (returns?.net_value ?? totals.value)
+        : totals.value;
+    const headlineHint = view === 'dashboard'
+        ? `Gross ${compactRs(returns?.gross_value || 0)} − Returns ${compactRs(Math.abs(returns?.return_value || 0))} = Net (matches sales)`
+        : `${fullN(totals.bills || 0)} bills · ${fullN(totals.customers || 0)} customers`;
+
     const selectedShowroom = branchCode
         ? showrooms.find((s) => s.code === branchCode) || { code: branchCode, name: branchCode }
         : null;
@@ -347,9 +361,9 @@ export const PaymentMethodPage = () => {
                                 <span className="head">PAYMENTS SIDE</span>
                                 <span className="big" title={fullRs(recon.pay_net)}>{compactRs(recon.pay_net)}</span>
                                 <span className="sub">
-                                    {fullN(recon.pay_bills)} bills · gross {compactRs(recon.pay_gross)} · return {compactRs(recon.pay_return)}
+                                    {fullN(recon.pay_bills)} bills · gross {compactRs(recon.pay_gross)} − returns {compactRs(Math.abs(recon.pay_return || 0))}
                                 </span>
-                                <span className="meta">Source: SUM of 16 mode columns (signed)</span>
+                                <span className="meta">Source: payment gross + sales returns (SP gives no return rows)</span>
                             </div>
                             <div className={`payments-recon-cell diff ${Math.abs(recon.diff_net || 0) < 1 ? 'good' : 'bad'}`}>
                                 <span className="head">DIFF</span>
@@ -374,8 +388,8 @@ export const PaymentMethodPage = () => {
                     <div className="kpi-grid payments-kpi-grid">
                         <KpiCard color={meta.accent}
                                  label={meta.amountLabel}
-                                 valueRs={totals.value}
-                                 hint={`${fullN(totals.bills || 0)} bills · ${fullN(totals.customers || 0)} customers`} />
+                                 valueRs={headlineValue}
+                                 hint={headlineHint} />
                         <KpiCard color="#0ea5e9"
                                  label="Branches"
                                  valueRaw={fullN(totals.branches || 0)}

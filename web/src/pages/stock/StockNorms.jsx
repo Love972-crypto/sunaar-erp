@@ -10,11 +10,13 @@ import { DateDisplayField } from '../../components/ui/DateDisplayField.jsx';
 import { StockDrilldownModal } from '../../components/stock/StockDrilldownModal.jsx';
 import {
     IconPlus, IconEdit, IconTrash, IconCheck, IconX,
-    IconLayers, IconRotate, IconRing, IconGem, IconCircle,
+    IconLayers, IconRotate, IconBox, IconCircle,
     IconExpand, IconInfo,
 } from '../../components/ui/Icons.jsx';
+import { AppButton } from '../../components/shared/index.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canEditNorms, canExportStock, filterAllowedBranches } from '../../utils/permissions.js';
 import { prettyDate } from '../../utils/numberFormat.js';
 
@@ -24,14 +26,14 @@ const CAT_META = {
     'gold-plain': {
         label: 'Gold Plain',
         desc:  'Per-product piece-count targets for plain gold ornaments.',
-        icon:  IconRing,
+        icon:  IconCircle,
         unit:  'g',
         unitLong: 'grams',
     },
     'diamond-jewellery': {
         label: 'Diamond',
         desc:  'Per-product targets for diamond-set jewellery (by carat).',
-        icon:  IconGem,
+        icon:  IconLayers,
         unit:  'ct',
         unitLong: 'carat',
     },
@@ -45,7 +47,7 @@ const CAT_META = {
     'others': {
         label: 'Others',
         desc:  'Per-product targets for items in the Others main-category.',
-        icon:  IconCircle,
+        icon:  IconBox,
         unit:  'g',
         unitLong: 'grams',
     },
@@ -67,11 +69,16 @@ export const StockNorms = () => {
     const { main } = useParams();
     if (!CAT_META[main]) return <Navigate to="/stock/norms/gold-plain" replace />;
     const meta = CAT_META[main];
-    const Icon = meta.icon;
 
     const { user } = useAuth();
     const canEdit  = canEditNorms(user);
     const allowExport = canExportStock(user);
+
+    usePageHeaderSet({
+        label: 'Stock',
+        title: `${meta.label} Product Norms`,
+        tag: meta.desc,
+    });
 
     // Sidebar always shows PRODUCTS (top-level). MFG types are managed
     // inside each product via a tab inside the right-pane header.
@@ -321,10 +328,26 @@ export const StockNorms = () => {
     };
     const salesWeightDivided = (m) => applyDivisor(Number(m?.netWeight || 0));
     const salesCaratDivided  = (m) => applyDivisor(Number(m?.carat || 0));
-    /* Computed avg weight (4-tier hybrid from backend). Returns
-       { value, tier, confidence } or null. */
+    /* Computed avg weight (boundary formula from backend). Returns
+       { value, tier, confidence } or null. The backend now computes a
+       single value per SLAB (same for every branch) using:
+         · top slab (largest max)  →  min × 1.20
+         · other slabs             →  max × 0.80
+       See docs/AVG_WEIGHT_HOW_IT_WORKS.html for the worked example. */
     const getAvgWeight = (slabId, branchId) =>
         grid?.avgWeight?.[slabId]?.[branchId] || null;
+
+    /* Pure-frontend mirror of the backend formula — used in the slab
+       column header where there is no branch context. Keeps the slab's
+       avg in sync with what the cell cards display. */
+    const slabAvg = (s) => {
+        if (!s || !grid?.slabs?.length) return 0;
+        const sorted = [...grid.slabs].sort((a, b) => Number(a.max_weight) - Number(b.max_weight));
+        const isTop  = s.id === sorted[sorted.length - 1]?.id;
+        const min    = Number(s.min_weight) || 0;
+        const max    = Number(s.max_weight) || 0;
+        return isTop ? min * 1.20 : max * 0.80;
+    };
     /* norm_weight = norm_pcs × avg_weight. For display below the norm
        input — shows the target stock weight per cell. */
     const getNormWeight = (slabId, branchId) => {
@@ -482,66 +505,164 @@ export const StockNorms = () => {
     const diffClass = (d) => d > 0 ? 'is-pos' : (d < 0 ? 'is-neg' : 'is-zero');
     const diffFmt   = (d) => d > 0 ? `+${fmtN(d)}` : fmtN(d);
 
-    const renderNormDecisionCards = ({ slab, branch, normV, actV, actMetric, salesMetric, diffV, editable = true, drillTitle, normWeightOverride }) => {
+    const renderNormDecisionCards = ({
+        slab, branch, normV, actV, actMetric, salesMetric, diffV,
+        editable = true, drillTitle, normWeightOverride,
+        /* Optional overrides — when present, caller (e.g. MFG Type cells)
+           supplies its own input value, change handler, and avg metadata
+           instead of the function's default Product-Norms closures. */
+        normInputValue,
+        onNormInputChange,
+        normInputReadOnly,
+        avgOverride,
+        onDrillOverride,
+        editingOverride,
+    }) => {
         const slabRange = slab ? `${Number(slab.min_weight)}-${Number(slab.max_weight)}${meta.unit}` : '';
         const branchLabel = branch?.code ? `${branch.code} ` : '';
         const actualTitle = drillTitle || `${branchLabel}${slabRange ? `${slabRange} ` : ''}actual stock`;
         const canOpenDrill = editable && slab && branch;
 
-        /* Matches the MFG Type cell layout exactly — a compact ng-stack with:
-             • Norm (input when editable, read-only span otherwise)
-             • Actual (pcs)
-             • Diff
-             • FY sales line (single text, already applies stock_turn_divisor)
-           Heavy multi-card layout + Suggestion was removed at user request to
-           keep Product Norms cells visually identical to MFG Type cells. */
-        const avg = editable && slab && branch ? getAvgWeight(slab.id, branch.id) : null;
-        const normWeight = editable && slab && branch ? getNormWeight(slab.id, branch.id) : null;
+        /* Two-column layout (user spec):
+             LEFT  (Stock side):  Norms · Actual Pcs · Actual Weight · Norm Weight · Difference
+             RIGHT (Sales side):  Actual Sale (FY) · Actual Weight/Ct ·
+                                  Turn Sales · Turn Weight/Ct
+           Right-side values come from the FY sales metric. "Actual Sale"
+           is raw FY pcs/weight; "Turn" applies stock_turn_divisor when set
+           (mirrors the salesLineDivided helpers used elsewhere). */
+        const usingOverride = avgOverride !== undefined;
+        const avg = usingOverride
+            ? avgOverride
+            : (editable && slab && branch ? getAvgWeight(slab.id, branch.id) : null);
+        const normWeight = usingOverride
+            ? (avg ? (Number(normInputValue ?? normV) || 0) * Number(avg.value || 0) : null)
+            : (editable && slab && branch ? getNormWeight(slab.id, branch.id) : null);
+        const isEditingCtx = editingOverride !== undefined ? editingOverride : editingProduct;
+        const handleDrill = onDrillOverride
+            || (canOpenDrill ? (() => openNormDrill({ branch, slab, title: actualTitle })) : null);
+        const actWeight = isDiamondNorm
+            ? Number(actMetric?.carat || 0)
+            : Number(actMetric?.netWeight || 0);
+        const saleRawPcs = salesPieces(salesMetric);
+        const saleRawWt  = isDiamondNorm
+            ? Number(salesMetric?.carat || 0)
+            : Number(salesMetric?.netWeight || 0);
+        const turnPcs = salesPiecesDivided(salesMetric);
+        const turnWt  = isDiamondNorm
+            ? salesCaratDivided(salesMetric)
+            : salesWeightDivided(salesMetric);
+        const unit = meta.unit;
+        const wtLabel = isDiamondNorm ? 'Carat' : 'Weight';
         return (
-            <div className={`ng-stack ${editable && editingProduct ? 'is-editing' : 'is-viewing'}`}>
-                {editable ? (
-                    <input
-                        className="ng-stack-norm"
-                        type="text"
-                        inputMode="numeric"
-                        value={getCell(slab.id, branch.id)}
-                        onChange={(e) => editingProduct && setCell(slab.id, branch.id, e.target.value)}
-                        onFocus={(e) => e.target.select()}
-                        readOnly={!editingProduct}
-                        title={!canEdit ? 'Read only - your role cannot edit norms' : (editingProduct ? 'Norm target pcs' : 'Click Edit to change')}
-                    />
-                ) : (
-                    <span className="ng-stack-norm-ro">{fmtN(normV)}</span>
-                )}
-                {editable && avg && (
-                    <span className={`ng-norm-weight is-${avg.confidence}`}
-                          title={`Norm weight = ${fmtN(Number(getCell(slab.id, branch.id)) || 0)} pcs × ${fmtD(avg.value, 2)}${meta.unit} avg\nAvg source: ${tierLabel(avg)}`}>
-                        {fmtD(normWeight || 0, 2)} {meta.unit}
-                    </span>
-                )}
-                {!editable && Number.isFinite(normWeightOverride) && (
-                    <span className="ng-norm-weight is-high"
-                          title={`Sum of cell norm weights (norm pcs × avg weight) across this total.`}>
-                        {fmtD(normWeightOverride, 2)} {meta.unit}
-                    </span>
-                )}
-                {canOpenDrill ? (
-                    <button type="button"
-                            className="ng-stack-act stock-metric-link"
-                            title="Open tag-level actual stock"
-                            onClick={() => openNormDrill({ branch, slab, title: actualTitle })}>
-                        {fmtN(actV)}
-                    </button>
-                ) : (
-                    <span className="ng-stack-act">{fmtN(actV)}</span>
-                )}
-                <span className={`ng-stack-diff ${diffClass(diffV)}`} title="Actual - Norm">
-                    {diffFmt(diffV)}
-                </span>
-                <span className={`ng-stack-sales ${salesIsZero(salesMetric) ? 'is-zero' : ''}`}
-                      title={stockDivisor > 0 ? `${salesWinLabel} sales (raw / ${stockDivisor})` : `${salesWinLabel} sales`}>
-                    {salesLine(salesMetric)}
-                </span>
+            <div className={`ng-stack ng-stack-2col ${editable && isEditingCtx ? 'is-editing' : 'is-viewing'}`}>
+                {/* LEFT — Stock side */}
+                <div className="ng-col ng-col-stock">
+                    <div className="ng-row">
+                        <span className="ng-row-label">NORMS</span>
+                        {editable ? (
+                            <input
+                                className="ng-row-value ng-stack-norm"
+                                type="text"
+                                inputMode="numeric"
+                                value={normInputValue !== undefined
+                                    ? normInputValue
+                                    : getCell(slab.id, branch.id)}
+                                onChange={(e) => {
+                                    if (!isEditingCtx) return;
+                                    if (onNormInputChange) onNormInputChange(e.target.value);
+                                    else setCell(slab.id, branch.id, e.target.value);
+                                }}
+                                onFocus={(e) => e.target.select()}
+                                readOnly={normInputReadOnly !== undefined ? normInputReadOnly : !isEditingCtx}
+                                title={!canEdit ? 'Read only - your role cannot edit norms' : (isEditingCtx ? 'Norm target pcs' : 'Click Edit to change')}
+                            />
+                        ) : (
+                            <span className="ng-row-value ng-stack-norm-ro">{fmtN(normV)}</span>
+                        )}
+                    </div>
+                    <div className="ng-row">
+                        <span className="ng-row-label">ACTUAL PCS</span>
+                        {handleDrill ? (
+                            <button type="button"
+                                    className="ng-row-value ng-stack-act stock-metric-link"
+                                    title="Open tag-level actual stock"
+                                    onClick={handleDrill}>
+                                {fmtN(actV)}
+                            </button>
+                        ) : (
+                            <span className="ng-row-value ng-stack-act">{fmtN(actV)}</span>
+                        )}
+                    </div>
+                    <div className="ng-row">
+                        <span className="ng-row-label">ACTUAL {wtLabel.toUpperCase()}</span>
+                        <span className="ng-row-value ng-stack-actwt"
+                              title={`Current stock ${wtLabel.toLowerCase()} = ${fmtD(actWeight, 3)} ${unit}`}>
+                            {fmtD(actWeight, 2)} {unit}
+                        </span>
+                    </div>
+                    {/* Norm weight (calculated) — sits above DIFFERENCE so the
+                        stock-side reads top-to-bottom as:
+                          Norm pcs → Actual pcs → Actual wt → Norm wt → Diff. */}
+                    {editable && avg && (
+                        <div className="ng-row">
+                            <span className="ng-row-label">NORM {wtLabel.toUpperCase()}</span>
+                            <span className={`ng-row-value ng-norm-weight is-${avg.confidence}`}
+                                  title={`Norm ${wtLabel.toLowerCase()} = ${fmtN(Number(normInputValue !== undefined ? normInputValue : getCell(slab.id, branch.id)) || 0)} pcs × ${fmtD(avg.value, 2)}${unit} avg\nAvg source: ${tierLabel(avg)}`}>
+                                {fmtD(normWeight || 0, 2)} {unit}
+                            </span>
+                        </div>
+                    )}
+                    {!editable && Number.isFinite(normWeightOverride) && (
+                        <div className="ng-row">
+                            <span className="ng-row-label">NORM {wtLabel.toUpperCase()}</span>
+                            <span className="ng-row-value ng-norm-weight is-high"
+                                  title="Sum of cell norm weights (norm pcs × avg weight) across this total.">
+                                {fmtD(normWeightOverride, 2)} {unit}
+                            </span>
+                        </div>
+                    )}
+                    <div className="ng-row ng-row-diff-last">
+                        <span className="ng-row-label">DIFFERENCE</span>
+                        <span className={`ng-row-value ng-stack-diff ${diffClass(diffV)}`}
+                              title="Actual stock pcs − Norm pcs">
+                            {diffFmt(diffV)}
+                        </span>
+                    </div>
+                </div>
+
+                {/* RIGHT — Sales side (FY).
+                    TURN SALES / TURN WEIGHT rows only render when a non-zero
+                    stock_turn_divisor is set on the product. With no divisor
+                    the "turn" concept doesn't apply, so we keep the section
+                    clean (just the two raw FY rows). */}
+                <div className={`ng-col ng-col-sales ${salesIsZero(salesMetric) ? 'is-zero' : ''}`}>
+                    <div className="ng-row">
+                        <span className="ng-row-label">ACTUAL SALE ({baseFyLabel})</span>
+                        <span className="ng-row-value ng-sale-pcs">{fmtN(saleRawPcs)} pcs</span>
+                    </div>
+                    <div className="ng-row">
+                        <span className="ng-row-label">ACTUAL {wtLabel.toUpperCase()}</span>
+                        <span className="ng-row-value ng-sale-wt">{fmtD(saleRawWt, 2)} {unit}</span>
+                    </div>
+                    {stockDivisor > 0 && (
+                        <>
+                            <div className="ng-row">
+                                <span className="ng-row-label">TURN SALES (÷ {stockDivisor})</span>
+                                <span className="ng-row-value ng-turn-pcs"
+                                      title={`Sale pcs ÷ ${stockDivisor} (rounded up)`}>
+                                    {fmtN(turnPcs)} pcs
+                                </span>
+                            </div>
+                            <div className="ng-row">
+                                <span className="ng-row-label">TURN {wtLabel.toUpperCase()} (÷ {stockDivisor})</span>
+                                <span className="ng-row-value ng-turn-wt"
+                                      title={`Sale ${wtLabel.toLowerCase()} ÷ ${stockDivisor}`}>
+                                    {fmtD(turnWt, 2)} {unit}
+                                </span>
+                            </div>
+                        </>
+                    )}
+                </div>
             </div>
         );
     };
@@ -802,6 +923,11 @@ export const StockNorms = () => {
     };
     const getMfgActual = (mfgId, slabId, branchId) =>
         Number(mfgGrid?.actuals?.[mfgId]?.[slabId]?.[branchId] || 0);
+    /* Same key shape as getMfgActual but returns SUM(weight) — backend
+       fills the appropriate column for the category (NW or Carat). The
+       MFG cell's "ACTUAL WEIGHT/CARAT" row uses this. */
+    const getMfgActualWeight = (mfgId, slabId, branchId) =>
+        Number(mfgGrid?.actualsWeight?.[mfgId]?.[slabId]?.[branchId] || 0);
     const getMfgSales = (mfgId, slabId, branchId) =>
         mfgGrid?.sales?.[mfgId]?.[slabId]?.[branchId] || { count: 0, qty: 0, netWeight: 0, carat: 0 };
     /* Avg weight per cell (4-tier hybrid from backend). For MFG tab. */
@@ -980,46 +1106,48 @@ export const StockNorms = () => {
         for (const mfg of mfgGrid.mfgTypes || []) {
             let norm = 0;
             let actual = 0;
+            let actualWt = 0;
             const byBranch = {};
             for (const s of mfgGrid.slabs || []) {
                 for (const b of mfgGrid.branches || []) {
                     const k = `${mfg.id}-${s.id}-${b.id}`;
                     const n = Number(mfgDirty[k] ?? mfgGrid.values?.[mfg.id]?.[s.id]?.[b.id] ?? 0) || 0;
                     const a = Number(mfgGrid.actuals?.[mfg.id]?.[s.id]?.[b.id] || 0);
-                    norm += n;
-                    actual += a;
-                    byBranch[b.id] = byBranch[b.id] || { norm: 0, actual: 0, diff: 0 };
-                    byBranch[b.id].norm += n;
-                    byBranch[b.id].actual += a;
+                    const aw = Number(mfgGrid.actualsWeight?.[mfg.id]?.[s.id]?.[b.id] || 0);
+                    norm     += n;
+                    actual   += a;
+                    actualWt += aw;
+                    byBranch[b.id] = byBranch[b.id] || { norm: 0, actual: 0, actualWt: 0, diff: 0 };
+                    byBranch[b.id].norm     += n;
+                    byBranch[b.id].actual   += a;
+                    byBranch[b.id].actualWt += aw;
                     byBranch[b.id].diff = byBranch[b.id].actual - byBranch[b.id].norm;
                 }
             }
-            out[mfg.id] = { norm, actual, diff: actual - norm, byBranch };
+            out[mfg.id] = { norm, actual, actualWt, diff: actual - norm, byBranch };
         }
         return out;
     }, [mfgGrid, mfgDirty]);
 
     return (
-        <div className="page stock-norms-page">
-            <section className="greet rise d1">
-                <div className="label"><Icon size={11}/> &nbsp;{typeLabel} Norms - {meta.label}</div>
-                <h1 className="name">{meta.label} {typeLabel} Norms</h1>
-                <p className="tag">{meta.desc}</p>
-            </section>
-
-
+        <div className="page stock-norms-page stock-matrix-page stock-overview-page">
             <div className="norms-layout rise d2">
                 {/* ─── Left: Product list ─── */}
                 <aside className="norms-sidebar">
                     <header>
                         <h3>{typeLabel}s</h3>
                         {canEdit && (
-                            <button type="button" className="np-sidebar-add"
-                                    onClick={openAddProduct}
-                                    aria-label={`Add ${typeLabel.toLowerCase()}`}
-                                    title={`Add ${typeLabel.toLowerCase()}`}>
-                                <IconPlus size={14}/>
-                            </button>
+                            <AppButton
+                                variant="secondary"
+                                size="sm"
+                                className="stock-norm-sidebar-add"
+                                icon={<IconPlus size={13}/>}
+                                onClick={openAddProduct}
+                                aria-label={`Add ${typeLabel.toLowerCase()}`}
+                                title={`Add ${typeLabel.toLowerCase()}`}
+                            >
+                                Add
+                            </AppButton>
                         )}
                     </header>
                     <div className="mobile-product-picker">
@@ -1207,26 +1335,43 @@ export const StockNorms = () => {
                                         className="norms-date-picker"
                                     />
                                     {canEdit && productTab === 'product' && (
-                                        <button className="btn btn-ghost norm-icon-action" onClick={openAddSlab}
-                                                aria-label="Add slab" title="Add slab"
-                                                style={{ padding: '9px 14px', fontSize: 11 }}>
-                                            <IconPlus size={12}/> <span className="norm-action-text">Add Slab</span>
-                                        </button>
+                                        <AppButton
+                                            variant="secondary"
+                                            size="sm"
+                                            className="norm-icon-action"
+                                            icon={<IconPlus size={12}/>}
+                                            onClick={openAddSlab}
+                                            aria-label="Add slab"
+                                            title="Add slab"
+                                        >
+                                            Add Slab
+                                        </AppButton>
                                     )}
                                     {canEdit && productTab === 'mfg_type' && (
-                                        <button className="btn btn-ghost norm-icon-action" onClick={openAddMfg}
-                                                aria-label="Add MFG Type" title="Add MFG Type"
-                                                style={{ padding: '9px 14px', fontSize: 11 }}>
-                                            <IconPlus size={12}/> <span className="norm-action-text">Add MFG Type</span>
-                                        </button>
+                                        <AppButton
+                                            variant="secondary"
+                                            size="sm"
+                                            className="norm-icon-action"
+                                            icon={<IconPlus size={12}/>}
+                                            onClick={openAddMfg}
+                                            aria-label="Add MFG Type"
+                                            title="Add MFG Type"
+                                        >
+                                            Add MFG Type
+                                        </AppButton>
                                     )}
-                                    <button className="btn btn-ghost norm-icon-action"
-                                            onClick={productTab === 'mfg_type' ? loadMfgGrid : loadGrid}
-                                            disabled={productTab === 'mfg_type' ? busyMfgGrid : busyGrid}
-                                            aria-label="Reload norms" title="Reload"
-                                            style={{ padding: '9px 14px', fontSize: 11 }}>
-                                        <IconRotate size={12}/> <span className="norm-action-text">Reload</span>
-                                    </button>
+                                    <AppButton
+                                        variant="secondary"
+                                        size="sm"
+                                        className="norm-icon-action"
+                                        icon={<IconRotate size={12}/>}
+                                        onClick={productTab === 'mfg_type' ? loadMfgGrid : loadGrid}
+                                        loading={productTab === 'mfg_type' ? busyMfgGrid : busyGrid}
+                                        aria-label="Reload norms"
+                                        title="Reload"
+                                    >
+                                        Reload
+                                    </AppButton>
                                     {/* Tab-aware Edit / Cancel / Save: one canonical set for both
                                         Product Norms and MFG Type Norms tabs. The MFG-tab-header used
                                         to render its own copy — that was confusing, so it now only
@@ -1242,32 +1387,47 @@ export const StockNorms = () => {
                                         return (
                                             <>
                                                 {canEdit && !editing && (
-                                                    <button className="btn btn-ghost norm-icon-action"
-                                                            onClick={() => setEditing(true)}
-                                                            aria-label="Edit norms" title="Edit"
-                                                            style={{ padding: '9px 14px', fontSize: 11 }}>
-                                                        <IconEdit size={12}/> <span className="norm-action-text">Edit</span>
-                                                    </button>
+                                                    <AppButton
+                                                        variant="secondary"
+                                                        size="sm"
+                                                        className="norm-icon-action"
+                                                        icon={<IconEdit size={12}/>}
+                                                        onClick={() => setEditing(true)}
+                                                        aria-label="Edit norms"
+                                                        title="Edit"
+                                                    >
+                                                        Edit
+                                                    </AppButton>
                                                 )}
                                                 {canEdit && editing && (
-                                                    <button className="btn btn-ghost norm-icon-action"
-                                                            onClick={() => { clearDirty(); setEditing(false); }}
-                                                            disabled={activeSaving}
-                                                            aria-label="Cancel editing" title="Cancel"
-                                                            style={{ padding: '9px 14px', fontSize: 11 }}>
-                                                        <IconX size={12}/> <span className="norm-action-text">Cancel</span>
-                                                    </button>
+                                                    <AppButton
+                                                        variant="secondary"
+                                                        size="sm"
+                                                        className="norm-icon-action"
+                                                        icon={<IconX size={12}/>}
+                                                        onClick={() => { clearDirty(); setEditing(false); }}
+                                                        disabled={activeSaving}
+                                                        aria-label="Cancel editing"
+                                                        title="Cancel"
+                                                    >
+                                                        Cancel
+                                                    </AppButton>
                                                 )}
                                                 {canEdit && editing && (
-                                                    <button className="btn btn-primary norm-icon-action"
-                                                            onClick={activeSave}
-                                                            disabled={!activeDirty || activeSaving}
-                                                            aria-label={activeSaving ? 'Saving norms' : `Save norms${activeDirty ? ` (${activeDirty})` : ''}`}
-                                                            title={activeSaving ? 'Saving...' : `Save${activeDirty ? ` (${activeDirty})` : ''}`}
-                                                            style={{ padding: '9px 16px', fontSize: 11 }}>
-                                                        <IconCheck size={12}/> <span className="norm-action-text">{activeSaving ? 'Saving...' : `Save${activeDirty ? ` (${activeDirty})` : ''}`}</span>
+                                                    <AppButton
+                                                        variant="primary"
+                                                        size="sm"
+                                                        className="norm-icon-action"
+                                                        icon={<IconCheck size={12}/>}
+                                                        onClick={activeSave}
+                                                        disabled={!activeDirty || activeSaving}
+                                                        loading={activeSaving}
+                                                        aria-label={activeSaving ? 'Saving norms' : `Save norms${activeDirty ? ` (${activeDirty})` : ''}`}
+                                                        title={activeSaving ? 'Saving...' : `Save${activeDirty ? ` (${activeDirty})` : ''}`}
+                                                    >
+                                                        {activeSaving ? 'Saving...' : `Save${activeDirty ? ` (${activeDirty})` : ''}`}
                                                         {!!activeDirty && <span className="norm-action-badge">{activeDirty}</span>}
-                                                    </button>
+                                                    </AppButton>
                                                 )}
                                             </>
                                         );
@@ -1286,19 +1446,6 @@ export const StockNorms = () => {
 
                             {productTab === 'product' && grid && grid.slabs.length > 0 && (
                                 <>
-                                {grid.meta?.snapshotDate ? (
-                                    <div className="ng-legend ng-legend-outside">
-                                        <span className="ng-legend-item"><span className="ng-dot ng-dot-norm"/> Norm</span>
-                                        <span className="ng-legend-item"><span className="ng-dot ng-dot-act"/> Actual <em>(stock as of {prettyDate(grid.meta.snapshotDate)})</em></span>
-                                        <span className="ng-legend-item"><span className="ng-dot ng-dot-diff"/> Diff = Actual - Norm</span>
-                                        <span className="ng-legend-item"><span className="ng-dot ng-dot-sales"/> {salesWinLabel} Sales <em>({prettyDate(grid.meta?.salesRange?.from)} - {prettyDate(grid.meta?.salesRange?.to)})</em></span>
-                                    </div>
-                                ) : (
-                                    <div className="ng-legend ng-legend-warn ng-legend-outside">
-                                        Actuals not available - run the Stock report at least once
-                                        (need a product + net-weight column in stock data).
-                                    </div>
-                                )}
                                 <div className={`norms-grid-wrap ${busyGrid ? 'is-loading-shell' : ''}`} aria-busy={busyGrid || undefined}>
                                     <div className="norms-mobile-view">
                                         {mobileBranches.length > 0 && (
@@ -1404,18 +1551,15 @@ export const StockNorms = () => {
                                     <table className="norms-grid">
                                         <thead>
                                             <tr>
-                                                <th className="ng-slab-col" rowSpan={2}>Weight Slab ({meta.unit})</th>
-                                                <th colSpan={grid.branches.length} className="ng-group">Norm / Actual / Diff - per branch</th>
-                                                <th rowSpan={2} className="ng-total-col">Total</th>
-                                                <th rowSpan={2} className="ng-action-col">Actions</th>
-                                            </tr>
-                                            <tr>
+                                                <th className="ng-slab-col">Weight Slab ({meta.unit})</th>
                                                 {grid.branches.map((b) => (
                                                     <th key={b.id} className="ng-branch">
                                                         <span className="ng-branch-code">{b.code}</span>
                                                         <span className="ng-branch-name">{b.name}</span>
                                                     </th>
                                                 ))}
+                                                <th className="ng-total-col">Total</th>
+                                                <th className="ng-action-col">Actions</th>
                                             </tr>
                                         </thead>
                                         <tbody>
@@ -1429,6 +1573,14 @@ export const StockNorms = () => {
                                                 <tr key={s.id}>
                                                     <td className="ng-slab">
                                                         <span className="ng-slab-range">{Number(s.min_weight)} - {Number(s.max_weight)}</span>
+                                                        <span className="ng-slab-avg"
+                                                              title={`Avg weight = ${
+                                                                  s.id === [...grid.slabs].sort((a,b)=>Number(a.max_weight)-Number(b.max_weight))[grid.slabs.length-1]?.id
+                                                                      ? `${Number(s.min_weight)} × 1.20 (top slab → min + 20%)`
+                                                                      : `${Number(s.max_weight)} × 0.80 (max − 20%)`
+                                                              } = ${fmtD(slabAvg(s), 2)}${meta.unit}`}>
+                                                            avg {fmtD(slabAvg(s), 2)} {meta.unit}
+                                                        </span>
                                                     </td>
                                                     {grid.branches.map((b) => {
                                                         const key     = `${s.id}-${b.id}`;
@@ -1529,20 +1681,6 @@ export const StockNorms = () => {
                             {/* ─── MFG Type Norms tab content ─── */}
                             {productTab === 'mfg_type' && (
                                 <div className="mfg-tab">
-                                    {mfgGrid && (mfgGrid.mfgTypes || []).length > 0 && (mfgGrid.slabs || []).length > 0 && (
-                                        mfgGrid.meta?.snapshotDate ? (
-                                            <div className="ng-legend ng-legend-outside">
-                                                <span className="ng-legend-item"><span className="ng-dot ng-dot-norm"/> Norm</span>
-                                                <span className="ng-legend-item"><span className="ng-dot ng-dot-act"/> Actual <em>(stock as of {prettyDate(mfgGrid.meta.snapshotDate)})</em></span>
-                                                <span className="ng-legend-item"><span className="ng-dot ng-dot-diff"/> Diff = Actual - Norm</span>
-                                            </div>
-                                        ) : (
-                                            <div className="ng-legend ng-legend-warn ng-legend-outside">
-                                                Actuals not available - run the Stock report at least once.
-                                            </div>
-                                        )
-                                    )}
-
                                     {busyMfgGrid && !mfgGrid && <div className="norms-grid-wrap is-loading-shell" aria-busy="true" />}
 
                                     {mfgGrid && (mfgGrid.slabs || []).length === 0 && (
@@ -1743,19 +1881,14 @@ export const StockNorms = () => {
                                             <table className="norms-grid">
                                                 <thead>
                                                     <tr>
-                                                        <th className="ng-slab-col" rowSpan={2}>MFG Type / Weight Slab ({meta.unit})</th>
-                                                        <th colSpan={mfgGrid.branches.length} className="ng-group">
-                                                            Norm / Actual / Diff - per branch
-                                                        </th>
-                                                        <th rowSpan={2} className="ng-total-col">Total</th>
-                                                    </tr>
-                                                    <tr>
+                                                        <th className="ng-slab-col">MFG Type / Weight Slab ({meta.unit})</th>
                                                         {mfgGrid.branches.map((b) => (
                                                             <th key={b.id} className="ng-branch">
                                                                 <span className="ng-branch-code">{b.code}</span>
                                                                 <span className="ng-branch-name">{b.name}</span>
                                                             </th>
                                                         ))}
+                                                        <th className="ng-total-col">Total</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody>
@@ -1764,42 +1897,56 @@ export const StockNorms = () => {
                                                             <tr className="mfg-group-row">
                                                                 <td className="ng-slab mfg-group-label">
                                                                     <strong>{mfg.name}</strong>
-                                                                    <span>Total Norm / Actual / Diff</span>
+                                                                    <span>Total per branch</span>
                                                                 </td>
                                                                 {mfgGrid.branches.map((b) => {
-                                                                    const branchTotal = mfgTypeTotals[mfg.id]?.byBranch?.[b.id] || { norm: 0, actual: 0, diff: 0 };
+                                                                    const branchTotal = mfgTypeTotals[mfg.id]?.byBranch?.[b.id] || { norm: 0, actual: 0, actualWt: 0, diff: 0 };
                                                                     return (
-                                                                        <td key={b.id} className="ng-total mfg-group-total mfg-group-branch-total">
-                                                                            <div className="ng-stack ng-stack-total">
-                                                                                <span className="ng-stack-norm-ro">{fmtN(branchTotal.norm)}</span>
-                                                                                <span className="ng-stack-act">{fmtN(branchTotal.actual)}</span>
-                                                                                <span className={`ng-stack-diff ${diffClass(branchTotal.diff)}`}>
-                                                                                    {diffFmt(branchTotal.diff)}
-                                                                                </span>
-                                                                                <span className={`ng-stack-sales ${salesIsZero(getMfgSalesByBranch(mfg.id, b.id)) ? 'is-zero' : ''}`}>{salesLine(getMfgSalesByBranch(mfg.id, b.id))}</span>
-                                                                            </div>
+                                                                        <td key={b.id} className="ng-total ng-total-decision mfg-group-total mfg-group-branch-total">
+                                                                            {renderNormDecisionCards({
+                                                                                slab: null,
+                                                                                normV: branchTotal.norm,
+                                                                                actV: branchTotal.actual,
+                                                                                actMetric: isDiamondNorm
+                                                                                    ? { pcs: branchTotal.actual, netWeight: 0,                  carat: branchTotal.actualWt }
+                                                                                    : { pcs: branchTotal.actual, netWeight: branchTotal.actualWt, carat: 0 },
+                                                                                salesMetric: getMfgSalesByBranch(mfg.id, b.id),
+                                                                                diffV: branchTotal.diff,
+                                                                                editable: false,
+                                                                                drillTitle: `MFG ${mfg.name || ''} · ${b.code || ''} total`,
+                                                                                avgOverride: null,
+                                                                            })}
                                                                         </td>
                                                                     );
                                                                 })}
-                                                                <td className="ng-total mfg-group-total">
-                                                                    <div className="ng-stack ng-stack-total">
-                                                                        <span className="ng-stack-norm-ro">{fmtN(mfgTypeTotals[mfg.id]?.norm || 0)}</span>
-                                                                        <span className="ng-stack-act">{fmtN(mfgTypeTotals[mfg.id]?.actual || 0)}</span>
-                                                                        <span className={`ng-stack-diff ${diffClass(mfgTypeTotals[mfg.id]?.diff || 0)}`}>
-                                                                            {diffFmt(mfgTypeTotals[mfg.id]?.diff || 0)}
-                                                                        </span>
-                                                                        <span className={`ng-stack-sales ${salesIsZero(getMfgSalesTotal(mfg.id)) ? 'is-zero' : ''}`}>{salesLine(getMfgSalesTotal(mfg.id))}</span>
-                                                                    </div>
+                                                                <td className="ng-total ng-total-decision mfg-group-total">
+                                                                    {renderNormDecisionCards({
+                                                                        slab: null,
+                                                                        normV: mfgTypeTotals[mfg.id]?.norm || 0,
+                                                                        actV: mfgTypeTotals[mfg.id]?.actual || 0,
+                                                                        actMetric: isDiamondNorm
+                                                                            ? { pcs: mfgTypeTotals[mfg.id]?.actual || 0, netWeight: 0,                                       carat: mfgTypeTotals[mfg.id]?.actualWt || 0 }
+                                                                            : { pcs: mfgTypeTotals[mfg.id]?.actual || 0, netWeight: mfgTypeTotals[mfg.id]?.actualWt || 0, carat: 0 },
+                                                                        salesMetric: getMfgSalesTotal(mfg.id),
+                                                                        diffV: mfgTypeTotals[mfg.id]?.diff || 0,
+                                                                        editable: false,
+                                                                        drillTitle: `MFG ${mfg.name || ''} grand total`,
+                                                                        avgOverride: null,
+                                                                    })}
                                                                 </td>
                                                             </tr>
                                                             {mfgGrid.slabs.map((s) => {
                                                                 let rowNorm = 0;
                                                                 let rowAct = 0;
+                                                                let rowActWt = 0;
                                                                 return (
                                                                 <tr key={`${mfg.id}-${s.id}`}>
                                                                     <td className="ng-slab">
-                                                                        <span className="ng-slab-range" style={{ paddingLeft: 16 }}>
+                                                                        <span className="ng-slab-range">
                                                                             {Number(s.min_weight)} - {Number(s.max_weight)}
+                                                                        </span>
+                                                                        <span className="ng-slab-avg">
+                                                                            avg {fmtD(slabAvg(s), 2)} {meta.unit}
                                                                         </span>
                                                                     </td>
                                                                     {mfgGrid.branches.map((b) => {
@@ -1807,47 +1954,55 @@ export const StockNorms = () => {
                                                                         const isDirty = mfgDirty[k] !== undefined;
                                                                         const normV = Number(getMfgCell(mfg.id, s.id, b.id)) || 0;
                                                                         const actV  = getMfgActual(mfg.id, s.id, b.id);
+                                                                        const actWt = getMfgActualWeight(mfg.id, s.id, b.id);
                                                                         const diffV = actV - normV;
-                                                                        rowNorm += normV;
-                                                                        rowAct += actV;
+                                                                        rowNorm   += normV;
+                                                                        rowAct    += actV;
+                                                                        rowActWt  += actWt;
                                                                         return (
                                                                             <td key={b.id} className={`ng-cell ${isDirty ? 'is-dirty' : ''} ${editingMfg ? '' : 'is-readonly'}`}>
-                                                                                <div className="ng-stack">
-                                                                                    <input className="ng-stack-norm"
-                                                                                           type="text" inputMode="numeric"
-                                                                                           value={getMfgCell(mfg.id, s.id, b.id)}
-                                                                                           onChange={(e) => editingMfg && setMfgCell(mfg.id, s.id, b.id, e.target.value)}
-                                                                                           onFocus={(e) => e.target.select()}
-                                                                                           readOnly={!editingMfg} />
-                                                                                    {(() => {
-                                                                                        const a = getMfgAvgWeight(mfg.id, s.id, b.id);
-                                                                                        if (!a) return null;
-                                                                                        const pcs = Number(getMfgCell(mfg.id, s.id, b.id)) || 0;
-                                                                                        return (
-                                                                                            <span className={`ng-norm-weight is-${a.confidence}`}
-                                                                                                  title={`Norm weight = ${fmtN(pcs)} pcs × ${fmtD(a.value, 2)}${meta.unit} avg\nAvg source: ${tierLabel(a)}`}>
-                                                                                                {fmtD(pcs * a.value, 2)} {meta.unit}
-                                                                                            </span>
-                                                                                        );
-                                                                                    })()}
-                                                                                    <span className="ng-stack-act">{fmtN(actV)}</span>
-                                                                                    <span className={`ng-stack-diff ${diffClass(diffV)}`}>{diffFmt(diffV)}</span>
-                                                                                    <span className={`ng-stack-sales ${salesIsZero(getMfgSales(mfg.id, s.id, b.id)) ? 'is-zero' : ''}`} title={salesLineText(getMfgSales(mfg.id, s.id, b.id))}>
-                                                                                        {salesLine(getMfgSales(mfg.id, s.id, b.id))}
-                                                                                    </span>
-                                                                                </div>
+                                                                                {renderNormDecisionCards({
+                                                                                    slab: s,
+                                                                                    branch: b,
+                                                                                    normV,
+                                                                                    actV,
+                                                                                    /* Backend now returns SUM(weight) per (mfg,
+                                                                                       slab, branch). For diamond the column is
+                                                                                       Carat; otherwise NW. We populate the
+                                                                                       appropriate key so the right-side card
+                                                                                       picks up the same unit. */
+                                                                                    actMetric: isDiamondNorm
+                                                                                        ? { pcs: actV, netWeight: 0,    carat: actWt }
+                                                                                        : { pcs: actV, netWeight: actWt, carat: 0   },
+                                                                                    salesMetric: getMfgSales(mfg.id, s.id, b.id),
+                                                                                    diffV,
+                                                                                    editable: true,
+                                                                                    drillTitle: `${b.code || ''} ${Number(s.min_weight)}-${Number(s.max_weight)}${meta.unit} MFG ${mfg.name || ''} stock`,
+                                                                                    /* Override defaults so the cell wires up to
+                                                                                       MFG-specific value/setter/avg accessors. */
+                                                                                    normInputValue: getMfgCell(mfg.id, s.id, b.id),
+                                                                                    onNormInputChange: (val) => setMfgCell(mfg.id, s.id, b.id, val),
+                                                                                    avgOverride: getMfgAvgWeight(mfg.id, s.id, b.id),
+                                                                                    editingOverride: editingMfg,
+                                                                                    onDrillOverride: null,
+                                                                                })}
                                                                             </td>
                                                                         );
                                                                     })}
-                                                                    <td className="ng-total">
-                                                                        <div className="ng-stack ng-stack-total">
-                                                                            <span className="ng-stack-norm-ro">{fmtN(rowNorm)}</span>
-                                                                            <span className="ng-stack-act">{fmtN(rowAct)}</span>
-                                                                            <span className={`ng-stack-diff ${diffClass(rowAct - rowNorm)}`}>
-                                                                                {diffFmt(rowAct - rowNorm)}
-                                                                            </span>
-                                                                            <span className={`ng-stack-sales ${salesIsZero(getMfgSalesBySlab(mfg.id, s.id)) ? 'is-zero' : ''}`}>{salesLine(getMfgSalesBySlab(mfg.id, s.id))}</span>
-                                                                        </div>
+                                                                    <td className="ng-total ng-total-decision">
+                                                                        {renderNormDecisionCards({
+                                                                            slab: s,
+                                                                            normV: rowNorm,
+                                                                            actV: rowAct,
+                                                                            actMetric: isDiamondNorm
+                                                                                ? { pcs: rowAct, netWeight: 0,        carat: rowActWt }
+                                                                                : { pcs: rowAct, netWeight: rowActWt, carat: 0        },
+                                                                            salesMetric: getMfgSalesBySlab(mfg.id, s.id),
+                                                                            diffV: rowAct - rowNorm,
+                                                                            editable: false,
+                                                                            drillTitle: `MFG ${mfg.name || ''} ${Number(s.min_weight)}-${Number(s.max_weight)}${meta.unit} total`,
+                                                                            avgOverride: null,
+                                                                        })}
                                                                     </td>
                                                                 </tr>
                                                                 );

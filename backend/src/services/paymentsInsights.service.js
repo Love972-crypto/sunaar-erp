@@ -275,9 +275,12 @@ export const overviewInsights = async ({
             COUNT(*) FILTER (WHERE has_return)::int                  AS bills_with_return,
             COUNT(*) FILTER (WHERE is_fully_returned)::int           AS bills_fully_returned,
             COUNT(*) FILTER (WHERE is_partial_return)::int           AS bills_partial_return,
-            COALESCE(SUM(total_paid_gross), 0)::float                AS gross_value,
-            COALESCE(SUM(total_paid - total_paid_gross), 0)::float   AS return_value,
-            COALESCE(SUM(total_paid), 0)::float                      AS net_value,
+            /* Gross = payment-side total (no returns in SP). */
+            COALESCE(SUM(total_paid), 0)::float                      AS gross_value,
+            /* Returns sourced from sales (payments side has none). */
+            COALESCE(SUM(sales_return_value), 0)::float              AS return_value,
+            /* Net = gross + sales returns (signed). */
+            COALESCE(SUM(net_corrected), 0)::float                   AS net_value,
             /* Legacy invoice_amt-based numbers, for cross-comparison */
             COALESCE(SUM(net_invoice_amt), 0)::float                 AS legacy_net_invoice_amt
           FROM payments.v_bill_net n
@@ -310,10 +313,13 @@ export const overviewInsights = async ({
                ${reconBranchSales}
         ),
         payments_side AS (
+            /* Net = total_paid (payment gross) + sales_return_value (returns
+               pulled from sales since payments side has none). Returns are
+               negative in sales_return_value so this naturally subtracts. */
             SELECT COUNT(*)::int                              AS bills,
-                   COALESCE(SUM(total_paid), 0)::float        AS net_value,
-                   COALESCE(SUM(total_paid_gross), 0)::float  AS gross_value,
-                   COALESCE(SUM(total_paid - total_paid_gross), 0)::float
+                   COALESCE(SUM(net_corrected), 0)::float     AS net_value,
+                   COALESCE(SUM(total_paid), 0)::float        AS gross_value,
+                   COALESCE(SUM(sales_return_value), 0)::float
                                                               AS return_value,
                    COALESCE(SUM(net_invoice_amt), 0)::float   AS legacy_invoice_net
               FROM payments.v_bill_net

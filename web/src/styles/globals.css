@@ -9,7 +9,25 @@ html, body, #root { height: 100%; }
 
 body {
     margin: 0;
-    background: var(--bg);
+    /* Multi-stop mesh gradient — five colored regions anchored at the
+     * corners + a centre tint + a diagonal base sweep. Brand-aligned
+     * (warm cream / gold / emerald / violet / sky) so the surface feels
+     * alive without ever leaving the iOS-glass palette. background-
+     * attachment: fixed keeps it stable while content scrolls. */
+    background:
+        /* Top-left  · warm cream / peach */
+        radial-gradient(at 2% 4%,     rgba(255, 200, 140, 0.85) 0%, transparent 55%),
+        /* Top-right · gold haze */
+        radial-gradient(at 100% 0%,   rgba(255, 205, 120, 0.65) 0%, transparent 55%),
+        /* Bottom-right · emerald grounding */
+        radial-gradient(at 100% 100%, rgba(145, 215, 175, 0.75) 0%, transparent 55%),
+        /* Bottom-left · violet */
+        radial-gradient(at 0% 100%,   rgba(175, 150, 235, 0.72) 0%, transparent 55%),
+        /* Centre · soft sky */
+        radial-gradient(at 50% 50%,   rgba(150, 195, 235, 0.42) 0%, transparent 65%),
+        /* Base diagonal sweep */
+        linear-gradient(135deg, #fdf4e3 0%, #ebebe2 50%, #e4d9ee 100%);
+    background-attachment: fixed;
     color: var(--text);
     font-family: var(--font);
     font-weight: 300;
@@ -20,6 +38,58 @@ body {
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
     overflow-x: hidden;
+}
+
+/* Drifting accent orb · violet — slowly migrates across mid-left so the
+ * surface feels alive without ever being loud. Heavy blur keeps it as
+ * pure atmosphere, not a shape. */
+body::before {
+    content: "";
+    position: fixed;
+    inset: 22% auto auto 8%;
+    width: 540px;
+    height: 540px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(140, 90, 220, 0.45), transparent 65%);
+    filter: blur(100px);
+    pointer-events: none;
+    z-index: 0;
+    will-change: transform;
+    animation: app-orb-drift-a 28s ease-in-out infinite alternate;
+}
+
+/* Drifting accent orb · coral — counter-balances the violet on the
+ * right-bottom, drifts in the opposite direction. */
+body::after {
+    content: "";
+    position: fixed;
+    inset: 58% auto auto 60%;
+    width: 480px;
+    height: 480px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255, 140, 110, 0.42), transparent 65%);
+    filter: blur(110px);
+    pointer-events: none;
+    z-index: 0;
+    will-change: transform;
+    animation: app-orb-drift-b 34s ease-in-out infinite alternate;
+}
+
+@keyframes app-orb-drift-a {
+    0%   { transform: translate(0, 0)        scale(1); }
+    100% { transform: translate(70px, -50px) scale(1.08); }
+}
+
+@keyframes app-orb-drift-b {
+    0%   { transform: translate(0, 0)        scale(1); }
+    100% { transform: translate(-60px, 40px) scale(0.94); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    body::before,
+    body::after {
+        animation: none;
+    }
 }
 
 a { color: var(--gold-deep); text-decoration: none; transition: color .25s var(--ease-ios); }
@@ -58,14 +128,14 @@ a:hover { color: var(--gold); }
     filter: blur(80px);
 }
 .stage::before {
-    width: 560px; height: 560px;
-    top: -160px; right: -120px;
-    background: radial-gradient(circle, rgba(112, 128, 144, 0.18), transparent 65%);
+    width: 720px; height: 720px;
+    top: -220px; right: -160px;
+    background: radial-gradient(circle, rgba(225, 175, 90, 0.50), transparent 65%);
 }
 .stage::after {
-    width: 480px; height: 480px;
-    bottom: -140px; left: -120px;
-    background: radial-gradient(circle, rgba(54, 69, 79, 0.10), transparent 65%);
+    width: 620px; height: 620px;
+    bottom: -200px; left: -160px;
+    background: radial-gradient(circle, rgba(35, 145, 120, 0.40), transparent 65%);
 }
 .orb-aux {
     position: absolute;
@@ -422,29 +492,30 @@ a:hover { color: var(--gold); }
 .shell {
     display: flex;
     min-height: 100dvh;
-    background: var(--bg);
+    background: transparent;
     position: relative;
     isolation: isolate;
 }
-/* Background gradient orbs — fixed to viewport so sticky sidebar works
-   without an overflow:hidden ancestor. */
+/* Brand-tinted ambient orbs — gold sunrise (top-right) + emerald
+   grounding (bottom-left). Fixed to viewport so the atmosphere holds
+   while content scrolls. Heavy blur keeps them soft, not loud. */
 .shell::before, .shell::after {
     content: "";
     position: fixed;
     border-radius: 50%;
     pointer-events: none;
     z-index: 0;
-    filter: blur(80px);
+    filter: blur(90px);
 }
 .shell::before {
-    width: 560px; height: 560px;
-    top: -160px; right: -120px;
-    background: radial-gradient(circle, rgba(112, 128, 144, 0.18), transparent 65%);
+    width: 720px; height: 720px;
+    top: -220px; right: -200px;
+    background: radial-gradient(circle, rgba(225, 175, 90, 0.50), transparent 65%);
 }
 .shell::after {
-    width: 480px; height: 480px;
-    bottom: -140px; left: -120px;
-    background: radial-gradient(circle, rgba(54, 69, 79, 0.10), transparent 65%);
+    width: 640px; height: 640px;
+    bottom: -220px; left: -200px;
+    background: radial-gradient(circle, rgba(35, 145, 120, 0.40), transparent 65%);
 }
 
 .shell-main {
@@ -2559,9 +2630,24 @@ a:hover { color: var(--gold); }
                 4px 0 8px -2px rgba(54, 69, 79, 0.06);
 }
 .ng-slab-range {
+    display: block;
+    text-align: center;
     font-family: 'SF Mono', Menlo, Consolas, monospace;
     font-size: 12px;
     color: var(--text);
+}
+/* Avg-weight chip shown under the slab range — calculated as
+   max × 0.80 (or min × 1.20 for the top slab). Helps the user
+   see at a glance what avg weight drives the Norm Weight number. */
+.ng-slab-avg {
+    display: block;
+    margin-top: 4px;
+    text-align: center;
+    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-size: 10.5px;
+    color: var(--text-muted);
+    letter-spacing: 0.02em;
+    font-style: italic;
 }
 .ng-cell input {
     width: 100%;
@@ -3512,11 +3598,12 @@ a:hover { color: var(--gold); }
 
 /* CEO redesign layer: luxury command center, dense enough for operations. */
 
+/* CEO redesign layer — body sizing / typography. Background is owned
+ * by the main `body { background: ... }` rule at the top of this file
+ * (the mesh gradient + drifting orbs). Do NOT add a `background` here:
+ * it would override the atmosphere with a flat layered gradient. */
 body {
     min-width: 320px;
-    background:
-        linear-gradient(135deg, rgba(244, 246, 241, 0.96), rgba(237, 246, 241, 0.92) 42%, rgba(255, 250, 240, 0.92)),
-        repeating-linear-gradient(90deg, rgba(20, 19, 17, 0.025) 0 1px, transparent 1px 86px);
     color: var(--text);
     font-family: var(--font);
     font-weight: 400;
@@ -3546,31 +3633,14 @@ textarea {
     border-radius: 8px;
 }
 
+/* Earlier this block forced .shell / .stage to a flat layered gradient
+ * with a repeating grid pattern and reset both pseudo-orbs to a flat
+ * viewport overlay (and display:none on ::after). That killed every
+ * atmospheric orb defined above. Now: let body provide the base
+ * gradient and let the shell/stage pseudo-orbs do their job. */
 .stage,
 .shell {
-    background:
-        linear-gradient(135deg, rgba(244, 246, 241, 0.98), rgba(235, 246, 240, 0.9) 48%, rgba(255, 250, 240, 0.94)),
-        repeating-linear-gradient(90deg, rgba(20, 19, 17, 0.035) 0 1px, transparent 1px 92px),
-        repeating-linear-gradient(0deg, rgba(20, 19, 17, 0.026) 0 1px, transparent 1px 92px);
-}
-
-.stage::before,
-.shell::before {
-    inset: 0;
-    width: auto;
-    height: auto;
-    border-radius: 0;
-    filter: none;
-    background:
-        linear-gradient(120deg, rgba(20, 19, 17, 0.04), transparent 28%, rgba(200, 161, 90, 0.08) 64%, transparent),
-        linear-gradient(0deg, rgba(255, 255, 255, 0.44), rgba(255, 255, 255, 0));
-    opacity: 0.9;
-}
-
-.stage::after,
-.shell::after,
-.orb-aux {
-    display: none;
+    background: transparent;
 }
 
 .glass,
@@ -10802,16 +10872,18 @@ table td.empty {
 }
 
 /* ════════════════════════════════════════════════════════════════════════
-   R6.5 — Org pages: search + filters + buttons ALL on one row (desktop)
-   Plus fix dropdown popup overlap (raise z-index, ensure no clipping).
+   R6.5 — Org pages: search + filters + buttons row (desktop)
+   At 721px+ the search + tools start on one row. If they can't all fit
+   the tools wrap to the next line — they MUST NOT overflow the panel
+   (was forcing flex-wrap: nowrap which pushed buttons off-screen at
+   intermediate widths like 860–1100px). See AGENTS.md responsive rules.
    ──────────────────────────────────────────────────────────────────────── */
 
-/* Desktop: keep search + tools INLINE — no wrap above 720 px */
 @media (min-width: 721px) {
     .dt-controls {
         display: flex !important;
         flex-direction: row !important;
-        flex-wrap: nowrap !important;
+        flex-wrap: wrap !important;
         align-items: center !important;
         gap: 10px !important;
         width: 100%;
@@ -10822,12 +10894,14 @@ table td.empty {
         min-width: 200px;
     }
     .dt-controls .dt-tools-desktop {
-        flex: 0 0 auto !important;
+        flex: 1 1 auto !important;
         display: inline-flex !important;
         align-items: center;
         gap: 8px;
-        flex-wrap: nowrap;
+        flex-wrap: wrap;
+        justify-content: flex-end;
         margin-left: auto;
+        min-width: 0;
     }
     /* Toggle for mobile shouldn't show on desktop */
     .dt-controls .dt-tools-toggle { display: none !important; }
@@ -11107,9 +11181,7 @@ table td.empty {
      horizontal scroll. .ng-legend-outside drops the sticky pinning that the
      old in-wrap version needed and just sits as a normal block above the
      scroll container.
-   • Group thead cell ("NORM / ACTUAL / DIFF - PER BRANCH") gets its text
-     sticky to the left edge of the scroll viewport, so the label is always
-     visible no matter how far right the user scrolls.
+   • Matrix branch headers stay readable while horizontal scrolling.
    ──────────────────────────────────────────────────────────────────────── */
 
 /* Plain-text style for locked norm inputs (desktop + mobile) */
@@ -13365,4 +13437,1251 @@ table td.empty {
 @media (max-width: 480px) {
     .kpi-card { min-height: 116px; padding: 16px; }
     .kpi-card .value { font-size: 24px !important; }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   Topbar + Sidebar polish — new layout.
+
+   Page header (label / title / tag) now lives in the topbar rather than
+   inline on each page (via PageHeaderContext). Sidebar toggle button is
+   a clean circular control with a rotating chevron, replacing the old
+   rail+gem pattern.
+   ──────────────────────────────────────────────────────────────────── */
+
+/* Topbar — slim app chrome (NOT a duplicate page-section block).
+ * Single-row inline layout: hamburger · label > title · spacer · role · signout.
+ * Tagline drops to a tooltip on the title to keep the chrome minimal. */
+.shell-topbar {
+    position: fixed;
+    top: 0;
+    right: 0;
+    left: 282px;
+    height: 60px;
+    padding: 0 24px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: rgba(255, 250, 240, 0.78);
+    border-bottom: 1px solid var(--glass-border);
+    backdrop-filter: blur(24px) saturate(170%);
+    -webkit-backdrop-filter: blur(24px) saturate(170%);
+    z-index: 20;
+    transition: left .28s var(--ease-ios);
+}
+
+.sb-hidden .shell-topbar {
+    left: 0;
+}
+
+.shell-content {
+    padding-top: 60px;
+}
+
+/* ─── Page header inside topbar — INLINE breadcrumb pattern ────────── */
+
+.topbar-page {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: inline-flex;
+    align-items: baseline;
+    gap: 12px;
+    overflow: hidden;
+}
+
+.topbar-page-label {
+    flex: 0 0 auto;
+    font-family: var(--font);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--gold-deep);
+    line-height: 1;
+    padding: 4px 8px;
+    background: var(--gold-soft);
+    border-radius: 999px;
+    border: 1px solid var(--glass-border-hi);
+}
+
+.topbar-page-title {
+    flex: 0 1 auto;
+    margin: 0;
+    font-family: var(--font);
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    color: var(--text);
+    line-height: 1.2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.topbar-page-tag {
+    flex: 1 1 auto;
+    margin: 0;
+    padding-left: 12px;
+    border-left: 1px solid var(--glass-border);
+    font-family: var(--font);
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0;
+    color: var(--text-muted);
+    line-height: 1.35;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.topbar-fallback {
+    flex: 1 1 auto;
+    font-family: var(--font);
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+}
+
+@media (max-width: 1024px) {
+    /* Hide the tagline on tablet — title alone is enough chrome. */
+    .topbar-page-tag { display: none; }
+}
+
+@media (max-width: 768px) {
+    .shell-topbar { height: 56px; padding: 0 14px; gap: 8px; }
+    .shell-content { padding-top: 56px; }
+    .topbar-page { gap: 8px; }
+    .topbar-page-label { font-size: 9px; padding: 3px 7px; }
+    .topbar-page-title { font-size: 14px; }
+}
+
+@media (max-width: 480px) {
+    /* On small phones, drop the label badge too — title alone. */
+    .topbar-page-label { display: none; }
+}
+
+/* ─── Topbar sign-out button ───────────────────────────────────────── */
+
+.topbar-signout {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 14px;
+    background: var(--bg-soft);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--r-control);
+    color: var(--text-soft);
+    font-family: var(--font);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    cursor: pointer;
+    flex: 0 0 auto;
+    transition:
+        background 0.2s var(--ease-ios),
+        border-color 0.2s var(--ease-ios),
+        color 0.2s var(--ease-ios);
+}
+
+.topbar-signout:hover {
+    background: rgba(168, 70, 63, 0.08);
+    border-color: var(--ruby);
+    color: var(--ruby);
+}
+
+.topbar-signout:focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 2px;
+}
+
+@media (max-width: 720px) {
+    .topbar-signout { padding: 0 10px; }
+    .topbar-signout-label { display: none; }
+}
+
+/* ─── Sidebar toggle — clean circular rotating-chevron button ──────── */
+
+.sb-toggle {
+    appearance: none;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 1px solid var(--glass-border);
+    background: var(--bg-soft);
+    color: var(--text-muted);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    flex: 0 0 auto;
+    box-shadow: var(--shadow-card);
+    transition:
+        background 0.2s var(--ease-ios),
+        border-color 0.2s var(--ease-ios),
+        color 0.2s var(--ease-ios),
+        transform 0.2s var(--ease-ios);
+}
+
+.sb-toggle svg {
+    transition: transform 0.3s var(--ease-ios);
+}
+
+.sb-toggle.is-collapse svg {
+    /* When sidebar is open, the chevron points LEFT (collapse arrow). */
+    transform: rotate(180deg);
+}
+
+.sb-toggle:hover {
+    background: var(--gold-soft);
+    border-color: var(--gold);
+    color: var(--gold-deep);
+    transform: scale(1.06);
+}
+
+.sb-toggle:focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 2px;
+}
+
+.sb-toggle:active {
+    transform: scale(0.95);
+}
+
+/* Kill the legacy rail + gem inner spans (no longer rendered in JSX) so
+ * any stale styles can't bleed through. */
+.sb-toggle-rail,
+.sb-toggle-gem {
+    display: none !important;
+}
+
+/* ─── Sidebar surface — make it feel part of the atmospheric theme ─── */
+
+.sb {
+    background: linear-gradient(180deg,
+        rgba(255, 252, 244, 0.78) 0%,
+        rgba(252, 246, 235, 0.62) 50%,
+        rgba(245, 240, 250, 0.62) 100%);
+    border-right: 1px solid var(--glass-border);
+    backdrop-filter: blur(28px) saturate(170%);
+    -webkit-backdrop-filter: blur(28px) saturate(170%);
+}
+
+.sb-head {
+    border-bottom: 1px solid var(--glass-border);
+    background: rgba(255, 250, 240, 0.35);
+}
+
+/* Topbar menu button — match the new toggle button vibe. */
+.topbar-menu {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    background: var(--bg-soft);
+    border: 1px solid var(--glass-border);
+    color: var(--text-muted);
+    box-shadow: var(--shadow-card);
+    flex: 0 0 auto;
+    transition:
+        background 0.2s var(--ease-ios),
+        border-color 0.2s var(--ease-ios),
+        color 0.2s var(--ease-ios),
+        transform 0.2s var(--ease-ios);
+}
+
+.topbar-menu:hover {
+    background: var(--gold-soft);
+    border-color: var(--gold);
+    color: var(--gold-deep);
+    transform: scale(1.05);
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   Sidebar — unified premium active state + collapsed flyout submenu.
+   ──────────────────────────────────────────────────────────────────── */
+
+/* Sidebar layout — head + nav (scrolls) + foot in a strict flex
+ * column. The expanded sidebar lets the nav scroll vertically when
+ * groups overflow the viewport; the collapsed rail keeps overflow
+ * visible so flyouts can escape horizontally. */
+.sb {
+    overflow: hidden;
+}
+
+.sb-head,
+.sb-foot {
+    flex-shrink: 0;
+}
+
+.sb-nav {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(141, 101, 40, 0.32) transparent;
+}
+
+.sb-nav::-webkit-scrollbar {
+    width: 6px;
+}
+
+.sb-nav::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.sb-nav::-webkit-scrollbar-thumb {
+    background: rgba(141, 101, 40, 0.28);
+    border-radius: 999px;
+}
+
+.sb-nav::-webkit-scrollbar-thumb:hover {
+    background: rgba(141, 101, 40, 0.52);
+}
+
+/* Collapsed rail — the flyout must escape horizontally and the
+ * vertical content is short, so no internal scroll is needed. */
+.shell.sb-hidden .sb {
+    overflow: visible;
+}
+
+.shell.sb-hidden .sb-nav {
+    overflow: visible;
+    flex: 0 0 auto;
+}
+
+/* Each group must allow flyouts to overflow even though sb-nav scrolls
+ * — flyouts are only rendered when collapsed (overflow: visible there
+ * anyway), so this is just defensive. */
+.sb-group {
+    position: relative;
+}
+
+/* ─── Unified premium ACTIVE state (matches the dashboard treatment
+ *      across every depth: top-level item, sub-item, open group). ─── */
+
+.sb-link.is-active,
+.sb-sublink.is-active {
+    color: var(--gold-soft) !important;
+    background:
+        linear-gradient(135deg, rgba(20, 28, 32, 0.95) 0%, rgba(30, 50, 56, 0.92) 100%) !important;
+    border: 1px solid var(--gold) !important;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.08),
+        0 6px 18px -8px rgba(20, 28, 32, 0.5),
+        0 0 0 3px rgba(200, 161, 90, 0.10) !important;
+    letter-spacing: 0.05em !important;
+}
+
+.sb-link.is-active svg,
+.sb-sublink.is-active svg {
+    color: var(--gold) !important;
+}
+
+.sb-link.is-active:hover,
+.sb-sublink.is-active:hover {
+    background:
+        linear-gradient(135deg, rgba(20, 28, 32, 1) 0%, rgba(35, 55, 60, 0.96) 100%) !important;
+    border-color: var(--gold-soft) !important;
+}
+
+/* Open group (its route is currently active OR user toggled open) gets
+ * a softer "the children are visible" treatment — not the dark premium,
+ * because the leaf item inside owns that. */
+.sb-group.is-open .sb-group-head,
+.sb-group.is-route-active .sb-group-head {
+    color: var(--gold-deep);
+    background: rgba(200, 161, 90, 0.12);
+    border-color: rgba(141, 101, 40, 0.20);
+}
+
+.sb-group.is-open .sb-group-head svg,
+.sb-group.is-route-active .sb-group-head svg {
+    color: var(--gold-deep);
+}
+
+/* ─── Collapsed sidebar — flyout submenu next to the rail icon ─────── */
+
+.shell.sb-hidden .sb-group {
+    /* Keep the rail icon-sized but allow the flyout to overflow right. */
+    overflow: visible;
+}
+
+.sb-flyout {
+    position: absolute;
+    left: calc(100% + 8px);
+    top: 0;
+    z-index: 1300;
+    min-width: 240px;
+    max-width: 320px;
+    background: rgba(255, 250, 240, 0.96);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow-pop);
+    backdrop-filter: blur(22px) saturate(160%);
+    -webkit-backdrop-filter: blur(22px) saturate(160%);
+    overflow: hidden;
+    animation: sb-flyout-in 0.18s var(--ease-ios);
+}
+
+/* Invisible bridge so the cursor can travel from the rail icon to the
+ * flyout panel without leaving the hover zone. */
+.sb-flyout::before {
+    content: '';
+    position: absolute;
+    left: -12px;
+    top: 0;
+    bottom: 0;
+    width: 12px;
+    background: transparent;
+}
+
+@keyframes sb-flyout-in {
+    0%   { opacity: 0; transform: translateX(-6px); }
+    100% { opacity: 1; transform: translateX(0); }
+}
+
+.sb-flyout-head {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 12px 14px;
+    background: var(--gold-soft);
+    border-bottom: 1px solid var(--glass-border);
+    font-family: var(--font);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--gold-deep);
+}
+
+.sb-flyout-head svg {
+    color: var(--gold-deep);
+    flex: 0 0 auto;
+}
+
+.sb-flyout-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px;
+}
+
+/* Reset inherited rail styles inside the flyout — children render as
+ * normal full-width items with labels visible. */
+.sb-flyout-body .sb-link,
+.sb-flyout-body .sb-sublink,
+.sb-flyout-body .sb-group-head,
+.sb-flyout-body .sb-subgroup-head {
+    width: 100% !important;
+    min-height: 38px !important;
+    padding: 0 12px !important;
+    border-radius: var(--r-sm) !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 10px !important;
+    justify-content: flex-start !important;
+    font-size: 12px !important;
+    letter-spacing: 0.03em !important;
+}
+
+.sb-flyout-body .sb-link > span,
+.sb-flyout-body .sb-sublink > span,
+.sb-flyout-body .sb-group-head > span:not(.sb-chev),
+.sb-flyout-body .sb-subgroup-head > span:not(.sb-chev) {
+    display: inline !important;
+}
+
+.sb-flyout-body .sb-chev {
+    display: inline-flex !important;
+    margin-left: auto !important;
+}
+
+.sb-flyout-body .sb-children {
+    display: block !important;
+    margin: 4px 0 4px 8px;
+    padding-left: 8px;
+    border-left: 1px solid var(--glass-border);
+}
+
+/* Hide nested flyouts inside an already-open flyout. */
+.sb-flyout-body .sb-flyout { display: none; }
+
+/* When sidebar is collapsed but pointer is over a group with flyout
+ * open, give the rail icon a subtle "selected" treatment so the user
+ * sees which icon spawned the visible panel. */
+.shell.sb-hidden .sb-group.has-flyout > .sb-group-head {
+    background: var(--gold-soft);
+    border-color: var(--glass-border-hi);
+    color: var(--gold-deep);
+}
+
+.shell.sb-hidden .sb-group.has-flyout > .sb-group-head svg {
+    color: var(--gold-deep);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sb-flyout { animation: none; }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   Sidebar head + brand + toggle button — final scale & color polish.
+   The brand text was reading too large (taking 2 lines). The toggle
+   button was reading too white against the warm cream sidebar. Match
+   both to the gold-cream theme.
+   ──────────────────────────────────────────────────────────────────── */
+
+.sb-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 14px 16px;
+    min-height: auto;
+    border-bottom: 1px solid var(--glass-border);
+    background: rgba(255, 250, 240, 0.35);
+}
+
+.sb-brand {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+}
+
+.sb-brand .brand-line {
+    font-family: var(--font);
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    line-height: 1.1;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    width: 100%;
+}
+
+.sb-brand .brand-rule {
+    width: 16px;
+    height: 1px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--gold), rgba(17, 116, 95, 0.45), transparent);
+    margin-top: 1px;
+}
+
+/* Toggle button — warm cream / gold-themed circle that matches the
+ * sidebar's atmosphere instead of standing out as a white blob. */
+.sb-toggle {
+    width: 32px;
+    height: 32px;
+    background: var(--gold-soft);
+    border: 1px solid rgba(141, 101, 40, 0.30);
+    color: var(--gold-deep);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.6),
+        0 4px 12px -6px rgba(141, 101, 40, 0.4);
+}
+
+.sb-toggle:hover {
+    background: var(--gold);
+    border-color: var(--gold-deep);
+    color: var(--text-inv);
+}
+
+/* Collapsed sidebar centers the toggle and hides the brand. */
+.shell.sb-hidden .sb-head {
+    justify-content: center;
+    padding: 14px 8px;
+}
+
+/* ─── Final sidebar size lock — 232px width + 8px brand text ───────
+ * Earlier rules across the file were setting the sidebar to 260–282px
+ * and the brand to 9–18px. This block wins the cascade so the brand
+ * fits on a single line and the drawer reads as a slim chrome rail. */
+
+.sb,
+.shell.sb-shown .sb {
+    width: 232px !important;
+    flex-basis: 232px !important;
+}
+
+.shell-topbar {
+    left: 232px !important;
+}
+
+@media (min-width: 1025px) {
+    .shell.sb-hidden .sb {
+        margin-left: -232px !important;
+        width: 232px !important;
+        flex-basis: 232px !important;
+    }
+    .shell.sb-hidden .shell-topbar {
+        left: 0 !important;
+    }
+}
+
+.sb-head .sb-brand .brand-line,
+.sb-brand .brand-line {
+    font-size: 8px !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.04em !important;
+    line-height: 1.1 !important;
+    color: var(--text-muted) !important;
+    text-transform: uppercase !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+}
+
+/* Lock topbar height + left offset across ALL viewport sizes so it
+ * never jumps when the sidebar toggles, and never opens a visible gap
+ * between the sidebar's right edge and the topbar's left edge. A
+ * media query rule earlier in the file was forcing height: 72px and
+ * left: 282px inside a breakpoint, causing the jump. */
+
+.shell-topbar {
+    height: 60px !important;
+    left: 232px !important;
+    padding: 0 24px !important;
+}
+
+.shell.sb-hidden .shell-topbar {
+    left: 0 !important;
+}
+
+.shell-content {
+    padding-top: 60px !important;
+}
+
+/* Make the topbar background fully opaque so the body's mesh gradient
+ * never bleeds through at the top edge (was showing as an orange seam
+ * above the topbar) or at the sidebar boundary. */
+.shell-topbar {
+    background:
+        linear-gradient(180deg, rgba(255, 252, 244, 1) 0%, rgba(252, 246, 233, 0.98) 100%) !important;
+    border-bottom-color: rgba(141, 101, 40, 0.18) !important;
+}
+
+/* Sidebar head locked to exactly the topbar's 60px height so the
+ * toggle button + brand sit on the same horizontal centerline as the
+ * topbar content, and the head's bottom border lines up perfectly
+ * with the topbar's bottom border. */
+.sb-head {
+    height: 60px !important;
+    min-height: 60px !important;
+    padding: 0 14px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 10px !important;
+    border-bottom: 1px solid rgba(141, 101, 40, 0.18) !important;
+    background: linear-gradient(180deg, rgba(255, 252, 244, 1) 0%, rgba(252, 246, 233, 0.99) 100%) !important;
+}
+
+.shell.sb-hidden .sb-head {
+    justify-content: center !important;
+    padding: 0 8px !important;
+}
+
+/* Sidebar surface — fully opaque so the body mesh gradient never bleeds
+ * through at the seam with the topbar. Was 78% transparent. */
+.sb {
+    background: linear-gradient(180deg,
+        rgba(255, 252, 244, 1) 0%,
+        rgba(252, 246, 233, 0.99) 40%,
+        rgba(247, 240, 235, 0.98) 100%) !important;
+    border-right: 1px solid rgba(141, 101, 40, 0.18) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+/* No 1px gap — topbar starts at exact sidebar width. */
+@media (min-width: 1025px) {
+    .shell.sb-shown .shell-topbar {
+        left: 232px !important;
+    }
+}
+
+/* Topbar must stay fixed during scroll. Earlier rules + ancestor
+ * stacking contexts were intermittently breaking position:fixed. Lock
+ * it here with !important and explicitly clear any transform on
+ * ancestors that could form a containing block. */
+.shell-topbar {
+    position: fixed !important;
+    top: 0 !important;
+    z-index: 50 !important;
+}
+
+.shell,
+.shell-main {
+    transform: none !important;
+    filter: none !important;
+    perspective: none !important;
+    will-change: auto !important;
+    contain: none !important;
+}
+
+/* When the sidebar is shown, hide the topbar's hamburger menu button —
+ * it's redundant (the sidebar's own toggle is visible) and was pushing
+ * the topbar-page content ~50px to the right of where the page body
+ * content starts. With it hidden, the topbar-page starts at the same
+ * x as the page cards below, so the left edges align. */
+.shell.sb-shown .topbar-menu {
+    display: none !important;
+}
+
+/* Lock the topbar's left padding AND the page body's left padding to
+ * the same value so the topbar-page content (ORGANISATION pill) and
+ * the page cards / toolbar share a single left edge. Earlier the page
+ * had a competing padding rule, creating a visible offset. Force both
+ * surfaces to the responsive page token so cards and the topbar line up. */
+
+.shell-topbar {
+    padding-inline: var(--page-pad-x) !important;
+}
+
+.page {
+    padding-left: var(--page-pad-x) !important;
+    padding-right: var(--page-pad-x) !important;
+}
+
+@media (max-width: 768px) {
+    .shell-topbar { padding-inline: var(--page-pad-x) !important; }
+    .page {
+        padding-left: var(--page-pad-x) !important;
+        padding-right: var(--page-pad-x) !important;
+    }
+}
+
+/* The sidebar has a 1px border-right. That border is the ONLY thing
+ * between the sidebar and the topbar, exactly as designed. Pull the
+ * topbar's left edge over by 1px so the seam is invisible (the border
+ * sits underneath the topbar's edge). */
+@media (min-width: 1025px) {
+    .shell.sb-shown .shell-topbar {
+        left: 231px !important;
+    }
+}
+
+/* Sidebar toggle button — perfect 28×28 circle in every state.
+ * Earlier rules forced .sb-toggle.is-expand to 46×38 (oval) and
+ * .sb-toggle base to 52×36, leaving the button visually heavy and
+ * misaligned with the topbar baseline. Lock to a small circle here. */
+
+.sb-toggle,
+.sb-toggle.is-expand,
+.sb-toggle.is-collapse {
+    width: 28px !important;
+    height: 28px !important;
+    border-radius: 50% !important;
+    padding: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 0 !important;
+    flex: 0 0 auto !important;
+    background: var(--gold-soft) !important;
+    border: 1px solid rgba(141, 101, 40, 0.30) !important;
+    color: var(--gold-deep) !important;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.6),
+        0 3px 8px -4px rgba(141, 101, 40, 0.35) !important;
+}
+
+.sb-toggle:hover {
+    background: var(--gold) !important;
+    border-color: var(--gold-deep) !important;
+    color: var(--text-inv) !important;
+    transform: none !important;
+}
+
+/* Chevron icon rotates instead of changing button dimensions. */
+.sb-toggle svg {
+    transition: transform 0.25s var(--ease-ios);
+}
+
+.sb-toggle.is-collapse svg {
+    transform: rotate(180deg);
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   Auth split layout — animated cobe globe on the left, sign-in card
+   on the right. Mobile collapses to a single column with the card
+   front-and-center; the globe hides at < 980px.
+   ──────────────────────────────────────────────────────────────────── */
+
+.stage.auth-split {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    grid-template-areas: 'hero card' !important;
+    gap: 0 !important;
+    align-items: center !important;
+    min-height: 100dvh !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+}
+
+.stage.auth-split .auth-hero {
+    grid-area: hero !important;
+}
+
+.stage.auth-split .auth-center {
+    grid-area: card !important;
+    display: flex !important;
+    justify-content: center !important;
+    align-items: center !important;
+    width: 100% !important;
+    padding: 32px !important;
+}
+
+.auth-hero {
+    position: relative;
+    z-index: 1;
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+    padding: 32px;
+    overflow: hidden;
+    width: 100%;
+    height: 100%;
+    min-height: 100dvh;
+}
+
+.auth-hero-inner {
+    position: relative;
+    width: 100%;
+    max-width: 560px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 32px;
+}
+
+.auth-hero-copy {
+    text-align: center;
+    max-width: 440px;
+}
+
+.auth-hero-eyebrow {
+    margin: 0 0 12px;
+    font-family: var(--font);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.32em;
+    text-transform: uppercase;
+    color: var(--gold-deep);
+}
+
+.auth-hero-title {
+    margin: 0 0 10px;
+    font-family: var(--font);
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.005em;
+    line-height: 1.2;
+    color: var(--text);
+}
+
+.auth-hero-sub {
+    margin: 0;
+    font-family: var(--font);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.55;
+    color: var(--text-muted);
+}
+
+/* ─── Globe ─────────────────────────────────────────────────────────── */
+
+.globe-wrap {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    max-width: min(var(--globe-size, var(--drawer-w-responsive)), var(--drawer-w-responsive));
+    margin: 0 auto;
+}
+
+.globe-wrap::before {
+    /* Soft gold halo behind the globe — gives the canvas atmospheric
+     * grounding so it doesn't float on a flat surface. */
+    content: '';
+    position: absolute;
+    inset: 8%;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(200, 161, 90, 0.18), transparent 70%);
+    filter: blur(40px);
+    pointer-events: none;
+    z-index: 0;
+}
+
+.stage.auth-split {
+    height: 100dvh !important;
+}
+
+.stage.auth-split .auth-center {
+    min-height: 100dvh !important;
+    padding: var(--space-5) var(--page-pad-x) !important;
+}
+
+.stage.auth-split .auth-card {
+    width: min(100%, calc(var(--drawer-w-responsive) - var(--space-8))) !important;
+    padding: var(--space-6) var(--space-8) !important;
+    border-radius: var(--r-modal) !important;
+    border-color: var(--glass-border) !important;
+    background: linear-gradient(180deg, var(--glass-fill-strong), var(--glass-fill)) !important;
+    box-shadow: var(--shadow-glass) !important;
+    overflow: hidden !important;
+}
+
+.stage.auth-split > .orb-aux {
+    position: absolute !important;
+}
+
+.stage.auth-split .auth-head {
+    margin-bottom: var(--space-5) !important;
+}
+
+.stage.auth-split .auth-head .step {
+    margin-top: var(--space-3) !important;
+}
+
+.stage.auth-split .auth-head .title {
+    margin: var(--space-3) 0 var(--space-2) !important;
+    font-size: var(--fs-section-title) !important;
+    line-height: var(--lh-title) !important;
+}
+
+.stage.auth-split .auth-head .sub,
+.stage.auth-split .footnote {
+    font-size: var(--fs-caption) !important;
+    line-height: var(--lh-body) !important;
+}
+
+.stage.auth-split .login-form-grid {
+    gap: var(--space-3) !important;
+}
+
+.stage.auth-split .login-forgot-row {
+    margin-top: var(--space-2) !important;
+}
+
+.stage.auth-split .login-submit {
+    margin-top: var(--space-4) !important;
+}
+
+.stage.auth-split .divider {
+    gap: var(--space-3) !important;
+    margin: var(--space-4) 0 var(--space-3) !important;
+}
+
+.stage.auth-split .login-credit {
+    margin-top: var(--space-3) !important;
+    line-height: var(--lh-body) !important;
+}
+
+.stage.auth-split .footnote {
+    margin-top: var(--space-3) !important;
+}
+
+.stage.auth-split .app-input-shell {
+    border-radius: var(--r-control) !important;
+    overflow: hidden !important;
+}
+
+.stage.auth-split .app-input {
+    min-height: calc(var(--app-control-lg) - var(--space-2)) !important;
+    border-radius: inherit !important;
+}
+
+.stage.auth-split .auth-hero-inner {
+    max-width: var(--drawer-w-responsive) !important;
+    gap: var(--space-5) !important;
+    transform: translateY(var(--space-3));
+}
+
+.stage.auth-split .globe-wrap {
+    max-width: min(var(--globe-size, var(--drawer-w-responsive)), var(--drawer-w-responsive)) !important;
+}
+
+.stage.auth-split .globe-wrap::before {
+    inset: var(--space-8) !important;
+    background: radial-gradient(circle, var(--gold-glow), transparent 70%) !important;
+    filter: blur(var(--space-10)) !important;
+}
+
+.globe-canvas {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+    contain: layout paint;
+    opacity: 0;
+    transition: opacity 0.6s var(--ease-ios);
+    z-index: 1;
+}
+
+.globe-canvas.is-ready {
+    opacity: 1;
+}
+
+/* ─── Responsive — collapse to card-only at narrow widths ──────────── */
+
+@media (max-width: 980px) {
+    .stage.auth-split {
+        grid-template-columns: 1fr !important;
+        grid-template-areas: 'card' !important;
+        padding: var(--card-pad) !important;
+        overflow-y: auto !important;
+    }
+    .stage.auth-split::before,
+    .stage.auth-split::after {
+        display: none !important;
+    }
+    .stage.auth-split > .orb-aux {
+        display: none !important;
+    }
+    .auth-hero {
+        display: none !important;
+    }
+}
+
+@media (max-width: 600px) {
+    .stage.auth-split .auth-center {
+        padding: 0 !important;
+    }
+    .stage.auth-split .auth-card {
+        width: 100% !important;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    /* Globe auto-spin stops in JS; CSS only removes the fade-in. */
+    .globe-canvas {
+        transition: none;
+    }
+}
+
+/* ─── Sidebar footer / user card — compact ────────────────────────── */
+
+.sb-foot {
+    padding: 8px 10px;
+    border-top: 1px solid var(--glass-border);
+}
+
+.sb-user {
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
+    background: rgba(255, 250, 240, 0.55);
+    border: 1px solid var(--glass-border);
+}
+
+.sb-user-name {
+    font-family: var(--font);
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    line-height: 1.15;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sb-user-role {
+    margin-top: 1px;
+    font-family: var(--font);
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.10em;
+    line-height: 1.2;
+    color: var(--gold-deep);
+    text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Product Norms cell — two-column layout
+   ───────────────────────────────────────────────────────────────────────
+   Left column  (Stock side):  Norms · Actual Pcs · Actual Weight · Diff · Norm Weight
+   Right column (Sales side):  Actual Sale (FY) · Actual Weight · Turn Sales · Turn Weight
+
+   Visual goal: each side reads as its own mini-table inside the cell,
+   with a tight label-value alignment. Stays compact for grids that
+   already have many showroom columns.
+   ═══════════════════════════════════════════════════════════════════════ */
+.ng-stack-2col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    min-width: 220px;
+}
+.ng-stack-2col .ng-col {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 4px 5px 5px;
+    border-radius: 7px;
+    background: rgba(54, 69, 79, 0.03);
+    border: 1px solid rgba(54, 69, 79, 0.06);
+}
+.ng-stack-2col .ng-col-stock {
+    background: rgba(39, 90, 130, 0.045);
+    border-color: rgba(39, 90, 130, 0.12);
+}
+.ng-stack-2col .ng-col-sales {
+    background: rgba(46, 139, 87, 0.045);
+    border-color: rgba(46, 139, 87, 0.13);
+}
+.ng-stack-2col .ng-col-sales.is-zero {
+    background: rgba(192, 57, 43, 0.05);
+    border-color: rgba(192, 57, 43, 0.18);
+}
+.ng-stack-2col .ng-col-sales.is-zero .ng-row-value {
+    color: #a4302a;
+}
+
+.ng-stack-2col .ng-row {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    align-items: stretch;
+    min-width: 0;
+}
+.ng-stack-2col .ng-row-label {
+    font-family: var(--font);
+    font-size: 8.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    line-height: 1.1;
+    /* Center every label inside the 2-col cards (Product / MFG / Cat
+       Norms). Some labels are long enough to fill the row width so they
+       look centered already; this rule makes shorter ones (NORMS,
+       DIFFERENCE, etc.) align the same way for visual consistency
+       across every page that uses this layout. */
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.ng-stack-2col .ng-row-value {
+    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.15;
+    color: var(--text);
+    font-weight: 700;
+    text-align: center;
+    padding: 3px 4px;
+    border-radius: 4px;
+}
+
+/* The norm input keeps its existing editable styling (gold dirty border)
+   but the new layout wraps it inside .ng-row. Override widths so input
+   fills the row value slot. */
+.ng-stack-2col .ng-row-value.ng-stack-norm {
+    width: 100%;
+    font-weight: 600;
+}
+.ng-stack-2col .ng-row-value.ng-stack-norm-ro {
+    background: rgba(54, 69, 79, 0.05);
+}
+
+/* Actual-pcs button (drill link) retains the original blue tint. */
+.ng-stack-2col .ng-row-value.ng-stack-act {
+    color: #234f73;
+    background: linear-gradient(180deg, rgba(39, 90, 130, 0.13), rgba(39, 90, 130, 0.06));
+    border: 1px solid rgba(39, 90, 130, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.62);
+    font-weight: 800;
+    cursor: pointer;
+    appearance: none;
+}
+.ng-stack-2col .ng-row-value.ng-stack-act:hover {
+    background: linear-gradient(180deg, rgba(39, 90, 130, 0.20), rgba(39, 90, 130, 0.10));
+}
+
+/* Diff cell colour scheme (matches single-column variant). */
+.ng-stack-2col .ng-row-value.ng-stack-diff.is-pos {
+    color: #2e6f3f;
+    background: rgba(46, 139, 87, 0.13);
+}
+.ng-stack-2col .ng-row-value.ng-stack-diff.is-neg {
+    color: #a4302a;
+    background: rgba(192, 57, 43, 0.12);
+}
+.ng-stack-2col .ng-row-value.ng-stack-diff.is-zero {
+    color: var(--text-muted);
+    background: rgba(54, 69, 79, 0.05);
+}
+
+/* Stock-side weight + sales-side values get a subtle background so the
+   eye can scan column-wise. */
+.ng-stack-2col .ng-row-value.ng-stack-actwt {
+    color: #234f73;
+    background: rgba(39, 90, 130, 0.06);
+    font-size: 11px;
+}
+.ng-stack-2col .ng-row-value.ng-sale-pcs,
+.ng-stack-2col .ng-row-value.ng-sale-wt {
+    color: #2e6f3f;
+    background: rgba(46, 139, 87, 0.07);
+    font-size: 11px;
+}
+.ng-stack-2col .ng-row-value.ng-turn-pcs,
+.ng-stack-2col .ng-row-value.ng-turn-wt {
+    color: #6b4e0c;
+    background: rgba(200, 161, 90, 0.13);
+    border: 1px solid rgba(200, 161, 90, 0.22);
+    font-size: 11px;
+}
+
+/* Norm weight (calculated) — gold chip styling. */
+.ng-stack-2col .ng-row-value.ng-norm-weight {
+    color: var(--gold-deep);
+    background: rgba(200, 161, 90, 0.12);
+    border: 1px solid rgba(200, 161, 90, 0.22);
+    font-size: 11px;
+    font-weight: 700;
+}
+/* DIFFERENCE row sits at the BOTTOM of the stock side with a separator
+   so it reads as the final "result" line below Norm/Actual/Norm Weight. */
+.ng-stack-2col .ng-row-diff-last {
+    margin-top: 3px;
+    padding-top: 4px;
+    border-top: 1px dashed rgba(39, 90, 130, 0.20);
+}
+
+/* Tighter spacing for grids that already have many showroom columns. */
+@media (max-width: 1280px) {
+    .ng-stack-2col {
+        grid-template-columns: 1fr 1fr;
+        gap: 4px;
+        min-width: 200px;
+    }
+    .ng-stack-2col .ng-col { padding: 3px 4px; gap: 2px; }
+    .ng-stack-2col .ng-row-label { font-size: 8px; letter-spacing: 0.04em; }
+    .ng-stack-2col .ng-row-value { font-size: 11px; padding: 2px 3px; }
+}
+
+/* On very narrow viewports drop to a stacked single-column layout so
+   columns don't compress below readability. */
+@media (max-width: 768px) {
+    .ng-stack-2col {
+        grid-template-columns: 1fr;
+        min-width: 0;
+    }
 }

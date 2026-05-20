@@ -7,7 +7,7 @@ import {
     IconCalendar, IconRotate, IconSearch, IconDownload, IconReports,
     IconExpand,
 } from '../../components/ui/Icons.jsx';
-import { Pagination } from '../../components/ui/Pagination.jsx';
+import { AppButton, AppInput, AppPagination } from '../../components/shared/index.js';
 import { AsyncTableRegion } from '../../components/ui/AsyncTableRegion.jsx';
 import { AsyncContentRegion, CardGridSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import { TableSkeleton } from '../../components/ui/TableSkeleton.jsx';
@@ -49,16 +49,19 @@ const fmtN     = (n) => Number(n || 0).toLocaleString('en-IN');
 const fmtRs    = (n) => compactRs(n);
 const fmtRsFull = (n) => fullRs(n);
 
-/* Cat label / color / route maps */
+/* Cat label / color / route maps — colors come from design tokens so
+ * the chart-series palette inherits light/dark theme and stays
+ * consistent with the rest of the system. See
+ * docs/design-system/DESIGN_SYSTEM.md. */
 const CAT_META = {
-    'gold-plain':        { label: 'Gold Plain', short: 'gold-plain', color: '#c89537', route: '/sales/gold-plain' },
-    'diamond-jewellery': { label: 'Diamond',    short: 'diamond',    color: '#4f46e5', route: '/sales/diamond' },
-    'pjws':              { label: 'PJWS',       short: 'pjws',       color: '#e11d48', route: '/sales/pjws' },
-    'others':            { label: 'Others',     short: 'other',      color: '#64748b', route: '/sales/other' },
+    'gold-plain':        { label: 'Gold Plain', short: 'gold-plain', color: 'var(--gold)',       route: '/sales/gold-plain' },
+    'diamond-jewellery': { label: 'Diamond',    short: 'diamond',    color: 'var(--sapphire)',   route: '/sales/diamond' },
+    'pjws':              { label: 'PJWS',       short: 'pjws',       color: 'var(--ruby)',       route: '/sales/pjws' },
+    'others':            { label: 'Others',     short: 'other',      color: 'var(--text-muted)', route: '/sales/other' },
 };
 const CAT_ORDER  = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
 const CAT_LABEL  = (slug) => CAT_META[slug]?.label || slug;
-const CAT_COLOR  = (slug) => CAT_META[slug]?.color || '#999';
+const CAT_COLOR  = (slug) => CAT_META[slug]?.color || 'var(--text-muted)';
 
 /* ─── Tiny presentational components ───────────────────────────────── */
 
@@ -72,7 +75,7 @@ const GrowthPill = ({ pct, size = 11 }) => {
         return <span style={{ color: 'var(--text-muted)', fontSize: size }}>▬ flat</span>;
     }
     const up = n > 0;
-    const color = up ? '#16a34a' : '#dc2626';
+    const color = up ? 'var(--emerald)' : 'var(--ruby)';
     return (
         <span style={{ color, fontSize: size, fontWeight: 600, fontFamily: 'var(--font)' }}>
             {up ? '▲' : '▼'} {Math.abs(n).toFixed(1)}%
@@ -84,10 +87,10 @@ const GrowthPill = ({ pct, size = 11 }) => {
 const CategoryMixBar = ({ cats = [], height = 8 }) => {
     const total = cats.reduce((acc, c) => acc + (c.value || 0), 0);
     if (total <= 0) {
-        return <div style={{ height, background: '#eef0f3', borderRadius: 999 }} />;
+        return <div style={{ height, background: 'var(--bg-deep)', borderRadius: 999 }} />;
     }
     return (
-        <div style={{ display: 'flex', height, borderRadius: 999, overflow: 'hidden', background: '#eef0f3' }}>
+        <div style={{ display: 'flex', height, borderRadius: 999, overflow: 'hidden', background: 'var(--bg-deep)' }}>
             {CAT_ORDER.map((slug) => {
                 const c = cats.find((x) => x.slug === slug);
                 const pct = c?.pct ?? (total > 0 ? ((c?.value || 0) / total) * 100 : 0);
@@ -142,12 +145,14 @@ const branchCode = (row) => {
     return String(row?.name || '').split('—')[0].trim();
 };
 
-/** Section header used between blocks. */
+/** Section header used between blocks. fontSize comes from the label
+ * token (--fs-label, ~12.2px) — previously 8.5px which failed
+ * accessibility (see docs/design-system/ACCESSIBILITY.md). */
 const SectionHeader = ({ accent = 'var(--text-muted)', children }) => (
     <h3 style={{
         margin: '0 0 6px',
         fontFamily: 'var(--font)', fontWeight: 600,
-        fontSize: 8.5, letterSpacing: '0.22em',
+        fontSize: 'var(--fs-label)', letterSpacing: 'var(--ls-label)',
         textTransform: 'uppercase', color: accent,
         lineHeight: 1.5,
     }}>{children}</h3>
@@ -442,10 +447,15 @@ export const SalesDashboard = () => {
             <section className="rise d2 sales-range-controls" style={{ marginBottom: 18 }}>
                 <SalesDateField label="From" value={from} onChange={setFrom} />
                 <SalesDateField label="To" value={to} onChange={setTo} />
-                <button className="btn btn-ghost" onClick={loadCore} disabled={busy}
-                        style={{ padding: '11px 16px', fontSize: 11 }}>
-                    <IconRotate size={13}/> {busy ? 'Loading…' : 'Refresh'}
-                </button>
+                <AppButton
+                    variant="ghost"
+                    size="sm"
+                    onClick={loadCore}
+                    loading={busy}
+                    icon={<IconRotate size={13}/>}
+                >
+                    {busy ? 'Loading…' : 'Refresh'}
+                </AppButton>
             </section>
 
             {/* ═══════════════════════════════════════════════════════════ */}
@@ -537,7 +547,7 @@ export const SalesDashboard = () => {
                             return (
                                 <div key={slug} style={{
                                     padding: '10px 12px', border: '1px solid var(--border)',
-                                    borderRadius: 8, background: '#fff',
+                                    borderRadius: 8, background: 'var(--bg-soft)',
                                 }}>
                                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
                                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -572,13 +582,13 @@ export const SalesDashboard = () => {
                     everything below when pulse data arrives. */}
                 <div style={{ minHeight: 140, marginTop: 14 }}>
                 {pulse?.comparable && (
-                    <div className="panel" style={{ padding: 14, background: '#fffbf2' }}>
+                    <div className="panel" style={{ padding: 14, background: 'var(--surface-2)' }}>
                         <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase',
                                       letterSpacing: '0.24em', marginBottom: 4, fontWeight: 600 }}>
                             Fair growth (only old showrooms counted)
                         </div>
                         <div className="sales-compare-grid">
-                            <div style={{ padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 8, background: '#fff' }}>
+                            <div style={{ padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg-soft)' }}>
                                 <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
                                     MoM · {pulse.comparable.mom.branchCount} showrooms in both windows
                                 </div>
@@ -591,7 +601,7 @@ export const SalesDashboard = () => {
                                     <GrowthPill pct={pulse.comparable.mom.growth.value} size={13} />
                                 </div>
                             </div>
-                            <div style={{ padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 8, background: '#fff' }}>
+                            <div style={{ padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg-soft)' }}>
                                 <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
                                     YoY · {pulse.comparable.yoy.branchCount} showrooms in both windows
                                 </div>
@@ -625,10 +635,15 @@ export const SalesDashboard = () => {
                     </div>
                     <div className="sales-range-controls sales-inline-date-controls">
                         <SalesDateField label="Date" value={dailyDate} onChange={setDailyDate} />
-                        <button className="btn btn-ghost" onClick={() => loadDaily(dailyDate)} disabled={busyDaily}
-                                style={{ padding: '11px 16px', fontSize: 11 }}>
-                            <IconRotate size={13}/> {busyDaily ? 'Loading...' : 'Refresh'}
-                        </button>
+                        <AppButton
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => loadDaily(dailyDate)}
+                            loading={busyDaily}
+                            icon={<IconRotate size={13}/>}
+                        >
+                            {busyDaily ? 'Loading…' : 'Refresh'}
+                        </AppButton>
                     </div>
                 </div>
 
@@ -799,11 +814,11 @@ export const SalesDashboard = () => {
                                             <td className="num" title={fmtRsFull(d.avgTicket)}>{fmtRs(d.avgTicket)}</td>
                                         </tr>
                                         {isOpen && (
-                                            <tr style={{ background: '#fafbfc' }}>
+                                            <tr style={{ background: 'var(--bg-soft)' }}>
                                                 <td colSpan={5}>
                                                     <div style={{ padding: '8px 6px 12px' }}>
-                                                        <div style={{ fontSize: 9.5, color: 'var(--text-muted)',
-                                                                       textTransform: 'uppercase', letterSpacing: '0.22em',
+                                                        <div style={{ fontSize: 'var(--fs-label)', color: 'var(--text-muted)',
+                                                                       textTransform: 'uppercase', letterSpacing: 'var(--ls-label)',
                                                                        marginBottom: 8, fontWeight: 600 }}>
                                                             {prettyDate(d.date)} — showroom breakdown
                                                         </div>
@@ -813,7 +828,7 @@ export const SalesDashboard = () => {
                                                             </div>
                                                         ) : detail?.branches?.length ? (
                                                             <div className="table-wrap" style={{ overflowX: 'auto', maxWidth: '100%' }}>
-                                                                <table className="data-table" style={{ background: '#fff' }}>
+                                                                <table className="data-table" style={{ background: 'var(--bg-soft)' }}>
                                                                 <thead>
                                                                     <tr>
                                                                         <th>Showroom</th>
@@ -856,7 +871,7 @@ export const SalesDashboard = () => {
                                                                                 <td>
                                                                                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 200 }}>
                                                                                         <CategoryMixBar cats={b.byCategory || []} height={8} />
-                                                                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', fontSize: 10.5, lineHeight: 1.3 }}>
+                                                                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', fontSize: 'var(--fs-label)', lineHeight: 1.3 }}>
                                                                                             {chips.length === 0 && (
                                                                                                 <span style={{ color: 'var(--text-muted)' }}>—</span>
                                                                                             )}
@@ -894,7 +909,7 @@ export const SalesDashboard = () => {
                         </tbody>
                         {dailyTrendWithTotal.list.length > 0 && (
                             <tfoot>
-                                <tr style={{ background: '#f8fafc', fontWeight: 700 }}>
+                                <tr style={{ background: 'var(--bg-deep)', fontWeight: 700 }}>
                                     <td><strong>TOTAL ({dailyTrendWithTotal.list.length} days)</strong></td>
                                     <td className="num">{fmtN(dailyTrendWithTotal.total.pieces)}</td>
                                     <td className="num">{fmtN(dailyTrendWithTotal.total.bills)}</td>
@@ -962,11 +977,11 @@ export const SalesDashboard = () => {
                                             <td className="num" title={fmtRsFull(t.avgTicket)}>{fmtRs(t.avgTicket)}</td>
                                         </tr>
                                         {open && (
-                                            <tr style={{ background: '#fafbfc' }}>
+                                            <tr style={{ background: 'var(--bg-soft)' }}>
                                                 <td colSpan={5}>
                                                     <div style={{ padding: '8px 6px 12px' }}>
-                                                        <div style={{ fontSize: 9.5, color: 'var(--text-muted)',
-                                                                       textTransform: 'uppercase', letterSpacing: '0.22em',
+                                                        <div style={{ fontSize: 'var(--fs-label)', color: 'var(--text-muted)',
+                                                                       textTransform: 'uppercase', letterSpacing: 'var(--ls-label)',
                                                                        marginBottom: 8, fontWeight: 600 }}>
                                                             {prettyMonth(t.month)} — breakdown
                                                         </div>
@@ -991,7 +1006,7 @@ export const SalesDashboard = () => {
                         </tbody>
                         {trendWithTotal.list.length > 0 && (
                             <tfoot>
-                                <tr style={{ background: '#f8fafc', fontWeight: 700 }}>
+                                <tr style={{ background: 'var(--bg-deep)', fontWeight: 700 }}>
                                     <td><strong>TOTAL (13 months)</strong></td>
                                     <td className="num">{fmtN(trendWithTotal.total.pieces)}</td>
                                     <td className="num">{fmtN(trendWithTotal.total.bills)}</td>
@@ -1015,9 +1030,14 @@ export const SalesDashboard = () => {
                         <p>Newest month first. Chevron → main-category mix; code → showroom profile.</p>
                     </div>
                     {allowExport && (
-                        <button className="btn-download" onClick={exportBranchesGrid}>
-                            <IconDownload size={13}/> Download CSV
-                        </button>
+                        <AppButton
+                            variant="secondary"
+                            size="sm"
+                            onClick={exportBranchesGrid}
+                            icon={<IconDownload size={13}/>}
+                        >
+                            Download CSV
+                        </AppButton>
                     )}
                 </div>
                 <div
@@ -1099,7 +1119,7 @@ export const SalesDashboard = () => {
                                             </td>
                                         </tr>
                                         {open && (
-                                            <tr className="sales-grid-expand" style={{ background: '#fafbfc' }}>
+                                            <tr className="sales-grid-expand" style={{ background: 'var(--bg-soft)' }}>
                                                 <td colSpan={gridMonths.length + 2}>
                                                     <div style={{ padding: '8px 6px 12px' }}>
                                                         <SalesShowroomTrendExpand
@@ -1123,7 +1143,7 @@ export const SalesDashboard = () => {
                         </tbody>
                         {grid?.monthlyTotals?.length > 0 && (
                             <tfoot>
-                                <tr style={{ background: '#f1f5f9', fontWeight: 700 }}>
+                                <tr style={{ background: 'var(--bg-deep)', fontWeight: 700 }}>
                                     <td><strong>TOTAL</strong></td>
                                     {grid.monthlyTotals.map((m) => (
                                         <td key={m.month} className="num" title={fmtRsFull(m.value)}>{fmtRs(m.value)}</td>
@@ -1157,23 +1177,34 @@ export const SalesDashboard = () => {
                                     onClick={() => setRsSortBy('avg_ticket')}>Avg ticket</button>
                         </div>
                     </div>
-                    <label className="date-field" style={{ flex: 2, minWidth: 220 }}>
-                        <span>Search RSO</span>
-                        <div className="search-control">
-                            <input type="text" placeholder="RSO name..."
-                                   value={rsQ} onChange={(e) => setRsQ(e.target.value)} />
-                            <span><IconSearch size={14}/></span>
-                        </div>
-                    </label>
-                    <button className="btn btn-ghost" onClick={() => loadRs(rsPage)} disabled={busyRs}
-                            style={{ padding: '11px 16px', fontSize: 11 }}>
-                        <IconRotate size={13}/> {busyRs ? 'Loading…' : 'Reload'}
-                    </button>
+                    <div style={{ flex: 2, minWidth: 220 }}>
+                        <AppInput
+                            label="Search RSO"
+                            placeholder="RSO name…"
+                            value={rsQ}
+                            onChange={setRsQ}
+                            prefix={<IconSearch size={14}/>}
+                        />
+                    </div>
+                    <AppButton
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => loadRs(rsPage)}
+                        loading={busyRs}
+                        icon={<IconRotate size={13}/>}
+                    >
+                        {busyRs ? 'Loading…' : 'Reload'}
+                    </AppButton>
                     {allowExport && (
-                        <button className="btn-download" onClick={exportRsos}
-                                disabled={busyExport === 'rsos'}>
-                            <IconDownload size={13}/> {busyExport === 'rsos' ? 'Exporting…' : 'Download CSV'}
-                        </button>
+                        <AppButton
+                            variant="secondary"
+                            size="sm"
+                            onClick={exportRsos}
+                            loading={busyExport === 'rsos'}
+                            icon={<IconDownload size={13}/>}
+                        >
+                            {busyExport === 'rsos' ? 'Exporting…' : 'Download CSV'}
+                        </AppButton>
                     )}
                 </div>
 <AsyncTableRegion
@@ -1190,9 +1221,14 @@ export const SalesDashboard = () => {
                         </div>
                     ) : null}
                     footer={rs && rs.total > 0 ? (
-                        <Pagination page={rs.page} pages={rs.pages} total={rs.total}
-                                    perPage={rs.perPage} onPage={handleRsPage}
-                                    onPerPage={(v) => { setRsPage(1); setRsPerPage(v); }} />
+                        <AppPagination
+                            currentPage={rs.page}
+                            totalPages={rs.pages}
+                            totalItems={rs.total}
+                            pageSize={rs.perPage}
+                            onPageChange={handleRsPage}
+                            onPageSizeChange={(v) => { setRsPage(1); setRsPerPage(v); }}
+                        />
                     ) : null}
                     renderTable={() => (
                         <table className="data-table sales-rso-table">
@@ -1222,7 +1258,7 @@ export const SalesDashboard = () => {
                                                     <span title={r.currentBranch.name || r.currentBranch.code}
                                                           style={{
                                                               display: 'inline-block', padding: '2px 7px',
-                                                              background: '#f1f5f9', borderRadius: 4,
+                                                              background: 'var(--bg-deep)', borderRadius: 4,
                                                               fontSize: 11, fontWeight: 600,
                                                           }}>{r.currentBranch.code}</span>
                                                 ) : <span style={{ color: 'var(--text-muted)' }}>—</span>}

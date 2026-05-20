@@ -351,11 +351,14 @@ export const byCategory = async (req, res) => {
         const dashboardUnitExpr = numericExprFor(cols.slabWeight);
         const netMetricExpr = cat === 'diamond' ? '0::numeric' : dashboardUnitExpr;
         const caratMetricExpr = cat === 'diamond' ? dashboardUnitExpr : '0::numeric';
+        const stockValueCol = findColumn(allCols, ['Stock_Value', 'stock_value'], ['^stock_?value$']);
+        const stockValueExpr = numericExprFor(stockValueCol);
 
         const metricsRes = await pool.query(
             `SELECT COUNT(*)::int AS pieces,
                     COALESCE(SUM(${netMetricExpr}), 0)::float AS net_weight,
-                    COALESCE(SUM(${caratMetricExpr}), 0)::float AS carat
+                    COALESCE(SUM(${caratMetricExpr}), 0)::float AS carat,
+                    COALESCE(SUM(${stockValueExpr}), 0)::float AS stock_value
                FROM stock_snapshots ${whereSql}`,
             params,
         );
@@ -388,6 +391,7 @@ export const byCategory = async (req, res) => {
                 pieces: Number(metrics.pieces) || 0,
                 netWeight: Number(metrics.net_weight) || 0,
                 carat: Number(metrics.carat) || 0,
+                stockValue: Number(metrics.stock_value) || 0,
             },
             filterColumns: {
                 product: cols.product,

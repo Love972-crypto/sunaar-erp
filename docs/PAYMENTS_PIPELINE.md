@@ -57,6 +57,32 @@ unique_customer_id = branch_code + '/' + customer_id
 
 A customer's MSSQL `customer_id` is unique only within their home showroom. Combining with the resolved `branch_code` makes it system-unique and rename-safe.
 
+### 1.4a Cross-FY returns — `bill_fy_year` from earliest occurrence
+
+A return can happen in a different FY than the original sale. Example: bill cut on **31-Mar-2026 (FY 2025)**, returned on **19-May-2026 (FY 2026)**. If we use each row's own `fy_year`, the sale and return rows would get DIFFERENT `unique_bill_id`s — they wouldn't net together.
+
+**Fix**: `unique_bill_id` uses the bill's CANONICAL FY, derived from the earliest occurrence of that (branch, invoice_no) **across both tables**. Implemented in `payments.v_bill_origin`:
+
+```sql
+SELECT branch_code,
+       invoice_no,
+       MIN(d) AS first_bill_date,
+       CASE WHEN EXTRACT(MONTH FROM MIN(d)) >= 4
+            THEN EXTRACT(YEAR  FROM MIN(d))::int
+            ELSE EXTRACT(YEAR  FROM MIN(d))::int - 1
+       END AS bill_fy_year
+  FROM (
+    SELECT branch_code, invoice_no, invoice_date AS d FROM payments.collections+branches
+    UNION ALL
+    SELECT branch_code, invno,      sale_date    AS d FROM sales.transactions+branches
+  )
+ GROUP BY branch_code, invoice_no
+```
+
+Both `payments.v_collections` and `sales.v_transactions` LEFT-JOIN this helper so every row (whether sale or return, whether from sales or payments) of the same bill gets the SAME `unique_bill_id`. Cross-FY returns now net together in both `payments.v_bill_net` and `sales.v_bill_net`.
+
+`bill_first_date` and `bill_fy_year` are also surfaced on every row so the dashboard can show "this is a return of a bill originally cut on 15-Apr-2026" type context.
+
 ### 1.5 Where to find them
 
 All VIEWs live in `backend/db/payments-views.sql`:
@@ -92,40 +118,52 @@ Both rows share the same `invoice_no` and therefore the same `unique_bill_id`.
 | **Fully returned bills**| Bills where `Net = 0` but `Gross > 0`              |
 | **Partial return bills**| Bills where `Gross > Net > 0`                      |
 
-### 2.2 Why we use `total_paid` (SUM of mode columns) — not `SUM(invoice_amt)`
+### 2.2 The `sp_PaymentWiseCollection` SP does NOT emit return rows
 
-The SP `sp_PaymentWiseCollection` returns ONE ROW PER VOUCHER for a bill. A bill paid in 5 separate vouchers → 5 rows. Each row carries a fragment of the bill amount in the relevant mode column (`gep`, `cash`, etc.).
+**Critical asymmetry**: On the SALES side, a returned bill has two rows — `qty=+1` for the original sale and `qty=-1` for the return. On the PAYMENTS side, the SP only ever emits the original sale voucher(s). The return event never produces a payment-side row.
 
-The `invoice_amt` column behaviour is ambiguous across schemas — it may be the **per-voucher amount** OR the **full bill amount repeated on every row**. If it's the latter, `SUM(invoice_amt)` will multiply by the row count and inflate totals by lakhs/crores when aggregating across many bills.
+This means `SUM(invoice_amt)` and `SUM(mode columns)` over `payments.collections` will ALWAYS overcount returned bills, because the original sale's positive payment row sits there permanently with no negative counterpart.
 
-**The mathematically safe number is `total_paid`**:
+### 2.3 The fix — pull return values FROM SALES into the payment net
 
-```
-total_paid(bill) = SUM(app) + SUM(cash) + SUM(cc) + SUM(cheque) + SUM(cn)
-                 + SUM(credit) + SUM(neft) + SUM(upi) + SUM(adv) + SUM(bok)
-                 + SUM(coa) + SUM(gep) + SUM(grn) + SUM(ibt) + SUM(sep) + SUM(sls)
-```
+The view `payments.v_bill_net` has a CTE that aggregates returns from `sales.transactions` per `unique_bill_id` and LEFT-JOINs them onto every payment bill. New columns:
 
-Sums each mode column across all voucher rows of the bill. Returns flow as negative naturally because mode columns are signed. No double-count risk.
+| Column                  | Definition                                                  |
+|-------------------------|-------------------------------------------------------------|
+| `total_paid`            | SUM of all 16 mode columns on payments side (always positive — SP has no returns) |
+| `sales_return_value`    | SUM(`LEAST(qty, 0) × finalsalepricewithtax`) — negative when bill has any return |
+| `net_corrected`         | `total_paid + sales_return_value` — sales-matched net                              |
+| `has_return`            | Sourced from sales — true if any qty=-1 row exists                                |
+| `is_fully_returned`     | Sourced from sales — true if `SUM(qty × fsp) = 0`                                  |
+| `is_partial_return`     | Sourced from sales — true if net > 0 but returns exist                            |
 
-`total_paid` lives on `payments.v_bill_net`. The dashboard's Reconciliation panel uses it. The legacy `net_invoice_amt` (`SUM(invoice_amt)`) is still surfaced for debugging only.
+**Worked example — INVNO 982 at DLK** (return on 19-May-2026):
 
-### 2.3 Reconciliation against sales
+| Field                  | Value                                                  |
+|------------------------|--------------------------------------------------------|
+| Sale rows in sales     | `qty=+1, fsp=35113` (original) + `qty=-1, fsp=35113` (return) |
+| Payment rows           | one voucher row, `gep=35113` (no return row from SP)  |
+| `total_paid`           | `+35113`                                               |
+| `sales_return_value`   | `LEAST(-1 × 35113, 0) = -35113`                        |
+| `net_corrected`        | `35113 + (-35113) = 0` ✓ matches sales `net_value=0`  |
 
-Sales side's authoritative value is `SUM(qty × finalsalepricewithtax)` per bill (qty is signed: +1 sale, −1 return). The dashboard's Reconciliation panel compares:
+### 2.4 What the dashboard shows
 
-| Side       | Source                                                            |
-|------------|-------------------------------------------------------------------|
-| Sales      | `SUM(qty × finalsalepricewithtax)` from `sales.v_bill_net.net_value` |
-| Payments   | `SUM` of all 16 mode columns from `payments.v_bill_net.total_paid` |
-| Diff       | Sales Net − Payments Net                                          |
+| KPI                     | Computation                                              |
+|-------------------------|----------------------------------------------------------|
+| **Gross**               | `SUM(total_paid)` — what came in via payments            |
+| **Returns**             | `SUM(sales_return_value)` — pulled from sales side       |
+| **Net**                 | `SUM(net_corrected)` — gross + returns, matches sales net |
+| **Fully returned bills**| Sales-anchored — `is_fully_returned = true`              |
+| **Partial return bills**| Sales-anchored — `is_partial_return = true`              |
 
-A non-zero `diff` indicates one of:
-- Bills present in sales but not in payments (sync lag, MSSQL gap)
-- Bills present in payments but not in sales (rare, usually a data integrity issue)
-- Per-bill value mismatch (look at `match_status='DIFF'` in `sales.v_bill_payment_check`)
+The Reconciliation panel shows Sales Side vs Payments Side. With the fix, the two should match within ₹1 for bills present in both tables. Diff > 0 means bills are missing on one side (usually a sync lag).
 
-`is_fully_returned` and `has_return` flags are **anchored on `total_paid`** rather than `invoice_amt` — so SP quirks in `invoice_amt` sign don't corrupt the status.
+### 2.5 Mode-level returns (known limitation)
+
+The sales table does not record WHICH payment mode was refunded. So per-mode views (GEP, SLS, Advance, Booking, Customer Order, Others) show their column SUM as gross — there's no per-mode return correction. The dashboard view (all collections) is the only one with sales-matched net.
+
+If the business needs per-mode net, it must come from the source system (MSSQL needs to start emitting return rows in `sp_PaymentWiseCollection`).
 
 ### 2.2 The Gross / Net toggle
 
@@ -219,6 +257,33 @@ Defined in `backend/src/services/paymentsHealing.service.js`.
 | `payments.branch_day_sync`     | Presence tracker — one row per `(date, branch)`                  |
 | `payments.branch_heal_queue`   | Auto-healing queue with backoff state                            |
 | `payments.system_flags`        | One-shot migrations (e.g. initial backfill marker)               |
+
+### 4.1a Analytical views (matview cache layer)
+
+Three views are MATERIALIZED — PG caches the aggregated result so the
+dashboard reads finish in milliseconds instead of seconds:
+
+| Matview                     | What it stores                                                 |
+|-----------------------------|----------------------------------------------------------------|
+| `payments.v_bill_origin`    | Earliest occurrence date + FY year per (branch, invoice_no)    |
+| `sales.v_bill_net`          | One row per `unique_bill_id` with net qty/value (sales side)   |
+| `payments.v_bill_net`       | One row per `unique_bill_id` with `total_paid` + sales-side return correction → `net_corrected` |
+
+**Refresh cadence**: triggered by the JS layer after every sync — intraday
+cron (~10 min), midnight cron, manual sync, report-trigger save. Uses
+`REFRESH MATERIALIZED VIEW CONCURRENTLY` so readers see old data during
+the rebuild (no downtime). Throttled to one refresh per 30 seconds to
+handle bursts.
+
+**Boot behaviour**: `CREATE MATERIALIZED VIEW IF NOT EXISTS` — the view
+is created (and populated) only on the first boot after this deploy.
+Subsequent boots skip the create and reuse the existing data. Schema
+changes require manual `DROP MATERIALIZED VIEW <name> CASCADE;` + restart
+to force a rebuild with the new definition.
+
+The light views `payments.v_collections`, `sales.v_transactions`,
+`sales.v_bill_payment_check` remain as regular `CREATE OR REPLACE VIEW`
+— they're cheap row-level projections / joins.
 
 ### 4.2 Columns in `payments.collections`
 
@@ -336,7 +401,72 @@ The Node server has a transient-error retry: socket drops, `ECONNCLOSED`, `ETIME
 
 Heal cron picks up any cells the cron missed.
 
-### 6.6 "I need to wipe and re-sync a single date"
+### 6.6 "I need to investigate one specific bill"
+
+Drop into pgAdmin and run for the target invoice (replace `982` / `DLK`):
+
+```sql
+-- All sales-side rows for this invoice
+SELECT 'SALES' AS source,
+       sale_date, branch_code, invno, tagid, qty, finalsalepricewithtax,
+       fy_year, bill_fy_year, bill_first_date, unique_bill_id, rsoname
+  FROM sales.v_transactions
+ WHERE invno = '982'
+   AND branch_code = 'DLK'
+ ORDER BY sale_date, tagid;
+
+-- All payments-side rows for this invoice
+SELECT 'PAYMENTS' AS source,
+       invoice_date, branch_code, invoice_no, doc_id, customer_id,
+       fy_year, bill_fy_year, bill_first_date, unique_bill_id,
+       invoice_amt,
+       (COALESCE(app,0)+COALESCE(cash,0)+COALESCE(cc,0)+COALESCE(cheque,0)+
+        COALESCE(cn,0)+COALESCE(credit,0)+COALESCE(neft,0)+COALESCE(upi,0)+
+        COALESCE(adv,0)+COALESCE(bok,0)+COALESCE(coa,0)+COALESCE(gep,0)+
+        COALESCE(grn,0)+COALESCE(ibt,0)+COALESCE(sep,0)+COALESCE(sls,0))
+            AS row_modes_sum
+  FROM payments.v_collections
+ WHERE invoice_no = '982'
+   AND branch_code = 'DLK'
+ ORDER BY invoice_date, doc_id;
+
+-- Bill-level net (sale + return collapsed)
+SELECT 'SALES_NET' AS source,
+       unique_bill_id, branch_code, invno,
+       first_date, last_date, bill_first_date,
+       net_qty, net_value, gross_value, return_value,
+       is_fully_returned, is_partial_return
+  FROM sales.v_bill_net
+ WHERE invno = '982' AND branch_code = 'DLK'
+UNION ALL
+SELECT 'PAYMENTS_NET' AS source,
+       unique_bill_id, branch_code, invoice_no AS invno,
+       first_date, last_date, bill_first_date,
+       NULL AS net_qty, total_paid AS net_value, total_paid_gross AS gross_value,
+       (total_paid - total_paid_gross) AS return_value,
+       is_fully_returned, is_partial_return
+  FROM payments.v_bill_net
+ WHERE invoice_no = '982' AND branch_code = 'DLK';
+
+-- Cross-check row
+SELECT * FROM sales.v_bill_payment_check
+ WHERE invno = '982' AND branch_code = 'DLK';
+```
+
+What to look for:
+
+- **`bill_first_date`** should be the ORIGINAL sale date (not the return date)
+- **`unique_bill_id`** must be identical across SALES and PAYMENTS rows — that's how netting works
+- In `SALES`: `qty=+1` rows are the sale lines, `qty=-1` rows are the returns
+- In `PAYMENTS`: positive `row_modes_sum` rows are the sale vouchers, negative ones are the refund vouchers
+- The bill-level `net_value` (sales) and `total_paid` (payments) should match within ₹1
+- `match_status = 'MATCH'` in `v_bill_payment_check` confirms the bill is balanced
+
+If `match_status = 'DIFF'`:
+- Look at the row-level data — is a sale row missing in payments? Or a return row missing in sales?
+- If returns are missing on one side, the sync for that date probably failed — re-run the day via `/api/payments/sync-month` or by re-running the Reports → Payment-Wise Collection for that date range.
+
+### 6.7 "I need to wipe and re-sync a single date"
 
 ```sql
 -- Before:

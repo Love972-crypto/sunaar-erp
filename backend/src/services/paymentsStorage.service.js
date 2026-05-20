@@ -23,21 +23,50 @@ const SCHEMA_SQL_PATH = path.join(__dirname, '..', '..', 'db', 'payments-schema.
 const VIEWS_SQL_PATH  = path.join(__dirname, '..', '..', 'db', 'payments-views.sql');
 
 let schemaReady = false;
+/* In-flight setup promise — when ensureSchema is called concurrently
+   (cron boots in background while first HTTP request lands), both
+   callers share the SAME in-flight promise instead of triggering two
+   parallel matview creations. Failure resets the lock so retries are
+   possible. */
+let schemaReadyPromise = null;
 
 export const ensureSchema = async () => {
     if (schemaReady) return;
+    /* Share the in-flight promise with concurrent callers. */
+    if (schemaReadyPromise) return schemaReadyPromise;
+    schemaReadyPromise = runSetup().finally(() => {
+        /* If setup failed, drop the promise so a retry can re-attempt. */
+        if (!schemaReady) schemaReadyPromise = null;
+    });
+    return schemaReadyPromise;
+};
+
+const runSetup = async () => {
+    const t0 = Date.now();
     const sql = await fs.readFile(SCHEMA_SQL_PATH, 'utf8');
     await pool.query(sql);
+    console.log(`[payments-schema] tables/partitions ready (${Date.now() - t0}ms)`);
 
-    /* Apply rename-safe analytical VIEWs (payments + sales). Idempotent
-       via CREATE OR REPLACE. The sales views read from sales.transactions
-       which is owned by the sales pipeline; the JOIN to branches is the
-       only cross-schema dependency. */
+    /* Apply analytical VIEWs (payments + sales).
+       - Regular views: CREATE OR REPLACE — cheap, always recreated
+       - Materialized views: CREATE MATERIALIZED VIEW IF NOT EXISTS —
+         populated on first deploy, kept across boots
+       Hostinger PG may apply a default `statement_timeout` that kills
+       a multi-minute CREATE MATERIALIZED VIEW. We disable it for this
+       session so matview creation can run to completion. */
+    const t1 = Date.now();
+    const client = await pool.connect();
     try {
+        await client.query('SET statement_timeout = 0');
+        await client.query('SET idle_in_transaction_session_timeout = 0');
         const viewsSql = await fs.readFile(VIEWS_SQL_PATH, 'utf8');
-        await pool.query(viewsSql);
+        console.log('[payments-schema] applying views SQL (this may take a minute on first deploy while matviews populate)...');
+        await client.query(viewsSql);
+        console.log(`[payments-schema] views ready (${Date.now() - t1}ms)`);
     } catch (e) {
         console.warn('[payments-schema] views skipped:', e.message);
+    } finally {
+        client.release();
     }
 
     /* system_flags = shared infra for one-shot migrations. Mirrors
@@ -94,6 +123,43 @@ export const ensureSchema = async () => {
     }
 
     schemaReady = true;
+};
+
+/** Refresh the three heavy materialized views used by the payments
+ *  dashboard. Concurrent — readers see the old data until the rebuild
+ *  is complete, no downtime. Order matters: v_bill_origin first (the
+ *  others LEFT-JOIN through it), then the two bill_net matviews.
+ *
+ *  Call after each sync (intraday cron, midnight cron, manual sync,
+ *  report-trigger save). On a fresh deploy where the matviews have
+ *  just been created (already populated by PG), this is a no-op. */
+let lastRefreshAt = 0;
+const REFRESH_MIN_INTERVAL_MS = 30_000;   // throttle in case multiple syncs land in <1s
+
+export const refreshAnalyticsCache = async ({ force = false } = {}) => {
+    if (!force && Date.now() - lastRefreshAt < REFRESH_MIN_INTERVAL_MS) return;
+    lastRefreshAt = Date.now();
+    const t0 = Date.now();
+    try {
+        await pool.query('REFRESH MATERIALIZED VIEW CONCURRENTLY payments.v_bill_origin');
+        await pool.query('REFRESH MATERIALIZED VIEW CONCURRENTLY sales.v_bill_net');
+        await pool.query('REFRESH MATERIALIZED VIEW CONCURRENTLY payments.v_bill_net');
+        console.log(`[payments-analytics] matviews refreshed in ${Date.now() - t0}ms`);
+    } catch (e) {
+        /* CONCURRENT REFRESH requires a UNIQUE index AND a previously
+           populated matview. On first deploy these prereqs may be missing —
+           fall back to non-concurrent refresh which blocks reads briefly
+           but always works. */
+        console.warn(`[payments-analytics] concurrent refresh failed (${e.message}); retrying non-concurrent`);
+        try {
+            await pool.query('REFRESH MATERIALIZED VIEW payments.v_bill_origin');
+            await pool.query('REFRESH MATERIALIZED VIEW sales.v_bill_net');
+            await pool.query('REFRESH MATERIALIZED VIEW payments.v_bill_net');
+            console.log(`[payments-analytics] matviews refreshed (non-concurrent) in ${Date.now() - t0}ms`);
+        } catch (e2) {
+            console.error(`[payments-analytics] refresh FAILED: ${e2.message}`);
+        }
+    }
 };
 
 /** Resolve branch code → branch id via the existing branches table. */
@@ -334,6 +400,11 @@ export const replaceMonth = async (yyyyMM, rawRows = [], source = 'sp_PaymentWis
     } finally {
         client.release();
     }
+    /* Fire-and-forget — don't block the sync return on a multi-second
+       matview refresh. Throttled to one refresh every 30s in case
+       multiple syncs land back-to-back. */
+    refreshAnalyticsCache().catch((e) =>
+        console.warn('[payments-analytics] refresh after replaceMonth failed:', e.message));
     return { inserted, deleted, sp_rows: rawRows.length };
 };
 
@@ -362,6 +433,12 @@ export const storeReportRows = async (rawRows = [], source = 'report-trigger') =
             console.error(`[payments.storeReportRows] ${yyyyMMdd} failed:`, e.message);
         }
     }
+    /* Replace-day's per-call refresh is throttled to 30s. For batch
+       runs (e.g. 2022→2026 backfill that touches 1500 dates), most of
+       those refreshes get skipped and the matview misses recent inserts.
+       Force-refresh once at the END so the dashboard sees everything. */
+    refreshAnalyticsCache({ force: true }).catch((e) =>
+        console.warn('[payments-analytics] post-batch refresh failed:', e.message));
     return { dates: byDate.size, inserted, deleted, sp_rows: rawRows.length };
 };
 
@@ -426,5 +503,8 @@ export const replaceDay = async (yyyyMMdd, rawRows = [], source = 'sp_PaymentWis
     } finally {
         client.release();
     }
+    /* Fire-and-forget matview refresh — throttled internally. */
+    refreshAnalyticsCache().catch((e) =>
+        console.warn('[payments-analytics] refresh after replaceDay failed:', e.message));
     return { inserted, deleted, sp_rows: rawRows.length };
 };

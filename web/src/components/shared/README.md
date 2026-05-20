@@ -1,5 +1,9 @@
 # Shared Frontend Components
 
+See [`../../../../docs/DESIGN_SYSTEM.md`](../../../../docs/DESIGN_SYSTEM.md) for the
+product-level design system. These wrappers are the implementation entry point
+for new and migrated screens.
+
 Use these wrappers for new and migrated pages before creating page-specific controls.
 
 - `AppButton`: all buttons, including loading states.

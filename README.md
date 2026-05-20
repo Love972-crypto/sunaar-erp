@@ -1,12 +1,14 @@
 # Sunaar — The Jeweller   ·   ERP
 
-> **Heritage of Heirlooms** — a luxury, role-aware ERP for jewellery houses.
+> A role-aware enterprise ERP for jewellery houses.
 > Auth + Reports stack: **React (Vite)** web · **PostgreSQL** · **Express** API ·
 > **Capacitor** for Android APK · **Gmail SMTP** for OTPs.
 
-The login experience is designed in the **"Heritage Atelier"** aesthetic:
-midnight onyx + antique gold, Italiana / Cormorant Garamond typography,
-hairline gold corners, a frosted glass card and a subtle gem-pulse motif.
+The UI follows a **modern iOS-glass aesthetic** with **Oswald** as the
+sole typeface and gold as a restrained accent. The full design rulebook
+lives at **[`/docs/design-system/`](docs/design-system/)** — read
+[AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md) before making any
+UI / UX / component / layout change.
 
 ---
 
@@ -134,13 +136,13 @@ via `vite.config.js`.
 
 ### What you get on the login screen
 
-* **Editorial split layout** — gold-accented editorial aside + frosted glass auth card
-* **Branded wordmark** in `Italiana`, body in `Cormorant Garamond` + `Manrope`
+* **iOS-style frosted glass auth card** on a light, low-noise background
+* **Pure-typography wordmark** — "Sunaar The Jeweller" set in Oswald, no logo / monogram / glyph
 * **Email + password** with inline validation and show/hide toggle
 * **"Forgot password" → OTP** 3-stage flow (Email → 6-digit OTP → New password)
-* **Toast notifications** (custom-styled, gold border on onyx)
+* **Toast notifications** with restrained styling (no editorial flourishes)
 * **Resend OTP** with 45-second cooldown
-* **Animated gem motif**, gold shimmer on the wordmark, hairline corners
+* **No motion on the brand** — animation is reserved for state changes (modals, drawers, feedback), never decoration
 
 After login, users land at `/dashboard` which adapts to their role
 (KPI grid + role-scoped report from `GET /api/reports/overview`).
@@ -185,22 +187,46 @@ Then `npm run cap:sync` again.
 
 ## 6.  Design system reference
 
-Design tokens live in [`web/src/styles/theme.css`](web/src/styles/theme.css).
-Key choices:
+The full **AI Design Operating System** lives at
+[`docs/design-system/`](docs/design-system/). Required reading before
+any UI change:
 
-```
---ink-800   #0b0908       page onyx
---gold-500  #c9a961       antique gold (primary accent)
---cream-100 #f5e6d3       parchment text
+- [AGENTS.md](AGENTS.md) — constitution for AI coding tools
+- [CLAUDE.md](CLAUDE.md) — pointer for Claude Code
+- [docs/design-system/README.md](docs/design-system/README.md) — folder index
+- [docs/design-system/AI_EXECUTION_RULES.md](docs/design-system/AI_EXECUTION_RULES.md) — 5-step workflow + Task Completion Report
+- [docs/design-system/ANTI_PATTERNS.md](docs/design-system/ANTI_PATTERNS.md) — what never to do
+- [docs/design-system/DESIGN_SYSTEM.md](docs/design-system/DESIGN_SYSTEM.md) — tokens
+- [docs/design-system/COMPONENT_RULES.md](docs/design-system/COMPONENT_RULES.md) — shared component contracts
+- [docs/design-system/RESPONSIVE_RULES.md](docs/design-system/RESPONSIVE_RULES.md) — breakpoints & mobile UX
+- [docs/design-system/UX_RULES.md](docs/design-system/UX_RULES.md) — UX laws
+- [docs/design-system/STATE_PATTERNS.md](docs/design-system/STATE_PATTERNS.md) — loading / empty / error
+- [docs/design-system/LAYOUT_ENGINE.md](docs/design-system/LAYOUT_ENGINE.md) — grid, pagination, overflow
+- [docs/design-system/MOTION_SYSTEM.md](docs/design-system/MOTION_SYSTEM.md) — animation
+- [docs/design-system/ACCESSIBILITY.md](docs/design-system/ACCESSIBILITY.md) — a11y
+- [docs/design-system/COPY_GUIDELINES.md](docs/design-system/COPY_GUIDELINES.md) — text & tone
+- [docs/design-system/VISION.md](docs/design-system/VISION.md) — product philosophy
 
-font-display: Italiana          (brand wordmark)
-font-serif:   Cormorant Garamond (headings, input text)
-font-sans:    Manrope            (labels, body, UI)
-```
+### Source of truth
 
-Apply the theme to any new artifact with the `.atelier-stage` /
-`.atelier-card` / `.btn-gold` / `.field` primitives in
-[`web/src/styles/globals.css`](web/src/styles/globals.css).
+Tokens live in code, not docs:
+
+- [`web/src/styles/theme.css`](web/src/styles/theme.css) — colors, glass, fonts, radii, shadows, eases
+- [`web/src/styles/responsive-system.css`](web/src/styles/responsive-system.css) — spacing, type scale, control sizes, breakpoints, z-index
+
+Shared UI primitives:
+
+- [`web/src/components/shared/`](web/src/components/shared) — `AppButton`, `AppInput`, `AppDropdown`, `AppDatePicker`, `AppFilterBar`, `AppPagination`, `AppDataTable`, `MobileDataCard`, `ResponsiveGrid`, `PageContainer`
+- [`web/src/components/ui/`](web/src/components/ui) — `AsyncContentRegion`, `AsyncTableRegion`, `TableSkeleton`, `FormDrawer`, `ConfirmDialog`, `BulkUploadDialog`, `SearchableSelect`, `OtpInput`, `PasswordInput`, `DateDisplayField`, `Icons`
+
+### Rules in one breath
+
+- **Oswald only.** No Italiana / Cormorant / Manrope / Inter / system.
+- **iOS glass aesthetic** — restrained, light, frosted. No heritage / editorial / gem motifs.
+- **Tokens only** — `var(--*)`, never raw px / hex / font-size / shadow / radius.
+- **Shared components only** — extend with props, never fork into page-level variants.
+- **Test breakpoints** — 360, 390, 430, 768, 1024, 1280, 1440 for every UI change.
+- **All four states** — loading, empty, error, loaded — defined per data-fetching component.
 
 ---
 
@@ -214,4 +240,3 @@ Apply the theme to any new artifact with the `.atelier-stage` /
 - iOS build via Capacitor (`npx cap add ios`)
 
 - Deploye: cd /opt/sunaar-erp && git pull && cd web && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
-

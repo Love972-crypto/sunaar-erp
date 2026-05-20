@@ -5,31 +5,37 @@
 */
 
 :root {
-    color-scheme: light;
+    color-scheme: var(--app-color-scheme, light);
+
+    --bp-compact-max: 47.9375rem;
+    --bp-medium-min: 48rem;
+    --bp-medium-max: 63.9375rem;
+    --bp-expanded-min: 64rem;
+    --bp-wide-min: 90rem;
 
     --bp-mobile-max: 767px;
     --bp-tablet-min: 768px;
     --bp-tablet-max: 1024px;
     --bp-desktop-min: 1025px;
 
-    --font-ui: var(--font, "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
-    --font-title: var(--font-display, var(--font-ui));
+    --font-ui: var(--font-sans, var(--font, "Segoe UI", system-ui, sans-serif));
+    --font-title: var(--font-heading, var(--font-display, var(--font-ui)));
     --font-data: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
 
-    --fw-regular: 400;
-    --fw-body: 500;
-    --fw-label: 650;
-    --fw-button: 750;
-    --fw-card-title: 750;
-    --fw-section-title: 800;
-    --fw-page-title: 850;
+    --fw-regular: var(--font-weight-regular, 400);
+    --fw-body: var(--font-weight-body, 450);
+    --fw-label: var(--font-weight-label, 600);
+    --fw-button: var(--font-weight-control, 650);
+    --fw-card-title: var(--font-weight-heading, 700);
+    --fw-section-title: var(--font-weight-heading, 700);
+    --fw-page-title: var(--font-weight-display, 760);
 
-    --lh-tight: 1.08;
-    --lh-title: 1.16;
-    --lh-body: 1.52;
-    --lh-ui: 1.25;
-    --ls-normal: 0;
-    --ls-label: 0.08em;
+    --lh-tight: var(--line-height-tight, 1.08);
+    --lh-title: var(--line-height-title, 1.16);
+    --lh-body: var(--line-height-body, 1.5);
+    --lh-ui: var(--line-height-ui, 1.25);
+    --ls-normal: var(--letter-spacing-normal, 0);
+    --ls-label: var(--letter-spacing-label, 0);
 
     --fs-display: 2.5rem;
     --fs-page-title: 2.25rem;
@@ -45,39 +51,39 @@
     --fs-error: 0.82rem;
     --fs-kpi: 2.45rem;
 
-    --page-pad-x: clamp(1.5rem, 2.4vw, 2.5rem);
-    --page-pad-y: 1.5rem;
-    --section-gap: 1.25rem;
-    --card-pad: 1.5rem;
-    --card-pad-sm: 1rem;
-    --grid-gap: 1rem;
-    --control-gap: 0.75rem;
+    --page-pad-x: var(--space-8);
+    --page-pad-y: var(--space-6);
+    --section-gap: var(--space-5);
+    --card-pad: var(--space-6);
+    --card-pad-sm: var(--space-4);
+    --grid-gap: var(--grid-gutter-expanded);
+    --control-gap: var(--space-3);
 
-    --control-h: 2.875rem;
-    --control-h-sm: 2.5rem;
-    --touch-target: 2.75rem;
+    --control-h: var(--control-height-lg);
+    --control-h-sm: var(--control-height-md);
+    --touch-target: var(--touch-target-min);
     --icon-sm: 0.9rem;
     --icon-md: 1.05rem;
     --icon-lg: 1.25rem;
 
-    --r-card: 0.625rem;
-    --r-control: 0.55rem;
-    --r-modal: 0.875rem;
-    --r-pill: 999px;
+    --r-card: var(--radius-lg);
+    --r-control: var(--radius-md);
+    --r-modal: var(--radius-xl);
+    --r-pill: var(--radius-pill);
 
-    --content-max: 112rem;
-    --modal-w: 34rem;
+    --content-max: var(--container-page-max);
+    --modal-w: var(--container-form);
     --drawer-w-responsive: 30rem;
     --table-min: 48rem;
     --table-min-wide: 64rem;
 
     --cols-card-min: 17rem;
     --cols-kpi-min: 13.5rem;
-    --z-header: 200;
-    --z-dropdown: 1200;
-    --z-scrim: 1400;
-    --z-drawer: 1450;
-    --z-modal: 1500;
+    --z-header: var(--layer-sticky);
+    --z-dropdown: var(--layer-dropdown);
+    --z-scrim: var(--layer-scrim);
+    --z-drawer: var(--layer-drawer);
+    --z-modal: var(--layer-modal);
 }
 
 @media (min-width: 768px) and (max-width: 1024px) {
@@ -94,12 +100,12 @@
         --fs-table: 0.86rem;
         --fs-kpi: 2.05rem;
 
-        --page-pad-x: 1.35rem;
-        --page-pad-y: 1.15rem;
-        --section-gap: 1rem;
-        --card-pad: 1.2rem;
-        --grid-gap: 0.85rem;
-        --control-h: 2.75rem;
+        --page-pad-x: var(--space-5);
+        --page-pad-y: var(--space-5);
+        --section-gap: var(--space-4);
+        --card-pad: var(--space-5);
+        --grid-gap: var(--grid-gutter-medium);
+        --control-h: var(--control-height-md);
         --modal-w: 40rem;
         --drawer-w-responsive: min(34rem, 92vw);
         --table-min: 44rem;
@@ -126,17 +132,17 @@
         --fs-error: 0.78rem;
         --fs-kpi: clamp(1.9rem, 9vw, 2.35rem);
 
-        --page-pad-x: clamp(0.75rem, 3.5vw, 1rem);
-        --page-pad-y: 0.8rem;
-        --section-gap: 0.85rem;
-        --card-pad: clamp(0.8rem, 3.5vw, 1rem);
-        --card-pad-sm: 0.75rem;
-        --grid-gap: 0.72rem;
-        --control-gap: 0.6rem;
+        --page-pad-x: var(--space-4);
+        --page-pad-y: var(--space-3);
+        --section-gap: var(--space-3);
+        --card-pad: var(--space-4);
+        --card-pad-sm: var(--space-3);
+        --grid-gap: var(--grid-gutter-compact);
+        --control-gap: var(--space-2);
 
-        --control-h: 2.75rem;
-        --control-h-sm: 2.5rem;
-        --touch-target: 2.75rem;
+        --control-h: var(--control-height-md);
+        --control-h-sm: var(--control-height-sm);
+        --touch-target: var(--touch-target-min);
         --icon-sm: 0.9rem;
         --icon-md: 1rem;
         --icon-lg: 1.15rem;
@@ -150,6 +156,16 @@
         --table-min-wide: 54rem;
         --cols-card-min: 100%;
         --cols-kpi-min: 100%;
+    }
+}
+
+@media (min-width: 1440px) {
+    :root {
+        --page-pad-x: var(--space-10);
+        --page-pad-y: var(--space-7);
+        --section-gap: var(--space-6);
+        --grid-gap: var(--grid-gutter-wide);
+        --content-max: var(--container-wide-max);
     }
 }
 
@@ -192,6 +208,28 @@ select,
 textarea {
     font: inherit;
     min-width: 0;
+}
+
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px var(--color-focus-ring);
+}
+
+:where(button, input, select, textarea):disabled,
+[aria-disabled="true"] {
+    cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 1ms !important;
+        animation-iteration-count: 1 !important;
+        scroll-behavior: auto !important;
+        transition-duration: 1ms !important;
+    }
 }
 
 .text-display {
@@ -703,7 +741,7 @@ textarea {
     }
 
     .shell.sb-shown .shell-topbar {
-        left: 282px !important;
+        left: 232px !important;
     }
 
     .shell.sb-hidden .shell-topbar {
@@ -1057,10 +1095,10 @@ textarea {
 
 @media (max-width: 360px) {
     :root {
-        --page-pad-x: 0.62rem;
-        --card-pad: 0.72rem;
-        --grid-gap: 0.62rem;
-        --control-gap: 0.5rem;
+        --page-pad-x: var(--space-3);
+        --card-pad: var(--space-3);
+        --grid-gap: var(--space-2);
+        --control-gap: var(--space-2);
         --fs-page-title: 1.42rem;
         --fs-section-title: 1.16rem;
         --fs-body: 0.9rem;
@@ -1074,5 +1112,36 @@ textarea {
 
     .pg-btn.pg-mobile-arrow {
         min-width: 2.25rem;
+    }
+}
+
+@media (max-width: 600px) {
+    .stage.auth-split {
+        padding-inline: var(--space-4) !important;
+        overflow-x: hidden !important;
+    }
+
+    .stage.auth-split .auth-center,
+    .stage.auth-split .auth-card,
+    .stage.auth-split form,
+    .stage.auth-split .login-form-grid,
+    .stage.auth-split .app-field,
+    .stage.auth-split .app-input-shell {
+        width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
+    }
+
+    .stage.auth-split .auth-center {
+        justify-self: center !important;
+        width: min(100%, calc(100dvw - (var(--space-4) * 2))) !important;
+    }
+}
+
+@media (max-width: 980px) {
+    .stage.auth-split .auth-center {
+        align-self: center !important;
+        height: auto !important;
+        min-height: 0 !important;
     }
 }

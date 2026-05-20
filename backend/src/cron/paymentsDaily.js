@@ -12,7 +12,7 @@
 
 import cron from 'node-cron';
 import { syncCurrentMonth, syncRecentWindow } from '../services/payments.service.js';
-import { ensureSchema as ensurePaymentsSchema } from '../services/paymentsStorage.service.js';
+import { ensureSchema as ensurePaymentsSchema, refreshAnalyticsCache } from '../services/paymentsStorage.service.js';
 
 const MIDNIGHT_SCHEDULE = process.env.PAYMENTS_CRON_MIDNIGHT || '5 0 * * *';     // 00:05 IST (after sales)
 const INTRADAY_SCHEDULE = process.env.PAYMENTS_CRON_INTRADAY || '*/10 6-23 * * *';
@@ -63,8 +63,17 @@ export const startPaymentsCron = () => {
        branch_day_sync backfill. Without this, all those only happen on
        the FIRST cron tick (potentially 10 min later). */
     ensurePaymentsSchema()
-        .then(() => console.log('[payments-cron] schema ready'))
-        .catch((e) => console.error('[payments-cron] schema bootstrap FAILED:', e.message));
+        .then(() => {
+            console.log('[payments-cron] schema ready');
+            /* Force-refresh matviews on boot so the dashboard sees data
+               that was synced/reported AFTER the last refresh (e.g.
+               between server restarts). Without this, the matview's
+               snapshot from the last shutdown stays frozen until the
+               next sync triggers a refresh. */
+            return refreshAnalyticsCache({ force: true });
+        })
+        .then(() => console.log('[payments-cron] boot-time matview refresh done'))
+        .catch((e) => console.error('[payments-cron] schema/refresh bootstrap FAILED:', e.message));
     midnightTask = cron.schedule(MIDNIGHT_SCHEDULE, runMidnight, { timezone: TZ });
     intradayTask = cron.schedule(INTRADAY_SCHEDULE, runIntraday, { timezone: TZ });
     console.log(`[payments-cron] scheduled midnight=${MIDNIGHT_SCHEDULE} intraday=${INTRADAY_SCHEDULE} tz=${TZ}`);

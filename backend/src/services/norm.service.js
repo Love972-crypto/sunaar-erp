@@ -826,90 +826,41 @@ export const getProductGrid = async (productId, requestedDate) => {
     }
 
     /* ─── Computed avg_weight per (slab, branch) ────────────────────────
-       4-tier hybrid fallback (see docs/NORM_WEIGHT_CALCULATION.html):
-         T1: Sales avg if signed sales qty >= 5
-         T2: Stock avg if stock pcs >= 5
-         T3: Sales OR Stock avg (thin data, but better than geometry)
-         T4: prev_slab_avg × 1.3 (top slab) OR slab midpoint (others)
-       Hard upper cap = slab.max_weight (only blocks garbage like 5000g
-       in a 20-1000 slab; legitimate heavy items pass through). */
+       Boundary-based formula (user spec, replaces earlier 4-tier hybrid).
+       The avg weight is purely a function of slab boundaries:
+
+         • Top slab (highest max_weight)   →  min_weight × 1.20
+           (because the top slab's max is usually a sentinel like 1000g,
+            so we add 20% to the MIN to get a realistic centre)
+         • All other slabs                 →  max_weight × 0.80
+           (subtract 20% of the max — the realistic centre below the cap)
+
+       Worked example:
+         slab 0-5  g   → 5 × 0.80 = 4    g  (max-minus-20%)
+         slab 5-10 g   → 10 × 0.80 = 8   g
+         slab 10-15g   → 15 × 0.80 = 12  g
+         slab 15-20g   → 20 × 0.80 = 16  g
+         slab 20-1000g → 20 × 1.20 = 24  g  (top → min-plus-20%)
+
+       The value is the SAME for every branch within a slab — branches
+       structure is preserved here only for response-shape compatibility
+       with the dashboard which expects avgWeight[slabId][branchId]. */
     const isDiamondGrid = String(productRows[0].main_category).toLowerCase().includes('diamond');
     const avgWeightBySlabBranch = {};
-    const TIER1_MIN = 5;
-    /* Sort slabs by max_weight asc so the topmost is last; pre-compute
-       previous-slab info for top-slab fallback (Tier 4). */
     const slabsSorted = [...slabs].sort((a, b) => Number(a.max_weight) - Number(b.max_weight));
-    const topSlabId = slabsSorted.length ? slabsSorted[slabsSorted.length - 1].id : null;
-    const prevSlabByTopId = slabsSorted.length >= 2
-        ? slabsSorted[slabsSorted.length - 2]
-        : null;
-    /* avg of avgs across all (slab, branch) pairs that already resolved —
-       used as a fallback for slabs that have neither sales nor stock. */
-    const fallbackAcc = { sum: 0, n: 0 };
-    const computeTier = (s, b) => {
-        const sales = sales3mBySlabBranch[s.id]?.[b.id] || null;
-        const stock = actualMetricsBySlabBranch[s.id]?.[b.id] || null;
-        const salesPcs = sales ? Math.abs(Number(sales.qty) || 0) : 0;
-        const salesVal = sales ? Math.abs(Number(isDiamondGrid ? sales.carat : sales.netWeight) || 0) : 0;
-        const stockPcs = stock ? Math.abs(Number(stock.pcs) || 0) : 0;
-        const stockVal = stock ? Math.abs(Number(isDiamondGrid ? stock.carat : stock.netWeight) || 0) : 0;
-        if (salesPcs >= TIER1_MIN && salesVal > 0) return { value: salesVal / salesPcs, tier: 'sales',  confidence: 'high' };
-        if (stockPcs >= TIER1_MIN && stockVal > 0) return { value: stockVal / stockPcs, tier: 'stock',  confidence: 'high' };
-        if (salesPcs > 0 && salesVal > 0)          return { value: salesVal / salesPcs, tier: 'sales-thin', confidence: 'low' };
-        if (stockPcs > 0 && stockVal > 0)          return { value: stockVal / stockPcs, tier: 'stock-thin', confidence: 'low' };
-        return null;
-    };
-    /* First pass — Tiers 1-3 from real data. */
-    for (const s of slabs) {
-        for (const b of branches) {
-            const r = computeTier(s, b);
-            if (r) {
-                const cap = Number(s.max_weight) || Infinity;
-                const capped = Math.min(r.value, cap);
-                ((avgWeightBySlabBranch[s.id] ??= {})[b.id]) = { ...r, value: capped };
-                if (r.confidence === 'high') {
-                    fallbackAcc.sum += capped;
-                    fallbackAcc.n   += 1;
-                }
-            }
-        }
-    }
-    /* Second pass — Tier 4 fallback for cells still empty. */
+    const topSlabId   = slabsSorted.length ? slabsSorted[slabsSorted.length - 1].id : null;
+
     for (const s of slabs) {
         const isTop = s.id === topSlabId;
+        const min   = Number(s.min_weight) || 0;
+        const max   = Number(s.max_weight) || 0;
+        const value = isTop ? (min * 1.20) : (max * 0.80);
+        const tier  = isTop ? 'top-min-plus-20' : 'max-minus-20';
         for (const b of branches) {
-            if (avgWeightBySlabBranch[s.id]?.[b.id]) continue;
-            let fallbackValue;
-            let fallbackTier = 'midpoint';
-            if (isTop && prevSlabByTopId) {
-                /* Prev slab's avg for THIS branch first, else any prev avg. */
-                const prevForBranch = avgWeightBySlabBranch[prevSlabByTopId.id]?.[b.id];
-                const prevAny       = avgWeightBySlabBranch[prevSlabByTopId.id]
-                    ? Object.values(avgWeightBySlabBranch[prevSlabByTopId.id])[0]
-                    : null;
-                const prevAvg = prevForBranch?.value || prevAny?.value;
-                if (prevAvg) {
-                    /* 1.5× uplift — moderate jump for top slab items
-                       (which tend to be heavier than previous slab but
-                       not always dramatically so). Tuned per user
-                       request after trying 1.3 (too low) and 2.5 (too
-                       high). Easy to change here later if needed. */
-                    fallbackValue = prevAvg * 1.5;
-                    fallbackTier  = 'prev-slab-uplift';
-                }
-            }
-            if (fallbackValue === undefined) {
-                /* Plain geometry — slab midpoint. For very-open top slab
-                   without prev data, still use midpoint then cap below. */
-                fallbackValue = (Number(s.min_weight) + Number(s.max_weight)) / 2;
-                fallbackTier  = 'midpoint';
-            }
-            const cap = Number(s.max_weight) || Infinity;
-            const capped = Math.min(fallbackValue, cap);
             ((avgWeightBySlabBranch[s.id] ??= {})[b.id]) = {
-                value: capped,
-                tier: fallbackTier,
-                confidence: 'fallback',
+                value,
+                tier,
+                confidence: 'boundary',
             };
         }
     }
@@ -1823,8 +1774,12 @@ export const getMfgTypeGrid = async (productId, requestedDate) => {
     }
 
     /* Actuals: count stock rows where Product matches this product's name
-       AND MFG_Type matches each mfg-type's name, bucketed by weight slab. */
+       AND MFG_Type matches each mfg-type's name, bucketed by weight slab.
+       `actuals` keeps the pcs count (backward compat). `actualsWeight`
+       is the parallel SUM(weight) so the UI can show ACTUAL WEIGHT /
+       CARAT in each MFG cell. */
     const actuals = {};
+    const actualsWeight = {};
     let productColumn = null;
     let mfgColumn     = null;
     let weightColumn  = null;
@@ -1854,7 +1809,9 @@ export const getMfgTypeGrid = async (productId, requestedDate) => {
                 SELECT s.id AS slab_id,
                        ss._branch_id AS branch_id,
                        m.id AS mfg_type_id,
-                       COUNT(*)::int AS actual_pcs
+                       COUNT(*)::int AS actual_pcs,
+                       COALESCE(SUM((ss."${weightColumn}"::text)::numeric), 0)::float
+                                                       AS actual_weight
                   FROM slabs s
                   JOIN stock_norm_products parent ON parent.id = $1
                   JOIN stock_norm_products m
@@ -1880,6 +1837,13 @@ export const getMfgTypeGrid = async (productId, requestedDate) => {
             const { rows: aRows } = await pool.query(sql, [id, productRows[0].name, snapshotDate]);
             for (const r of aRows) {
                 ((actuals[r.mfg_type_id] ??= {})[r.slab_id] ??= {})[r.branch_id] = r.actual_pcs;
+                /* Parallel weight structure — same key shape as `actuals`
+                   but the leaf carries the SUM of the category's primary
+                   weight column (NW for non-diamond, Carat for diamond).
+                   Frontend uses this to display ACTUAL WEIGHT / CARAT
+                   instead of ACTUAL PCS in each MFG-type cell. */
+                ((actualsWeight[r.mfg_type_id] ??= {})[r.slab_id] ??= {})[r.branch_id]
+                    = Number(r.actual_weight) || 0;
             }
         }
     } catch (err) {
@@ -2060,6 +2024,7 @@ export const getMfgTypeGrid = async (productId, requestedDate) => {
         values: valuesByMfg,
         productVals,
         actuals,
+        actualsWeight,
         avgWeight: mfgAvgWeight,
         sales: salesByMsb,
         salesTotals: {

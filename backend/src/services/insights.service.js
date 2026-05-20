@@ -3,7 +3,15 @@
 
    For a given main_category + date + user-scoped branches, returns:
      - Headline KPIs (weight/carat, pieces, branches, vendors, avg age)
-     - Age bucket breakdown: Fresh <90, Aging 90-180, Dead >180
+     - Age bucket breakdown — 5-tier action-driven scheme:
+         Normal      <  90  days
+         Monitor     >= 90  AND < 180
+         Push        >= 180 AND < 270
+         Clearance   >= 270 AND < 365
+         Dead        >= 365 days
+       Each bucket reports pieces, weight (or carat for diamond) AND
+       stock value (₹) sourced from the SP's "Stock_Value" column when
+       present in the snapshot — falls back to 0 otherwise.
      - Vendor performance: top contributors with dead-stock %
      - Branch scorecard: weight share + age health per branch
      - Transit insight: avg/median HO→Showroom transfer days
@@ -21,8 +29,55 @@ const BUCKET_TO_MAIN = {
     'other':      'others',
 };
 
-const FRESH_MAX  = 90;
-const AGING_MAX  = 180;
+/* Action-driven ageing buckets (replaces older 3-tier fresh/aging/dead).
+   Boundaries are half-open: lo <= age < hi. The last bucket has hi=null
+   to mean "open ended" (age >= 365). The first bucket's lo=0 is implicit
+   — we just say age < 90. */
+const AGE_BUCKETS = [
+    { key: 'normal',    label: 'Normal',    lo: 0,   hi: 90  },
+    { key: 'monitor',   label: 'Monitor',   lo: 90,  hi: 180 },
+    { key: 'push',      label: 'Push',      lo: 180, hi: 270 },
+    { key: 'clearance', label: 'Clearance', lo: 270, hi: 365 },
+    { key: 'dead',      label: 'Dead',      lo: 365, hi: null },
+];
+
+const bucketCondition = (b, ageExprSql) => {
+    if (b.hi === null) return `${ageExprSql} >= ${b.lo}`;
+    if (b.lo === 0)    return `${ageExprSql} <  ${b.hi}`;
+    return `${ageExprSql} >= ${b.lo} AND ${ageExprSql} < ${b.hi}`;
+};
+
+/* Backwards-compat constants — referenced by overviewBranchList and
+   other older 3-tier dashboard queries. With AGING_MAX=364 the
+   expression `age > AGING_MAX` (used as "dead" in those queries)
+   becomes equivalent to `age >= 365`, matching the new 5-bucket
+   "Dead" threshold. Newer code should prefer AGE_BUCKETS +
+   bucketCondition() directly. */
+const FRESH_MAX = 90;
+const AGING_MAX = 364;
+
+/* Stock_Value column existence is cached (dynamic schema — the SP may
+   or may not return the column; we check once at boot then reuse). */
+let stockValueColumnPresent = null;
+const hasStockValueColumn = async () => {
+    if (stockValueColumnPresent !== null) return stockValueColumnPresent;
+    try {
+        const r = await pool.query(`
+            SELECT 1 FROM information_schema.columns
+             WHERE table_schema = 'public'
+               AND table_name   = 'stock_snapshots'
+               AND column_name  = 'Stock_Value'
+             LIMIT 1
+        `);
+        stockValueColumnPresent = r.rowCount > 0;
+    } catch (e) {
+        console.warn('[insights] Stock_Value column check failed:', e.message);
+        stockValueColumnPresent = false;
+    }
+    return stockValueColumnPresent;
+};
+
+const stockValueExpr = async () => (await hasStockValueColumn()) ? numExpr('Stock_Value') : '0';
 
 /** Pick the weight column for the bucket: Carat for diamond, NW otherwise. */
 const weightColFor = (mainBucket) => mainBucket === 'diamond' ? 'Carat' : 'NW';
@@ -103,29 +158,41 @@ export const categoryInsights = async ({ user, cat, date }) => {
     const a = ageExpr('AGE');
     const aHo = ageExpr('AGE_HO');
 
-    /* ─── 1) Headline totals + age bucket breakdown ──────────────── */
+    /* Stock_Value expression — fall back to "0" when the snapshot
+       hasn't received the column yet (dynamic schema). */
+    const hasStkVal = await hasStockValueColumn();
+    const stkVal    = hasStkVal ? numExpr('Stock_Value') : '0';
+
+    /* Per-bucket SQL fragments — generates 3 columns per bucket:
+       {key}_pieces, {key}_weight, {key}_value. */
+    const bucketSqlCols = AGE_BUCKETS.map((b) => `
+            COUNT(*) FILTER (WHERE ${bucketCondition(b, a)})::int
+                                                                     AS ${b.key}_pieces,
+            COALESCE(SUM(${w}) FILTER (WHERE ${bucketCondition(b, a)}), 0)::float
+                                                                     AS ${b.key}_weight,
+            COALESCE(SUM(${stkVal}) FILTER (WHERE ${bucketCondition(b, a)}), 0)::float
+                                                                     AS ${b.key}_value`
+    ).join(',');
+
+    /* ─── 1) Headline totals + 5-bucket age breakdown ──────────── */
     const totalsSql = `
         SELECT
             COUNT(*)::int                                            AS pieces,
             COUNT(DISTINCT ss._branch_id)::int                       AS branches,
             COUNT(DISTINCT ${vendorExpr})::int                       AS vendors,
             COALESCE(SUM(${w}), 0)::float                            AS weight_total,
+            COALESCE(SUM(${stkVal}), 0)::float                       AS value_total,
             COALESCE(AVG(${a}), 0)::float                            AS avg_age,
-            COALESCE(AVG(${aHo} - ${a}), 0)::float                   AS avg_transit,
-            -- age buckets
-            COUNT(*) FILTER (WHERE ${a} <  ${FRESH_MAX})::int        AS fresh_pieces,
-            COUNT(*) FILTER (WHERE ${a} >= ${FRESH_MAX}
-                              AND ${a} <= ${AGING_MAX})::int         AS aging_pieces,
-            COUNT(*) FILTER (WHERE ${a} > ${AGING_MAX})::int        AS dead_pieces,
-            COALESCE(SUM(${w}) FILTER (WHERE ${a} <  ${FRESH_MAX}), 0)::float
-                                                                     AS fresh_weight,
-            COALESCE(SUM(${w}) FILTER (WHERE ${a} >= ${FRESH_MAX}
-                                        AND ${a} <= ${AGING_MAX}), 0)::float
-                                                                     AS aging_weight,
-            COALESCE(SUM(${w}) FILTER (WHERE ${a} > ${AGING_MAX}), 0)::float
-                                                                     AS dead_weight
+            COALESCE(AVG(${aHo} - ${a}), 0)::float                   AS avg_transit
+            ${bucketSqlCols ? ',' + bucketSqlCols : ''}
           FROM stock_snapshots ss
          ${whereSql}`;
+
+    /* "Dead" condition shared by vendor + branch queries — anchored on
+       the 365+ days bucket (matches AGE_BUCKETS spec). */
+    const deadCond = bucketCondition(
+        AGE_BUCKETS.find((b) => b.key === 'dead'), a,
+    );
 
     /* ─── 2) Vendor breakdown (top 20 by weight, plus 'Others') ──── */
     const vendorSql = `
@@ -133,15 +200,26 @@ export const categoryInsights = async ({ user, cat, date }) => {
             ${vendorExpr}                                            AS name,
             COUNT(*)::int                                            AS pieces,
             COALESCE(SUM(${w}), 0)::float                            AS weight,
-            COALESCE(SUM(${w}) FILTER (WHERE ${a} > ${AGING_MAX}),0)::float
-                                                                     AS dead_weight,
-            COUNT(*) FILTER (WHERE ${a} > ${AGING_MAX})::int        AS dead_pieces,
+            COALESCE(SUM(${stkVal}), 0)::float                       AS value,
+            COALESCE(SUM(${w}) FILTER (WHERE ${deadCond}), 0)::float AS dead_weight,
+            COUNT(*) FILTER (WHERE ${deadCond})::int                 AS dead_pieces,
             COALESCE(AVG(${a}), 0)::float                            AS avg_age
           FROM stock_snapshots ss
          ${whereSql}
          GROUP BY ${vendorExpr}
          ORDER BY weight DESC
          LIMIT 20`;
+
+    /* Per-branch SQL fragments mirror the totals shape so the front-end
+       can render per-branch 5-bucket detail consistently. */
+    const branchBucketCols = AGE_BUCKETS.map((b) => `
+            COUNT(*) FILTER (WHERE ${bucketCondition(b, a)})::int
+                                                                     AS ${b.key}_pieces,
+            COALESCE(SUM(${w}) FILTER (WHERE ${bucketCondition(b, a)}), 0)::float
+                                                                     AS ${b.key}_weight,
+            COALESCE(SUM(${stkVal}) FILTER (WHERE ${bucketCondition(b, a)}), 0)::float
+                                                                     AS ${b.key}_value`
+    ).join(',');
 
     /* ─── 3) Branch scorecard ─────────────────────────────────────── */
     const branchSql = `
@@ -151,19 +229,10 @@ export const categoryInsights = async ({ user, cat, date }) => {
             COALESCE(b.name, '')                                       AS name,
             COUNT(*)::int                                              AS pieces,
             COALESCE(SUM(${w}), 0)::float                              AS weight,
-            COUNT(*) FILTER (WHERE ${a} <  ${FRESH_MAX})::int          AS fresh_pieces,
-            COUNT(*) FILTER (WHERE ${a} >= ${FRESH_MAX}
-                              AND ${a} <= ${AGING_MAX})::int           AS aging_pieces,
-            COUNT(*) FILTER (WHERE ${a} > ${AGING_MAX})::int          AS dead_pieces,
-            COALESCE(SUM(${w}) FILTER (WHERE ${a} <  ${FRESH_MAX}), 0)::float
-                                                                       AS fresh_weight,
-            COALESCE(SUM(${w}) FILTER (WHERE ${a} >= ${FRESH_MAX}
-                                        AND ${a} <= ${AGING_MAX}), 0)::float
-                                                                       AS aging_weight,
-            COALESCE(SUM(${w}) FILTER (WHERE ${a} > ${AGING_MAX}), 0)::float
-                                                                       AS dead_weight,
+            COALESCE(SUM(${stkVal}), 0)::float                         AS value,
             COALESCE(AVG(${a}), 0)::float                              AS avg_age,
             COALESCE(AVG(${aHo} - ${a}), 0)::float                     AS avg_transit
+            ${branchBucketCols ? ',' + branchBucketCols : ''}
           FROM stock_snapshots ss
      LEFT JOIN branches b ON b.id = ss._branch_id
          ${whereSql}
@@ -178,37 +247,35 @@ export const categoryInsights = async ({ user, cat, date }) => {
 
     const t = totals.rows[0] || {};
     const weightTotal = Number(t.weight_total) || 0;
+    const valueTotal  = Number(t.value_total)  || 0;
     const piecesTotal = Number(t.pieces)       || 0;
 
-    /* WEIGHT-based percentage helper. All category-level dead/aging/fresh
+    /* WEIGHT-based percentage helper. All category-level age-bucket
      * shares are computed against total weight (or carat for diamond).
-     * CEO sees weight % which equals inventory value share. */
+     * CEO sees weight % which equals inventory share. */
     const pct = (val) => weightTotal > 0 ? Number(((val / weightTotal) * 100).toFixed(1)) : 0;
 
-    /* Age buckets — WEIGHT-based pct (gold/pjws/other = grams, diamond = carat).
-     * Pieces in each bucket included as supplementary info. */
-    const ageBuckets = {
-        fresh: {
-            pieces: Number(t.fresh_pieces) || 0,
-            weight: Number(t.fresh_weight) || 0,
-            pct:    pct(Number(t.fresh_weight) || 0),
-        },
-        aging: {
-            pieces: Number(t.aging_pieces) || 0,
-            weight: Number(t.aging_weight) || 0,
-            pct:    pct(Number(t.aging_weight) || 0),
-        },
-        dead:  {
-            pieces: Number(t.dead_pieces)  || 0,
-            weight: Number(t.dead_weight)  || 0,
-            pct:    pct(Number(t.dead_weight)  || 0),
-        },
-    };
+    /* 5-tier age buckets — pct is weight-share, plus pieces / weight /
+       stock value in absolute terms. Loop preserves declaration order. */
+    const ageBuckets = {};
+    for (const b of AGE_BUCKETS) {
+        const w = Number(t[`${b.key}_weight`]) || 0;
+        ageBuckets[b.key] = {
+            label:  b.label,
+            loDays: b.lo,
+            hiDays: b.hi,
+            pieces: Number(t[`${b.key}_pieces`]) || 0,
+            weight: w,
+            value:  Number(t[`${b.key}_value`])  || 0,
+            pct:    pct(w),
+        };
+    }
 
     const vendorRows = vendors.rows.map((v) => ({
         name:        v.name,
         pieces:      Number(v.pieces)       || 0,
         weight:      Number(v.weight)       || 0,
+        value:       Number(v.value)        || 0,
         pct:         pct(Number(v.weight)   || 0),
         deadWeight:  Number(v.dead_weight)  || 0,
         deadPieces:  Number(v.dead_pieces)  || 0,
@@ -217,19 +284,38 @@ export const categoryInsights = async ({ user, cat, date }) => {
         avgAge:      Number(v.avg_age)      || 0,
     }));
 
-    const branchRows = branches.rows.map((b) => ({
-        branchId:    Number(b.branch_id) || null,
-        code:        b.code,
-        name:        b.name,
-        pieces:      Number(b.pieces)        || 0,
-        weight:      Number(b.weight)        || 0,
-        pct:         pct(Number(b.weight)    || 0),
-        freshPct:    b.weight > 0 ? Number(((b.fresh_weight / b.weight) * 100).toFixed(1)) : 0,
-        agingPct:    b.weight > 0 ? Number(((b.aging_weight / b.weight) * 100).toFixed(1)) : 0,
-        deadPct:     b.weight > 0 ? Number(((b.dead_weight  / b.weight) * 100).toFixed(1)) : 0,
-        avgAge:      Number(b.avg_age)       || 0,
-        avgTransit:  Number(b.avg_transit)   || 0,
-    }));
+    const branchRows = branches.rows.map((b) => {
+        const row = {
+            branchId:    Number(b.branch_id) || null,
+            code:        b.code,
+            name:        b.name,
+            pieces:      Number(b.pieces)        || 0,
+            weight:      Number(b.weight)        || 0,
+            value:       Number(b.value)         || 0,
+            pct:         pct(Number(b.weight)    || 0),
+            avgAge:      Number(b.avg_age)       || 0,
+            avgTransit:  Number(b.avg_transit)   || 0,
+            buckets:     {},
+        };
+        /* Per-branch 5-bucket detail — same shape as category ageBuckets
+           but pct is weight-share OF THIS BRANCH (not category total). */
+        for (const bk of AGE_BUCKETS) {
+            const bw = Number(b[`${bk.key}_weight`]) || 0;
+            row.buckets[bk.key] = {
+                label:  bk.label,
+                pieces: Number(b[`${bk.key}_pieces`]) || 0,
+                weight: bw,
+                value:  Number(b[`${bk.key}_value`])  || 0,
+                pct:    row.weight > 0
+                    ? Number(((bw / row.weight) * 100).toFixed(1))
+                    : 0,
+            };
+        }
+        /* Legacy convenience fields — keep dead pct so existing alerts /
+           dashboards that read branchRow.deadPct don't break. */
+        row.deadPct = row.buckets.dead.pct;
+        return row;
+    });
 
     /* ─── Smart alerts ────────────────────────────────────────────── */
     const alerts = [];
@@ -278,6 +364,7 @@ export const categoryInsights = async ({ user, cat, date }) => {
         unit,
         totals: {
             weight:      weightTotal,
+            value:       valueTotal,
             pieces:      piecesTotal,
             branches:    Number(t.branches) || 0,
             vendors:     Number(t.vendors)  || 0,
@@ -320,23 +407,35 @@ export const overviewInsights = async ({ user, date }) => {
     const whereBase = `WHERE ss.snapshot_date = $1 ${branchSql}`;
     const allParams = [date, ...branchParams];
 
+    const hasStkVal = await hasStockValueColumn();
+    const stkVal    = hasStkVal ? numExpr('Stock_Value') : '0';
+
+    /* Generators for the 5-bucket scheme — reused in cat / overall /
+       branch / vendor queries below. {prefix}_pieces/_weight/_value. */
+    const bucketCols = AGE_BUCKETS.map((b) => `
+               COUNT(*) FILTER (WHERE ${bucketCondition(b, ageD)})::int
+                                                                     AS ${b.key}_pieces,
+               COALESCE(SUM(${wtExpr}) FILTER (WHERE ${bucketCondition(b, ageD)}), 0)::float
+                                                                     AS ${b.key}_weight,
+               COALESCE(SUM(${stkVal}) FILTER (WHERE ${bucketCondition(b, ageD)}), 0)::float
+                                                                     AS ${b.key}_value`
+    ).join(',');
+    const bucketPiecesOnly = AGE_BUCKETS.map((b) => `
+               COUNT(*) FILTER (WHERE ${bucketCondition(b, ageD)})::int
+                                                                     AS ${b.key}_pieces`
+    ).join(',');
+    const deadCond = bucketCondition(
+        AGE_BUCKETS.find((b) => b.key === 'dead'), ageD,
+    );
+
     /* ─── 1) Per-category aggregation ─────────────────────────────── */
     const catSql = `
         SELECT ${catBucket}                                          AS cat,
                COUNT(*)::int                                         AS pieces,
                COALESCE(SUM(${wtExpr}), 0)::float                    AS weight,
-               COUNT(*) FILTER (WHERE ${ageD} <  ${FRESH_MAX})::int  AS fresh_pieces,
-               COUNT(*) FILTER (WHERE ${ageD} >= ${FRESH_MAX}
-                                 AND ${ageD} <= ${AGING_MAX})::int   AS aging_pieces,
-               COUNT(*) FILTER (WHERE ${ageD} > ${AGING_MAX})::int  AS dead_pieces,
-               COALESCE(SUM(${wtExpr}) FILTER (WHERE ${ageD} <  ${FRESH_MAX}), 0)::float
-                                                                     AS fresh_weight,
-               COALESCE(SUM(${wtExpr}) FILTER (WHERE ${ageD} >= ${FRESH_MAX}
-                                                AND ${ageD} <= ${AGING_MAX}), 0)::float
-                                                                     AS aging_weight,
-               COALESCE(SUM(${wtExpr}) FILTER (WHERE ${ageD} > ${AGING_MAX}), 0)::float
-                                                                     AS dead_weight,
-               COALESCE(AVG(${ageD}), 0)::float                      AS avg_age
+               COALESCE(SUM(${stkVal}), 0)::float                    AS value,
+               COALESCE(AVG(${ageD}), 0)::float                      AS avg_age,
+               ${bucketCols}
           FROM stock_snapshots ss
           ${whereBase}
           GROUP BY ${catBucket}`;
@@ -346,11 +445,9 @@ export const overviewInsights = async ({ user, date }) => {
         SELECT COUNT(*)::int                                         AS pieces,
                COUNT(DISTINCT ss._branch_id)::int                    AS branches,
                COUNT(DISTINCT ${vendorExpr})::int                    AS vendors,
-               COUNT(*) FILTER (WHERE ${ageD} <  ${FRESH_MAX})::int  AS fresh_pieces,
-               COUNT(*) FILTER (WHERE ${ageD} >= ${FRESH_MAX}
-                                 AND ${ageD} <= ${AGING_MAX})::int   AS aging_pieces,
-               COUNT(*) FILTER (WHERE ${ageD} > ${AGING_MAX})::int  AS dead_pieces,
-               COALESCE(AVG(${ageD}), 0)::float                      AS avg_age
+               COALESCE(AVG(${ageD}), 0)::float                      AS avg_age,
+               COALESCE(SUM(${stkVal}), 0)::float                    AS value_total,
+               ${bucketPiecesOnly}
           FROM stock_snapshots ss
           ${whereBase}`;
 
@@ -360,11 +457,8 @@ export const overviewInsights = async ({ user, date }) => {
                COALESCE(b.code, ss._branch_code, '—')                AS code,
                COALESCE(b.name, '')                                  AS name,
                COUNT(*)::int                                         AS pieces,
-               COUNT(*) FILTER (WHERE ${ageD} <  ${FRESH_MAX})::int  AS fresh_pieces,
-               COUNT(*) FILTER (WHERE ${ageD} >= ${FRESH_MAX}
-                                 AND ${ageD} <= ${AGING_MAX})::int   AS aging_pieces,
-               COUNT(*) FILTER (WHERE ${ageD} > ${AGING_MAX})::int  AS dead_pieces,
-               COALESCE(AVG(${ageD}), 0)::float                      AS avg_age
+               COALESCE(AVG(${ageD}), 0)::float                      AS avg_age,
+               ${bucketPiecesOnly}
           FROM stock_snapshots ss
      LEFT JOIN branches b ON b.id = ss._branch_id
           ${whereBase}
@@ -376,7 +470,7 @@ export const overviewInsights = async ({ user, date }) => {
     const vendorTopSql = `
         SELECT ${vendorExpr}                                         AS name,
                COUNT(*)::int                                         AS pieces,
-               COUNT(*) FILTER (WHERE ${ageD} > ${AGING_MAX})::int  AS dead_pieces
+               COUNT(*) FILTER (WHERE ${deadCond})::int              AS dead_pieces
           FROM stock_snapshots ss
           ${whereBase}
           GROUP BY ${vendorExpr}
@@ -392,9 +486,7 @@ export const overviewInsights = async ({ user, date }) => {
 
     const o = overallRes.rows[0] || {};
     const totalPieces = Number(o.pieces) || 0;
-    const totalFresh  = Number(o.fresh_pieces) || 0;
-    const totalAging  = Number(o.aging_pieces) || 0;
-    const totalDead   = Number(o.dead_pieces)  || 0;
+    const totalValue  = Number(o.value_total) || 0;
 
     const pct = (val, of) => of > 0 ? Number(((val / of) * 100).toFixed(1)) : 0;
 
@@ -412,41 +504,58 @@ export const overviewInsights = async ({ user, date }) => {
         const r = catMap[c.key] || {};
         const pieces = Number(r.pieces) || 0;
         const weight = Number(r.weight) || 0;
-        const freshW = Number(r.fresh_weight) || 0;
-        const agingW = Number(r.aging_weight) || 0;
-        const deadW  = Number(r.dead_weight)  || 0;
-        return {
+        const value  = Number(r.value)  || 0;
+        const out = {
             key:     c.key,
             label:   c.label,
             unit:    c.unit,
             pieces,
             weight,
+            value,
             avgAge:  Number(r.avg_age) || 0,
-            freshPieces: Number(r.fresh_pieces) || 0,
-            agingPieces: Number(r.aging_pieces) || 0,
-            deadPieces:  Number(r.dead_pieces)  || 0,
-            freshWeight: freshW,
-            agingWeight: agingW,
-            deadWeight:  deadW,
-            freshPct: pct(freshW, weight),
-            agingPct: pct(agingW, weight),
-            deadPct:  pct(deadW,  weight),
+            buckets: {},
         };
+        for (const bk of AGE_BUCKETS) {
+            const bw = Number(r[`${bk.key}_weight`]) || 0;
+            out.buckets[bk.key] = {
+                label:  bk.label,
+                pieces: Number(r[`${bk.key}_pieces`]) || 0,
+                weight: bw,
+                value:  Number(r[`${bk.key}_value`])  || 0,
+                pct:    weight > 0 ? Number(((bw / weight) * 100).toFixed(1)) : 0,
+            };
+        }
+        /* Legacy convenience field — kept so existing dashboards reading
+           `c.deadPct` continue to compile. Maps to new 365+ bucket. */
+        out.deadPct = out.buckets.dead.pct;
+        out.deadWeight = out.buckets.dead.weight;
+        out.deadPieces = out.buckets.dead.pieces;
+        out.deadValue = out.buckets.dead.value;
+        return out;
     });
 
     const branches = branchRes.rows.map((b) => {
         const pieces = Number(b.pieces) || 0;
-        return {
+        const row = {
             branchId: Number(b.branch_id) || null,
             code:     b.code,
             name:     b.name,
             pieces,
             pct:      pct(pieces, totalPieces),
-            freshPct: pct(Number(b.fresh_pieces) || 0, pieces),
-            agingPct: pct(Number(b.aging_pieces) || 0, pieces),
-            deadPct:  pct(Number(b.dead_pieces)  || 0, pieces),
             avgAge:   Number(b.avg_age) || 0,
+            buckets:  {},
         };
+        for (const bk of AGE_BUCKETS) {
+            const bp = Number(b[`${bk.key}_pieces`]) || 0;
+            row.buckets[bk.key] = {
+                label:  bk.label,
+                pieces: bp,
+                pct:    pct(bp, pieces),
+            };
+        }
+        /* Legacy convenience — kept for existing alert thresholds. */
+        row.deadPct = row.buckets.dead.pct;
+        return row;
     });
 
     const vendors = vendorRes.rows.map((v) => {
@@ -484,20 +593,31 @@ export const overviewInsights = async ({ user, date }) => {
         alerts.push({ level: 'good', message: `Inventory health is in the healthy band across all categories.` });
     }
 
+    /* 5-bucket overall ageing — pct is pieces-share (not weight) to match
+       the dashboard's existing meter semantic. */
+    const ageOverall = {};
+    for (const bk of AGE_BUCKETS) {
+        const pcs = Number(o[`${bk.key}_pieces`]) || 0;
+        ageOverall[bk.key] = {
+            label:  bk.label,
+            loDays: bk.lo,
+            hiDays: bk.hi,
+            pieces: pcs,
+            pct:    pct(pcs, totalPieces),
+        };
+    }
+
     return {
         date,
         totals: {
             pieces:    totalPieces,
+            value:     totalValue,
             branches:  Number(o.branches) || 0,
             vendors:   Number(o.vendors)  || 0,
             avgAge:    Number(o.avg_age)  || 0,
             categories: categories.filter((c) => c.pieces > 0).length,
         },
-        age: {
-            fresh: { pieces: totalFresh, pct: pct(totalFresh, totalPieces) },
-            aging: { pieces: totalAging, pct: pct(totalAging, totalPieces) },
-            dead:  { pieces: totalDead,  pct: pct(totalDead, totalPieces) },
-        },
+        age: ageOverall,
         categories,
         branches,
         vendors,
@@ -535,6 +655,7 @@ export const overviewBranchList = async ({
     const aHo  = ageExpr('AGE_HO');
     const gwt  = numExpr('NW');     // grams for non-diamond
     const cwt  = numExpr('Carat');  // carat for diamond
+    const stkVal = await stockValueExpr();
     const isGold    = `ss._main_category = 'gold-plain'`;
     const isDiamond = `ss._main_category = 'diamond-jewellery'`;
     const isPjws    = `ss._main_category = 'pjws'`;
@@ -568,6 +689,7 @@ export const overviewBranchList = async ({
                 COALESCE(b.code, ss._branch_code, '—')                 AS code,
                 COALESCE(b.name, '')                                   AS name,
                 COUNT(*)::int                                          AS pieces,
+                COALESCE(SUM(${stkVal}), 0)::float                     AS value,
                 COUNT(*) FILTER (WHERE ${isDead})::int                 AS dead_pieces,
                 COALESCE(AVG(${a}), 0)::float                          AS avg_age,
                 COALESCE(AVG(${aHo}), 0)::float                        AS avg_age_ho,
@@ -619,6 +741,7 @@ export const overviewBranchList = async ({
                 code:     b.code,
                 name:     b.name,
                 pieces:   p,
+                value:    Number(b.value) || 0,
                 pct:      pctOf(p),
                 deadPieces: Number(b.dead_pieces) || 0,
                 avgAge:   Number(b.avg_age)    || 0,
@@ -659,6 +782,7 @@ export const overviewVendorList = async ({
     const aHo  = ageExpr('AGE_HO');
     const gwt  = numExpr('NW');
     const cwt  = numExpr('Carat');
+    const stkVal = await stockValueExpr();
     const isGold    = `ss._main_category = 'gold-plain'`;
     const isDiamond = `ss._main_category = 'diamond-jewellery'`;
     const isPjws    = `ss._main_category = 'pjws'`;
@@ -685,6 +809,7 @@ export const overviewVendorList = async ({
     const rowsRes = await pool.query(
         `SELECT ${vendorExpr}                                                       AS name,
                 COUNT(*)::int                                                       AS pieces,
+                COALESCE(SUM(${stkVal}), 0)::float                                  AS value,
                 COUNT(*) FILTER (WHERE ${isDead})::int                              AS dead_pieces,
                 COALESCE(AVG(${a}), 0)::float                                       AS avg_age,
                 COALESCE(AVG(${aHo}), 0)::float                                     AS avg_age_ho,
@@ -733,6 +858,7 @@ export const overviewVendorList = async ({
             return {
                 name:          v.name,
                 pieces:        p,
+                value:         Number(v.value) || 0,
                 pct:           pctOf(p),
                 deadPieces:    Number(v.dead_pieces)  || 0,
                 avgAge:        Number(v.avg_age)    || 0,
@@ -758,6 +884,7 @@ export const karatProfile = async ({ user, cat, date }) => {
     const { sql: whereSql, params } = buildWhere(date, cat, user);
     const w = numExpr(wCol);
     const a = ageExpr('AGE');
+    const stkVal = await stockValueExpr();
 
     const ktExpr = `COALESCE(NULLIF(UPPER(TRIM("KT"::text)), ''), '(NOT SET)')`;
 
@@ -765,8 +892,11 @@ export const karatProfile = async ({ user, cat, date }) => {
         SELECT ${ktExpr}                                               AS karat,
                COUNT(*)::int                                           AS pieces,
                COALESCE(SUM(${w}), 0)::float                           AS weight,
+               COALESCE(SUM(${stkVal}), 0)::float                      AS value,
                COALESCE(SUM(${w}) FILTER (WHERE ${a} > ${AGING_MAX}), 0)::float
                                                                        AS dead_weight,
+               COALESCE(SUM(${stkVal}) FILTER (WHERE ${a} > ${AGING_MAX}), 0)::float
+                                                                       AS dead_value,
                COUNT(*) FILTER (WHERE ${a} > ${AGING_MAX})::int       AS dead_pieces,
                COALESCE(AVG(${a}), 0)::float                           AS avg_age
           FROM stock_snapshots ss
@@ -776,16 +906,20 @@ export const karatProfile = async ({ user, cat, date }) => {
 
     const { rows } = await pool.query(sql, params);
     const total = rows.reduce((s, r) => s + (Number(r.weight) || 0), 0);
+    const valueTotal = rows.reduce((s, r) => s + (Number(r.value) || 0), 0);
 
     return {
         date, category: cat, unit,
         grandTotal: total,
+        grandValue: valueTotal,
         rows: rows.map((r) => ({
             karat:      r.karat,
             pieces:     Number(r.pieces)      || 0,
             weight:     Number(r.weight)      || 0,
+            value:      Number(r.value)       || 0,
             pct:        total > 0 ? Number(((r.weight / total) * 100).toFixed(1)) : 0,
             deadWeight: Number(r.dead_weight) || 0,
+            deadValue:  Number(r.dead_value)  || 0,
             deadPieces: Number(r.dead_pieces) || 0,
             deadPct:    r.weight > 0 ? Number(((r.dead_weight / r.weight) * 100).toFixed(1)) : 0,
             avgAge:     Number(r.avg_age)     || 0,
@@ -811,6 +945,7 @@ export const productList = async ({
     const w   = numExpr(wCol);
     const a   = ageExpr('AGE');
     const aHo = ageExpr('AGE_HO');
+    const stkVal = await stockValueExpr();
 
     const productExpr = `COALESCE(NULLIF(UPPER(TRIM("Product"::text)), ''), '(NOT SET)')`;
 
@@ -845,17 +980,25 @@ export const productList = async ({
         `SELECT ${productExpr}                                         AS product,
                 COUNT(*)::int                                          AS pieces,
                 COALESCE(SUM(${w}), 0)::float                          AS weight,
+                COALESCE(SUM(${stkVal}), 0)::float                     AS value,
                 COUNT(*) FILTER (WHERE ${a} <  ${FRESH_MAX})::int      AS fresh_pieces,
                 COUNT(*) FILTER (WHERE ${a} >= ${FRESH_MAX}
                                   AND ${a} <= ${AGING_MAX})::int       AS aging_pieces,
                 COUNT(*) FILTER (WHERE ${a} > ${AGING_MAX})::int      AS dead_pieces,
                 COALESCE(SUM(${w}) FILTER (WHERE ${a} <  ${FRESH_MAX}), 0)::float
                                                                        AS fresh_weight,
+                COALESCE(SUM(${stkVal}) FILTER (WHERE ${a} <  ${FRESH_MAX}), 0)::float
+                                                                       AS fresh_value,
                 COALESCE(SUM(${w}) FILTER (WHERE ${a} >= ${FRESH_MAX}
                                             AND ${a} <= ${AGING_MAX}), 0)::float
                                                                        AS aging_weight,
+                COALESCE(SUM(${stkVal}) FILTER (WHERE ${a} >= ${FRESH_MAX}
+                                            AND ${a} <= ${AGING_MAX}), 0)::float
+                                                                       AS aging_value,
                 COALESCE(SUM(${w}) FILTER (WHERE ${a} > ${AGING_MAX}), 0)::float
                                                                        AS dead_weight,
+                COALESCE(SUM(${stkVal}) FILTER (WHERE ${a} > ${AGING_MAX}), 0)::float
+                                                                       AS dead_value,
                 COALESCE(AVG(${a}), 0)::float                          AS avg_age,
                 COALESCE(AVG(${aHo}), 0)::float                        AS avg_age_ho
            FROM stock_snapshots ss
@@ -867,11 +1010,13 @@ export const productList = async ({
     );
 
     const grandRes = await pool.query(
-        `SELECT COALESCE(SUM(${w}), 0)::float AS total
+        `SELECT COALESCE(SUM(${w}), 0)::float AS total,
+                COALESCE(SUM(${stkVal}), 0)::float AS value
            FROM stock_snapshots ss ${whereSql}`,
         params,
     );
     const grandTotal = Number(grandRes.rows[0]?.total) || 0;
+    const grandValue = Number(grandRes.rows[0]?.value) || 0;
 
     return {
         date, category: cat, unit,
@@ -881,15 +1026,20 @@ export const productList = async ({
         pages: Math.max(1, Math.ceil(total / Number(perPage))),
         sortBy,
         grandTotal,
+        grandValue,
         rows: rowsRes.rows.map((r) => ({
             product:     r.product,
             pieces:      Number(r.pieces)        || 0,
             weight:      Number(r.weight)        || 0,
+            value:       Number(r.value)         || 0,
             pct:         grandTotal > 0
                 ? Number(((r.weight / grandTotal) * 100).toFixed(1)) : 0,
             freshWeight: Number(r.fresh_weight)  || 0,
             agingWeight: Number(r.aging_weight)  || 0,
             deadWeight:  Number(r.dead_weight)   || 0,
+            freshValue:  Number(r.fresh_value)   || 0,
+            agingValue:  Number(r.aging_value)   || 0,
+            deadValue:   Number(r.dead_value)    || 0,
             freshPct:    r.weight > 0 ? Number(((r.fresh_weight / r.weight) * 100).toFixed(1)) : 0,
             agingPct:    r.weight > 0 ? Number(((r.aging_weight / r.weight) * 100).toFixed(1)) : 0,
             deadPct:     r.weight > 0 ? Number(((r.dead_weight  / r.weight) * 100).toFixed(1)) : 0,
@@ -916,6 +1066,7 @@ export const vendorList = async ({
     const w   = numExpr(wCol);
     const a   = ageExpr('AGE');
     const aHo = ageExpr('AGE_HO');
+    const stkVal = await stockValueExpr();
 
     let where = whereSql;
     let idx = nextIdx;
@@ -947,8 +1098,11 @@ export const vendorList = async ({
         `SELECT ${vendorExpr}                                          AS name,
                 COUNT(*)::int                                          AS pieces,
                 COALESCE(SUM(${w}), 0)::float                          AS weight,
+                COALESCE(SUM(${stkVal}), 0)::float                     AS value,
                 COALESCE(SUM(${w}) FILTER (WHERE ${a} > ${AGING_MAX}), 0)::float
                                                                        AS dead_weight,
+                COALESCE(SUM(${stkVal}) FILTER (WHERE ${a} > ${AGING_MAX}), 0)::float
+                                                                       AS dead_value,
                 COUNT(*) FILTER (WHERE ${a} > ${AGING_MAX})::int      AS dead_pieces,
                 COALESCE(AVG(${a}), 0)::float                          AS avg_age,
                 COALESCE(AVG(${aHo}), 0)::float                        AS avg_age_ho
@@ -962,11 +1116,13 @@ export const vendorList = async ({
 
     /* Grand total weight for % share computation. */
     const grandRes = await pool.query(
-        `SELECT COALESCE(SUM(${w}), 0)::float AS total
+        `SELECT COALESCE(SUM(${w}), 0)::float AS total,
+                COALESCE(SUM(${stkVal}), 0)::float AS value
            FROM stock_snapshots ss ${whereSql}`,
         params,
     );
     const grandTotal = Number(grandRes.rows[0]?.total) || 0;
+    const grandValue = Number(grandRes.rows[0]?.value) || 0;
 
     return {
         date, category: cat, unit,
@@ -976,13 +1132,16 @@ export const vendorList = async ({
         pages: Math.max(1, Math.ceil(total / Number(perPage))),
         sortBy,
         grandTotal,
+        grandValue,
         rows: rowsRes.rows.map((v) => ({
             name:        v.name,
             pieces:      Number(v.pieces)       || 0,
             weight:      Number(v.weight)       || 0,
+            value:       Number(v.value)        || 0,
             pct:         grandTotal > 0
                 ? Number(((v.weight / grandTotal) * 100).toFixed(1)) : 0,
             deadWeight:  Number(v.dead_weight)  || 0,
+            deadValue:   Number(v.dead_value)   || 0,
             deadPieces:  Number(v.dead_pieces)  || 0,
             deadPct:     v.weight > 0
                 ? Number(((v.dead_weight / v.weight) * 100).toFixed(1)) : 0,
@@ -1009,6 +1168,7 @@ export const showroomList = async ({
     const w   = numExpr(wCol);
     const a   = ageExpr('AGE');
     const aHo = ageExpr('AGE_HO');
+    const stkVal = await stockValueExpr();
 
     let where = whereSql;
     let idx = nextIdx;
@@ -1046,17 +1206,25 @@ export const showroomList = async ({
                 COALESCE(b.name, '')                                   AS name,
                 COUNT(*)::int                                          AS pieces,
                 COALESCE(SUM(${w}), 0)::float                          AS weight,
+                COALESCE(SUM(${stkVal}), 0)::float                     AS value,
                 COUNT(*) FILTER (WHERE ${a} <  ${FRESH_MAX})::int      AS fresh_pieces,
                 COUNT(*) FILTER (WHERE ${a} >= ${FRESH_MAX}
                                   AND ${a} <= ${AGING_MAX})::int       AS aging_pieces,
                 COUNT(*) FILTER (WHERE ${a} > ${AGING_MAX})::int      AS dead_pieces,
                 COALESCE(SUM(${w}) FILTER (WHERE ${a} <  ${FRESH_MAX}), 0)::float
                                                                        AS fresh_weight,
+                COALESCE(SUM(${stkVal}) FILTER (WHERE ${a} <  ${FRESH_MAX}), 0)::float
+                                                                       AS fresh_value,
                 COALESCE(SUM(${w}) FILTER (WHERE ${a} >= ${FRESH_MAX}
                                             AND ${a} <= ${AGING_MAX}), 0)::float
                                                                        AS aging_weight,
+                COALESCE(SUM(${stkVal}) FILTER (WHERE ${a} >= ${FRESH_MAX}
+                                            AND ${a} <= ${AGING_MAX}), 0)::float
+                                                                       AS aging_value,
                 COALESCE(SUM(${w}) FILTER (WHERE ${a} > ${AGING_MAX}), 0)::float
                                                                        AS dead_weight,
+                COALESCE(SUM(${stkVal}) FILTER (WHERE ${a} > ${AGING_MAX}), 0)::float
+                                                                       AS dead_value,
                 COALESCE(AVG(${a}), 0)::float                          AS avg_age,
                 COALESCE(AVG(${aHo}), 0)::float                        AS avg_age_ho,
                 COALESCE(AVG(${aHo} - ${a}), 0)::float                 AS avg_transit
@@ -1070,11 +1238,13 @@ export const showroomList = async ({
     );
 
     const grandRes = await pool.query(
-        `SELECT COALESCE(SUM(${w}), 0)::float AS total
+        `SELECT COALESCE(SUM(${w}), 0)::float AS total,
+                COALESCE(SUM(${stkVal}), 0)::float AS value
            FROM stock_snapshots ss ${whereSql}`,
         params,
     );
     const grandTotal = Number(grandRes.rows[0]?.total) || 0;
+    const grandValue = Number(grandRes.rows[0]?.value) || 0;
 
     return {
         date, category: cat, unit,
@@ -1084,14 +1254,19 @@ export const showroomList = async ({
         pages: Math.max(1, Math.ceil(total / Number(perPage))),
         sortBy,
         grandTotal,
+        grandValue,
         rows: rowsRes.rows.map((b) => ({
             branchId:    Number(b.branch_id) || null,
             code:        b.code,
             name:        b.name,
             pieces:      Number(b.pieces)        || 0,
             weight:      Number(b.weight)        || 0,
+            value:       Number(b.value)         || 0,
             pct:         grandTotal > 0
                 ? Number(((b.weight / grandTotal) * 100).toFixed(1)) : 0,
+            freshValue:  Number(b.fresh_value)   || 0,
+            agingValue:  Number(b.aging_value)   || 0,
+            deadValue:   Number(b.dead_value)    || 0,
             freshPct:    b.weight > 0 ? Number(((b.fresh_weight / b.weight) * 100).toFixed(1)) : 0,
             agingPct:    b.weight > 0 ? Number(((b.aging_weight / b.weight) * 100).toFixed(1)) : 0,
             deadPct:     b.weight > 0 ? Number(((b.dead_weight  / b.weight) * 100).toFixed(1)) : 0,
@@ -1119,6 +1294,7 @@ export const deadStockList = async ({
     const w   = numExpr(wCol);
     const a   = ageExpr('AGE');
     const aHo = ageExpr('AGE_HO');
+    const stkVal = await stockValueExpr();
 
     let where = whereSql + ` AND ${a} > ${AGING_MAX}`;
     let idx = nextIdx;
@@ -1152,6 +1328,7 @@ export const deadStockList = async ({
                 ${a}::int                                               AS age_days,
                 ${aHo}::int                                             AS age_ho_days,
                 ${w}::float                                             AS weight,
+                ${stkVal}::float                                        AS value,
                 COALESCE(NULLIF(TRIM("Product"::text), ''), '')         AS product,
                 COALESCE(NULLIF(TRIM("MFG_Type"::text), ''), '')        AS mfg_type
            FROM stock_snapshots ss
@@ -1178,6 +1355,7 @@ export const deadStockList = async ({
             ageDays:   Number(r.age_days)    || 0,
             ageHoDays: Number(r.age_ho_days) || 0,
             weight:    Number(r.weight)      || 0,
+            value:     Number(r.value)       || 0,
         })),
     };
 };

@@ -13,15 +13,19 @@ export const paymentsApi = {
     /* Analytics — one call returns KPIs + mode mix + branches + rsos +
        daily trend + monthly trend + top customers + returns summary +
        per-showroom health for the given view. Pass net=1 to filter out
-       fully-returned bills, branchCode to scope to one showroom. */
+       fully-returned bills, branchCode to scope to one showroom.
+
+       Long timeout (180s) because the FIRST request after a fresh deploy
+       may trigger materialized-view creation on the backend — that's a
+       one-time multi-minute cost, subsequent calls are instant. */
     insights: ({ view, from, to, net, branchCode } = {}) =>
         api.get(`/payments/insights${buildQS({ view, from, to, net, branchCode })}`,
-                { timeout: 60_000 }).then((r) => r.data),
+                { timeout: 180_000 }).then((r) => r.data),
 
     /* Paginated raw transactions */
     transactions: ({ view, from, to, page, perPage, q, branchCode } = {}) =>
         api.get(`/payments/transactions${buildQS({ view, from, to, page, perPage, q, branchCode })}`,
-                { timeout: 60_000 }).then((r) => r.data),
+                { timeout: 180_000 }).then((r) => r.data),
 
     /* Showroom catalog — for filter dropdown */
     showrooms: () =>

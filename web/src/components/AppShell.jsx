@@ -3,16 +3,22 @@ import { Outlet, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { Sidebar } from './Sidebar.jsx';
-import { BrandMini } from './Brand.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import {
+    PageHeaderProvider,
+    usePageHeader,
+} from '../context/PageHeaderContext.jsx';
 import { IconLogout, IconMenu } from './ui/Icons.jsx';
 
 const DESKTOP_BP = 1024;
 const isDesktop = () => typeof window !== 'undefined' && window.innerWidth > DESKTOP_BP;
 
-export const AppShell = () => {
+/* The actual shell layout. Kept as an inner component so it can read
+ * the PageHeaderContext (which is provided by the outer AppShell). */
+const ShellLayout = () => {
     const { user, logout } = useAuth();
     const navigate = useNavigate();
+    const header = usePageHeader();
 
     // Single piece of state: desktop starts visible; mobile starts as a drawer.
     const [sbOpen, setSbOpen] = useState(() => {
@@ -44,6 +50,8 @@ export const AppShell = () => {
         navigate('/login', { replace: true });
     };
 
+    const hasPageHeader = !!(header.label || header.title || header.tag);
+
     return (
         <div className={`shell ${sbOpen ? 'sb-shown' : 'sb-hidden'}`}>
             <Sidebar
@@ -63,16 +71,37 @@ export const AppShell = () => {
                     >
                         <IconMenu size={18} />
                     </button>
-                    <div className="topbar-identity hide-sm">
-                        <BrandMini />
-                    </div>
+
+                    {hasPageHeader ? (
+                        <div className="topbar-page">
+                            {header.label && (
+                                <span className="topbar-page-label">{header.label}</span>
+                            )}
+                            {header.title && (
+                                <h1 className="topbar-page-title">{header.title}</h1>
+                            )}
+                            {header.tag && (
+                                <p className="topbar-page-tag">{header.tag}</p>
+                            )}
+                        </div>
+                    ) : (
+                        <div className="topbar-fallback hide-sm">
+                            <span>Sunaar The Jeweller</span>
+                        </div>
+                    )}
+
                     <div className="topbar-spacer" />
                     <span className="role-chip hide-sm">
                         <span className="dot" />{user?.role_display}
                     </span>
-                    <button className="btn btn-ghost" onClick={onLogout}
-                            style={{ padding: '9px 14px', fontSize: 11 }}>
-                        <IconLogout size={13}/> <span className="logout-label">Sign out</span>
+                    <button
+                        type="button"
+                        className="topbar-signout"
+                        onClick={onLogout}
+                        aria-label="Sign out"
+                    >
+                        <IconLogout size={14}/>
+                        <span className="topbar-signout-label">Sign out</span>
                     </button>
                 </header>
 
@@ -83,5 +112,11 @@ export const AppShell = () => {
         </div>
     );
 };
+
+export const AppShell = () => (
+    <PageHeaderProvider>
+        <ShellLayout />
+    </PageHeaderProvider>
+);
 
 export default AppShell;

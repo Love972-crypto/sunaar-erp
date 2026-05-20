@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 
 import {
@@ -142,6 +142,8 @@ const computeRouteOpen = (nav, pathname, parentPath = []) => {
     return out;
 };
 
+const FLYOUT_GRACE_MS = 180;
+
 export const Sidebar = ({ open, onClose, onToggle, user }) => {
     const loc = useLocation();
     const routeGroups = useMemo(
@@ -151,9 +153,32 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
 
     const [openGroups, setOpenGroups] = useState(routeGroups);
 
+    /* Which top-level group is currently showing its flyout (collapsed
+     * sidebar only). One at a time. */
+    const [flyoutFor, setFlyoutFor] = useState(null);
+    const flyoutTimerRef = useRef(null);
+
     useEffect(() => {
         setOpenGroups((s) => ({ ...s, ...routeGroups }));
     }, [routeGroups]);
+
+    /* When the sidebar expands, hide any open flyout. */
+    useEffect(() => {
+        if (open) setFlyoutFor(null);
+    }, [open]);
+
+    /* Hide the flyout whenever the route changes (the user navigated). */
+    useEffect(() => {
+        setFlyoutFor(null);
+    }, [loc.pathname]);
+
+    /* Hide the flyout on Escape. */
+    useEffect(() => {
+        if (!flyoutFor) return;
+        const onKey = (e) => { if (e.key === 'Escape') setFlyoutFor(null); };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [flyoutFor]);
 
     const toggle = (label) => setOpenGroups((s) => ({ ...s, [label]: !s[label] }));
     const closeOnMobile = () => {
@@ -162,8 +187,29 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
 
     const isAllowed = (n) => !n.rolesOnly || n.rolesOnly.includes(user?.role);
 
+    /* Flyout open/close with a small grace period so the cursor can
+     * travel from the rail icon to the flyout panel without the menu
+     * snapping shut. */
+    const openFlyout = (label) => {
+        if (flyoutTimerRef.current) {
+            clearTimeout(flyoutTimerRef.current);
+            flyoutTimerRef.current = null;
+        }
+        if (!open) setFlyoutFor(label);
+    };
+    const scheduleCloseFlyout = () => {
+        if (flyoutTimerRef.current) clearTimeout(flyoutTimerRef.current);
+        flyoutTimerRef.current = setTimeout(() => setFlyoutFor(null), FLYOUT_GRACE_MS);
+    };
+    const cancelCloseFlyout = () => {
+        if (flyoutTimerRef.current) {
+            clearTimeout(flyoutTimerRef.current);
+            flyoutTimerRef.current = null;
+        }
+    };
+
     /** Render any nav node — item OR group — possibly nested. */
-    const renderNode = (n, depth = 0) => {
+    const renderNode = (n, depth = 0, inFlyout = false) => {
         if (!isAllowed(n)) return null;
 
         if (n.type === 'item' || (!n.type && n.to)) {
@@ -173,7 +219,7 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
                     key={n.to}
                     to={n.to}
                     end
-                    onClick={closeOnMobile}
+                    onClick={() => { closeOnMobile(); setFlyoutFor(null); }}
                     title={n.label}
                     className={({ isActive }) =>
                         `${depth > 0 ? 'sb-sublink' : 'sb-link'} ${isActive ? 'is-active' : ''}`
@@ -188,14 +234,26 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
         // group
         const Icon = n.icon;
         const expanded = !!openGroups[n.label];
+        const groupActive = matchesGroup(loc.pathname, n.match);
+        const isTopLevel = depth === 0 && !inFlyout;
+        const hasFlyout = isTopLevel && !open && flyoutFor === n.label;
+
         return (
             <div key={n.label}
-                 className={`sb-group ${expanded ? 'is-open' : ''} ${depth > 0 ? 'sb-group-nested' : ''}`}>
+                 className={`sb-group ${expanded ? 'is-open' : ''} ${groupActive ? 'is-route-active' : ''} ${depth > 0 ? 'sb-group-nested' : ''} ${hasFlyout ? 'has-flyout' : ''}`}
+                 onMouseEnter={isTopLevel ? () => openFlyout(n.label) : undefined}
+                 onMouseLeave={isTopLevel ? scheduleCloseFlyout : undefined}>
                 <button type="button"
                         className={depth > 0 ? 'sb-subgroup-head' : 'sb-group-head'}
-                        onClick={() => open ? toggle(n.label) : onToggle?.()}
+                        onClick={() => {
+                            if (!open && isTopLevel) {
+                                setFlyoutFor((cur) => cur === n.label ? null : n.label);
+                                return;
+                            }
+                            toggle(n.label);
+                        }}
                         title={n.label}
-                        aria-expanded={expanded}>
+                        aria-expanded={expanded || hasFlyout}>
                     {Icon && <Icon size={depth > 0 ? 14 : 16} />}
                     <span>{n.label}</span>
                     <span className="sb-chev">
@@ -205,7 +263,28 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
 
                 {expanded && (
                     <div className="sb-children">
-                        {n.children.map((c) => renderNode(c, depth + 1))}
+                        {n.children.map((c) => renderNode(c, depth + 1, inFlyout))}
+                    </div>
+                )}
+
+                {/* Collapsed-sidebar flyout — appears next to the rail icon,
+                 *  bridges via padding so mouse travel between icon and
+                 *  panel doesn't close it. */}
+                {hasFlyout && (
+                    <div
+                        className="sb-flyout"
+                        role="menu"
+                        aria-label={n.label}
+                        onMouseEnter={cancelCloseFlyout}
+                        onMouseLeave={scheduleCloseFlyout}
+                    >
+                        <div className="sb-flyout-head">
+                            {Icon && <Icon size={14} />}
+                            <span>{n.label}</span>
+                        </div>
+                        <nav className="sb-flyout-body">
+                            {n.children.map((c) => renderNode(c, depth + 1, true))}
+                        </nav>
                     </div>
                 )}
             </div>
@@ -224,15 +303,13 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
                         <div className="brand-rule" aria-hidden />
                     </div>
                     <button
+                        type="button"
                         className={`sb-toggle ${open ? 'is-collapse' : 'is-expand'}`}
                         onClick={onToggle || onClose}
                         aria-label={open ? 'Collapse sidebar' : 'Expand sidebar'}
                         title={open ? 'Collapse sidebar' : 'Expand sidebar'}
                     >
-                        <span className="sb-toggle-rail" aria-hidden />
-                        <span className="sb-toggle-gem" aria-hidden>
-                            <IconChevR size={15} />
-                        </span>
+                        <IconChevR size={14} />
                     </button>
                 </div>
 

@@ -4,14 +4,24 @@ import toast from 'react-hot-toast';
 
 import { stockApi } from '../../api/stock.js';
 import {
-    IconRing, IconGem, IconCircle, IconBox, IconLayers,
-    IconSearch, IconRotate, IconDownload,
+    IconCircle, IconBox, IconLayers,
+    IconSearch, IconRotate, IconDownload, IconClock,
 } from '../../components/ui/Icons.jsx';
-import { Pagination } from '../../components/ui/Pagination.jsx';
 import { DateDisplayField } from '../../components/ui/DateDisplayField.jsx';
-import { StockDrilldownModal } from '../../components/stock/StockDrilldownModal.jsx';
+import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
+import {
+    AppButton,
+    AppInput,
+    AppPagination,
+    EntityCard,
+    EntityEmptyState,
+    EntityFilterPopover,
+    EntitySkeletonList,
+    EntityToolbar,
+} from '../../components/shared/index.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import { prettyDate } from '../../utils/numberFormat.js';
@@ -20,171 +30,697 @@ const todayYMD = () => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
+
 const PAGE_SIZE = 20;
 
 const fmtN = (n, digits = 2) =>
     Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: digits });
 
-const fmtCellValue = (v) => {
-    if (v === null || v === undefined) return '-';
+const fmtCompact = (n, digits = 2) =>
+    new Intl.NumberFormat('en-IN', { notation: 'compact', maximumFractionDigits: digits }).format(Number(n || 0));
+
+const isStockValueColumn = (column) => /stock[\s_-]*value/i.test(String(column || ''));
+
+const fmtCellValue = (v, column) => {
+    if (v === null || v === undefined || v === '') return '-';
+    if (isStockValueColumn(column)) return `Rs ${fmtN(v, 0)}`;
     if (v instanceof Date) return prettyDate(v);
     if (typeof v === 'object') return JSON.stringify(v);
     if (typeof v === 'number') return v.toLocaleString('en-IN', { maximumFractionDigits: 2 });
     if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) {
-        const d = new Date(v); if (!isNaN(d)) return prettyDate(d);
+        const d = new Date(v);
+        if (!Number.isNaN(d)) return prettyDate(d);
     }
     if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return prettyDate(v);
     return String(v);
 };
 
-const isNumericColumn = (rows, col) => {
-    for (let i = 0; i < Math.min(rows.length, 20); i++) {
-        const v = rows[i]?.[col];
-        if (v === null || v === undefined || v === '') continue;
-        if (typeof v !== 'number') return false;
-    }
-    return true;
-};
+const safeId = (value) => String(value || 'row').replace(/[^a-z0-9_-]+/gi, '-').slice(0, 80);
 
 const META = {
-    'gold-plain': { label: 'Gold Plain',  icon: IconRing,   desc: 'Plain gold ornaments — chains, bangles, kadas, plain rings.' },
-    'diamond':    { label: 'Diamond',     icon: IconGem,    desc: 'Diamond-set items across every branch.' },
-    'pjws':       { label: 'PJWS',        icon: IconCircle, desc: 'Precious Jewel With Stone — coloured-stone fine jewellery.' },
-    'other':      { label: 'Other Stock', icon: IconBox,    desc: 'Items not classified under the three buckets above.' },
+    'gold-plain': {
+        label: 'Gold Plain',
+        icon: IconCircle,
+        desc: 'Plain gold ornaments, chains, bangles, kadas and plain rings.',
+    },
+    diamond: {
+        label: 'Diamond',
+        icon: IconLayers,
+        desc: 'Diamond-set items across every branch.',
+    },
+    pjws: {
+        label: 'PJWS',
+        icon: IconCircle,
+        desc: 'Precious jewel with stone inventory.',
+    },
+    other: {
+        label: 'Other Stock',
+        icon: IconBox,
+        desc: 'Items not classified under the three primary buckets.',
+    },
 };
 
-/* ─── Age donut: SVG with three stacked arcs.
- *    Proportions + headline % are WEIGHT-based (carat for diamond, grams
- *    for everything else). Pieces shown as supplementary detail. */
-const AgeDonut = ({ age, unit }) => {
-    const total = (age.fresh.weight || 0) + (age.aging.weight || 0) + (age.dead.weight || 0);
-    if (total <= 0) {
-        return <div className="donut-empty">No stock to chart.</div>;
-    }
-    const r = 70, c = 80, circ = 2 * Math.PI * r;
-    const freshFr = age.fresh.weight / total;
-    const agingFr = age.aging.weight / total;
-    const deadFr  = age.dead.weight  / total;
-    let offset = 0;
-    const arc = (fr, color, key) => {
-        const len = circ * fr;
-        const dash = `${len} ${circ - len}`;
-        const off = -offset;
-        offset += len;
-        return (
-            <circle key={key} cx={c} cy={c} r={r} fill="none"
-                    stroke={color} strokeWidth="18"
-                    strokeDasharray={dash} strokeDashoffset={off}
-                    transform={`rotate(-90 ${c} ${c})`} />
-        );
-    };
+const SORT_COMMON = [
+    { value: 'weight', label: 'Weight' },
+    { value: 'dead', label: 'Dead stock' },
+    { value: 'age', label: 'Showroom age' },
+    { value: 'age_ho', label: 'HO age' },
+];
+
+const SORT_AGE = [
+    { value: 'age', label: 'Showroom age' },
+    { value: 'age_ho', label: 'HO age' },
+];
+
+const riskTone = (pct = 0) => {
+    if (Number(pct) > 25) return 'bad';
+    if (Number(pct) > 12) return 'warn';
+    return 'good';
+};
+
+const ageOf = (sortBy, row) => sortBy === 'age_ho' ? (row?.avgAgeHo || 0) : (row?.avgAge || 0);
+
+const MetricSvg = ({ children, size = 15 }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24"
+         fill="none" stroke="currentColor" strokeWidth="1.7"
+         strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        {children}
+    </svg>
+);
+
+const IconWeight = (props) => (
+    <MetricSvg {...props}>
+        <path d="M8 7a4 4 0 0 1 8 0" />
+        <path d="M6 7h12l2 13H4z" />
+        <path d="M9 12h6" />
+    </MetricSvg>
+);
+
+const IconTagStack = (props) => (
+    <MetricSvg {...props}>
+        <path d="M4 5h10l6 6v8H4z" />
+        <path d="M14 5v6h6" />
+        <path d="M8 15h8" />
+        <path d="M8 18h5" />
+    </MetricSvg>
+);
+
+const IconStockValue = (props) => (
+    <MetricSvg {...props}>
+        <path d="M7 4h10v16H7z" />
+        <path d="M9 8h6" />
+        <path d="M9 12h6" />
+        <path d="M9 16h4" />
+    </MetricSvg>
+);
+
+const IconShowrooms = (props) => (
+    <MetricSvg {...props}>
+        <path d="M4 10h16" />
+        <path d="M5 10l1.2-5h11.6L19 10" />
+        <path d="M6 10v9h12v-9" />
+        <path d="M9 19v-5h6v5" />
+        <path d="M7 10v2" />
+        <path d="M12 10v2" />
+        <path d="M17 10v2" />
+    </MetricSvg>
+);
+
+const IconVendors = (props) => (
+    <MetricSvg {...props}>
+        <path d="M5 19V8l7-4 7 4v11" />
+        <path d="M8 19v-7h8v7" />
+        <path d="M10 15h4" />
+        <path d="M12 4v4" />
+    </MetricSvg>
+);
+
+const IconRisk = (props) => (
+    <MetricSvg {...props}>
+        <path d="M12 4l9 16H3z" />
+        <path d="M12 9v5" />
+        <path d="M12 17h.01" />
+    </MetricSvg>
+);
+
+const CategorySkeleton = () => (
+    <div className="stock-overview-skeleton" aria-hidden>
+        <span className="stock-overview-skeleton__toolbar" />
+        <div className="stock-overview-skeleton__grid">
+            {Array.from({ length: 6 }).map((_, index) => (
+                <span key={index} className="stock-overview-skeleton__card" />
+            ))}
+        </div>
+        <div className="stock-overview-skeleton__reports">
+            <span />
+            <span />
+            <span />
+        </div>
+    </div>
+);
+
+const StockSortControl = ({ value, onChange, options = SORT_COMMON }) => {
+    const current = options.find((option) => option.value === value)?.label || options[0]?.label || 'Sort';
+
     return (
-        <div className="donut-wrap">
-            <svg viewBox="0 0 160 160" className="donut">
-                {arc(freshFr, '#16a34a', 'fresh')}
-                {arc(agingFr, '#f59e0b', 'aging')}
-                {arc(deadFr,  '#dc2626', 'dead')}
-                <text x={c} y={c - 4}  textAnchor="middle" className="donut-num">{fmtN(total, 1)}</text>
-                <text x={c} y={c + 14} textAnchor="middle" className="donut-unit">{unit} total</text>
-            </svg>
-            <div className="donut-legend">
-                <div className="dl-row"><span className="dot is-fresh"/>Fresh &lt; 90 d
-                    <strong>{age.fresh.pct}%</strong> <em>{fmtN(age.fresh.weight, 1)} {unit} &middot; {fmtN(age.fresh.pieces, 0)} pcs</em></div>
-                <div className="dl-row"><span className="dot is-aging"/>Aging 90-180 d
-                    <strong>{age.aging.pct}%</strong> <em>{fmtN(age.aging.weight, 1)} {unit} &middot; {fmtN(age.aging.pieces, 0)} pcs</em></div>
-                <div className="dl-row"><span className="dot is-dead"/>Dead &gt; 180 d
-                    <strong>{age.dead.pct}%</strong> <em>{fmtN(age.dead.weight, 1)} {unit} &middot; {fmtN(age.dead.pieces, 0)} pcs</em></div>
-            </div>
+        <EntityFilterPopover
+            className="stock-sort-filter"
+            title="Sort records"
+            triggerLabel={`Sort: ${current}`}
+            sections={[{
+                key: 'sort',
+                label: 'Sort by',
+                selected: [value],
+                options,
+                onChange: (next) => {
+                    const selected = next[next.length - 1];
+                    if (selected) onChange(selected);
+                },
+            }]}
+        />
+    );
+};
+
+const StockMetricCard = ({ label, value, suffix, hint, icon, tone, action }) => (
+    <article className="stock-overview-kpi stock-category-kpi" data-tone={tone}>
+        <span className="stock-overview-kpi__copy">
+            <strong>
+                {value}
+                {suffix && <em>{suffix}</em>}
+            </strong>
+            <span className="stock-overview-kpi__label">{label}</span>
+            <span className="stock-overview-kpi__hint">{hint}</span>
+            {action && <span className="stock-category-kpi__action">{action}</span>}
+        </span>
+        <span className="stock-overview-kpi__icon" aria-hidden>{icon}</span>
+    </article>
+);
+
+const StockRiskPill = ({ pct, label = 'Dead' }) => {
+    const safePct = Number(pct || 0);
+    return (
+        <span className={`stock-risk-pill is-${riskTone(safePct)}`}>
+            {label} {fmtN(safePct, 1)}%
+        </span>
+    );
+};
+
+/* Action-driven ageing scheme — five buckets driven by the same days
+   thresholds used in the backend. Labels + day ranges must stay in
+   sync with backend/src/services/insights.service.js AGE_BUCKETS.
+   `loDays` / `hiDays` are the single source of truth — `range` text is
+   derived so the UI never carries a stale hardcoded number. */
+const AGE_BUCKETS_UI = [
+    { key: 'normal',    label: 'Normal',    loDays: 0,   hiDays: 90,   tone: 'fresh'  },
+    { key: 'monitor',   label: 'Monitor',   loDays: 90,  hiDays: 180,  tone: 'watch'  },
+    { key: 'push',      label: 'Push',      loDays: 180, hiDays: 270,  tone: 'push'   },
+    { key: 'clearance', label: 'Clearance', loDays: 270, hiDays: 365,  tone: 'clear'  },
+    { key: 'dead',      label: 'Dead',      loDays: 365, hiDays: null, tone: 'dead'   },
+].map((b) => ({
+    ...b,
+    range: b.hiDays === null ? `${b.loDays}+ d` : `${b.loDays}–${b.hiDays} d`,
+}));
+
+const DEAD_BUCKET   = AGE_BUCKETS_UI.find((b) => b.key === 'dead');
+const DEAD_LO_DAYS  = DEAD_BUCKET?.loDays ?? 365;
+
+const StockAgeMeter = ({ buckets }) => {
+    const safe = buckets || {};
+    return (
+        <div className="stock-age-meter"
+             aria-label={AGE_BUCKETS_UI.map((b) => `${b.label} ${Number(safe[b.key]?.pct || 0)}%`).join(', ')}>
+            {AGE_BUCKETS_UI.map((b) => {
+                const v = Number(safe[b.key]?.pct || 0);
+                return (
+                    <div key={b.key} className={`stock-age-meter__row is-${b.tone}`}>
+                        <span>{b.label}</span>
+                        <progress value={v} max="100" />
+                        <strong>{fmtN(v, 1)}%</strong>
+                    </div>
+                );
+            })}
         </div>
     );
 };
 
-/* ─── Horizontal bar (single row) ────────────────────────────── */
-const BarRow = ({ label, sub, pct, weight, unit, dead, deadPct, onDrilldown }) => (
-    <div className="bar-row">
-        <div className="bar-label">
-            <span className="bl-name">{label}</span>
-            {sub && <span className="bl-sub">{sub}</span>}
+const CategoryToolbar = ({ date, setDate, busy, onReload, lastLabel }) => (
+    <section className="stock-overview-toolbar">
+        <DateDisplayField label="Snapshot date" value={date} onChange={setDate} className="stock-date-field" />
+        <AppButton
+            variant="secondary"
+            size="sm"
+            icon={<IconRotate size={13} />}
+            loading={busy}
+            onClick={onReload}
+        >
+            Refresh
+        </AppButton>
+        {lastLabel && (
+            <div className="stock-last-run-pill">
+                <IconClock size={12} />
+                <span>{lastLabel}</span>
+            </div>
+        )}
+    </section>
+);
+
+const CategorySectionHead = ({ title, hint, count }) => (
+    <div className="stock-section-head">
+        <div>
+            <h2>{title}</h2>
+            <p>{hint}</p>
         </div>
-        <div className="bar-track">
-            <div className="bar-fill" style={{ width: `${Math.min(100, pct)}%` }} />
-            {deadPct > 0 && (
-                <div className="bar-dead" style={{ width: `${Math.min(100, deadPct * pct / 100)}%` }}
-                     title={`Dead: ${deadPct}%`} />
-            )}
-        </div>
-        <div className="bar-stats">
-            {onDrilldown ? (
-                <button type="button" className="stock-metric-link stock-metric-link-bar" onClick={onDrilldown}>
-                    <strong>{fmtN(weight, 1)}</strong> {unit}
-                </button>
-            ) : (
-                <><strong>{fmtN(weight, 1)}</strong> {unit}</>
-            )}
-            <span className="bar-pct">{pct}%</span>
-            {dead > 0 && <span className="bar-dead-pct" title="Dead stock %">⚠ {deadPct}%</span>}
-        </div>
+        {count !== undefined && (
+            <span className="stock-report-count">{fmtN(count, 0)} records</span>
+        )}
     </div>
 );
+
+const SectionToolbar = ({
+    search,
+    onSearch,
+    searchPlaceholder,
+    sortBy,
+    onSortBy,
+    sortOptions,
+    busy,
+    onReload,
+    allowExport,
+    exportBusy,
+    onExport,
+}) => (
+    <EntityToolbar
+        className="stock-report-toolbar"
+        search={(
+            <AppInput
+                value={search}
+                onChange={onSearch}
+                placeholder={searchPlaceholder}
+                prefix={<IconSearch size={14} />}
+                aria-label={searchPlaceholder}
+            />
+        )}
+        actions={(
+            <>
+                {sortBy && <StockSortControl value={sortBy} onChange={onSortBy} options={sortOptions} />}
+                <AppButton
+                    variant="secondary"
+                    size="sm"
+                    icon={<IconRotate size={13} />}
+                    loading={busy}
+                    onClick={onReload}
+                >
+                    Reload
+                </AppButton>
+                {allowExport && (
+                    <AppButton
+                        variant="secondary"
+                        size="sm"
+                        icon={<IconDownload size={13} />}
+                        loading={exportBusy}
+                        onClick={onExport}
+                    >
+                        Download CSV
+                    </AppButton>
+                )}
+            </>
+        )}
+    />
+);
+
+const ResultMeta = ({ total, shown, query, extra }) => (
+    <div className="stock-result-meta">
+        <span><strong>{fmtN(total, 0)}</strong> total</span>
+        {query && <span>Search: {query}</span>}
+        {shown !== undefined && <span>Showing {fmtN(shown, 0)} on this page</span>}
+        {extra && <span>{extra}</span>}
+    </div>
+);
+
+const ShareMetric = ({ pct, weight, unit, value, deadPct }) => (
+    <div className="stock-category-share">
+        <span><strong>{fmtN(weight, 2)}</strong><em>{unit}</em></span>
+        <span><strong>Rs {fmtCompact(value)}</strong><em>value</em></span>
+        <span><strong>{fmtN(pct, 1)}%</strong><em>share</em></span>
+        <StockRiskPill pct={deadPct} />
+    </div>
+);
+
+/* Card-tone (good/warn/bad) palette used by the expandable "Age bucket
+   action" cards. Derived from AGE_BUCKETS_UI so ranges stay in sync
+   automatically — only the card-specific tone is maintained here. */
+const CARD_TONE_BY_KEY = {
+    normal:    'good',
+    monitor:   'warn',
+    push:      'warn',
+    clearance: 'warn',
+    dead:      'bad',
+};
+const AGE_BUCKET_CARDS = AGE_BUCKETS_UI.map((b) => ({
+    key:   b.key,
+    label: b.label,
+    range: b.range,
+    tone:  CARD_TONE_BY_KEY[b.key] || 'warn',
+}));
+
+const AgeBucketCard = ({ bucket, data, unit, isOpen, onToggle }) => (
+    <EntityCard
+        id={`age-${bucket.key}`}
+        className="stock-report-card stock-age-card"
+        tone={bucket.tone}
+        isOpen={isOpen}
+        onToggle={onToggle}
+        eyebrow={bucket.label}
+        title={`${fmtN(data?.pct, 1)}%`}
+        subtitle={`${bucket.range} - ${fmtN(data?.weight, 1)} ${unit} - ${fmtN(data?.pieces, 0)} pcs`}
+        status={<span className={`stock-risk-pill is-${bucket.tone}`}>Share {fmtN(data?.pct, 1)}%</span>}
+        details={[
+            { label: 'Bucket', value: bucket.label },
+            { label: 'Age range', value: bucket.range },
+            { label: `Weight (${unit})`, value: fmtN(data?.weight, 2) },
+            { label: 'Pieces', value: fmtN(data?.pieces, 0) },
+            { label: 'Share', value: `${fmtN(data?.pct, 1)}%` },
+            { label: 'Stock value', value: `Rs ${fmtN(data?.value, 0)}` },
+        ]}
+    />
+);
+
+const KaratCard = ({ row, unit, isOpen, onToggle }) => (
+    <EntityCard
+        id={`karat-${safeId(row.karat)}`}
+        className="stock-report-card stock-karat-card"
+        tone={riskTone(row.deadPct)}
+        isOpen={isOpen}
+        onToggle={onToggle}
+        eyebrow="Purity"
+        title={String(row.karat || '-')}
+        subtitle={`${fmtN(row.pieces, 0)} pcs - ${fmtN(row.weight, 2)} ${unit} - avg ${fmtN(row.avgAge, 0)}d`}
+        status={<StockRiskPill pct={row.deadPct} />}
+        details={[
+            { label: 'Pieces', value: fmtN(row.pieces, 0) },
+            { label: `Weight (${unit})`, value: fmtN(row.weight, 2) },
+            { label: 'Stock value', value: `Rs ${fmtN(row.value, 0)}` },
+            { label: 'Share', value: `${fmtN(row.pct, 1)}%` },
+            { label: `Dead (${unit})`, value: fmtN(row.deadWeight, 2) },
+            { label: 'Dead value', value: `Rs ${fmtN(row.deadValue, 0)}` },
+            { label: 'Dead pieces', value: fmtN(row.deadPieces, 0) },
+            { label: 'Dead share', value: `${fmtN(row.deadPct, 1)}%` },
+            { label: 'Average age', value: `${fmtN(row.avgAge, 0)} d` },
+        ]}
+        actions={<ShareMetric pct={row.pct} weight={row.weight} unit={unit} value={row.value} deadPct={row.deadPct} />}
+    />
+);
+
+const ProductCard = ({ row, unit, sortBy, isOpen, onToggle }) => (
+    <EntityCard
+        id={`product-${safeId(row.product)}`}
+        className="stock-report-card stock-category-report-card"
+        tone={riskTone(row.deadPct)}
+        isOpen={isOpen}
+        onToggle={onToggle}
+        eyebrow="Product"
+        title={row.product}
+        subtitle={`${fmtN(row.pieces, 0)} pcs - ${fmtN(row.weight, 2)} ${unit} - avg ${fmtN(ageOf(sortBy, row), 0)}d`}
+        status={<StockRiskPill pct={row.deadPct} />}
+        details={[
+            { label: 'Pieces', value: fmtN(row.pieces, 0) },
+            { label: `Weight (${unit})`, value: fmtN(row.weight, 2) },
+            { label: 'Stock value', value: `Rs ${fmtN(row.value, 0)}` },
+            { label: 'Share', value: `${fmtN(row.pct, 1)}%` },
+            { label: 'Fresh value', value: `Rs ${fmtN(row.freshValue, 0)}` },
+            { label: 'Aging value', value: `Rs ${fmtN(row.agingValue, 0)}` },
+            { label: 'Dead value', value: `Rs ${fmtN(row.deadValue, 0)}` },
+            { label: `Dead (${unit})`, value: fmtN(row.deadWeight, 2) },
+            { label: 'Fresh', value: `${fmtN(row.freshPct, 1)}%` },
+            { label: 'Aging', value: `${fmtN(row.agingPct, 1)}%` },
+            { label: 'Showroom age', value: `${fmtN(row.avgAge, 0)} d` },
+            { label: 'HO age', value: `${fmtN(row.avgAgeHo, 0)} d` },
+        ]}
+        actions={<ShareMetric pct={row.pct} weight={row.weight} unit={unit} value={row.value} deadPct={row.deadPct} />}
+    />
+);
+
+const VendorCard = ({ row, unit, sortBy, isOpen, onToggle }) => (
+    <EntityCard
+        id={`vendor-${safeId(row.name)}`}
+        className="stock-report-card stock-category-report-card"
+        tone={riskTone(row.deadPct)}
+        isOpen={isOpen}
+        onToggle={onToggle}
+        eyebrow="Vendor"
+        title={row.name}
+        subtitle={`${fmtN(row.pieces, 0)} pcs - ${fmtN(row.weight, 2)} ${unit} - avg ${fmtN(ageOf(sortBy, row), 0)}d`}
+        status={<StockRiskPill pct={row.deadPct} />}
+        details={[
+            { label: 'Pieces', value: fmtN(row.pieces, 0) },
+            { label: `Weight (${unit})`, value: fmtN(row.weight, 2) },
+            { label: 'Stock value', value: `Rs ${fmtN(row.value, 0)}` },
+            { label: 'Share', value: `${fmtN(row.pct, 1)}%` },
+            { label: `Dead (${unit})`, value: fmtN(row.deadWeight, 2) },
+            { label: 'Dead value', value: `Rs ${fmtN(row.deadValue, 0)}` },
+            { label: 'Dead pieces', value: fmtN(row.deadPieces, 0) },
+            { label: 'Showroom age', value: `${fmtN(row.avgAge, 0)} d` },
+            { label: 'HO age', value: `${fmtN(row.avgAgeHo, 0)} d` },
+        ]}
+        actions={<ShareMetric pct={row.pct} weight={row.weight} unit={unit} value={row.value} deadPct={row.deadPct} />}
+    />
+);
+
+const ShowroomCard = ({ row, unit, sortBy, isOpen, onToggle }) => (
+    <EntityCard
+        id={`showroom-${safeId(row.branchId || row.code)}`}
+        className="stock-report-card stock-category-report-card"
+        tone={riskTone(row.deadPct)}
+        isOpen={isOpen}
+        onToggle={onToggle}
+        eyebrow={row.code || 'BR'}
+        title={row.name || row.code}
+        subtitle={`${fmtN(row.pieces, 0)} pcs - ${fmtN(row.weight, 2)} ${unit} - avg ${fmtN(ageOf(sortBy, row), 0)}d`}
+        status={<StockRiskPill pct={row.deadPct} />}
+        details={[
+            { label: 'Pieces', value: fmtN(row.pieces, 0) },
+            { label: `Weight (${unit})`, value: fmtN(row.weight, 2) },
+            { label: 'Stock value', value: `Rs ${fmtN(row.value, 0)}` },
+            { label: 'Share', value: `${fmtN(row.pct, 1)}%` },
+            { label: 'Fresh value', value: `Rs ${fmtN(row.freshValue, 0)}` },
+            { label: 'Aging value', value: `Rs ${fmtN(row.agingValue, 0)}` },
+            { label: 'Dead value', value: `Rs ${fmtN(row.deadValue, 0)}` },
+            { label: 'Fresh', value: `${fmtN(row.freshPct, 1)}%` },
+            { label: 'Aging', value: `${fmtN(row.agingPct, 1)}%` },
+            { label: 'Showroom age', value: `${fmtN(row.avgAge, 0)} d` },
+            { label: 'HO age', value: `${fmtN(row.avgAgeHo, 0)} d` },
+        ]}
+        actions={<ShareMetric pct={row.pct} weight={row.weight} unit={unit} value={row.value} deadPct={row.deadPct} />}
+    />
+);
+
+const DeadStockCard = ({ row, unit, sortBy, isOpen, onToggle }) => (
+    <EntityCard
+        id={`dead-${safeId(row.tagId)}`}
+        className="stock-report-card stock-category-report-card"
+        tone="bad"
+        isOpen={isOpen}
+        onToggle={onToggle}
+        eyebrow={row.branch || 'Tag'}
+        title={row.tagId}
+        subtitle={`${row.product || 'Unmapped product'} - ${fmtN(row.weight, 2)} ${unit}`}
+        status={<span className="stock-risk-pill is-bad">{fmtN(sortBy === 'age_ho' ? row.ageHoDays : row.ageDays, 0)} d</span>}
+        details={[
+            { label: 'Showroom', value: row.branch || '-' },
+            { label: 'Vendor', value: row.vendor || '-' },
+            { label: 'Product', value: row.product || '-' },
+            { label: 'MFG type', value: row.mfgType || '-' },
+            { label: unit === 'ct' ? 'Carat' : 'Weight', value: fmtN(row.weight, 2) },
+            { label: 'Stock value', value: `Rs ${fmtN(row.value, 0)}` },
+            { label: 'Showroom age', value: `${fmtN(row.ageDays, 0)} d` },
+            { label: 'HO age', value: `${fmtN(row.ageHoDays, 0)} d` },
+        ]}
+    />
+);
+
+const TagCard = ({ row, columns, isOpen, onToggle }) => (
+    <EntityCard
+        id={`tag-${safeId(row._tag_id)}`}
+        className="stock-report-card stock-category-report-card"
+        tone="good"
+        isOpen={isOpen}
+        onToggle={onToggle}
+        eyebrow={row._branch_code || 'Tag'}
+        title={row._tag_id || '-'}
+        subtitle={row._branch_name_now || row._branch_name || row._branch_code || 'Tag-level row'}
+        details={[
+            { label: 'Tag', value: row._tag_id || '-' },
+            { label: 'Branch', value: row._branch_code || row._branch_code_now || '-' },
+            ...columns.map((column) => ({
+                label: column,
+                value: fmtCellValue(row[column], column),
+            })),
+        ]}
+    />
+);
+
+const PaginatedCardPanel = ({
+    title,
+    hint,
+    rowsData,
+    busy,
+    error,
+    query,
+    debouncedQuery,
+    onQuery,
+    searchPlaceholder,
+    sortBy,
+    onSortBy,
+    sortOptions,
+    onReload,
+    allowExport,
+    exportBusy,
+    onExport,
+    emptyTitle,
+    emptyHint,
+    children,
+    onPageChange,
+    onPageSizeChange,
+}) => {
+    const rows = rowsData?.rows || [];
+    const total = Number(rowsData?.total || 0);
+    const loadingFirstPage = busy && !rowsData;
+
+    return (
+        <section className="stock-report-panel stock-category-panel-block">
+            <CategorySectionHead title={title} hint={hint} count={rowsData ? total : undefined} />
+            <SectionToolbar
+                search={query}
+                onSearch={onQuery}
+                searchPlaceholder={searchPlaceholder}
+                sortBy={sortBy}
+                onSortBy={onSortBy}
+                sortOptions={sortOptions}
+                busy={busy}
+                onReload={onReload}
+                allowExport={allowExport}
+                exportBusy={exportBusy}
+                onExport={onExport}
+            />
+            {rowsData && (
+                <ResultMeta
+                    total={total}
+                    shown={rows.length}
+                    query={debouncedQuery}
+                    extra={sortBy ? `Sorted by ${sortOptions.find((item) => item.value === sortBy)?.label || sortBy}` : undefined}
+                />
+            )}
+            {error && rowsData && <div className="stock-alert is-warn stock-panel-alert">{error}</div>}
+            {loadingFirstPage && <EntitySkeletonList count={5} className="stock-report-skeleton" />}
+            {!loadingFirstPage && error && !rowsData && (
+                <EntityEmptyState
+                    title={`Could not load ${title.toLowerCase()}`}
+                    hint={error}
+                    action={(
+                        <AppButton variant="secondary" size="sm" icon={<IconRotate size={13} />} onClick={onReload}>
+                            Retry
+                        </AppButton>
+                    )}
+                />
+            )}
+            {!loadingFirstPage && rowsData && rows.length === 0 && (
+                <EntityEmptyState title={emptyTitle} hint={emptyHint} />
+            )}
+            {!loadingFirstPage && rowsData && rows.length > 0 && (
+                <>
+                    <div className={`entity-list stock-report-list ${busy ? 'is-busy' : ''}`}>
+                        {children(rows)}
+                    </div>
+                    {total > 0 && (
+                        <AppPagination
+                            currentPage={rowsData.page}
+                            totalPages={rowsData.pages}
+                            totalItems={rowsData.total}
+                            pageSize={rowsData.perPage}
+                            onPageChange={onPageChange}
+                            onPageSizeChange={onPageSizeChange}
+                        />
+                    )}
+                </>
+            )}
+        </section>
+    );
+};
 
 export const StockCategory = () => {
     const { cat } = useParams();
     const { user } = useAuth();
     const meta = META[cat] || { label: cat, icon: IconLayers, desc: '' };
-    const Icon = meta.icon;
     const allowExport = canExportStock(user);
 
-    const [date, setDate]         = useState(todayYMD());
-    const [q, setQ]               = useState('');
-    const [debouncedQ, setDQ]     = useState('');
+    usePageHeaderSet({
+        label: 'Stock',
+        title: `${meta.label} Dashboard`,
+        tag: meta.desc,
+    });
+
+    const [date, setDate] = useState(todayYMD());
+    const [q, setQ] = useState('');
+    const [debouncedQ, setDQ] = useState('');
     const [insights, setInsights] = useState(null);
-    const [data, setData]         = useState(null);
-    const [busyTbl, setBusyTbl]   = useState(false);
-    const [busyIns, setBusyIns]   = useState(false);
-    const [page, setPage]         = useState(1);
-    const [perPage, setPerPage]   = useState(PAGE_SIZE);
+    const [data, setData] = useState(null);
+    const [busyTbl, setBusyTbl] = useState(false);
+    const [busyIns, setBusyIns] = useState(false);
+    const [insightError, setInsightError] = useState('');
+    const [tagError, setTagError] = useState('');
+    const [page, setPage] = useState(1);
+    const [perPage, setPerPage] = useState(PAGE_SIZE);
     const [showTags, setShowTags] = useState(false);
-    const [drill, setDrill]       = useState(null);
 
-    /* Dead stock list state (paginated, searchable, sort-toggleable) */
-    const [dead, setDead]               = useState(null);
-    const [deadPage, setDeadPage]       = useState(1);
+    const [dead, setDead] = useState(null);
+    const [deadPage, setDeadPage] = useState(1);
     const [deadPerPage, setDeadPerPage] = useState(PAGE_SIZE);
-    const [deadQ, setDeadQ]             = useState('');
-    const [deadDebouncedQ, setDeadDQ]   = useState('');
-    const [deadSortBy, setDeadSortBy]   = useState('age');   // 'age' | 'age_ho'
-    const [busyDead, setBusyDead]       = useState(false);
+    const [deadQ, setDeadQ] = useState('');
+    const [deadDebouncedQ, setDeadDQ] = useState('');
+    const [deadSortBy, setDeadSortBy] = useState('age');
+    const [busyDead, setBusyDead] = useState(false);
+    const [deadError, setDeadError] = useState('');
 
-    /* Vendor list state */
-    const [ven, setVen]                 = useState(null);
-    const [venPage, setVenPage]         = useState(1);
-    const [venPerPage, setVenPerPage]   = useState(PAGE_SIZE);
-    const [venQ, setVenQ]               = useState('');
-    const [venDebouncedQ, setVenDQ]     = useState('');
-    const [venSortBy, setVenSortBy]     = useState('weight'); // 'weight' | 'age' | 'age_ho'
-    const [busyVen, setBusyVen]         = useState(false);
+    const [ven, setVen] = useState(null);
+    const [venPage, setVenPage] = useState(1);
+    const [venPerPage, setVenPerPage] = useState(PAGE_SIZE);
+    const [venQ, setVenQ] = useState('');
+    const [venDebouncedQ, setVenDQ] = useState('');
+    const [venSortBy, setVenSortBy] = useState('weight');
+    const [busyVen, setBusyVen] = useState(false);
+    const [venError, setVenError] = useState('');
 
-    /* Showroom list state */
-    const [sh, setSh]                   = useState(null);
-    const [shPage, setShPage]           = useState(1);
-    const [shPerPage, setShPerPage]     = useState(PAGE_SIZE);
-    const [shQ, setShQ]                 = useState('');
-    const [shDebouncedQ, setShDQ]       = useState('');
-    const [shSortBy, setShSortBy]       = useState('weight');
-    const [busySh, setBusySh]           = useState(false);
+    const [sh, setSh] = useState(null);
+    const [shPage, setShPage] = useState(1);
+    const [shPerPage, setShPerPage] = useState(PAGE_SIZE);
+    const [shQ, setShQ] = useState('');
+    const [shDebouncedQ, setShDQ] = useState('');
+    const [shSortBy, setShSortBy] = useState('weight');
+    const [busySh, setBusySh] = useState(false);
+    const [shError, setShError] = useState('');
 
-    /* Karat profile state (small aggregate, no pagination) */
-    const [karat, setKarat]             = useState(null);
-    const [busyKarat, setBusyKarat]     = useState(false);
+    const [karat, setKarat] = useState(null);
+    const [busyKarat, setBusyKarat] = useState(false);
+    const [karatError, setKaratError] = useState('');
 
-    /* Size list state */
-    const [sz, setSz]                   = useState(null);
-    const [szPage, setSzPage]           = useState(1);
-    const [szPerPage, setSzPerPage]     = useState(PAGE_SIZE);
-    const [szQ, setSzQ]                 = useState('');
-    const [szDebouncedQ, setSzDQ]       = useState('');
-    const [szSortBy, setSzSortBy]       = useState('weight');
-    const [busySz, setBusySz]           = useState(false);
+    const [sz, setSz] = useState(null);
+    const [szPage, setSzPage] = useState(1);
+    const [szPerPage, setSzPerPage] = useState(PAGE_SIZE);
+    const [szQ, setSzQ] = useState('');
+    const [szDebouncedQ, setSzDQ] = useState('');
+    const [szSortBy, setSzSortBy] = useState('weight');
+    const [busySz, setBusySz] = useState(false);
+    const [szError, setSzError] = useState('');
+
+    const [busyExport, setBusyExport] = useState(null);
+    const [openCards, setOpenCards] = useState({});
+
+    const unit = insights?.unit || (cat === 'diamond' ? 'ct' : 'g');
+    const ready = !!insights && !insightError;
+
+    const toggleCard = (key) => {
+        setOpenCards((current) => ({ ...current, [key]: !current[key] }));
+    };
 
     useEffect(() => {
         const t = setTimeout(() => setDQ(q.trim()), 250);
@@ -213,28 +749,39 @@ export const StockCategory = () => {
 
     const loadInsights = async () => {
         setBusyIns(true);
+        setInsightError('');
         try {
             const res = await stockApi.insights(cat, date);
             setInsights(res);
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load insights.'));
-        } finally { setBusyIns(false); }
+            const message = getApiErrorMessage(err, 'Could not load insights.');
+            setInsightError(message);
+            toast.error(message);
+        } finally {
+            setBusyIns(false);
+        }
     };
 
     const loadTable = async (nextPage = page) => {
         setBusyTbl(true);
+        setTagError('');
         try {
             const res = await stockApi.byCategory(cat, {
                 date, q: debouncedQ, page: nextPage, perPage,
             });
             setData(res);
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load stock.'));
-        } finally { setBusyTbl(false); }
+            const message = getApiErrorMessage(err, 'Could not load stock.');
+            setTagError(message);
+            toast.error(message);
+        } finally {
+            setBusyTbl(false);
+        }
     };
 
     const loadDead = async (nextPage = deadPage) => {
         setBusyDead(true);
+        setDeadError('');
         try {
             const res = await stockApi.deadStock(cat, {
                 date, page: nextPage, perPage: deadPerPage,
@@ -242,12 +789,17 @@ export const StockCategory = () => {
             });
             setDead(res);
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load dead stock.'));
-        } finally { setBusyDead(false); }
+            const message = getApiErrorMessage(err, 'Could not load dead stock.');
+            setDeadError(message);
+            toast.error(message);
+        } finally {
+            setBusyDead(false);
+        }
     };
 
     const loadVen = async (nextPage = venPage) => {
         setBusyVen(true);
+        setVenError('');
         try {
             const res = await stockApi.vendors(cat, {
                 date, page: nextPage, perPage: venPerPage,
@@ -255,12 +807,17 @@ export const StockCategory = () => {
             });
             setVen(res);
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load vendors.'));
-        } finally { setBusyVen(false); }
+            const message = getApiErrorMessage(err, 'Could not load vendors.');
+            setVenError(message);
+            toast.error(message);
+        } finally {
+            setBusyVen(false);
+        }
     };
 
     const loadSh = async (nextPage = shPage) => {
         setBusySh(true);
+        setShError('');
         try {
             const res = await stockApi.showrooms(cat, {
                 date, page: nextPage, perPage: shPerPage,
@@ -268,22 +825,32 @@ export const StockCategory = () => {
             });
             setSh(res);
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load showrooms.'));
-        } finally { setBusySh(false); }
+            const message = getApiErrorMessage(err, 'Could not load showrooms.');
+            setShError(message);
+            toast.error(message);
+        } finally {
+            setBusySh(false);
+        }
     };
 
     const loadKarat = async () => {
         setBusyKarat(true);
+        setKaratError('');
         try {
             const res = await stockApi.karats(cat, date);
             setKarat(res);
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load karat profile.'));
-        } finally { setBusyKarat(false); }
+            const message = getApiErrorMessage(err, 'Could not load karat profile.');
+            setKaratError(message);
+            toast.error(message);
+        } finally {
+            setBusyKarat(false);
+        }
     };
 
     const loadSz = async (nextPage = szPage) => {
         setBusySz(true);
+        setSzError('');
         try {
             const res = await stockApi.products(cat, {
                 date, page: nextPage, perPage: szPerPage,
@@ -291,8 +858,12 @@ export const StockCategory = () => {
             });
             setSz(res);
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load product analysis.'));
-        } finally { setBusySz(false); }
+            const message = getApiErrorMessage(err, 'Could not load product analysis.');
+            setSzError(message);
+            toast.error(message);
+        } finally {
+            setBusySz(false);
+        }
     };
 
     const handleTagPage = (nextPage) => {
@@ -320,79 +891,68 @@ export const StockCategory = () => {
         loadSz(nextPage);
     };
 
-    /* Insights reload when date / category changes. */
     useEffect(() => {
+        setInsights(null);
         loadInsights();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [cat, date]);
 
-    /* Dead stock list — reload on category/date/search/sort change. */
     useEffect(() => {
         setDeadPage(1);
         loadDead(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [cat, date, deadDebouncedQ, deadSortBy, deadPerPage]);
 
-    /* Vendor list reload */
     useEffect(() => {
         setVenPage(1);
         loadVen(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [cat, date, venDebouncedQ, venSortBy, venPerPage]);
 
-    /* Showroom list reload */
     useEffect(() => {
         setShPage(1);
         loadSh(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [cat, date, shDebouncedQ, shSortBy, shPerPage]);
 
-    /* Pagination reloads (page > 1) for each section */
-    useEffect(() => { if (deadPage > 1) loadDead(deadPage);
+    useEffect(() => {
+        if (deadPage > 1) loadDead(deadPage);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [deadPage]);
-    useEffect(() => { if (venPage  > 1) loadVen(venPage);
+
+    useEffect(() => {
+        if (venPage > 1) loadVen(venPage);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [venPage]);
-    useEffect(() => { if (shPage   > 1) loadSh(shPage);
+
+    useEffect(() => {
+        if (shPage > 1) loadSh(shPage);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [shPage]);
 
-    /* Karat profile reload */
     useEffect(() => {
+        setKarat(null);
         loadKarat();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [cat, date]);
 
-    /* Size list reload */
     useEffect(() => {
         setSzPage(1);
         loadSz(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [cat, date, szDebouncedQ, szSortBy, szPerPage]);
-    useEffect(() => { if (szPage   > 1) loadSz(szPage);
+
+    useEffect(() => {
+        if (szPage > 1) loadSz(szPage);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [szPage]);
 
-    /* Tag table loads only when user opens the drill-down. */
     useEffect(() => {
         if (!showTags) return;
         setPage(1);
         loadTable(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [showTags, cat, date, debouncedQ, perPage]);
-
-    const unit = insights?.unit || (cat === 'diamond' ? 'ct' : 'g');
-
-    const openStockDrill = ({ title, subtitle, filters = {} }) => {
-        setDrill({ title, subtitle, filters });
-    };
-
-    /* Helper to show the right age value based on toggle. */
-    const ageOf = (sortBy, v) => sortBy === 'age_ho' ? (v.avgAgeHo || 0) : (v.avgAge || 0);
-
-    /* ─── CSV download handlers (all roles except 'user') ────────── */
-    const [busyExport, setBusyExport] = useState(null);
 
     const exportSection = async (kind) => {
         if (!allowExport) return;
@@ -412,15 +972,17 @@ export const StockCategory = () => {
                 );
                 rows = all.rows;
                 cols = [
-                    { key: 'name',        label: 'Vendor' },
-                    { key: 'pieces',      label: 'Pieces',                 format: fmt0 },
-                    { key: 'weight',      label: `Weight (${unit})`,       format: fmt2 },
-                    { key: 'pct',         label: 'Share %',                format: fmt1 },
-                    { key: 'deadWeight',  label: `Dead weight (${unit})`,  format: fmt2 },
-                    { key: 'deadPieces',  label: 'Dead pieces',            format: fmt0 },
-                    { key: 'deadPct',     label: 'Dead %',                 format: fmt1 },
-                    { key: 'avgAge',      label: 'Avg age (showroom, d)',  format: fmt0 },
-                    { key: 'avgAgeHo',    label: 'Avg age (HO, d)',        format: fmt0 },
+                    { key: 'name', label: 'Vendor' },
+                    { key: 'pieces', label: 'Pieces', format: fmt0 },
+                    { key: 'weight', label: `Weight (${unit})`, format: fmt2 },
+                    { key: 'value', label: 'Stock value', format: fmt0 },
+                    { key: 'pct', label: 'Share %', format: fmt1 },
+                    { key: 'deadWeight', label: `Dead weight (${unit})`, format: fmt2 },
+                    { key: 'deadValue', label: 'Dead stock value', format: fmt0 },
+                    { key: 'deadPieces', label: 'Dead pieces', format: fmt0 },
+                    { key: 'deadPct', label: 'Dead %', format: fmt1 },
+                    { key: 'avgAge', label: 'Avg age (showroom, d)', format: fmt0 },
+                    { key: 'avgAgeHo', label: 'Avg age (HO, d)', format: fmt0 },
                 ];
                 fname = `vendors-${cat}-${date}.csv`;
             } else if (kind === 'showrooms') {
@@ -430,34 +992,36 @@ export const StockCategory = () => {
                 );
                 rows = all.rows;
                 cols = [
-                    { key: 'code',        label: 'Code' },
-                    { key: 'name',        label: 'Showroom' },
-                    { key: 'pieces',      label: 'Pieces',                 format: fmt0 },
-                    { key: 'weight',      label: `Weight (${unit})`,       format: fmt2 },
-                    { key: 'pct',         label: 'Share %',                format: fmt1 },
-                    { key: 'freshPct',    label: 'Fresh %',                format: fmt1 },
-                    { key: 'agingPct',    label: 'Aging %',                format: fmt1 },
-                    { key: 'deadPct',     label: 'Dead %',                 format: fmt1 },
-                    { key: 'avgAge',      label: 'Avg age (showroom, d)',  format: fmt0 },
-                    { key: 'avgAgeHo',    label: 'Avg age (HO, d)',        format: fmt0 },
+                    { key: 'code', label: 'Code' },
+                    { key: 'name', label: 'Showroom' },
+                    { key: 'pieces', label: 'Pieces', format: fmt0 },
+                    { key: 'weight', label: `Weight (${unit})`, format: fmt2 },
+                    { key: 'value', label: 'Stock value', format: fmt0 },
+                    { key: 'pct', label: 'Share %', format: fmt1 },
+                    { key: 'freshValue', label: 'Fresh value', format: fmt0 },
+                    { key: 'agingValue', label: 'Aging value', format: fmt0 },
+                    { key: 'deadValue', label: 'Dead stock value', format: fmt0 },
+                    { key: 'freshPct', label: 'Fresh %', format: fmt1 },
+                    { key: 'agingPct', label: 'Aging %', format: fmt1 },
+                    { key: 'deadPct', label: 'Dead %', format: fmt1 },
+                    { key: 'avgAge', label: 'Avg age (showroom, d)', format: fmt0 },
+                    { key: 'avgAgeHo', label: 'Avg age (HO, d)', format: fmt0 },
                 ];
                 fname = `showrooms-${cat}-${date}.csv`;
             } else if (kind === 'tags') {
-                /* Loops every page to capture full snapshot — no row limit. */
                 const all = await fetchAllPages(
                     (args) => stockApi.byCategory(cat, args),
                     { date, q: debouncedQ },
                     { perPage: 5000 },
                 );
                 rows = all.rows;
-                /* Dynamic columns: Tag + Branch first, then every SP column. */
                 cols = [
-                    { key: '_tag_id',      label: 'Tag' },
+                    { key: '_tag_id', label: 'Tag' },
                     { key: '_branch_code', label: 'Branch' },
                     ...((all.columns || []).map((c) => ({
-                        key: c, label: c,
-                        format: (v) => (v === null || v === undefined) ? ''
-                            : typeof v === 'number' ? String(v) : String(v),
+                        key: c,
+                        label: c,
+                        format: (v) => (v === null || v === undefined) ? '' : String(v),
                     }))),
                 ];
                 fname = `tags-${cat}-${date}.csv`;
@@ -465,14 +1029,16 @@ export const StockCategory = () => {
                 const all = await stockApi.karats(cat, date);
                 rows = all.rows;
                 cols = [
-                    { key: 'karat',       label: 'Karat / Purity' },
-                    { key: 'pieces',      label: 'Pieces',                 format: fmt0 },
-                    { key: 'weight',      label: `Weight (${unit})`,       format: fmt2 },
-                    { key: 'pct',         label: 'Share %',                format: fmt1 },
-                    { key: 'deadWeight',  label: `Dead weight (${unit})`,  format: fmt2 },
-                    { key: 'deadPieces',  label: 'Dead pieces',            format: fmt0 },
-                    { key: 'deadPct',     label: 'Dead %',                 format: fmt1 },
-                    { key: 'avgAge',      label: 'Avg age (d)',            format: fmt0 },
+                    { key: 'karat', label: 'Karat / Purity' },
+                    { key: 'pieces', label: 'Pieces', format: fmt0 },
+                    { key: 'weight', label: `Weight (${unit})`, format: fmt2 },
+                    { key: 'value', label: 'Stock value', format: fmt0 },
+                    { key: 'pct', label: 'Share %', format: fmt1 },
+                    { key: 'deadWeight', label: `Dead weight (${unit})`, format: fmt2 },
+                    { key: 'deadValue', label: 'Dead stock value', format: fmt0 },
+                    { key: 'deadPieces', label: 'Dead pieces', format: fmt0 },
+                    { key: 'deadPct', label: 'Dead %', format: fmt1 },
+                    { key: 'avgAge', label: 'Avg age (d)', format: fmt0 },
                 ];
                 fname = `karats-${cat}-${date}.csv`;
             } else if (kind === 'products') {
@@ -482,36 +1048,40 @@ export const StockCategory = () => {
                 );
                 rows = all.rows;
                 cols = [
-                    { key: 'product',     label: 'Product' },
-                    { key: 'pieces',      label: 'Pieces',                 format: fmt0 },
-                    { key: 'weight',      label: `Weight (${unit})`,       format: fmt2 },
-                    { key: 'pct',         label: 'Share %',                format: fmt1 },
+                    { key: 'product', label: 'Product' },
+                    { key: 'pieces', label: 'Pieces', format: fmt0 },
+                    { key: 'weight', label: `Weight (${unit})`, format: fmt2 },
+                    { key: 'value', label: 'Stock value', format: fmt0 },
+                    { key: 'pct', label: 'Share %', format: fmt1 },
                     { key: 'freshWeight', label: `Fresh weight (${unit})`, format: fmt2 },
                     { key: 'agingWeight', label: `Aging weight (${unit})`, format: fmt2 },
-                    { key: 'deadWeight',  label: `Dead weight (${unit})`,  format: fmt2 },
-                    { key: 'freshPct',    label: 'Fresh %',                format: fmt1 },
-                    { key: 'agingPct',    label: 'Aging %',                format: fmt1 },
-                    { key: 'deadPct',     label: 'Dead %',                 format: fmt1 },
-                    { key: 'avgAge',      label: 'Avg age (showroom, d)',  format: fmt0 },
-                    { key: 'avgAgeHo',    label: 'Avg age (HO, d)',        format: fmt0 },
+                    { key: 'deadWeight', label: `Dead weight (${unit})`, format: fmt2 },
+                    { key: 'freshValue', label: 'Fresh value', format: fmt0 },
+                    { key: 'agingValue', label: 'Aging value', format: fmt0 },
+                    { key: 'deadValue', label: 'Dead value', format: fmt0 },
+                    { key: 'freshPct', label: 'Fresh %', format: fmt1 },
+                    { key: 'agingPct', label: 'Aging %', format: fmt1 },
+                    { key: 'deadPct', label: 'Dead %', format: fmt1 },
+                    { key: 'avgAge', label: 'Avg age (showroom, d)', format: fmt0 },
+                    { key: 'avgAgeHo', label: 'Avg age (HO, d)', format: fmt0 },
                 ];
                 fname = `products-${cat}-${date}.csv`;
             } else if (kind === 'dead') {
-                /* Loops every page to capture full dead-stock list (can be 10K+ rows). */
                 const all = await fetchAllPages(
                     (args) => stockApi.deadStock(cat, args),
                     { date, q: deadDebouncedQ, sortBy: deadSortBy },
                 );
                 rows = all.rows;
                 cols = [
-                    { key: 'tagId',     label: 'Tag' },
-                    { key: 'branch',    label: 'Showroom' },
-                    { key: 'vendor',    label: 'Vendor' },
-                    { key: 'product',   label: 'Product' },
-                    { key: 'mfgType',   label: 'MFG type' },
-                    { key: 'weight',    label: unit === 'ct' ? 'Carat' : 'Weight (g)', format: fmt2 },
-                    { key: 'ageDays',   label: 'Age in showroom (d)', format: fmt0 },
-                    { key: 'ageHoDays', label: 'Age in HO (d)',        format: fmt0 },
+                    { key: 'tagId', label: 'Tag' },
+                    { key: 'branch', label: 'Showroom' },
+                    { key: 'vendor', label: 'Vendor' },
+                    { key: 'product', label: 'Product' },
+                    { key: 'mfgType', label: 'MFG type' },
+                    { key: 'weight', label: unit === 'ct' ? 'Carat' : 'Weight (g)', format: fmt2 },
+                    { key: 'value', label: 'Stock value', format: fmt0 },
+                    { key: 'ageDays', label: 'Age in showroom (d)', format: fmt0 },
+                    { key: 'ageHoDays', label: 'Age in HO (d)', format: fmt0 },
                 ];
                 fname = `dead-stock-${cat}-${date}.csv`;
             }
@@ -529,735 +1099,402 @@ export const StockCategory = () => {
         }
     };
 
+    const karatRows = karat?.rows || [];
+    const tagRows = data?.rows || [];
+    const tagTotal = data?.total || 0;
+    const tagPages = data?.pagination?.pages || Math.max(1, Math.ceil(tagTotal / perPage));
+    const tagPerPage = data?.pagination?.perPage || perPage;
+
     return (
-        <div className="page stock-category-page">
-            <section className="greet rise d1">
-                <div className="label"><Icon size={11}/> &nbsp;Stock - {meta.label}</div>
-                <h1 className="name">{meta.label} Dashboard</h1>
-                <p className="tag">{meta.desc}</p>
-            </section>
-
-            {/* Date control — flat row (same style as Stock Overview top bar) */}
-            <section className="rise d2 stock-snapshot-controls" style={{ marginBottom: 18 }}>
-                <DateDisplayField label="Snapshot date" value={date} onChange={setDate} className="stock-date-field" />
-                <button className="btn btn-ghost" onClick={loadInsights} disabled={busyIns}
-                        style={{ padding: '11px 16px', fontSize: 11 }}>
-                    <IconRotate size={13}/> {busyIns ? 'Loading…' : 'Reload'}
-                </button>
-            </section>
-
-            {/* Alerts */}
-            {insights?.alerts?.length > 0 && (
-                <section className="rise d2 insights-alerts" style={{ marginBottom: 18 }}>
-                    {insights.alerts.map((a, i) => (
-                        <div key={i} className={`alert-pill is-${a.level}`}>
-                            <span className="alert-dot" />
-                            <span>{a.message}</span>
-                        </div>
-                    ))}
-                </section>
-            )}
-
-            {/* HERO KPI strip */}
-            <section className="kpi-grid rise d2" style={{ marginBottom: 18 }}>
-                <article className="kpi-card">
-                    <div className="label">Total {unit === 'ct' ? 'carat' : 'weight'}</div>
-                    <button
-                        type="button"
-                        className="value stock-metric-link stock-metric-link-kpi"
-                        onClick={() => openStockDrill({
-                            title: `${meta.label} total stock`,
-                            subtitle: `All tag-level stock for ${prettyDate(date)}.`,
-                        })}
-                    >
-                        {fmtN(insights?.totals?.weight, 1)}
-                    </button>
-                    <p className="hint">{unit === 'ct' ? 'ct' : 'g'} across all branches</p>
-                </article>
-                <article className="kpi-card">
-                    <div className="label">Total pieces</div>
-                    <button
-                        type="button"
-                        className="value stock-metric-link stock-metric-link-kpi"
-                        onClick={() => openStockDrill({
-                            title: `${meta.label} total pieces`,
-                            subtitle: `All tag-level stock for ${prettyDate(date)}.`,
-                        })}
-                    >
-                        {fmtN(insights?.totals?.pieces, 0)}
-                    </button>
-                    <p className="hint">Tags counted on {prettyDate(date)}</p>
-                </article>
-                <article className="kpi-card">
-                    <div className="label">Showrooms</div>
-                    <div className="value">{fmtN(insights?.totals?.branches, 0)}</div>
-                    <p className="hint">Branches contributing</p>
-                </article>
-                <article className="kpi-card">
-                    <div className="label">Vendors</div>
-                    <div className="value">{fmtN(insights?.totals?.vendors, 0)}</div>
-                    <p className="hint">Distinct manufacturers</p>
-                </article>
-                <article className={`kpi-card ${(insights?.age?.dead?.pct || 0) > 15 ? 'is-critical' : (insights?.age?.dead?.pct || 0) > 8 ? 'is-warn' : ''}`}>
-                    <div className="label">Dead stock</div>
-                    <div className="value">{insights?.age?.dead?.pct || 0}%</div>
-                    <p className="hint">{fmtN(insights?.age?.dead?.weight, 1)} {unit} &middot; {fmtN(insights?.age?.dead?.pieces, 0)} pcs &gt; 180 d</p>
-                </article>
-                <article className="kpi-card">
-                    <div className="label">Avg age</div>
-                    <div className="value">{fmtN(insights?.totals?.avgAge, 0)}<span style={{ fontSize: 13, marginLeft: 4 }}>d</span></div>
-                    <p className="hint">HO→Showroom transit: {fmtN(insights?.totals?.avgTransit, 0)} d</p>
-                </article>
-            </section>
-
-            {/* AGE BUCKETS — donut */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
-                <div className="panel-head">
-                    <h3>Inventory Age Profile</h3>
-                    <p>Stock health by days in showroom. Industry healthy &lt; 10% dead.</p>
-                </div>
-                {insights && <AgeDonut age={insights.age} unit={unit} />}
-            </section>
-
-            {/* KARAT (PURITY) PROFILE */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
-                <div className="panel-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
-                    <div>
-                        <h3>Karat / Purity Profile</h3>
-                        <p>How stock is distributed across purity grades (22kt, 18kt, etc.).</p>
-                    </div>
-                    {allowExport && (
-                        <button className="btn-download" onClick={() => exportSection('karat')}
-                                disabled={busyExport === 'karat'}>
-                            <IconDownload size={13}/> {busyExport === 'karat' ? 'Exporting…' : 'Download CSV'}
-                        </button>
+        <div className="page stock-category-page stock-overview-page">
+            {insightError && !insights ? (
+                <EntityEmptyState
+                    title={`Could not load ${meta.label} dashboard`}
+                    hint={insightError}
+                    action={(
+                        <AppButton variant="secondary" size="sm" icon={<IconRotate size={13} />} onClick={loadInsights}>
+                            Retry
+                        </AppButton>
                     )}
-                </div>
-                {busyKarat && <div className="empty">Loading karat profile…</div>}
-                {!busyKarat && karat && karat.rows.length === 0 && (
-                    <div className="empty">No karat data for this snapshot.</div>
-                )}
-                {!busyKarat && karat && karat.rows.length > 0 && (
-                    <div className="bar-list">
-                        {karat.rows.map((r) => (
-                            <BarRow key={r.karat}
-                                    label={r.karat}
-                                    sub={`${fmtN(r.pieces, 0)} pieces • avg ${fmtN(r.avgAge, 0)} d`}
-                                    pct={r.pct}
-                                    weight={r.weight}
-                                    unit={unit}
-                                    dead={r.deadWeight}
-                                    deadPct={r.deadPct}
-                                    onDrilldown={() => openStockDrill({
-                                        title: `${meta.label} - ${r.karat}`,
-                                        subtitle: `Tag-level stock for purity ${r.karat}.`,
-                                        filters: { karat: r.karat },
-                                    })} />
-                        ))}
-                    </div>
-                )}
-            </section>
+                />
+            ) : (
+                <AsyncContentRegion
+                    busy={busyIns}
+                    ready={ready}
+                    minHeight={420}
+                    className="stock-overview-region stock-category-region"
+                    skeleton={<CategorySkeleton />}
+                >
+                    <CategoryToolbar
+                        date={date}
+                        setDate={setDate}
+                        busy={busyIns}
+                        onReload={loadInsights}
+                        lastLabel={`${meta.label} snapshot - ${prettyDate(date)}`}
+                    />
 
-            {/* SIZE ANALYSIS */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
-                <div className="panel-head">
-                    <h3>Product Analysis</h3>
-                    <p>Stock breakdown by product type ({unit}-based) — which products move and which are dead.</p>
-                </div>
-
-                <div className="report-controls" style={{ marginBottom: 12, alignItems: 'flex-end' }}>
-                    <div className="ds-sort">
-                        <span className="ds-sort-label">Sort by</span>
-                        <div className="seg-toggle">
-                            <button type="button"
-                                    className={`seg-btn ${szSortBy === 'weight' ? 'is-on' : ''}`}
-                                    onClick={() => setSzSortBy('weight')}>Weight</button>
-                            <button type="button"
-                                    className={`seg-btn ${szSortBy === 'dead' ? 'is-on' : ''}`}
-                                    onClick={() => setSzSortBy('dead')}>Dead</button>
-                            <button type="button"
-                                    className={`seg-btn ${szSortBy === 'age' ? 'is-on' : ''}`}
-                                    onClick={() => setSzSortBy('age')}>Age in Showroom</button>
-                            <button type="button"
-                                    className={`seg-btn ${szSortBy === 'age_ho' ? 'is-on' : ''}`}
-                                    onClick={() => setSzSortBy('age_ho')}>Age in HO</button>
-                        </div>
-                    </div>
-                    <label className="date-field" style={{ flex: 2, minWidth: 220 }}>
-                        <span>Search product</span>
-                        <div className="search-control">
-                            <input type="text"
-                                   placeholder="Product name..."
-                                   value={szQ}
-                                   onChange={(e) => setSzQ(e.target.value)} />
-                            <span><IconSearch size={14}/></span>
-                        </div>
-                    </label>
-                    <button className="btn btn-ghost" onClick={() => loadSz(szPage)} disabled={busySz}
-                            style={{ padding: '11px 16px', fontSize: 11 }}>
-                        <IconRotate size={13}/> {busySz ? 'Loading…' : 'Reload'}
-                    </button>
-                    {allowExport && (
-                        <button className="btn-download" onClick={() => exportSection('products')}
-                                disabled={busyExport === 'products'}>
-                            <IconDownload size={13}/> {busyExport === 'products' ? 'Exporting…' : 'Download CSV'}
-                        </button>
+                    {insightError && insights && (
+                        <section className="stock-alert-list">
+                            <div className="stock-alert is-warn">{insightError}</div>
+                        </section>
                     )}
-                </div>
 
-                {busySz && !sz && <div className="empty">Loading products…</div>}
-                {sz && (
-                    <>
-                        <div className="result-meta" style={{ marginBottom: 8 }}>
-                            <span><strong>{fmtN(sz.total, 0)}</strong> products</span>
-                            {szDebouncedQ && <span>matching "{szDebouncedQ}"</span>}
-                            <span>Showing {sz.rows.length} on this page</span>
-                        </div>
-                        <div className={`table-wrap ${busySz ? 'is-busy' : ''}`}>
-                            <table className="data-table">
-                                <thead>
-                                    <tr>
-                                        <th>Product</th>
-                                        <th className="num">Pieces</th>
-                                        <th className="num">Weight ({unit})</th>
-                                        <th className="num">Share</th>
-                                        <th className="num">Dead ({unit})</th>
-                                        <th className="num">Dead %</th>
-                                        <th className="num">Aging %</th>
-                                        <th className="num">Fresh %</th>
-                                        <th className="num">
-                                            Avg {szSortBy === 'age_ho' ? 'HO age' : 'age'} (d)
-                                        </th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {(sz.rows || []).map((r) => (
-                                        <tr key={r.product}>
-                                            <td><strong>{r.product}</strong></td>
-                                            <td className="num">
-                                                <button type="button"
-                                                        className="stock-metric-link"
-                                                        onClick={() => openStockDrill({
-                                                            title: `${r.product} pieces`,
-                                                            subtitle: `${meta.label} tag-level stock for ${r.product}.`,
-                                                            filters: { product: r.product },
-                                                        })}>
-                                                    {fmtN(r.pieces, 0)}
-                                                </button>
-                                            </td>
-                                            <td className="num">
-                                                <button type="button"
-                                                        className="stock-metric-link"
-                                                        onClick={() => openStockDrill({
-                                                            title: `${r.product} stock weight`,
-                                                            subtitle: `${meta.label} tag-level stock for ${r.product}.`,
-                                                            filters: { product: r.product },
-                                                        })}>
-                                                    {fmtN(r.weight, 2)}
-                                                </button>
-                                            </td>
-                                            <td className="num">{r.pct}%</td>
-                                            <td className="num">
-                                                <button type="button"
-                                                        className="stock-metric-link"
-                                                        onClick={() => openStockDrill({
-                                                            title: `${r.product} stock`,
-                                                            subtitle: `${meta.label} tag-level stock for ${r.product}.`,
-                                                            filters: { product: r.product },
-                                                        })}>
-                                                    {fmtN(r.deadWeight, 2)}
-                                                </button>
-                                            </td>
-                                            <td className="num">
-                                                <span className={`age-pill ${r.deadPct > 25 ? 'is-dead-bad' : r.deadPct > 12 ? 'is-aging' : 'is-fresh'}`}>{r.deadPct}%</span>
-                                            </td>
-                                            <td className="num"><span className="age-pill is-aging">{r.agingPct}%</span></td>
-                                            <td className="num"><span className="age-pill is-fresh">{r.freshPct}%</span></td>
-                                            <td className="num">{fmtN(ageOf(szSortBy, r), 0)}</td>
-                                        </tr>
-                                    ))}
-                                    {(!sz.rows || sz.rows.length === 0) && (
-                                        <tr><td colSpan="9" className="empty">No product data.</td></tr>
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
-                        {sz.total > 0 && (
-                            <Pagination
-                                page={sz.page}
-                                pages={sz.pages}
-                                total={sz.total}
-                                perPage={sz.perPage}
-                                onPage={handleSizePage}
-                                onPerPage={(v) => { setSzPage(1); setSzPerPage(v); }}
-                            />
-                        )}
-                    </>
-                )}
-            </section>
-
-            {/* VENDOR PERFORMANCE */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
-                <div className="panel-head">
-                    <h3>Vendor Performance</h3>
-                    <p>All vendors with weight share, dead-stock %, and average age. Red marker = dead stock share.</p>
-                </div>
-
-                <div className="report-controls" style={{ marginBottom: 12, alignItems: 'flex-end' }}>
-                    <div className="ds-sort">
-                        <span className="ds-sort-label">Sort by</span>
-                        <div className="seg-toggle">
-                            <button type="button"
-                                    className={`seg-btn ${venSortBy === 'weight' ? 'is-on' : ''}`}
-                                    onClick={() => setVenSortBy('weight')}>Weight</button>
-                            <button type="button"
-                                    className={`seg-btn ${venSortBy === 'age' ? 'is-on' : ''}`}
-                                    onClick={() => setVenSortBy('age')}>Age in Showroom</button>
-                            <button type="button"
-                                    className={`seg-btn ${venSortBy === 'age_ho' ? 'is-on' : ''}`}
-                                    onClick={() => setVenSortBy('age_ho')}>Age in HO</button>
-                        </div>
-                    </div>
-                    <label className="date-field" style={{ flex: 2, minWidth: 220 }}>
-                        <span>Search vendor</span>
-                        <div className="search-control">
-                            <input type="text"
-                                   placeholder="Vendor name..."
-                                   value={venQ}
-                                   onChange={(e) => setVenQ(e.target.value)} />
-                            <span><IconSearch size={14}/></span>
-                        </div>
-                    </label>
-                    <button className="btn btn-ghost" onClick={() => loadVen(venPage)} disabled={busyVen}
-                            style={{ padding: '11px 16px', fontSize: 11 }}>
-                        <IconRotate size={13}/> {busyVen ? 'Loading…' : 'Reload'}
-                    </button>
-                    {allowExport && (
-                        <button className="btn-download" onClick={() => exportSection('vendors')}
-                                disabled={busyExport === 'vendors'}>
-                            <IconDownload size={13}/> {busyExport === 'vendors' ? 'Exporting…' : 'Download CSV'}
-                        </button>
-                    )}
-                </div>
-
-                {busyVen && (
-                    <div className="running-card" style={{ margin: 0 }}>
-                        <div className="running-head">
-                            <div className="spinner" aria-hidden />
-                            <div>
-                                <div className="running-title">Loading vendors…</div>
-                                <div className="running-sub">Sorted by {venSortBy === 'weight' ? 'weight' : venSortBy === 'age' ? 'showroom age' : 'HO age'}.</div>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {!busyVen && ven && (
-                    <>
-                        <div className="result-meta" style={{ marginBottom: 8 }}>
-                            <span><strong>{fmtN(ven.total, 0)}</strong> vendors</span>
-                            {venDebouncedQ && <span>matching "{venDebouncedQ}"</span>}
-                            <span>Showing {ven.rows.length} on this page</span>
-                        </div>
-                        {ven.rows.length === 0 && <div className="empty">No vendors found.</div>}
-                        <div className="bar-list">
-                            {ven.rows.map((v) => (
-                                <BarRow key={v.name}
-                                        label={v.name}
-                                        sub={`${fmtN(v.pieces, 0)} pieces • avg ${fmtN(ageOf(venSortBy, v), 0)} d${venSortBy !== 'weight' ? ' (' + (venSortBy === 'age_ho' ? 'HO' : 'showroom') + ')' : ''}`}
-                                        pct={v.pct}
-                                        weight={v.weight}
-                                        unit={unit}
-                                        dead={v.deadWeight}
-                                        deadPct={v.deadPct}
-                                        onDrilldown={() => openStockDrill({
-                                            title: `${v.name} stock`,
-                                            subtitle: `${meta.label} tag-level stock for this vendor.`,
-                                            filters: { vendor: v.name },
-                                        })} />
-                            ))}
-                        </div>
-                        {ven.total > 0 && (
-                            <Pagination
-                                page={ven.page}
-                                pages={ven.pages}
-                                total={ven.total}
-                                perPage={ven.perPage}
-                                onPage={handleVendorPage}
-                                onPerPage={(v) => { setVenPage(1); setVenPerPage(v); }}
-                            />
-                        )}
-                    </>
-                )}
-            </section>
-
-            {/* SHOWROOM SCORECARD */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
-                <div className="panel-head">
-                    <h3>Showroom Scorecard</h3>
-                    <p>Per-branch weight share, age mix, and HO→Showroom transit days.</p>
-                </div>
-
-                <div className="report-controls" style={{ marginBottom: 12, alignItems: 'flex-end' }}>
-                    <div className="ds-sort">
-                        <span className="ds-sort-label">Sort by</span>
-                        <div className="seg-toggle">
-                            <button type="button"
-                                    className={`seg-btn ${shSortBy === 'weight' ? 'is-on' : ''}`}
-                                    onClick={() => setShSortBy('weight')}>Weight</button>
-                            <button type="button"
-                                    className={`seg-btn ${shSortBy === 'age' ? 'is-on' : ''}`}
-                                    onClick={() => setShSortBy('age')}>Age in Showroom</button>
-                            <button type="button"
-                                    className={`seg-btn ${shSortBy === 'age_ho' ? 'is-on' : ''}`}
-                                    onClick={() => setShSortBy('age_ho')}>Age in HO</button>
-                        </div>
-                    </div>
-                    <label className="date-field" style={{ flex: 2, minWidth: 220 }}>
-                        <span>Search showroom</span>
-                        <div className="search-control">
-                            <input type="text"
-                                   placeholder="Code or name..."
-                                   value={shQ}
-                                   onChange={(e) => setShQ(e.target.value)} />
-                            <span><IconSearch size={14}/></span>
-                        </div>
-                    </label>
-                    <button className="btn btn-ghost" onClick={() => loadSh(shPage)} disabled={busySh}
-                            style={{ padding: '11px 16px', fontSize: 11 }}>
-                        <IconRotate size={13}/> {busySh ? 'Loading…' : 'Reload'}
-                    </button>
-                    {allowExport && (
-                        <button className="btn-download" onClick={() => exportSection('showrooms')}
-                                disabled={busyExport === 'showrooms'}>
-                            <IconDownload size={13}/> {busyExport === 'showrooms' ? 'Exporting…' : 'Download CSV'}
-                        </button>
-                    )}
-                </div>
-
-                {busySh && (
-                    <div className="running-card" style={{ margin: 0 }}>
-                        <div className="running-head">
-                            <div className="spinner" aria-hidden />
-                            <div>
-                                <div className="running-title">Loading showrooms…</div>
-                                <div className="running-sub">Sorted by {shSortBy === 'weight' ? 'weight' : shSortBy === 'age' ? 'showroom age' : 'HO age'}.</div>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {!busySh && sh && (
-                    <>
-                        <div className="result-meta" style={{ marginBottom: 8 }}>
-                            <span><strong>{fmtN(sh.total, 0)}</strong> showrooms</span>
-                            {shDebouncedQ && <span>matching "{shDebouncedQ}"</span>}
-                            <span>Showing {sh.rows.length} on this page</span>
-                        </div>
-                        <div className="table-wrap">
-                            <table className="data-table">
-                                <thead>
-                                    <tr>
-                                        <th>Showroom</th>
-                                        <th className="num">Weight ({unit})</th>
-                                        <th className="num">Share</th>
-                                        <th className="num">Pieces</th>
-                                        <th className="num">Fresh %</th>
-                                        <th className="num">Aging %</th>
-                                        <th className="num">Dead %</th>
-                                        <th className="num">
-                                            Avg {shSortBy === 'age_ho' ? 'HO age' : 'age'} (d)
-                                        </th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {(sh.rows || []).map((b) => (
-                                        <tr key={b.branchId || b.code}>
-                                            <td><strong>{b.code}</strong>{b.name ? ` — ${b.name}` : ''}</td>
-                                            <td className="num">
-                                                <button type="button"
-                                                        className="stock-metric-link"
-                                                        onClick={() => openStockDrill({
-                                                            title: `${b.code} ${meta.label} stock`,
-                                                            subtitle: b.name || `Showroom ${b.code}`,
-                                                            filters: { branchId: b.branchId, branchCode: b.code },
-                                                        })}>
-                                                    {fmtN(b.weight, 1)}
-                                                </button>
-                                            </td>
-                                            <td className="num">{b.pct}%</td>
-                                            <td className="num">
-                                                <button type="button"
-                                                        className="stock-metric-link"
-                                                        onClick={() => openStockDrill({
-                                                            title: `${b.code} ${meta.label} pieces`,
-                                                            subtitle: b.name || `Showroom ${b.code}`,
-                                                            filters: { branchId: b.branchId, branchCode: b.code },
-                                                        })}>
-                                                    {fmtN(b.pieces, 0)}
-                                                </button>
-                                            </td>
-                                            <td className="num"><span className="age-pill is-fresh">{b.freshPct}%</span></td>
-                                            <td className="num"><span className="age-pill is-aging">{b.agingPct}%</span></td>
-                                            <td className="num">
-                                                <span className={`age-pill ${b.deadPct > 25 ? 'is-dead-bad' : b.deadPct > 12 ? 'is-aging' : 'is-fresh'}`}>{b.deadPct}%</span>
-                                            </td>
-                                            <td className="num">{fmtN(ageOf(shSortBy, b), 0)}</td>
-                                        </tr>
-                                    ))}
-                                    {(!sh.rows || sh.rows.length === 0) && (
-                                        <tr><td colSpan="8" className="empty">No showrooms found.</td></tr>
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
-                        {sh.total > 0 && (
-                            <Pagination
-                                page={sh.page}
-                                pages={sh.pages}
-                                total={sh.total}
-                                perPage={sh.perPage}
-                                onPage={handleShowroomPage}
-                                onPerPage={(v) => { setShPage(1); setShPerPage(v); }}
-                            />
-                        )}
-                    </>
-                )}
-            </section>
-
-            {/* TOP DEAD STOCK ACTION LIST */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
-                <div className="panel-head">
-                    <h3>🔴 Dead Stock — Action List</h3>
-                    <p>Tags &gt; 180 days. Consider vendor return, branch transfer, or promotion.</p>
-                </div>
-
-                {/* Sort toggle + Search */}
-                <div className="report-controls" style={{ marginBottom: 12, alignItems: 'flex-end' }}>
-                    <div className="ds-sort">
-                        <span className="ds-sort-label">Sort by</span>
-                        <div className="seg-toggle">
-                            <button type="button"
-                                    className={`seg-btn ${deadSortBy === 'age' ? 'is-on' : ''}`}
-                                    onClick={() => setDeadSortBy('age')}>
-                                Age in Showroom
-                            </button>
-                            <button type="button"
-                                    className={`seg-btn ${deadSortBy === 'age_ho' ? 'is-on' : ''}`}
-                                    onClick={() => setDeadSortBy('age_ho')}>
-                                Age in HO
-                            </button>
-                        </div>
-                    </div>
-                    <label className="date-field" style={{ flex: 2, minWidth: 220 }}>
-                        <span>Search</span>
-                        <div className="search-control">
-                            <input
-                                type="text"
-                                placeholder="Tag, vendor, product, showroom..."
-                                value={deadQ}
-                                onChange={(e) => setDeadQ(e.target.value)}
-                            />
-                            <span><IconSearch size={14}/></span>
-                        </div>
-                    </label>
-                    <button className="btn btn-ghost" onClick={() => loadDead(deadPage)} disabled={busyDead}
-                            style={{ padding: '11px 16px', fontSize: 11 }}>
-                        <IconRotate size={13}/> {busyDead ? 'Loading…' : 'Reload'}
-                    </button>
-                    {allowExport && (
-                        <button className="btn-download" onClick={() => exportSection('dead')}
-                                disabled={busyExport === 'dead'}>
-                            <IconDownload size={13}/> {busyExport === 'dead' ? 'Exporting…' : 'Download CSV'}
-                        </button>
-                    )}
-                </div>
-
-                {busyDead && (
-                    <div className="running-card" style={{ margin: 0 }}>
-                        <div className="running-head">
-                            <div className="spinner" aria-hidden />
-                            <div>
-                                <div className="running-title">Loading dead stock…</div>
-                                <div className="running-sub">Sorting by {deadSortBy === 'age' ? 'showroom age' : 'HO age'}.</div>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {!busyDead && dead && (
-                    <>
-                        <div className="result-meta" style={{ marginBottom: 8 }}>
-                            <span><strong>{fmtN(dead.total, 0)}</strong> dead stock tags</span>
-                            {deadDebouncedQ && <span>matching "{deadDebouncedQ}"</span>}
-                            <span>Sorted by {deadSortBy === 'age' ? 'days in showroom' : 'days at HO'}</span>
-                        </div>
-                        <div className="table-wrap">
-                            <table className="data-table">
-                                <thead>
-                                    <tr>
-                                        <th>Tag</th>
-                                        <th>Showroom</th>
-                                        <th>Vendor</th>
-                                        <th>Product</th>
-                                        <th>MFG Type</th>
-                                        <th className="num">{unit === 'ct' ? 'Carat' : 'Weight'}</th>
-                                        <th className="num">Age in Showroom (d)</th>
-                                        <th className="num">Age in HO (d)</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {(dead.rows || []).map((t) => (
-                                        <tr key={t.tagId}>
-                                            <td>{t.tagId}</td>
-                                            <td>{t.branch}</td>
-                                            <td>{t.vendor}</td>
-                                            <td>{t.product || '—'}</td>
-                                            <td>{t.mfgType || '—'}</td>
-                                            <td className="num">{fmtN(t.weight, 2)}</td>
-                                            <td className="num">
-                                                <span className={`age-pill ${deadSortBy === 'age' ? 'is-dead-bad' : ''}`}>{t.ageDays}</span>
-                                            </td>
-                                            <td className="num">
-                                                <span className={`age-pill ${deadSortBy === 'age_ho' ? 'is-dead-bad' : ''}`}>{t.ageHoDays}</span>
-                                            </td>
-                                        </tr>
-                                    ))}
-                                    {(!dead.rows || dead.rows.length === 0) && (
-                                        <tr><td colSpan="8" className="empty">No dead stock matching this search — all good!</td></tr>
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
-                        {dead.total > 0 && (
-                            <Pagination
-                                page={dead.page}
-                                pages={dead.pages}
-                                total={dead.total}
-                                perPage={dead.perPage}
-                                onPage={handleDeadPage}
-                                onPerPage={(v) => { setDeadPage(1); setDeadPerPage(v); }}
-                            />
-                        )}
-                    </>
-                )}
-            </section>
-
-            {/* TAG-LEVEL DRILL-DOWN (collapsed by default) */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
-                <div className="panel-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
-                    <div>
-                        <h3>Tag-level Drill-down</h3>
-                        <p>Browse and search every tag in the snapshot.</p>
-                    </div>
-                    <button className="btn btn-ghost" onClick={() => setShowTags((s) => !s)}
-                            style={{ padding: '9px 16px', fontSize: 11 }}>
-                        {showTags ? 'Hide table' : 'Show table'}
-                    </button>
-                </div>
-
-                {showTags && (
-                    <>
-                        <div className="report-controls" style={{ marginTop: 12 }}>
-                            <label className="date-field" style={{ flex: 2, minWidth: 220 }}>
-                                <span>Search</span>
-                                <div className="search-control">
-                                    <input
-                                        type="text"
-                                        placeholder="Tag, branch, or any field..."
-                                        value={q}
-                                        onChange={(e) => setQ(e.target.value)}
-                                    />
-                                    <span><IconSearch size={14}/></span>
+                    {insights?.alerts?.length > 0 && (
+                        <section className="stock-alert-list">
+                            {insights.alerts.map((alert, index) => (
+                                <div key={`${alert.level}-${index}`} className={`stock-alert is-${alert.level}`}>
+                                    {alert.message}
                                 </div>
-                            </label>
-                            <button className="btn btn-ghost" onClick={() => loadTable(page)} disabled={busyTbl}
-                                    style={{ padding: '11px 16px', fontSize: 11 }}>
-                                <IconRotate size={13}/> {busyTbl ? 'Loading…' : 'Reload'}
-                            </button>
+                            ))}
+                        </section>
+                    )}
+
+                    <section className="stock-overview-kpi-grid" aria-label={`${meta.label} totals`}>
+                        <StockMetricCard
+                            label={`Total ${unit === 'ct' ? 'carat' : 'weight'}`}
+                            value={fmtCompact(insights?.totals?.weight, 2)}
+                            suffix={unit}
+                            hint="Across all branches"
+                            icon={<IconWeight size={15} />}
+                            tone="blue"
+                        />
+                        <StockMetricCard
+                            label="Total pieces"
+                            value={fmtCompact(insights?.totals?.pieces, 2)}
+                            hint={`Tags counted on ${prettyDate(date)}`}
+                            icon={<IconTagStack size={15} />}
+                            tone="green"
+                        />
+                        <StockMetricCard
+                            label="Stock value"
+                            value={`Rs ${fmtCompact(insights?.totals?.value)}`}
+                            hint="Inventory value for this category"
+                            icon={<IconStockValue size={15} />}
+                            tone="gold"
+                        />
+                        <StockMetricCard
+                            label="Showrooms"
+                            value={fmtN(insights?.totals?.branches, 0)}
+                            hint="Branches contributing"
+                            icon={<IconShowrooms size={15} />}
+                            tone="violet"
+                        />
+                        <StockMetricCard
+                            label="Vendors"
+                            value={fmtN(insights?.totals?.vendors, 0)}
+                            hint="Distinct manufacturers"
+                            icon={<IconVendors size={15} />}
+                            tone="orange"
+                        />
+                        <StockMetricCard
+                            label="Dead stock"
+                            value={`${fmtN(insights?.age?.dead?.pct, 1)}%`}
+                            hint={`Rs ${fmtCompact(insights?.age?.dead?.value)} - ${fmtN(insights?.age?.dead?.weight, 1)} ${unit}, ${fmtN(insights?.age?.dead?.pieces, 0)} pcs over ${DEAD_LO_DAYS} d`}
+                            icon={<IconRisk size={15} />}
+                            tone="rose"
+                        />
+                        <StockMetricCard
+                            label="Avg age"
+                            value={fmtN(insights?.totals?.avgAge, 0)}
+                            suffix="d"
+                            hint={`Transit avg ${fmtN(insights?.totals?.avgTransit, 0)} d`}
+                            icon={<IconClock size={15} />}
+                            tone="teal"
+                        />
+                    </section>
+
+                    <section className="stock-category-panel">
+                        <CategorySectionHead
+                            title="Inventory age profile"
+                            hint="Stock health by days in showroom. Action-driven scheme — Normal under 90 days, Dead beyond 365 days. Value column shows the ₹ tied up in each bucket."
+                        />
+                        <div className="entity-list stock-report-list stock-age-bucket-list">
+                            {AGE_BUCKET_CARDS.map((bucket) => {
+                                const key = `age-${bucket.key}`;
+                                return (
+                                    <AgeBucketCard
+                                        key={key}
+                                        bucket={bucket}
+                                        data={insights?.age?.[bucket.key] || {}}
+                                        unit={unit}
+                                        isOpen={!!openCards[key]}
+                                        onToggle={() => toggleCard(key)}
+                                    />
+                                );
+                            })}
+                        </div>
+                        <div className="stock-age-meter-panel">
+                            <StockAgeMeter buckets={insights?.age} />
+                        </div>
+                    </section>
+
+                    <section className="stock-category-panel">
+                        <CategorySectionHead
+                            title="Karat / purity profile"
+                            hint="Distribution across purity grades with dead-stock share."
+                            count={karat?.rows?.length}
+                        />
+                        <div className="stock-category-section-actions">
                             {allowExport && (
-                                <button className="btn-download" onClick={() => exportSection('tags')}
-                                        disabled={busyExport === 'tags'}>
-                                    <IconDownload size={13}/> {busyExport === 'tags' ? 'Exporting…' : 'Download CSV'}
-                                </button>
+                                <AppButton
+                                    variant="secondary"
+                                    size="sm"
+                                    icon={<IconDownload size={13} />}
+                                    loading={busyExport === 'karat'}
+                                    onClick={() => exportSection('karat')}
+                                >
+                                    Download CSV
+                                </AppButton>
                             )}
                         </div>
-
-                        {busyTbl && (
-                            <div className="running-card" style={{ marginTop: 12 }}>
-                                <div className="running-head">
-                                    <div className="spinner" aria-hidden />
-                                    <div>
-                                        <div className="running-title">Loading {meta.label}…</div>
-                                        <div className="running-sub">Fetching tag-level rows.</div>
-                                    </div>
-                                </div>
+                        {busyKarat && !karat && <EntitySkeletonList count={4} className="stock-report-skeleton" />}
+                        {karatError && !karat && (
+                            <EntityEmptyState title="Could not load karat profile" hint={karatError} />
+                        )}
+                        {!busyKarat && karat && karatRows.length === 0 && (
+                            <EntityEmptyState title="No karat data" hint="Try another snapshot date." />
+                        )}
+                        {karat && karatRows.length > 0 && (
+                            <div className={`entity-list stock-report-list stock-karat-list ${busyKarat ? 'is-busy' : ''}`}>
+                                {karatRows.map((row) => {
+                                    const key = `karat-${safeId(row.karat)}`;
+                                    return (
+                                        <KaratCard
+                                            key={key}
+                                            row={row}
+                                            unit={unit}
+                                            isOpen={!!openCards[key]}
+                                            onToggle={() => toggleCard(key)}
+                                        />
+                                    );
+                                })}
                             </div>
                         )}
+                    </section>
 
-                        {!busyTbl && data && data.rowCount === 0 && (
-                            <div className="empty">No {meta.label.toLowerCase()} rows for {date}.</div>
-                        )}
-
-                        {!busyTbl && data && data.rowCount > 0 && (
-                            <>
-                                <div className="result-meta" style={{ marginTop: 12 }}>
-                                    <span><strong>{fmtN(data.rowCount, 0)}</strong> rows on page</span>
-                                    <span>Total - {fmtN(data.total, 0)}</span>
-                                    <span>Branches - {fmtN(data.branches, 0)}</span>
-                                </div>
-                                <div className="table-wrap result-fade" style={{ marginTop: 8 }}>
-                                    <table className="data-table">
-                                        <thead>
-                                            <tr>
-                                                <th>Tag</th>
-                                                <th>Branch</th>
-                                                {data.columns.map((c) => (
-                                                    <th key={c}
-                                                        className={isNumericColumn(data.rows, c) ? 'num' : ''}>{c}</th>
-                                                ))}
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {data.rows.map((row, i) => (
-                                                <tr key={i}>
-                                                    <td>{row._tag_id || '-'}</td>
-                                                    <td>{row._branch_code || '-'}</td>
-                                                    {data.columns.map((c) => (
-                                                        <td key={c} className={isNumericColumn(data.rows, c) ? 'num' : ''}>
-                                                            {fmtCellValue(row[c])}
-                                                        </td>
-                                                    ))}
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
-                                <Pagination
-                                    page={page}
-                                    pages={data.pagination?.pages || Math.max(1, Math.ceil((data.total || 0) / perPage))}
-                                    total={data.total || 0}
-                                    perPage={data.pagination?.perPage || PAGE_SIZE}
-                                    onPage={handleTagPage}
-                                    onPerPage={(v) => { setPage(1); setPerPage(v); }}
+                    <PaginatedCardPanel
+                        title="Product analysis"
+                        hint={`Stock breakdown by product type (${unit}-based).`}
+                        rowsData={sz}
+                        busy={busySz}
+                        error={szError}
+                        query={szQ}
+                        debouncedQuery={szDebouncedQ}
+                        onQuery={setSzQ}
+                        searchPlaceholder="Search product..."
+                        sortBy={szSortBy}
+                        onSortBy={setSzSortBy}
+                        sortOptions={SORT_COMMON}
+                        onReload={() => loadSz(szPage)}
+                        allowExport={allowExport}
+                        exportBusy={busyExport === 'products'}
+                        onExport={() => exportSection('products')}
+                        emptyTitle="No product data"
+                        emptyHint="Try another search or snapshot date."
+                        onPageChange={handleSizePage}
+                        onPageSizeChange={(value) => { setSzPage(1); setSzPerPage(value); }}
+                    >
+                        {(rows) => rows.map((row) => {
+                            const key = `products-${safeId(row.product)}`;
+                            return (
+                                <ProductCard
+                                    key={key}
+                                    row={row}
+                                    unit={unit}
+                                    sortBy={szSortBy}
+                                    isOpen={!!openCards[key]}
+                                    onToggle={() => toggleCard(key)}
                                 />
+                            );
+                        })}
+                    </PaginatedCardPanel>
+
+                    <PaginatedCardPanel
+                        title="Vendor performance"
+                        hint="Vendors with weight share, dead-stock percent and average age."
+                        rowsData={ven}
+                        busy={busyVen}
+                        error={venError}
+                        query={venQ}
+                        debouncedQuery={venDebouncedQ}
+                        onQuery={setVenQ}
+                        searchPlaceholder="Search vendor..."
+                        sortBy={venSortBy}
+                        onSortBy={setVenSortBy}
+                        sortOptions={SORT_COMMON.filter((item) => item.value !== 'dead')}
+                        onReload={() => loadVen(venPage)}
+                        allowExport={allowExport}
+                        exportBusy={busyExport === 'vendors'}
+                        onExport={() => exportSection('vendors')}
+                        emptyTitle="No vendors found"
+                        emptyHint="Try another search or snapshot date."
+                        onPageChange={handleVendorPage}
+                        onPageSizeChange={(value) => { setVenPage(1); setVenPerPage(value); }}
+                    >
+                        {(rows) => rows.map((row) => {
+                            const key = `vendors-${safeId(row.name)}`;
+                            return (
+                                <VendorCard
+                                    key={key}
+                                    row={row}
+                                    unit={unit}
+                                    sortBy={venSortBy}
+                                    isOpen={!!openCards[key]}
+                                    onToggle={() => toggleCard(key)}
+                                />
+                            );
+                        })}
+                    </PaginatedCardPanel>
+
+                    <PaginatedCardPanel
+                        title="Showroom scorecard"
+                        hint="Per-branch weight share, age mix and HO to showroom transit days."
+                        rowsData={sh}
+                        busy={busySh}
+                        error={shError}
+                        query={shQ}
+                        debouncedQuery={shDebouncedQ}
+                        onQuery={setShQ}
+                        searchPlaceholder="Search showroom..."
+                        sortBy={shSortBy}
+                        onSortBy={setShSortBy}
+                        sortOptions={SORT_COMMON.filter((item) => item.value !== 'dead')}
+                        onReload={() => loadSh(shPage)}
+                        allowExport={allowExport}
+                        exportBusy={busyExport === 'showrooms'}
+                        onExport={() => exportSection('showrooms')}
+                        emptyTitle="No showrooms found"
+                        emptyHint="Try another search or snapshot date."
+                        onPageChange={handleShowroomPage}
+                        onPageSizeChange={(value) => { setShPage(1); setShPerPage(value); }}
+                    >
+                        {(rows) => rows.map((row) => {
+                            const key = `showrooms-${safeId(row.branchId || row.code)}`;
+                            return (
+                                <ShowroomCard
+                                    key={key}
+                                    row={row}
+                                    unit={unit}
+                                    sortBy={shSortBy}
+                                    isOpen={!!openCards[key]}
+                                    onToggle={() => toggleCard(key)}
+                                />
+                            );
+                        })}
+                    </PaginatedCardPanel>
+
+                    <PaginatedCardPanel
+                        title="Dead stock action list"
+                        hint={`Tags over ${DEAD_LO_DAYS} days. Use this list for return, transfer or promotion decisions.`}
+                        rowsData={dead}
+                        busy={busyDead}
+                        error={deadError}
+                        query={deadQ}
+                        debouncedQuery={deadDebouncedQ}
+                        onQuery={setDeadQ}
+                        searchPlaceholder="Search tag, vendor, product..."
+                        sortBy={deadSortBy}
+                        onSortBy={setDeadSortBy}
+                        sortOptions={SORT_AGE}
+                        onReload={() => loadDead(deadPage)}
+                        allowExport={allowExport}
+                        exportBusy={busyExport === 'dead'}
+                        onExport={() => exportSection('dead')}
+                        emptyTitle="No dead stock matching this search"
+                        emptyHint="Healthy result. Try another search if needed."
+                        onPageChange={handleDeadPage}
+                        onPageSizeChange={(value) => { setDeadPage(1); setDeadPerPage(value); }}
+                    >
+                        {(rows) => rows.map((row) => {
+                            const key = `dead-${safeId(row.tagId)}`;
+                            return (
+                                <DeadStockCard
+                                    key={key}
+                                    row={row}
+                                    unit={unit}
+                                    sortBy={deadSortBy}
+                                    isOpen={!!openCards[key]}
+                                    onToggle={() => toggleCard(key)}
+                                />
+                            );
+                        })}
+                    </PaginatedCardPanel>
+
+                    <section className="stock-report-panel stock-category-panel-block">
+                        <CategorySectionHead
+                            title="Tag-level drill-down"
+                            hint="Browse and search every tag in the snapshot."
+                            count={showTags && data ? tagTotal : undefined}
+                        />
+                        <div className="stock-category-section-actions">
+                            <AppButton
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setShowTags((current) => !current)}
+                            >
+                                {showTags ? 'Hide tags' : 'Show tags'}
+                            </AppButton>
+                        </div>
+                        {showTags && (
+                            <>
+                                <SectionToolbar
+                                    search={q}
+                                    onSearch={setQ}
+                                    searchPlaceholder="Search tag, branch or any field..."
+                                    busy={busyTbl}
+                                    onReload={() => loadTable(page)}
+                                    allowExport={allowExport}
+                                    exportBusy={busyExport === 'tags'}
+                                    onExport={() => exportSection('tags')}
+                                />
+                                {data && (
+                                    <ResultMeta
+                                        total={tagTotal}
+                                        shown={tagRows.length}
+                                        query={debouncedQ}
+                                        extra={`Branches ${fmtN(data.branches, 0)}`}
+                                    />
+                                )}
+                                {tagError && data && <div className="stock-alert is-warn stock-panel-alert">{tagError}</div>}
+                                {busyTbl && !data && <EntitySkeletonList count={5} className="stock-report-skeleton" />}
+                                {!busyTbl && tagError && !data && (
+                                    <EntityEmptyState title="Could not load tags" hint={tagError} />
+                                )}
+                                {!busyTbl && data && tagRows.length === 0 && (
+                                    <EntityEmptyState title={`No ${meta.label.toLowerCase()} rows`} hint={`No rows for ${prettyDate(date)}.`} />
+                                )}
+                                {data && tagRows.length > 0 && (
+                                    <>
+                                        <div className={`entity-list stock-report-list ${busyTbl ? 'is-busy' : ''}`}>
+                                            {tagRows.map((row, index) => {
+                                                const key = `tags-${safeId(row._tag_id || index)}`;
+                                                return (
+                                                    <TagCard
+                                                        key={key}
+                                                        row={row}
+                                                        columns={data.columns || []}
+                                                        isOpen={!!openCards[key]}
+                                                        onToggle={() => toggleCard(key)}
+                                                    />
+                                                );
+                                            })}
+                                        </div>
+                                        <AppPagination
+                                            currentPage={page}
+                                            totalPages={tagPages}
+                                            totalItems={tagTotal}
+                                            pageSize={tagPerPage}
+                                            onPageChange={handleTagPage}
+                                            onPageSizeChange={(value) => { setPage(1); setPerPage(value); }}
+                                        />
+                                    </>
+                                )}
                             </>
                         )}
-                    </>
-                )}
-            </section>
+                    </section>
 
-            <StockDrilldownModal
-                open={!!drill}
-                onClose={() => setDrill(null)}
-                cat={cat}
-                date={date}
-                unit={unit}
-                allowExport={allowExport}
-                title={drill?.title}
-                subtitle={drill?.subtitle}
-                filters={drill?.filters || {}}
-            />
+                </AsyncContentRegion>
+            )}
         </div>
     );
 };

@@ -230,153 +230,149 @@
 
 <p>Aap khud verify kar sakte ho: TURN <strong>without ceil</strong> calculation karo (jaise `18.09 ÷ 4.6`) — answer raw avg ke barabar aayega (3.93g).</p>
 
-<h2>4. Avg Weight nikalne ke 4 Tiers</h2>
-<p>Backend cell-by-cell decide karta hai konsa data source use kare. Priority order:</p>
+<h2>4. Avg Weight ka NAYA formula (boundary-based)</h2>
+<p>
+    Pehle 4-tier hybrid logic thi jo sales/stock data dekhke avg nikalti thi.
+    Ab ek <strong>simpler, deterministic</strong> formula hai — slab ki min aur max boundaries se hi avg banta hai.
+    Data ka koi role nahi. Har slab ka avg <strong>fixed</strong> hai — saare branches ke liye same.
+</p>
 
 <div class="tier-card t1">
-    <div class="tier-title">Tier 1 — Sales Avg (high confidence) ✓</div>
-    <div class="formula" style="margin: 6px 0;">Raw FY 25-26 sales pcs &ge; 5  →  avg = SUM(raw_nw) ÷ SUM(raw_qty)</div>
-    <em>Note: raw values use hote hain, TURN/SALE display se independent. Per-piece avg intrinsic property hai.</em>
+    <div class="tier-title">Rule 1 — Top slab (sabse bada max_weight)</div>
+    <div class="formula" style="margin: 6px 0;">
+        avg = <strong>min_weight × 1.20</strong> &nbsp;&nbsp; (min + 20% of min)
+    </div>
+    Top slab ka max usually 1000g/5ct jaisa sentinel hota hai. Real items min ke aas-paas ya thoda upar hote hain — isliye min me 20% add karke realistic centre liya.
 </div>
 
 <div class="tier-card t2">
-    <div class="tier-title">Tier 2 — Stock Avg (high confidence)</div>
-    <div class="formula" style="margin: 6px 0;">Stock pcs &ge; 5  →  avg = stock_NW ÷ stock_pcs</div>
-    Sales nahi hai but stock pe enough items hain.
-</div>
-
-<div class="tier-card t3">
-    <div class="tier-title">Tier 3 — Thin Data (low confidence)</div>
-    Sirf 1-4 pcs ka data → use anyway, but tooltip me "thin" flag.
-</div>
-
-<div class="tier-card t4">
-    <div class="tier-title">Tier 4 — Geometry Fallback</div>
-    Koi data nahi. Use:<br>
-    &nbsp;&nbsp;• Top slab: <code>prev_slab_avg × 1.5</code><br>
-    &nbsp;&nbsp;• Other slabs: <code>(min + max) / 2</code> (midpoint)
-</div>
-
-<h2>5. CHK 0-5g — actual calculation (your screenshot)</h2>
-<p>Yeh slab × branch me FY 25-26 sales hua: <strong>23 pcs, 90.46g NW</strong>.</p>
-
-<div class="step">
-    <span class="step-num">1</span><strong>Tier select karo:</strong> Sales pcs = 23 ≥ 5 → <strong>Tier 1 (high confidence)</strong> ✓
-</div>
-<div class="step">
-    <span class="step-num">2</span><strong>Avg compute karo:</strong>
-    <div class="calc">
-        avg = 90.46 ÷ 23 = <strong>3.933 g per piece</strong>
+    <div class="tier-title">Rule 2 — Baki sab slabs</div>
+    <div class="formula" style="margin: 6px 0;">
+        avg = <strong>max_weight × 0.80</strong> &nbsp;&nbsp; (max − 20% of max)
     </div>
-</div>
-<div class="step">
-    <span class="step-num">3</span><strong>Upper cap check:</strong> 3.933g &lt; slab.max_weight (5g)? YES → no cap needed.
-</div>
-<div class="step">
-    <span class="step-num">4</span><strong>Norm Weight calculate:</strong>
-    <div class="calc">
-        Norm Weight = norm_pcs × avg<br>
-        = 10 × 3.933<br>
-        = <strong>39.33 g</strong> &nbsp; ✓ &nbsp; (yahi screenshot me hai)
-    </div>
+    Normal range slabs ke liye max ke just niche centre lete hain — kyunki most pieces slab ke top half me distribute hote hain.
 </div>
 
-<h2>6. CHK 5-10g — same logic</h2>
-<p>FY 25-26 sales: <strong>31 pcs, 202.48g</strong></p>
-<div class="calc">
-    Tier 1 (sales = 31 ≥ 5)<br>
-    avg = 202.48 ÷ 31 = <strong>6.532 g</strong><br>
-    Norm Weight = 10 × 6.532 = <strong>65.32 g</strong> ✓
-</div>
-
-<h2>7. DLK 0-5g — different branch, different avg</h2>
-<p>DLK ne is slab me alag mix bechi. FY sales: <strong>11 pcs, 41.94g</strong>.</p>
-<div class="calc">
-    Tier 1 (11 ≥ 5)<br>
-    avg = 41.94 ÷ 11 = <strong>3.812 g</strong><br>
-    Norm Weight = 10 × 3.812 = <strong>38.12 g</strong> ✓
-</div>
-<p style="font-style: italic; color: #5a5a5a;">Notice: same slab (0-5g), same product (BABY BANGLE), but different avg per branch — DLK customers slightly lighter pieces kharidte hain. Yahi power hai per-branch avg ki.</p>
-
-<div class="page-break"></div>
-
-<h2>8. DRG 0-5g — koi sales nahi (Tier 4)</h2>
-<p>DRG ne is slab me kuch nahi becha. Sales pcs = 0, stock = 0.</p>
-<div class="step">
-    <span class="step-num">1</span><strong>Tier select:</strong> Tiers 1-3 sab fail. Tier 4 lago.
-</div>
-<div class="step">
-    <span class="step-num">2</span><strong>Geometry fallback:</strong> Slab 0-5 top slab nahi hai → midpoint use karo.
-    <div class="calc">
-        midpoint = (0 + 5) ÷ 2 = <strong>2.5 g</strong>
-    </div>
-</div>
-<div class="step">
-    <span class="step-num">3</span><strong>Norm Weight:</strong>
-    <div class="calc">
-        10 × 2.5 = <strong>25 g</strong> ✓ (screenshot me hai)
-    </div>
-</div>
-<p>Yeh value <strong>amber color</strong> me dikhega — confidence "fallback" hai, real data nahi.</p>
-
-<h2>9. Top slab (10-1000) example</h2>
-<p>Slab 10-1000 me CHK ne 0 sale aur 0 stock kiya. Norm pcs = 0 set kiya hai (aapne set nahi kiya).</p>
-<div class="calc">
-    norm_weight = 0 × X = <strong>0 g</strong> ✓
-</div>
-<p>Maan lo aap norm pcs = 2 set karte ho:</p>
-<div class="step">
-    <span class="step-num">1</span><strong>Tier 4 fallback for top slab:</strong>
-    <div class="calc">
-        prev slab (5-10) ka avg CHK ke liye = 6.532 g<br>
-        Top slab avg = 6.532 × 1.5 = <strong>9.80 g</strong>
-    </div>
-</div>
-<div class="step">
-    <span class="step-num">2</span><strong>Norm Weight:</strong>
-    <div class="calc">
-        2 × 9.80 = <strong>19.60 g</strong>
-    </div>
-</div>
-<p>Notice: top slab "10-1000" hai. Agar raw midpoint use kiya hota — <code>(10 + 1000) / 2 = 505g</code> → norm = <code>2 × 505 = 1010g</code> — completely useless.</p>
-<p>Hybrid approach me top slab is anchored at prev slab × 1.5 = 9.80g → realistic 19.60g aata hai.</p>
-
-<h2>10. Color legend (cell me X g ke 3 colors)</h2>
+<h2>5. Worked example — Gold Plain slabs</h2>
 <table>
-<tr><th>Color</th><th>Confidence</th><th>Matlab</th></tr>
-<tr><td style="background: rgba(39, 90, 130, 0.08); color: #1a4b78; font-weight: 800; text-align: center;">Blue</td><td>HIGH</td><td>Real sales avg (≥ 5 pcs) OR stock avg (≥ 5 pcs). Trust kar sakte ho.</td></tr>
-<tr><td style="background: rgba(80, 80, 80, 0.06); color: #5a5a5a; font-weight: 800; text-align: center;">Gray</td><td>LOW</td><td>Thin data (1-4 pcs). Better than nothing but be cautious.</td></tr>
-<tr><td style="background: rgba(200, 161, 90, 0.10); color: #8a6a20; font-weight: 800; text-align: center;">Amber</td><td>FALLBACK</td><td>Geometry-based (no data). Just a placeholder until real sales come in.</td></tr>
+<tr><th>Slab</th><th>Rule</th><th>Calculation</th><th>Avg Weight</th></tr>
+<tr>
+    <td><strong>0 – 5 g</strong></td>
+    <td>max − 20%</td>
+    <td>5 × 0.80 = 5 − 1</td>
+    <td><strong>4.00 g</strong></td>
+</tr>
+<tr>
+    <td><strong>5 – 10 g</strong></td>
+    <td>max − 20%</td>
+    <td>10 × 0.80 = 10 − 2</td>
+    <td><strong>8.00 g</strong></td>
+</tr>
+<tr>
+    <td><strong>10 – 15 g</strong></td>
+    <td>max − 20%</td>
+    <td>15 × 0.80 = 15 − 3</td>
+    <td><strong>12.00 g</strong></td>
+</tr>
+<tr>
+    <td><strong>15 – 20 g</strong></td>
+    <td>max − 20%</td>
+    <td>20 × 0.80 = 20 − 4</td>
+    <td><strong>16.00 g</strong></td>
+</tr>
+<tr style="background: rgba(200, 161, 90, 0.10);">
+    <td><strong>20 – 1000 g</strong> (top)</td>
+    <td>min + 20%</td>
+    <td>20 × 1.20 = 20 + 4</td>
+    <td><strong>24.00 g</strong></td>
+</tr>
 </table>
 
-<h2>11. Tooltip help</h2>
-<p>Cell me "39.33 g" pe hover karo → tooltip dikhega:</p>
+<h2>6. Norm Weight calculate karna</h2>
+<p>Avg nikalne ke baad, Norm Weight ka formula same hai:</p>
 <div class="formula">
-Norm weight = 10 pcs × 3.93g avg<br>
-Avg source: FY sales avg (strong)
+    <strong>Norm Weight = Norm Pcs × Avg Weight</strong>
 </div>
-<p>Yeh aapko exact source dikhata hai — kahaan se ye avg aaya, kitna confidence hai.</p>
 
-<h2>12. Upper cap (safety net)</h2>
-<p>Computed avg hamesha slab.max_weight pe capped hota hai:</p>
+<div class="step">
+    <span class="step-num">1</span><strong>Slab 0-5g:</strong> avg = 4g. Agar aap Norm Pcs = 10 set karte ho:
+    <div class="calc">Norm Weight = 10 × 4 = <strong>40 g</strong></div>
+</div>
+<div class="step">
+    <span class="step-num">2</span><strong>Slab 5-10g:</strong> avg = 8g. Norm Pcs = 5 set karne pe:
+    <div class="calc">Norm Weight = 5 × 8 = <strong>40 g</strong></div>
+</div>
+<div class="step">
+    <span class="step-num">3</span><strong>Slab 20-1000g (top):</strong> avg = 24g. Norm Pcs = 2 set karne pe:
+    <div class="calc">Norm Weight = 2 × 24 = <strong>48 g</strong></div>
+</div>
+
+<h2>7. Top slab — special case kyun?</h2>
+<p>
+    Agar top slab me bhi <code>max × 0.80</code> use karte, to 20-1000g slab me:
+    <code>1000 × 0.80 = 800g</code> per piece — completely unrealistic.
+</p>
+<p>
+    Top slab ka <code>max</code> ek sentinel hota hai ("upper bound, koi max nahi"). Iski jagah <code>min</code> ko anchor banaya:
+    <code>20 × 1.20 = 24g</code> — yeh realistic centre hai jo "heavier than slab below" represent karta hai.
+</p>
+
+<h2>8. Diamond category — same formula, different unit</h2>
+<p>Diamond ke liye unit carat hota hai (gram nahi). Formula bilkul same:</p>
 <table>
-<tr><th>Slab</th><th>Computed avg</th><th>Cap</th><th>Final avg</th></tr>
-<tr><td>0-5</td><td>3.93g</td><td>5g</td><td>3.93g (no cap)</td></tr>
-<tr><td>10-1000</td><td>26g (real heavy item)</td><td>1000g</td><td>26g (no cap)</td></tr>
-<tr><td>10-1000</td><td>5000g (data error)</td><td>1000g</td><td><strong>1000g (capped)</strong></td></tr>
+<tr><th>Slab (carat)</th><th>Rule</th><th>Avg Weight (carat)</th></tr>
+<tr><td>0 – 0.5 ct</td><td>max − 20%</td><td><strong>0.40 ct</strong></td></tr>
+<tr><td>0.5 – 1 ct</td><td>max − 20%</td><td><strong>0.80 ct</strong></td></tr>
+<tr><td>1 – 5 ct (top)</td><td>min + 20%</td><td><strong>1.20 ct</strong></td></tr>
 </table>
-<p>Cap sirf data errors block karta hai. Legitimate heavy items pass through.</p>
 
-<h2>13. Diamond category — same formula, different unit</h2>
-<p>Diamond ke liye <code>nw</code> ki jagah <code>dmdwt</code> (carat) use hoga. Slab cap = slab.max_weight (e.g. 5ct for top slab "1-5").</p>
+<h2>9. Dashboard pe kahan dikhega</h2>
+<p>
+    Product Norms page pe Weight Slab column ke neeche ek chip dikhega:
+</p>
+<div class="formula" style="font-size: 13pt; text-align: center;">
+    0 - 5 g<br>
+    <span style="font-size: 9pt; color: #5a5a5a; font-style: italic;">avg 4.00 g</span>
+</div>
+<p>
+    Yeh same avg har cell ke "Norm Weight" calculation me use hota hai. Tooltip me poora breakdown bhi milega.
+</p>
+
+<h2>10. Tooltip help</h2>
+<p>Cell me Norm Weight value pe hover karo:</p>
+<div class="formula">
+Norm weight = 10 pcs × 4.00g avg<br>
+Avg source: max-minus-20
+</div>
+<p>Slab column ke avg chip pe hover karne se exact formula dikhega:</p>
+<div class="formula">
+Avg weight = 5 × 0.80 (max − 20%) = 4.00g
+</div>
+
+<h2>11. Old 4-tier system ka kya hua?</h2>
+<p>
+    Pehle backend sales aur stock data dekh-ke 4 levels tak fallback karta tha:
+    Tier 1 (sales avg), Tier 2 (stock avg), Tier 3 (thin data), Tier 4 (geometry).
+    Yeh adaptive tha lekin <strong>3 problems</strong> the:
+</p>
+<ol style="line-height: 1.7;">
+    <li>Same product ka avg branch-by-branch alag aata tha (data noise se).</li>
+    <li>"Confidence" colors (blue/gray/amber) hard to interpret the.</li>
+    <li>Slab definition fix karne ke baad bhi avg badalti rehti thi as sales aate.</li>
+</ol>
+<p>
+    Naya boundary formula <strong>deterministic</strong> hai — slab change na ho to avg bhi nahi change hoti. Cleaner, easier to verify.
+</p>
 
 <h2>TL;DR — 1 line summary</h2>
 <div class="formula" style="font-size: 12pt; background: #fff8e0; border-color: #c9982a;">
-    <strong>Norm Weight</strong> = <strong>Norm Pcs</strong> × (<strong>FY sales avg</strong>, OR <strong>stock avg</strong>, OR <strong>prev-slab × 1.5</strong>, OR <strong>midpoint</strong>) <em>— whichever has data first</em>
+    Non-top slab: <strong>avg = max × 0.80</strong> &nbsp;&nbsp;|&nbsp;&nbsp; Top slab: <strong>avg = min × 1.20</strong>
+    <br>
+    <strong>Norm Weight = Norm Pcs × Avg Weight</strong>
 </div>
 
 <div class="footer">
-    Sunaar The Jeweller ERP &nbsp;·&nbsp; Avg Weight Walkthrough &nbsp;·&nbsp; 2026-05-19
+    Sunaar The Jeweller ERP &nbsp;·&nbsp; Avg Weight Walkthrough (v2 — boundary formula) &nbsp;·&nbsp; 2026-05-20
 </div>
 
 </div>

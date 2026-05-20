@@ -15,8 +15,14 @@ const PAGE_SIZE = 20;
 const fmtN = (n, digits = 2) =>
     Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: digits });
 
-const fmtCellValue = (v) => {
+const fmtCompact = (n, digits = 2) =>
+    new Intl.NumberFormat('en-IN', { notation: 'compact', maximumFractionDigits: digits }).format(Number(n || 0));
+
+const isStockValueColumn = (column) => /stock[\s_-]*value/i.test(String(column || ''));
+
+const fmtCellValue = (v, column) => {
     if (v === null || v === undefined || v === '') return '-';
+    if (isStockValueColumn(column)) return `Rs ${fmtN(v, 0)}`;
     if (v instanceof Date) return prettyDate(v);
     if (typeof v === 'object') return JSON.stringify(v);
     if (typeof v === 'number') return v.toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -129,6 +135,13 @@ export const StockDrilldownModal = ({
     const columns = data?.columns || [];
     const metrics = data?.metrics || {};
     const isCaratUnit = unit === 'ct';
+    const stockValueColumn = columns.find(isStockValueColumn);
+    const stockValue = Number(
+        metrics.stockValue ??
+        metrics.stock_value ??
+        metrics.value ??
+        (stockValueColumn ? rows.reduce((sum, row) => sum + (Number(row?.[stockValueColumn]) || 0), 0) : 0),
+    ) || 0;
 
     return (
         <div className="modal-scrim stock-drill-scrim" role="presentation">
@@ -158,6 +171,7 @@ export const StockDrilldownModal = ({
                         ) : (
                             <span><em>Net weight</em><strong>{fmtN(metrics.netWeight, 2)} g</strong></span>
                         )}
+                        <span><em>Stock value</em><strong>Rs {fmtCompact(stockValue)}</strong></span>
                     </div>
 
                     <div className="stock-drill-controls">
@@ -192,9 +206,9 @@ export const StockDrilldownModal = ({
                 {data && rows.length > 0 && (
                     <>
                         <div className="stock-drill-meta">
-                            <span><strong>{fmtN(rows.length, 0)}</strong> rows on this page</span>
-                            <span>Total - {fmtN(data.total, 0)}</span>
-                            <span>Branches - {fmtN(data.branches, 0)}</span>
+                            <span><em>Rows</em><strong>{fmtN(rows.length, 0)}</strong></span>
+                            <span><em>Total</em><strong>{fmtN(data.total, 0)}</strong></span>
+                            <span><em>Branches</em><strong>{fmtN(data.branches, 0)}</strong></span>
                         </div>
                         <div className={`table-wrap stock-drill-table ${busy ? 'is-busy' : ''}`}>
                             <table className="data-table">
@@ -204,7 +218,9 @@ export const StockDrilldownModal = ({
                                         <th>Branch</th>
                                         <th>Showroom</th>
                                         {columns.map((c) => (
-                                            <th key={c} className={isNumericColumn(rows, c) ? 'num' : ''}>{c}</th>
+                                            <th key={c} className={isNumericColumn(rows, c) ? 'num' : ''}>
+                                                {isStockValueColumn(c) ? 'Stock Value' : c}
+                                            </th>
                                         ))}
                                     </tr>
                                 </thead>
@@ -216,7 +232,7 @@ export const StockDrilldownModal = ({
                                             <td>{row._branch_name_now || '-'}</td>
                                             {columns.map((c) => (
                                                 <td key={c} className={isNumericColumn(rows, c) ? 'num' : ''}>
-                                                    {fmtCellValue(row[c])}
+                                                    {fmtCellValue(row[c], c)}
                                                 </td>
                                             ))}
                                         </tr>

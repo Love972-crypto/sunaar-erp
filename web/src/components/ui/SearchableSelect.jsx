@@ -16,6 +16,7 @@ export const SearchableSelect = ({
     placeholder = 'Select...',
     disabled = false,
     allowClear = true,
+    searchable = true,
     error,
 }) => {
     const [open, setOpen]           = useState(false);
@@ -35,14 +36,14 @@ export const SearchableSelect = ({
         : null;
 
     const filtered = useMemo(() => {
-        if (!q) return options;
+        if (!searchable || !q) return options;
         const t = q.toLowerCase();
         return options.filter((o) =>
             (o.label || '').toLowerCase().includes(t) ||
             (o.hint  || '').toLowerCase().includes(t) ||
             String(o.value).toLowerCase().includes(t),
         );
-    }, [options, q]);
+    }, [options, q, searchable]);
 
     const filteredSelectedCount = multi
         ? filtered.reduce((n, o) => n + (arrValSet.has(o.value) ? 1 : 0), 0)
@@ -138,7 +139,7 @@ export const SearchableSelect = ({
     useEffect(() => {
         if (open) {
             const isMobile = typeof window !== 'undefined' && window.innerWidth <= 767;
-            if (!isMobile) setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 0);
+            if (!isMobile && searchable) setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 0);
             const idx = !multi
                 ? filtered.findIndex((o) => o.value === value)
                 : -1;
@@ -162,7 +163,7 @@ export const SearchableSelect = ({
     const highlightedOptId = open && filtered[highlight] ? `ss-opt-${String(filtered[highlight].value)}` : undefined;
 
     return (
-        <div className={`ss ${multi ? 'is-multi' : ''} ${open ? 'is-open' : ''} ${flipUp ? 'ss-flip-up' : ''} ${disabled ? 'is-disabled' : ''} ${error ? 'is-err' : ''}`}
+        <div className={`ss ${multi ? 'is-multi' : ''} ${open ? 'is-open' : ''} ${flipUp ? 'ss-flip-up' : ''} ${disabled ? 'is-disabled' : ''} ${error ? 'is-err' : ''} ${searchable ? '' : 'ss-no-search'}`}
              ref={wrapRef}>
             <button type="button" className="ss-trigger"
                     onClick={() => !disabled && setOpen((o) => !o)}
@@ -203,22 +204,24 @@ export const SearchableSelect = ({
                 <div className="ss-panel"
                      onClick={(e) => e.stopPropagation()}
                      onMouseDown={(e) => e.stopPropagation()}>
-                    <div className="ss-search">
-                        <IconSearch size={12} />
-                        <input
-                            ref={inputRef}
-                            type="text"
-                            value={q}
-                            onChange={(e) => { setQ(e.target.value); setHighlight(0); }}
-                            placeholder="Type to search..."
-                        />
-                        {q && (
-                            <button type="button" className="ss-search-clear"
-                                    onClick={() => setQ('')} aria-label="Clear search">
-                                <IconX size={12}/>
-                            </button>
-                        )}
-                    </div>
+                    {searchable && (
+                        <div className="ss-search">
+                            <IconSearch size={12} />
+                            <input
+                                ref={inputRef}
+                                type="text"
+                                value={q}
+                                onChange={(e) => { setQ(e.target.value); setHighlight(0); }}
+                                placeholder="Type to search..."
+                            />
+                            {q && (
+                                <button type="button" className="ss-search-clear"
+                                        onClick={() => setQ('')} aria-label="Clear search">
+                                    <IconX size={12}/>
+                                </button>
+                            )}
+                        </div>
+                    )}
 
                     {multi && (
                         <div className="ss-multi-foot">
