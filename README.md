@@ -239,6 +239,7 @@ Shared UI primitives:
 - Two-factor auth (Email OTP at sign-in, optional)
 - iOS build via Capacitor (`npx cap add ios`)
 
-- Deploye (clean — discards any local edits that npm/pm2 may have left behind, e.g. package-lock.json):
+- Deploye (clean — discards local edits + installs any new web deps before building):
 
-  cd /opt/sunaar-erp && git checkout -- web/package-lock.json && git pull && cd web && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
+  cd /opt/sunaar-erp && git checkout -- web/package-lock.json && git pull && cd web && npm install && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
+`
