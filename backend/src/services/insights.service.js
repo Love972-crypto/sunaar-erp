@@ -64,7 +64,7 @@ const hasStockValueColumn = async () => {
     try {
         const r = await pool.query(`
             SELECT 1 FROM information_schema.columns
-             WHERE table_schema = 'public'
+             WHERE table_schema = 'inventory'
                AND table_name   = 'stock_snapshots'
                AND column_name  = 'Stock_Value'
              LIMIT 1

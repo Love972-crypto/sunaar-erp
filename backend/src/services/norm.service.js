@@ -43,35 +43,35 @@ const ensureMfgSchema = async () => {
        Lets us run heavy one-time updates exactly once across deploys
        without re-running them on every boot. */
     await pool.query(`
-        CREATE TABLE IF NOT EXISTS stock_norm_migrations (
+        CREATE TABLE IF NOT EXISTS inventory.stock_norm_migrations (
             flag        TEXT PRIMARY KEY,
             applied_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             note        TEXT
         )
     `);
     await pool.query(`
-        ALTER TABLE stock_norm_slabs
+        ALTER TABLE inventory.stock_norm_slabs
             ADD COLUMN IF NOT EXISTS avg_weight NUMERIC(14,3);
-        ALTER TABLE stock_norm_products
+        ALTER TABLE inventory.stock_norm_products
             ADD COLUMN IF NOT EXISTS norm_type VARCHAR(20) NOT NULL DEFAULT 'product';
-        ALTER TABLE stock_norm_products
+        ALTER TABLE inventory.stock_norm_products
             ADD COLUMN IF NOT EXISTS parent_product_id INTEGER
-            REFERENCES stock_norm_products(id) ON DELETE CASCADE;
-        ALTER TABLE stock_norm_products
+            REFERENCES inventory.stock_norm_products(id) ON DELETE CASCADE;
+        ALTER TABLE inventory.stock_norm_products
             DROP CONSTRAINT IF EXISTS stock_norm_products_main_category_name_key;
 
-        CREATE TABLE IF NOT EXISTS stock_norm_mfg_values (
+        CREATE TABLE IF NOT EXISTS inventory.stock_norm_mfg_values (
             id          SERIAL        PRIMARY KEY,
-            slab_id     INTEGER       NOT NULL REFERENCES stock_norm_slabs(id)    ON DELETE CASCADE,
-            branch_id   INTEGER       NOT NULL REFERENCES branches(id)            ON DELETE CASCADE,
-            mfg_type_id INTEGER       NOT NULL REFERENCES stock_norm_products(id) ON DELETE CASCADE,
+            slab_id     INTEGER       NOT NULL REFERENCES inventory.stock_norm_slabs(id)    ON DELETE CASCADE,
+            branch_id   INTEGER       NOT NULL REFERENCES core.branches(id)                 ON DELETE CASCADE,
+            mfg_type_id INTEGER       NOT NULL REFERENCES inventory.stock_norm_products(id) ON DELETE CASCADE,
             norm_pcs    INTEGER       NOT NULL DEFAULT 0,
             updated_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
             UNIQUE (slab_id, branch_id, mfg_type_id)
         );
-        CREATE INDEX IF NOT EXISTS idx_mfg_values_slab   ON stock_norm_mfg_values (slab_id);
-        CREATE INDEX IF NOT EXISTS idx_mfg_values_branch ON stock_norm_mfg_values (branch_id);
-        CREATE INDEX IF NOT EXISTS idx_mfg_values_mfg    ON stock_norm_mfg_values (mfg_type_id);
+        CREATE INDEX IF NOT EXISTS idx_mfg_values_slab   ON inventory.stock_norm_mfg_values (slab_id);
+        CREATE INDEX IF NOT EXISTS idx_mfg_values_branch ON inventory.stock_norm_mfg_values (branch_id);
+        CREATE INDEX IF NOT EXISTS idx_mfg_values_mfg    ON inventory.stock_norm_mfg_values (mfg_type_id);
     `);
 
     /* Migrate older nested MFG types to GLOBAL: clear parent_product_id.
@@ -113,9 +113,9 @@ const ensureMfgSchema = async () => {
 
     /* Now (main_category, norm_type, name) is unique for MFG types. */
     await pool.query(`
-        DROP INDEX IF EXISTS uq_norm_products_scope_name;
+        DROP INDEX IF EXISTS inventory.uq_norm_products_scope_name;
         CREATE UNIQUE INDEX IF NOT EXISTS uq_norm_products_scope_name
-            ON stock_norm_products (main_category, norm_type, name);
+            ON inventory.stock_norm_products (main_category, norm_type, name);
     `);
 
     /* ─── One-shot backfill: avg_weight for existing slabs ────────────
@@ -313,7 +313,7 @@ const detectWeightColumn = async (mainCategory = 'gold-plain') => {
     if (isDiamond) {
         const carat = await pool.query(`
             SELECT column_name FROM information_schema.columns
-             WHERE table_schema = current_schema()
+             WHERE table_schema = 'inventory'
                AND table_name   = 'stock_snapshots'
                AND column_name ~* '^(carat|cts|cts\\.?|ct|cwt|c_?wt|dia_?wt|diamond_?wt|diamond_?weight)$'
              ORDER BY
@@ -333,7 +333,7 @@ const detectWeightColumn = async (mainCategory = 'gold-plain') => {
     // Generic net-weight / weight detection
     const { rows } = await pool.query(`
         SELECT column_name FROM information_schema.columns
-         WHERE table_schema = current_schema()
+         WHERE table_schema = 'inventory'
            AND table_name   = 'stock_snapshots'
            AND column_name ~* '^(nw|n_?wt|net_?wt|net_?weight|netwt|wt|weight|gw|g_?wt|gross_?wt|gross_?weight)$'
          ORDER BY
@@ -364,7 +364,7 @@ const numericStockExpr = (alias, column) => {
 const detectNetWeightColumn = async () => {
     const { rows } = await pool.query(`
         SELECT column_name FROM information_schema.columns
-         WHERE table_schema = current_schema()
+         WHERE table_schema = 'inventory'
            AND table_name   = 'stock_snapshots'
            AND column_name ~* '^(nw|n_?wt|net_?wt|net_?weight|netwt|wt|weight)$'
          ORDER BY
@@ -381,7 +381,7 @@ const detectNetWeightColumn = async () => {
 const detectCaratColumn = async () => {
     const { rows } = await pool.query(`
         SELECT column_name FROM information_schema.columns
-         WHERE table_schema = current_schema()
+         WHERE table_schema = 'inventory'
            AND table_name   = 'stock_snapshots'
            AND column_name ~* '^(carat|cts|cts\\.?|ct|cwt|c_?wt|dia_?wt|dmd_?wt|diamond_?wt|diamond_?weight)$'
          ORDER BY
@@ -426,7 +426,7 @@ const detectProductColumn = async () => {
     // 1) strict — column whose name IS product / item / article (with optional suffix)
     const strict = await pool.query(`
         SELECT column_name FROM information_schema.columns
-         WHERE table_schema = current_schema()
+         WHERE table_schema = 'inventory'
            AND table_name   = 'stock_snapshots'
            AND column_name ~* '^(item|product|article)(_?(name|type|desc|description|category))?$'
          ORDER BY length(column_name)
@@ -437,7 +437,7 @@ const detectProductColumn = async () => {
     // 2) fuzzy — column name contains product/item/article anywhere
     const fuzzy = await pool.query(`
         SELECT column_name FROM information_schema.columns
-         WHERE table_schema = current_schema()
+         WHERE table_schema = 'inventory'
            AND table_name   = 'stock_snapshots'
            AND column_name ~* '(item|product|article)'
            AND column_name NOT IN ('_tag_id','_category','_main_category','_branch_id','_branch_code')
@@ -454,7 +454,7 @@ const detectMfgTypeColumn = async () => {
     // 1) strict
     const strict = await pool.query(`
         SELECT column_name FROM information_schema.columns
-         WHERE table_schema = current_schema()
+         WHERE table_schema = 'inventory'
            AND table_name   = 'stock_snapshots'
            AND column_name ~* '^(mfg|mfg_?type|manufacturer|maker|brand|vendor|supplier|stamp|mark)(_?(name|type|code))?$'
          ORDER BY length(column_name)
@@ -465,7 +465,7 @@ const detectMfgTypeColumn = async () => {
     // 2) fuzzy — contains mfg/maker/manufacturer
     const fuzzy = await pool.query(`
         SELECT column_name FROM information_schema.columns
-         WHERE table_schema = current_schema()
+         WHERE table_schema = 'inventory'
            AND table_name   = 'stock_snapshots'
            AND column_name ~* '(mfg|maker|manufact|brand)'
            AND column_name NOT IN ('_tag_id','_category','_main_category','_branch_id','_branch_code')
@@ -569,7 +569,7 @@ export const createSlab = async ({ product_id, min_weight, max_weight, sort_orde
     const avg = sanitiseAvgWeight(avg_weight);
     /* Make sure the column exists before insert — covers older DBs that
        haven't run ensureMfgSchema (best-effort, idempotent). */
-    await pool.query(`ALTER TABLE stock_norm_slabs
+    await pool.query(`ALTER TABLE inventory.stock_norm_slabs
                           ADD COLUMN IF NOT EXISTS avg_weight NUMERIC(14,3)`);
     const { rows } = await pool.query(
         `INSERT INTO stock_norm_slabs (product_id, min_weight, max_weight, sort_order, avg_weight)
@@ -591,7 +591,7 @@ export const updateSlab = async (id, { min_weight, max_weight, sort_order, avg_w
        explicit null clears the override; a number stores it. */
     const avgProvided = avg_weight !== undefined;
     const avg = avgProvided ? sanitiseAvgWeight(avg_weight) : null;
-    await pool.query(`ALTER TABLE stock_norm_slabs
+    await pool.query(`ALTER TABLE inventory.stock_norm_slabs
                           ADD COLUMN IF NOT EXISTS avg_weight NUMERIC(14,3)`);
 
     const { rows } = await pool.query(
@@ -1124,20 +1124,20 @@ export const getCategoryGrid = async (main_category, requestedDate, norm_type) =
     /* Auto-create the category norm table + is_hidden + norm_type columns if
        a previous migrate wasn't run. Idempotent - safe on every call. */
     await pool.query(`
-        CREATE TABLE IF NOT EXISTS stock_cat_norm_values (
+        CREATE TABLE IF NOT EXISTS inventory.stock_cat_norm_values (
             id          SERIAL PRIMARY KEY,
-            product_id  INTEGER       NOT NULL REFERENCES stock_norm_products(id) ON DELETE CASCADE,
-            branch_id   INTEGER       NOT NULL REFERENCES branches(id)            ON DELETE CASCADE,
+            product_id  INTEGER       NOT NULL REFERENCES inventory.stock_norm_products(id) ON DELETE CASCADE,
+            branch_id   INTEGER       NOT NULL REFERENCES core.branches(id)                 ON DELETE CASCADE,
             norm_value  NUMERIC(14,3) NOT NULL DEFAULT 0,
             created_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
             updated_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
             UNIQUE (product_id, branch_id)
         );
-        CREATE INDEX IF NOT EXISTS idx_cat_norm_values_product ON stock_cat_norm_values (product_id);
-        CREATE INDEX IF NOT EXISTS idx_cat_norm_values_branch  ON stock_cat_norm_values (branch_id);
-        ALTER TABLE stock_norm_products
+        CREATE INDEX IF NOT EXISTS idx_cat_norm_values_product ON inventory.stock_cat_norm_values (product_id);
+        CREATE INDEX IF NOT EXISTS idx_cat_norm_values_branch  ON inventory.stock_cat_norm_values (branch_id);
+        ALTER TABLE inventory.stock_norm_products
             ADD COLUMN IF NOT EXISTS is_hidden BOOLEAN NOT NULL DEFAULT FALSE;
-        ALTER TABLE stock_norm_products
+        ALTER TABLE inventory.stock_norm_products
             ADD COLUMN IF NOT EXISTS norm_type VARCHAR(20) NOT NULL DEFAULT 'product';
     `);
 

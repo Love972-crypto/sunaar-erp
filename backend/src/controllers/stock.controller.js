@@ -90,7 +90,7 @@ const fetchSpColumns = async () => {
     const { rows } = await pool.query(
         `SELECT column_name, ordinal_position
            FROM information_schema.columns
-          WHERE table_schema = current_schema()
+          WHERE table_schema = 'inventory'
             AND table_name   = 'stock_snapshots'
           ORDER BY ordinal_position`,
     );

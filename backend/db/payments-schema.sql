@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS payments.collections (
     sls           NUMERIC(14,2),
 
     -- Resolved helpers
-    _branch_id    INTEGER REFERENCES branches(id) ON DELETE SET NULL,
+    _branch_id    INTEGER REFERENCES core.branches(id) ON DELETE SET NULL,
 
     -- Raw SP row (debug / future-proofing for new payment modes)
     raw_row       JSONB,

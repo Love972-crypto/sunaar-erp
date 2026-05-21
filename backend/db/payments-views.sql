@@ -93,14 +93,14 @@ WITH combined AS (
            p.invoice_no                    AS invoice_no,
            p.invoice_date                  AS d
       FROM payments.collections p
-      LEFT JOIN branches b ON b.id = p._branch_id
+      LEFT JOIN core.branches b ON b.id = p._branch_id
      WHERE p.invoice_no IS NOT NULL AND TRIM(p.invoice_no) <> ''
     UNION ALL
     SELECT UPPER(COALESCE(b.code, s.code)) AS branch_code,
            s.invno                          AS invoice_no,
            s.sale_date                      AS d
       FROM sales.transactions s
-      LEFT JOIN branches b ON b.id = s._branch_id
+      LEFT JOIN core.branches b ON b.id = s._branch_id
      WHERE s.invno IS NOT NULL AND TRIM(s.invno) <> ''
 )
 SELECT branch_code,
@@ -174,7 +174,7 @@ SELECT
     p.synced_at,
     p.raw_row
   FROM payments.collections p
-  LEFT JOIN branches b ON b.id = p._branch_id
+  LEFT JOIN core.branches b ON b.id = p._branch_id
   LEFT JOIN payments.v_bill_origin o
          ON o.branch_code = UPPER(COALESCE(b.code, p.code))
         AND o.invoice_no  = p.invoice_no;
@@ -245,7 +245,7 @@ WITH sales_returns AS (
         MIN(s.sale_date)                                 AS sale_first_date,
         MAX(s.sale_date)                                 AS sale_last_date
       FROM sales.transactions s
-      LEFT JOIN branches b ON b.id = s._branch_id
+      LEFT JOIN core.branches b ON b.id = s._branch_id
       LEFT JOIN payments.v_bill_origin o
              ON o.branch_code = UPPER(COALESCE(b.code, s.code))
             AND o.invoice_no  = s.invno
@@ -407,7 +407,7 @@ SELECT
     s.sourcename,
     s.grndate
   FROM sales.transactions s
-  LEFT JOIN branches b ON b.id = s._branch_id
+  LEFT JOIN core.branches b ON b.id = s._branch_id
   LEFT JOIN payments.v_bill_origin o
          ON o.branch_code = UPPER(COALESCE(b.code, s.code))
         AND o.invoice_no  = s.invno;

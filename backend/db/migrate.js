@@ -7,7 +7,13 @@ import { pool } from '../src/config/db.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const run = async () => {
-    const files = ['schema.sql', 'sales-schema.sql', 'payments-schema.sql', 'payments-views.sql'];
+    const files = [
+        '00-schemas.sql',           // create schemas + move public tables into them
+        'schema.sql',
+        'sales-schema.sql',
+        'payments-schema.sql',
+        'payments-views.sql',
+    ];
     for (const f of files) {
         const fullPath = path.join(__dirname, f);
         if (!fs.existsSync(fullPath)) continue;
@@ -21,5 +27,10 @@ const run = async () => {
 
 run().catch((err) => {
     console.error('✗ Migration failed:', err.message);
+    if (err.detail)   console.error('   detail :', err.detail);
+    if (err.hint)     console.error('   hint   :', err.hint);
+    if (err.where)    console.error('   where  :', err.where);
+    if (err.position) console.error('   pos    :', err.position);
+    if (err.routine)  console.error('   routine:', err.routine);
     process.exit(1);
 });

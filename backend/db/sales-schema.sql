@@ -113,7 +113,7 @@ CREATE TABLE IF NOT EXISTS sales.transactions (
 
     /* ─── Resolved helpers (computed at insert/backfill) ─────────── */
     _main_category TEXT,         -- normalised slug: gold-plain | diamond-jewellery | pjws | others
-    _branch_id     INTEGER,      -- FK-ish to public.branches.id (loosely joined; no constraint to allow stale codes)
+    _branch_id     INTEGER,      -- FK-ish to core.branches.id (loosely joined; no constraint to allow stale codes)
 
     PRIMARY KEY (sale_date, code, invno, tagid, qty)
 ) PARTITION BY RANGE (sale_date);

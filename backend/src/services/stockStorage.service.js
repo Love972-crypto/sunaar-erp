@@ -143,7 +143,7 @@ const ensureColumns = async (cols, types) => {
     const existing = await pool.query(
         `SELECT column_name
            FROM information_schema.columns
-          WHERE table_schema = current_schema()
+          WHERE table_schema = 'inventory'
             AND table_name   = 'stock_snapshots'`,
     );
     const have = new Set(existing.rows.map((r) => r.column_name));
@@ -329,14 +329,14 @@ export const relinkStockHelpers = async () => {
         BEGIN
             SELECT column_name INTO cat_col
               FROM information_schema.columns
-             WHERE table_schema = current_schema()
+             WHERE table_schema = 'inventory'
                AND table_name   = 'stock_snapshots'
                AND column_name ~* '^(item|stock|product|main|sub)?_?categ[a-z]*ry$'
              ORDER BY length(column_name)
              LIMIT 1;
             IF cat_col IS NOT NULL THEN
                 EXECUTE format(
-                    'UPDATE stock_snapshots SET _category = %I::text
+                    'UPDATE inventory.stock_snapshots SET _category = %I::text
                        WHERE _category IS NULL AND %I IS NOT NULL', cat_col, cat_col);
             END IF;
         END $$
