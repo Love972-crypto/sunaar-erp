@@ -32,9 +32,26 @@ const normalizeNormType = (t) => (t === 'mfg_type' ? 'mfg_type' : 'product');
 
 /** Idempotent: ensures parent_product_id column + mfg_values table exist
  *  and migrates MFG types to GLOBAL (category-level, no parent). Each MFG
- *  type name exists ONCE per main_category — usable by all products. */
+ *  type name exists ONCE per main_category — usable by all products.
+ *
+ *  Also makes sure `avg_weight` column exists on stock_norm_slabs — when
+ *  NULL the dashboard falls back to the boundary formula (max × 0.80 for
+ *  non-top, min × 1.20 for top). When set, the stored value wins so a
+ *  slab can be tuned independently from its boundaries. */
 const ensureMfgSchema = async () => {
+    /* One-shot migration tracker for stock-norm schema changes.
+       Lets us run heavy one-time updates exactly once across deploys
+       without re-running them on every boot. */
     await pool.query(`
+        CREATE TABLE IF NOT EXISTS stock_norm_migrations (
+            flag        TEXT PRIMARY KEY,
+            applied_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            note        TEXT
+        )
+    `);
+    await pool.query(`
+        ALTER TABLE stock_norm_slabs
+            ADD COLUMN IF NOT EXISTS avg_weight NUMERIC(14,3);
         ALTER TABLE stock_norm_products
             ADD COLUMN IF NOT EXISTS norm_type VARCHAR(20) NOT NULL DEFAULT 'product';
         ALTER TABLE stock_norm_products
@@ -100,6 +117,52 @@ const ensureMfgSchema = async () => {
         CREATE UNIQUE INDEX IF NOT EXISTS uq_norm_products_scope_name
             ON stock_norm_products (main_category, norm_type, name);
     `);
+
+    /* ─── One-shot backfill: avg_weight for existing slabs ────────────
+       The runtime now uses user-stored avg_weight exclusively (no auto
+       formula). Older slabs that pre-date this change carry NULL
+       avg_weight; backfill them ONCE using the original boundary
+       formula so the dashboard keeps showing the same Norm Weight
+       values it always did. After this runs, the user can edit any
+       slab to change its avg — and that value stays. Future slabs
+       added without an avg are an explicit user action; we do NOT
+       auto-fill them again. The migration flag prevents re-running on
+       subsequent boots. */
+    try {
+        const flag = await pool.query(
+            `SELECT 1 FROM stock_norm_migrations WHERE flag = 'backfill_avg_weight_v1' LIMIT 1`,
+        );
+        if (flag.rowCount === 0) {
+            const r = await pool.query(`
+                WITH ranked AS (
+                    SELECT id, product_id, min_weight, max_weight,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY product_id
+                               ORDER BY max_weight DESC, id DESC
+                           ) AS rn
+                      FROM stock_norm_slabs
+                     WHERE avg_weight IS NULL
+                )
+                UPDATE stock_norm_slabs s
+                   SET avg_weight = CASE
+                           WHEN r.rn = 1 THEN r.min_weight * 1.20
+                           ELSE                 r.max_weight * 0.80
+                       END,
+                       updated_at = NOW()
+                  FROM ranked r
+                 WHERE s.id = r.id
+                   AND s.avg_weight IS NULL
+            `);
+            await pool.query(
+                `INSERT INTO stock_norm_migrations (flag, note)
+                 VALUES ('backfill_avg_weight_v1', $1)`,
+                [`Filled ${r.rowCount} slabs with boundary avg (max × 0.80 / min × 1.20 for top).`],
+            );
+            console.log(`[norm-schema] backfilled avg_weight on ${r.rowCount} existing slabs (one-time).`);
+        }
+    } catch (e) {
+        console.warn('[norm-schema] avg_weight backfill skipped:', e.message);
+    }
 };
 
 // ─── Products ──────────────────────────────────────────────────────────
@@ -490,34 +553,57 @@ const validateSlab = ({ min_weight, max_weight }) => {
     return { lo, hi };
 };
 
-export const createSlab = async ({ product_id, min_weight, max_weight, sort_order }) => {
+/** Sanitise avg_weight — accepts a positive finite number, or null.
+ *  Empty string / undefined → null (no override, use boundary formula). */
+const sanitiseAvgWeight = (v) => {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 0) {
+        throw Object.assign(new Error('Invalid avg_weight.'), { status: 422 });
+    }
+    return n;
+};
+
+export const createSlab = async ({ product_id, min_weight, max_weight, sort_order, avg_weight }) => {
     const { lo, hi } = validateSlab({ min_weight, max_weight });
+    const avg = sanitiseAvgWeight(avg_weight);
+    /* Make sure the column exists before insert — covers older DBs that
+       haven't run ensureMfgSchema (best-effort, idempotent). */
+    await pool.query(`ALTER TABLE stock_norm_slabs
+                          ADD COLUMN IF NOT EXISTS avg_weight NUMERIC(14,3)`);
     const { rows } = await pool.query(
-        `INSERT INTO stock_norm_slabs (product_id, min_weight, max_weight, sort_order)
-         VALUES ($1, $2, $3, COALESCE($4, 0))
-         RETURNING id, product_id, min_weight, max_weight, sort_order, created_at, updated_at`,
-        [product_id, lo, hi, sort_order ?? null],
+        `INSERT INTO stock_norm_slabs (product_id, min_weight, max_weight, sort_order, avg_weight)
+         VALUES ($1, $2, $3, COALESCE($4, 0), $5)
+         RETURNING id, product_id, min_weight, max_weight, sort_order, avg_weight, created_at, updated_at`,
+        [product_id, lo, hi, sort_order ?? null, avg],
     );
     return rows[0];
 };
 
-export const updateSlab = async (id, { min_weight, max_weight, sort_order }) => {
+export const updateSlab = async (id, { min_weight, max_weight, sort_order, avg_weight }) => {
     const lo = min_weight !== undefined ? Number(min_weight) : null;
     const hi = max_weight !== undefined ? Number(max_weight) : null;
     if (lo !== null && (!Number.isFinite(lo) || lo < 0))
         throw Object.assign(new Error('Invalid min_weight.'), { status: 422 });
     if (hi !== null && lo !== null && hi < lo)
         throw Object.assign(new Error('max_weight must be >= min_weight.'), { status: 422 });
+    /* avg_weight is fully optional. `undefined` keeps the existing value;
+       explicit null clears the override; a number stores it. */
+    const avgProvided = avg_weight !== undefined;
+    const avg = avgProvided ? sanitiseAvgWeight(avg_weight) : null;
+    await pool.query(`ALTER TABLE stock_norm_slabs
+                          ADD COLUMN IF NOT EXISTS avg_weight NUMERIC(14,3)`);
 
     const { rows } = await pool.query(
         `UPDATE stock_norm_slabs
             SET min_weight = COALESCE($1, min_weight),
                 max_weight = COALESCE($2, max_weight),
                 sort_order = COALESCE($3, sort_order),
+                avg_weight = CASE WHEN $5::boolean THEN $4 ELSE avg_weight END,
                 updated_at = NOW()
-          WHERE id = $4
-       RETURNING id, product_id, min_weight, max_weight, sort_order, created_at, updated_at`,
-        [lo, hi, sort_order ?? null, id],
+          WHERE id = $6
+       RETURNING id, product_id, min_weight, max_weight, sort_order, avg_weight, created_at, updated_at`,
+        [lo, hi, sort_order ?? null, avg, avgProvided, id],
     );
     return rows[0] || null;
 };
@@ -597,7 +683,7 @@ export const getProductGrid = async (productId, requestedDate) => {
            ORDER BY code`,
         ),
         pool.query(
-            `SELECT id, product_id, min_weight, max_weight, sort_order
+            `SELECT id, product_id, min_weight, max_weight, sort_order, avg_weight
                FROM stock_norm_slabs
               WHERE product_id = $1
            ORDER BY sort_order, min_weight, id`,
@@ -850,17 +936,22 @@ export const getProductGrid = async (productId, requestedDate) => {
     const slabsSorted = [...slabs].sort((a, b) => Number(a.max_weight) - Number(b.max_weight));
     const topSlabId   = slabsSorted.length ? slabsSorted[slabsSorted.length - 1].id : null;
 
+    /* Each slab's avg_weight is ENTIRELY user-driven — no auto formula
+       fallback. If the slab hasn't been edited to carry a stored
+       avg_weight, every cell shows 0 norm weight until the user fills
+       it in. Same value is returned for every branch — branches
+       structure is preserved only for the dashboard's existing shape. */
     for (const s of slabs) {
-        const isTop = s.id === topSlabId;
-        const min   = Number(s.min_weight) || 0;
-        const max   = Number(s.max_weight) || 0;
-        const value = isTop ? (min * 1.20) : (max * 0.80);
-        const tier  = isTop ? 'top-min-plus-20' : 'max-minus-20';
+        const storedAv = s.avg_weight === null || s.avg_weight === undefined
+            ? null
+            : Number(s.avg_weight);
+        const hasStored = storedAv !== null && Number.isFinite(storedAv);
+        const value     = hasStored ? storedAv : 0;
         for (const b of branches) {
             ((avgWeightBySlabBranch[s.id] ??= {})[b.id]) = {
                 value,
-                tier,
-                confidence: 'boundary',
+                tier:       hasStored ? 'stored' : 'unset',
+                confidence: hasStored ? 'stored' : 'unset',
             };
         }
     }
@@ -1726,7 +1817,7 @@ export const getMfgTypeGrid = async (productId, requestedDate) => {
               WHERE is_active = TRUE ORDER BY code`,
         ),
         pool.query(
-            `SELECT id, product_id, min_weight, max_weight, sort_order
+            `SELECT id, product_id, min_weight, max_weight, sort_order, avg_weight
                FROM stock_norm_slabs
               WHERE product_id = $1
            ORDER BY sort_order, min_weight, id`,
@@ -1952,67 +2043,22 @@ export const getMfgTypeGrid = async (productId, requestedDate) => {
         console.warn('[mfg-grid] sales skipped:', err.message);
     }
 
-    /* ─── Computed avg_weight per (mfg_type, slab, branch) ──────────────
-       Same 4-tier hybrid as getProductGrid, but Tier 2 (stock avg) is
-       skipped because the MFG actuals SQL only returns pcs (not NW). In
-       practice MFG-level stock is small per type — sales avg almost
-       always wins, so the simplification is safe. */
-    const isDiamondMfg = String(productRows[0].main_category).toLowerCase().includes('diamond');
+    /* ─── Avg_weight per (mfg_type, slab, branch) ───────────────────────
+       Mirrors getProductGrid: user-driven only. Each MFG cell shares
+       the slab's stored avg_weight; if the slab hasn't been edited the
+       value is 0 (no auto formula). */
     const mfgAvgWeight = {};  // mfg_id → slab_id → branch_id → { value, tier, confidence }
-    const slabsSortedMfg = [...slabs].sort((a, b) => Number(a.max_weight) - Number(b.max_weight));
-    const topSlabIdMfg = slabsSortedMfg.length ? slabsSortedMfg[slabsSortedMfg.length - 1].id : null;
-    const prevSlabMfg  = slabsSortedMfg.length >= 2 ? slabsSortedMfg[slabsSortedMfg.length - 2] : null;
-    const TIER1_MIN_MFG = 5;
-    /* First pass — sales-based tiers. */
-    for (const m of mfgTypes) {
-        for (const s of slabs) {
+    for (const s of slabs) {
+        const storedAv = s.avg_weight === null || s.avg_weight === undefined
+            ? null : Number(s.avg_weight);
+        const hasStored = storedAv !== null && Number.isFinite(storedAv);
+        const value     = hasStored ? storedAv : 0;
+        for (const m of mfgTypes) {
             for (const b of branches) {
-                const sales = salesByMsb[m.id]?.[s.id]?.[b.id] || null;
-                if (!sales) continue;
-                const sPcs = Math.abs(Number(sales.qty) || 0);
-                const sVal = Math.abs(Number(isDiamondMfg ? sales.carat : sales.netWeight) || 0);
-                if (sPcs <= 0 || sVal <= 0) continue;
-                const tier = sPcs >= TIER1_MIN_MFG ? 'sales' : 'sales-thin';
-                const conf = sPcs >= TIER1_MIN_MFG ? 'high' : 'low';
-                const cap = Number(s.max_weight) || Infinity;
                 (((mfgAvgWeight[m.id] ??= {})[s.id] ??= {})[b.id]) = {
-                    value: Math.min(sVal / sPcs, cap),
-                    tier, confidence: conf,
-                };
-            }
-        }
-    }
-    /* Second pass — geometry fallback for empty cells. */
-    for (const m of mfgTypes) {
-        for (const s of slabs) {
-            const isTop = s.id === topSlabIdMfg;
-            for (const b of branches) {
-                if (mfgAvgWeight[m.id]?.[s.id]?.[b.id]) continue;
-                let fallbackValue;
-                let fallbackTier = 'midpoint';
-                if (isTop && prevSlabMfg) {
-                    /* Try same-MFG prev-slab branch avg; else any avg in prev slab. */
-                    const prevForBr = mfgAvgWeight[m.id]?.[prevSlabMfg.id]?.[b.id];
-                    let prevAny = null;
-                    if (mfgAvgWeight[m.id]?.[prevSlabMfg.id]) {
-                        prevAny = Object.values(mfgAvgWeight[m.id][prevSlabMfg.id])[0] || null;
-                    }
-                    const prevAvg = prevForBr?.value || prevAny?.value;
-                    if (prevAvg) {
-                        /* 1.5× uplift — see comment in getProductGrid. */
-                        fallbackValue = prevAvg * 1.5;
-                        fallbackTier  = 'prev-slab-uplift';
-                    }
-                }
-                if (fallbackValue === undefined) {
-                    fallbackValue = (Number(s.min_weight) + Number(s.max_weight)) / 2;
-                    fallbackTier  = 'midpoint';
-                }
-                const cap = Number(s.max_weight) || Infinity;
-                (((mfgAvgWeight[m.id] ??= {})[s.id] ??= {})[b.id]) = {
-                    value: Math.min(fallbackValue, cap),
-                    tier: fallbackTier,
-                    confidence: 'fallback',
+                    value,
+                    tier:       hasStored ? 'stored' : 'unset',
+                    confidence: hasStored ? 'stored' : 'unset',
                 };
             }
         }

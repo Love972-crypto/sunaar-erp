@@ -1792,13 +1792,61 @@ a:hover { color: var(--gold); }
 }
 .slab-row {
     display: grid;
-    grid-template-columns: 28px 1fr 24px 1fr 32px;
+    /* idx · Min · "to" · Max · Avg · X — 6 cells. The Min/Max/Avg
+       inputs are equal-width (1fr) so the Avg column drops into the
+       row cleanly without squeezing the existing inputs. */
+    grid-template-columns: 28px 1fr 22px 1fr 1fr 30px;
     align-items: end;
-    gap: 8px;
+    gap: 6px;
     padding: 10px 10px;
     background: rgba(255, 255, 255, 0.5);
     border: 1px solid rgba(54, 69, 79, 0.10);
     border-radius: var(--r-md);
+}
+@media (max-width: 540px) {
+    /* On narrow drawers stack the three numeric fields into a second
+       row so they don't overflow horizontally. */
+    .slab-row {
+        grid-template-columns: 28px 1fr 1fr 1fr 30px;
+        grid-template-areas:
+            "idx min sep max  x"
+            "idx avg avg avg  x";
+    }
+    .slab-row-idx { grid-area: idx; }
+    .slab-row-x   { grid-area: x;   }
+    .slab-row-field:nth-of-type(1) { grid-area: min; }
+    .slab-row-sep                  { grid-area: sep; align-self: end; padding-bottom: 12px; }
+    .slab-row-field:nth-of-type(2) { grid-area: max; }
+    .slab-row-field:nth-of-type(3) { grid-area: avg; }
+}
+
+/* Edit-mode variant — no idx, no delete button, just Min · to · Max · Avg.
+   The shared .slab-row grid expects an idx and X slot; the edit row
+   overrides the template so the three numeric fields fill the card. */
+.slab-row.slab-row-edit {
+    grid-template-columns: 1fr 22px 1fr 1fr;
+}
+@media (max-width: 540px) {
+    .slab-row.slab-row-edit {
+        grid-template-columns: 1fr 1fr 1fr;
+        grid-template-areas:
+            "min sep max"
+            "avg avg avg";
+    }
+    .slab-row.slab-row-edit .slab-row-field:nth-of-type(1) { grid-area: min; }
+    .slab-row.slab-row-edit .slab-row-sep                  { grid-area: sep; align-self: end; padding-bottom: 12px; }
+    .slab-row.slab-row-edit .slab-row-field:nth-of-type(2) { grid-area: max; }
+    .slab-row.slab-row-edit .slab-row-field:nth-of-type(3) { grid-area: avg; }
+}
+
+/* Single error message under the edit row (we only show one at a time
+   so the layout stays compact). */
+.slab-row-errmsg {
+    margin: 6px 0 0;
+    font-family: var(--font);
+    font-size: 11px;
+    color: var(--danger, #c8413c);
+    padding-left: 2px;
 }
 .slab-row-idx {
     align-self: center;

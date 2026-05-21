@@ -148,8 +148,8 @@ export const StockNorms = () => {
     const [busySugg, setBusySugg]           = useState(false);
 
     const [slabDrawer, setSlabDrawer] = useState({ open: false, editing: null });
-    const [slabForm, setSlabForm]     = useState({ min_weight: '', max_weight: '' });
-    const [slabRows, setSlabRows]     = useState([{ min_weight: '', max_weight: '' }]);
+    const [slabForm, setSlabForm]     = useState({ min_weight: '', max_weight: '', avg_weight: '' });
+    const [slabRows, setSlabRows]     = useState([{ min_weight: '', max_weight: '', avg_weight: '' }]);
     const [slabErr, setSlabErr]       = useState({});
     const [slabRowsErr, setSlabRowsErr] = useState([]);
     const [savingSlabs, setSavingSlabs] = useState(false);
@@ -338,15 +338,17 @@ export const StockNorms = () => {
         grid?.avgWeight?.[slabId]?.[branchId] || null;
 
     /* Pure-frontend mirror of the backend formula — used in the slab
-       column header where there is no branch context. Keeps the slab's
-       avg in sync with what the cell cards display. */
+       column header where there is no branch context. User-driven
+       only: returns the stored `avg_weight` when set, otherwise null
+       so the UI can render an "—" placeholder instead of a misleading
+       number. Keep this in sync with backend getProductGrid /
+       getMfgTypeGrid. */
     const slabAvg = (s) => {
-        if (!s || !grid?.slabs?.length) return 0;
-        const sorted = [...grid.slabs].sort((a, b) => Number(a.max_weight) - Number(b.max_weight));
-        const isTop  = s.id === sorted[sorted.length - 1]?.id;
-        const min    = Number(s.min_weight) || 0;
-        const max    = Number(s.max_weight) || 0;
-        return isTop ? min * 1.20 : max * 0.80;
+        if (!s) return null;
+        const stored = s.avg_weight === null || s.avg_weight === undefined
+            ? null : Number(s.avg_weight);
+        if (stored !== null && Number.isFinite(stored)) return stored;
+        return null;
     };
     /* norm_weight = norm_pcs × avg_weight. For display below the norm
        input — shows the target stock weight per cell. */
@@ -558,7 +560,7 @@ export const StockNorms = () => {
                 {/* LEFT — Stock side */}
                 <div className="ng-col ng-col-stock">
                     <div className="ng-row">
-                        <span className="ng-row-label">NORMS</span>
+                        <span className="ng-row-label">NORM PCS</span>
                         {editable ? (
                             <input
                                 className="ng-row-value ng-stack-norm"
@@ -758,13 +760,21 @@ export const StockNorms = () => {
     const openAddSlab  = () => {
         setSlabDrawer({ open: true, editing: null });
         // Multi-row mode: start with one empty row
-        setSlabRows([{ min_weight: '', max_weight: '' }]);
+        setSlabRows([{ min_weight: '', max_weight: '', avg_weight: '' }]);
         setSlabRowsErr([]);
         setSlabErr({});
     };
     const openEditSlab = (s) => {
         setSlabDrawer({ open: true, editing: s });
-        setSlabForm({ min_weight: String(s.min_weight), max_weight: String(s.max_weight) });
+        setSlabForm({
+            min_weight: String(s.min_weight ?? ''),
+            max_weight: String(s.max_weight ?? ''),
+            /* avg_weight is nullable — show empty when not stored. The
+               cell still falls back to the boundary formula at render time. */
+            avg_weight: s.avg_weight === null || s.avg_weight === undefined
+                ? ''
+                : String(s.avg_weight),
+        });
         setSlabErr({});
     };
     const closeSlabDrawer = () => { if (!savingSlabs) setSlabDrawer({ open: false, editing: null }); };
@@ -775,7 +785,7 @@ export const StockNorms = () => {
         const nextMin = last?.max_weight && Number.isFinite(Number(last.max_weight))
             ? String(last.max_weight)
             : '';
-        setSlabRows([...slabRows, { min_weight: nextMin, max_weight: '' }]);
+        setSlabRows([...slabRows, { min_weight: nextMin, max_weight: '', avg_weight: '' }]);
         setSlabRowsErr([]);
     };
     const removeSlabRow = (idx) => {
@@ -798,15 +808,37 @@ export const StockNorms = () => {
 
         // ─── EDIT MODE: single row update via slabForm ─────────────
         if (slabDrawer.editing) {
-            const lo = Number(slabForm.min_weight);
-            const hi = Number(slabForm.max_weight);
+            const minRaw = slabForm.min_weight;
+            const maxRaw = slabForm.max_weight;
+            const avRaw  = slabForm.avg_weight;
+            const lo = Number(minRaw);
+            const hi = Number(maxRaw);
+            const av = Number(avRaw);
+            /* All-or-nothing rule (matches Add mode). If user fills any
+               one field, the other two become mandatory. An entirely
+               empty form is also a hard error — every field is required
+               for the slab to exist. */
             const errs = {};
-            if (!Number.isFinite(lo) || lo < 0)  errs.min_weight = 'Enter a valid minimum weight.';
-            if (!Number.isFinite(hi) || hi < lo) errs.max_weight = 'Max must be ≥ Min.';
+            if (minRaw === '' || !Number.isFinite(lo) || lo < 0) {
+                errs.min_weight = 'Required (number).';
+            }
+            if (maxRaw === '' || !Number.isFinite(hi) || hi < lo) {
+                errs.max_weight = 'Required (≥ Min).';
+            }
+            if (avRaw === '' || !Number.isFinite(av) || av < 0) {
+                errs.avg_weight = 'Required (number).';
+            }
             setSlabErr(errs);
-            if (Object.keys(errs).length) return;
+            if (Object.keys(errs).length) {
+                toast.error('Fill every field (numbers only).');
+                return;
+            }
             try {
-                await orgApi.normsUpdateSlab(slabDrawer.editing.id, { min_weight: lo, max_weight: hi });
+                await orgApi.normsUpdateSlab(slabDrawer.editing.id, {
+                    min_weight: lo,
+                    max_weight: hi,
+                    avg_weight: av,
+                });
                 toast.success('Slab updated.');
                 setSlabDrawer({ open: false, editing: null });
                 loadGrid();
@@ -821,15 +853,37 @@ export const StockNorms = () => {
         const errors = slabRows.map((r) => {
             const lo = Number(r.min_weight);
             const hi = Number(r.max_weight);
+            const avRaw = r.avg_weight;
+            const av    = avRaw === '' ? null : Number(avRaw);
+            /* "All-or-nothing" rule (user spec): the moment any field is
+               filled in a row, every field becomes mandatory. An entirely
+               empty row is treated as a hard error too because we never
+               want to create a slab with all-blank inputs. */
+            const anyFilled = String(r.min_weight) !== ''
+                          || String(r.max_weight) !== ''
+                          || avRaw !== '';
             const e = {};
-            if (r.min_weight === '' || !Number.isFinite(lo) || lo < 0) e.min_weight = 'Invalid';
-            if (r.max_weight === '' || !Number.isFinite(hi) || hi < lo) e.max_weight = 'Max must be ≥ Min';
+            if (!anyFilled) {
+                e.min_weight = 'Required';
+                e.max_weight = 'Required';
+                e.avg_weight = 'Required';
+                return e;
+            }
+            if (r.min_weight === '' || !Number.isFinite(lo) || lo < 0) {
+                e.min_weight = 'Required (number)';
+            }
+            if (r.max_weight === '' || !Number.isFinite(hi) || hi < lo) {
+                e.max_weight = 'Required (≥ Min)';
+            }
+            if (avRaw === '' || !Number.isFinite(av) || av < 0) {
+                e.avg_weight = 'Required (number)';
+            }
             return e;
         });
         const hasError = errors.some((e) => Object.keys(e).length > 0);
         setSlabRowsErr(errors);
         if (hasError) {
-            toast.error('Fix the highlighted rows first.');
+            toast.error('Fill every field in each row (numbers only).');
             return;
         }
 
@@ -840,6 +894,7 @@ export const StockNorms = () => {
                 await orgApi.normsCreateSlab(activeId, {
                     min_weight: Number(r.min_weight),
                     max_weight: Number(r.max_weight),
+                    avg_weight: Number(r.avg_weight),
                 });
                 created += 1;
             }
@@ -1573,14 +1628,18 @@ export const StockNorms = () => {
                                                 <tr key={s.id}>
                                                     <td className="ng-slab">
                                                         <span className="ng-slab-range">{Number(s.min_weight)} - {Number(s.max_weight)}</span>
-                                                        <span className="ng-slab-avg"
-                                                              title={`Avg weight = ${
-                                                                  s.id === [...grid.slabs].sort((a,b)=>Number(a.max_weight)-Number(b.max_weight))[grid.slabs.length-1]?.id
-                                                                      ? `${Number(s.min_weight)} × 1.20 (top slab → min + 20%)`
-                                                                      : `${Number(s.max_weight)} × 0.80 (max − 20%)`
-                                                              } = ${fmtD(slabAvg(s), 2)}${meta.unit}`}>
-                                                            avg {fmtD(slabAvg(s), 2)} {meta.unit}
-                                                        </span>
+                                                        {slabAvg(s) !== null ? (
+                                                            <span className="ng-slab-avg"
+                                                                  title={`Avg weight (stored on the slab) = ${fmtD(slabAvg(s), 2)} ${meta.unit}`}>
+                                                                avg {fmtD(slabAvg(s), 2)} {meta.unit}
+                                                            </span>
+                                                        ) : (
+                                                            <span className="ng-slab-avg"
+                                                                  style={{ color: '#a4302a' }}
+                                                                  title="Avg weight not set. Edit this slab to add an Avg weight.">
+                                                                avg — not set
+                                                            </span>
+                                                        )}
                                                     </td>
                                                     {grid.branches.map((b) => {
                                                         const key     = `${s.id}-${b.id}`;
@@ -1945,9 +2004,18 @@ export const StockNorms = () => {
                                                                         <span className="ng-slab-range">
                                                                             {Number(s.min_weight)} - {Number(s.max_weight)}
                                                                         </span>
-                                                                        <span className="ng-slab-avg">
-                                                                            avg {fmtD(slabAvg(s), 2)} {meta.unit}
-                                                                        </span>
+                                                                        {slabAvg(s) !== null ? (
+                                                                            <span className="ng-slab-avg"
+                                                                                  title={`Avg weight = ${fmtD(slabAvg(s), 2)} ${meta.unit}`}>
+                                                                                avg {fmtD(slabAvg(s), 2)} {meta.unit}
+                                                                            </span>
+                                                                        ) : (
+                                                                            <span className="ng-slab-avg"
+                                                                                  style={{ color: '#a4302a' }}
+                                                                                  title="Avg weight not set. Edit this slab to add an Avg weight.">
+                                                                                avg — not set
+                                                                            </span>
+                                                                        )}
                                                                     </td>
                                                                     {mfgGrid.branches.map((b) => {
                                                                         const k = `${mfg.id}-${s.id}-${b.id}`;
@@ -2232,22 +2300,64 @@ export const StockNorms = () => {
                 <form onSubmit={submitSlab} className="drawer-form">
                     {slabDrawer.editing ? (
                         <>
-                            <label className="d-field">
-                                <span>Min weight ({meta.unit})</span>
-                                <input type="number" step="0.001" min="0" autoFocus
-                                       value={slabForm.min_weight}
-                                       onChange={(e) => { setSlabForm({ ...slabForm, min_weight: e.target.value }); if (slabErr.min_weight) setSlabErr({ ...slabErr, min_weight: null }); }}
-                                       placeholder="0" />
-                                {slabErr.min_weight && <em>{slabErr.min_weight}</em>}
-                            </label>
-                            <label className="d-field">
-                                <span>Max weight ({meta.unit})</span>
-                                <input type="number" step="0.001" min="0"
-                                       value={slabForm.max_weight}
-                                       onChange={(e) => { setSlabForm({ ...slabForm, max_weight: e.target.value }); if (slabErr.max_weight) setSlabErr({ ...slabErr, max_weight: null }); }}
-                                       placeholder="10" />
-                                {slabErr.max_weight && <em>{slabErr.max_weight}</em>}
-                            </label>
+                            {/* Edit mode reuses the Add-mode horizontal row
+                                so users see Min · Max · Avg side-by-side in
+                                a single compact card. No idx / no delete
+                                button since this is a single-slab edit. */}
+                            <div className="slab-rows">
+                                <div className="slab-row slab-row-edit">
+                                    <div className={`slab-row-field ${slabErr.min_weight ? 'is-err' : ''}`}>
+                                        <span>Min ({meta.unit})</span>
+                                        <input type="number" step="0.001" min="0"
+                                               inputMode="decimal"
+                                               autoFocus
+                                               value={slabForm.min_weight}
+                                               onChange={(e) => {
+                                                   setSlabForm({ ...slabForm, min_weight: e.target.value });
+                                                   if (slabErr.min_weight) setSlabErr({ ...slabErr, min_weight: null });
+                                               }}
+                                               placeholder="0" />
+                                    </div>
+                                    <div className="slab-row-sep">to</div>
+                                    <div className={`slab-row-field ${slabErr.max_weight ? 'is-err' : ''}`}>
+                                        <span>Max ({meta.unit})</span>
+                                        <input type="number" step="0.001" min="0"
+                                               inputMode="decimal"
+                                               value={slabForm.max_weight}
+                                               onChange={(e) => {
+                                                   setSlabForm({ ...slabForm, max_weight: e.target.value });
+                                                   if (slabErr.max_weight) setSlabErr({ ...slabErr, max_weight: null });
+                                               }}
+                                               placeholder="10" />
+                                    </div>
+                                    <div className={`slab-row-field ${slabErr.avg_weight ? 'is-err' : ''}`}>
+                                        <span>Avg ({meta.unit})</span>
+                                        <input type="number" step="0.001" min="0"
+                                               inputMode="decimal"
+                                               value={slabForm.avg_weight}
+                                               onChange={(e) => {
+                                                   setSlabForm({ ...slabForm, avg_weight: e.target.value });
+                                                   if (slabErr.avg_weight) setSlabErr({ ...slabErr, avg_weight: null });
+                                               }}
+                                               placeholder="4" />
+                                    </div>
+                                </div>
+                            </div>
+                            {(slabErr.min_weight || slabErr.max_weight || slabErr.avg_weight) && (
+                                <p className="slab-row-errmsg">
+                                    {slabErr.min_weight || slabErr.max_weight || slabErr.avg_weight}
+                                </p>
+                            )}
+                            <p style={{
+                                marginTop: 10,
+                                fontFamily: 'var(--font)',
+                                fontSize: 11,
+                                color: 'var(--text-muted)',
+                                lineHeight: 1.5,
+                            }}>
+                                All three fields are required — only numbers allowed. The Avg drives
+                                Norm Weight (<b>norm pcs × avg</b>) on every cell of this slab.
+                            </p>
                         </>
                     ) : (
                         <>
@@ -2260,6 +2370,7 @@ export const StockNorms = () => {
                                             <div className={`slab-row-field ${err.min_weight ? 'is-err' : ''}`}>
                                                 <span>Min ({meta.unit})</span>
                                                 <input type="number" step="0.001" min="0"
+                                                       inputMode="decimal"
                                                        autoFocus={idx === slabRows.length - 1}
                                                        value={r.min_weight}
                                                        onChange={(e) => updateSlabRow(idx, 'min_weight', e.target.value)}
@@ -2269,9 +2380,18 @@ export const StockNorms = () => {
                                             <div className={`slab-row-field ${err.max_weight ? 'is-err' : ''}`}>
                                                 <span>Max ({meta.unit})</span>
                                                 <input type="number" step="0.001" min="0"
+                                                       inputMode="decimal"
                                                        value={r.max_weight}
                                                        onChange={(e) => updateSlabRow(idx, 'max_weight', e.target.value)}
                                                        placeholder={String((idx + 1) * 5)} />
+                                            </div>
+                                            <div className={`slab-row-field ${err.avg_weight ? 'is-err' : ''}`}>
+                                                <span>Avg ({meta.unit})</span>
+                                                <input type="number" step="0.001" min="0"
+                                                       inputMode="decimal"
+                                                       value={r.avg_weight}
+                                                       onChange={(e) => updateSlabRow(idx, 'avg_weight', e.target.value)}
+                                                       placeholder="4" />
                                             </div>
                                             <button type="button"
                                                     className="slab-row-x"
@@ -2300,8 +2420,8 @@ export const StockNorms = () => {
                                 color: 'var(--text-muted)',
                                 lineHeight: 1.5,
                             }}>
-                                Tip: when you add the next row, its <b>Min</b>
-                                {' '}will auto-fill from the previous row's <b>Max</b>. e.g. 0-5, 5-10, 10-15.
+                                Tip: <b>Min</b>, <b>Max</b> and <b>Avg</b> are required for every row — only numbers allowed.
+                                When you add the next row, its Min auto-fills from the previous row's Max (e.g. 0-5, 5-10, 10-15).
                             </p>
                         </>
                     )}

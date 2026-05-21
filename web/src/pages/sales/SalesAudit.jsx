@@ -4,12 +4,13 @@ import toast from 'react-hot-toast';
 import { salesApi } from '../../api/sales.js';
 import {
     IconShield, IconSearch, IconRotate, IconDownload,
-    IconCheck, IconX,
+    IconCheck, IconX, IconReports, IconClock,
 } from '../../components/ui/Icons.jsx';
 import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
-import { Pagination } from '../../components/ui/Pagination.jsx';
+import { AppPagination } from '../../components/shared/index.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import { prettyDate } from '../../utils/numberFormat.js';
@@ -36,21 +37,26 @@ const isAdmin = (user) => ['super_admin', 'admin'].includes(user?.role);
 /* Status pill — colour-coded chip for net_status. */
 const StatusPill = ({ status }) => {
     const map = {
-        active:   { label: '🔴 Active',   bg: '#fef2f2', color: '#b91c1c', border: '#fecaca' },
-        resolved: { label: '🟢 Resolved', bg: '#f0fdf4', color: '#15803d', border: '#bbf7d0' },
-        reviewed: { label: '⚪ Reviewed', bg: '#f1f5f9', color: '#475569', border: '#cbd5e1' },
+        active:   { label: 'Active',   tone: 'is-active' },
+        resolved: { label: 'Resolved', tone: 'is-resolved' },
+        reviewed: { label: 'Reviewed', tone: 'is-reviewed' },
     };
     const m = map[status] || map.active;
     return (
-        <span style={{
-            display: 'inline-block', padding: '3px 9px', borderRadius: 999,
-            fontSize: 11, fontWeight: 600, fontFamily: 'var(--font)',
-            background: m.bg, color: m.color, border: `1px solid ${m.border}`,
-        }}>{m.label}</span>
+        <span className={`sales-status-pill ${m.tone}`}>
+            <span className={`sales-status-dot ${m.tone}`} />
+            {m.label}
+        </span>
     );
 };
 
 export const SalesAudit = () => {
+    usePageHeaderSet({
+        label: 'Sales',
+        title: 'Audit Log',
+        tag: 'Review RSO changes with status, notes and drill-down timelines.',
+    });
+
     const { user } = useAuth();
     const allowExport = canExportStock(user);
     const admin = isAdmin(user);
@@ -240,17 +246,17 @@ export const SalesAudit = () => {
                     <button type="button"
                             className={`seg-btn ${statusFilter === 'active' ? 'is-on' : ''}`}
                             onClick={() => setStatusFilter('active')}>
-                        🔴 Active ({fmtN(head.active_count)})
+                        <span className="sales-status-dot is-active" aria-hidden /> Active ({fmtN(head.active_count)})
                     </button>
                     <button type="button"
                             className={`seg-btn ${statusFilter === 'resolved' ? 'is-on' : ''}`}
                             onClick={() => setStatusFilter('resolved')}>
-                        🟢 Resolved ({fmtN(head.resolved_count)})
+                        <span className="sales-status-dot is-resolved" aria-hidden /> Resolved ({fmtN(head.resolved_count)})
                     </button>
                     <button type="button"
                             className={`seg-btn ${statusFilter === 'reviewed' ? 'is-on' : ''}`}
                             onClick={() => setStatusFilter('reviewed')}>
-                        ⚪ Reviewed ({fmtN(head.reviewed_count)})
+                        <span className="sales-status-dot is-reviewed" aria-hidden /> Reviewed ({fmtN(head.reviewed_count)})
                     </button>
                     <button type="button"
                             className={`seg-btn ${statusFilter === 'all' ? 'is-on' : ''}`}
@@ -259,29 +265,32 @@ export const SalesAudit = () => {
                     </button>
                 </div>
             </section>
-
             {/* Headline KPI strip */}
             <section className="kpi-grid rise d2" style={{ marginBottom: 18 }}>
                 <article className="kpi-card">
                     <div className="label">Total bills with changes</div>
                     <div className="value">{fmtN(head.total_groups)}</div>
                     <p className="hint">Unique (bill, tag) groups.</p>
-                </article>
-                <article className="kpi-card" style={{ borderTop: '3px solid #b91c1c' }}>
+                                    <span className="sales-kpi-icon" aria-hidden><IconReports /></span>
+</article>
+                <article className="kpi-card" style={{ borderTop: 'var(--app-border-width) solid var(--danger)' }}>
                     <div className="label">Active (needs attention)</div>
                     <div className="value">{fmtN(head.active_count)}</div>
                     <p className="hint">RSO actually changed, not yet reviewed.</p>
-                </article>
-                <article className="kpi-card" style={{ borderTop: '3px solid #15803d' }}>
+                                    <span className="sales-kpi-icon" aria-hidden><IconShield /></span>
+</article>
+                <article className="kpi-card" style={{ borderTop: 'var(--app-border-width) solid var(--success)' }}>
                     <div className="label">Resolved (auto)</div>
                     <div className="value">{fmtN(head.resolved_count)}</div>
                     <p className="hint">Flip got reverted — net change = 0.</p>
-                </article>
-                <article className="kpi-card" style={{ borderTop: '3px solid #475569' }}>
+                                    <span className="sales-kpi-icon" aria-hidden><IconCheck /></span>
+</article>
+                <article className="kpi-card" style={{ borderTop: 'var(--app-border-width) solid var(--text-muted)' }}>
                     <div className="label">Reviewed by admin</div>
                     <div className="value">{fmtN(head.reviewed_count)}</div>
                     <p className="hint">Manually OK'd.</p>
-                </article>
+                                    <span className="sales-kpi-icon" aria-hidden><IconClock /></span>
+</article>
             </section>
 
             {/* Audit table */}
@@ -337,9 +346,9 @@ export const SalesAudit = () => {
                                                             fontSize: 11, fontWeight: 600,
                                                         }}>{r.branch_code || '—'}</span>
                                                     </td>
-                                                    <td><span style={{ color: '#dc2626', fontWeight: 600 }}>{r.first_old_rso || '(unset)'}</span></td>
+                                                    <td><span style={{ color: 'var(--danger)', fontWeight: 600 }}>{r.first_old_rso || '(unset)'}</span></td>
                                                     <td style={{ color: 'var(--text-muted)' }}>→</td>
-                                                    <td><span style={{ color: '#16a34a', fontWeight: 600 }}>{r.last_new_rso || '(unset)'}</span></td>
+                                                    <td><span style={{ color: 'var(--success)', fontWeight: 600 }}>{r.last_new_rso || '(unset)'}</span></td>
                                                     <td className="num">{r.flips}</td>
                                                     <td><StatusPill status={r.net_status} /></td>
                                                     <td>
@@ -360,7 +369,7 @@ export const SalesAudit = () => {
                                                                         onClick={() => setNoteFor({ key, note: '' })}
                                                                         style={{
                                                                             padding: '4px 8px', fontSize: 11,
-                                                                            background: '#16a34a', color: '#fff',
+                                                                            background: 'var(--success)', color: 'var(--text-inv)',
                                                                             border: 'none', borderRadius: 4,
                                                                             cursor: 'pointer',
                                                                         }}>
@@ -398,7 +407,7 @@ export const SalesAudit = () => {
                                                                         disabled={busyRow === key}
                                                                         onClick={() => markReviewed(r, noteFor.note || null)}
                                                                         className="btn btn-ghost"
-                                                                        style={{ padding: '7px 14px', fontSize: 11, background: '#16a34a', color: '#fff' }}>
+                                                                        style={{ padding: '7px 14px', fontSize: 11, background: 'var(--success)', color: 'var(--text-inv)' }}>
                                                                     {busyRow === key ? 'Saving…' : 'Save review'}
                                                                 </button>
                                                                 <button type="button"
@@ -470,9 +479,14 @@ export const SalesAudit = () => {
                             </table>
                         </div>
                         {data.total > 0 && (
-                            <Pagination page={data.page} pages={data.pages} total={data.total}
-                                        perPage={data.perPage} onPage={handlePage}
-                                        onPerPage={(v) => { setPage(1); setPerPage(v); }} />
+                            <AppPagination
+                                currentPage={data.page}
+                                totalPages={data.pages}
+                                totalItems={data.total}
+                                pageSize={data.perPage}
+                                onPageChange={handlePage}
+                                onPageSizeChange={(v) => { setPage(1); setPerPage(v); }}
+                            />
                         )}
                     </>
                 )}

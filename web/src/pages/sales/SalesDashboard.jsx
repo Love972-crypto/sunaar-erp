@@ -5,7 +5,7 @@ import toast from 'react-hot-toast';
 import { salesApi } from '../../api/sales.js';
 import {
     IconCalendar, IconRotate, IconSearch, IconDownload, IconReports,
-    IconExpand,
+    IconExpand, IconClock,
 } from '../../components/ui/Icons.jsx';
 import { AppButton, AppInput, AppPagination } from '../../components/shared/index.js';
 import { AsyncTableRegion } from '../../components/ui/AsyncTableRegion.jsx';
@@ -17,9 +17,11 @@ import {
     SalesMonthTrendExpand,
     SalesShowroomTrendExpand,
 } from '../../components/sales/SalesTrendDrillPanel.jsx';
+import { SalesTrendMatrix } from '../../components/sales/SalesTrendMatrix.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { resolveGridMonths } from '../../utils/salesMonths.js';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import { compactN, compactRs, fullRs, fullN, prettyMonth, prettyDate } from '../../utils/numberFormat.js';
@@ -54,10 +56,10 @@ const fmtRsFull = (n) => fullRs(n);
  * consistent with the rest of the system. See
  * docs/design-system/DESIGN_SYSTEM.md. */
 const CAT_META = {
-    'gold-plain':        { label: 'Gold Plain', short: 'gold-plain', color: 'var(--gold)',       route: '/sales/gold-plain' },
+    'gold-plain':        { label: 'Gold Plain', short: 'gold-plain', color: 'var(--gold-deep)',  route: '/sales/gold-plain' },
     'diamond-jewellery': { label: 'Diamond',    short: 'diamond',    color: 'var(--sapphire)',   route: '/sales/diamond' },
     'pjws':              { label: 'PJWS',       short: 'pjws',       color: 'var(--ruby)',       route: '/sales/pjws' },
-    'others':            { label: 'Others',     short: 'other',      color: 'var(--text-muted)', route: '/sales/other' },
+    'others':            { label: 'Others',     short: 'other',      color: 'var(--text)',       route: '/sales/other' },
 };
 const CAT_ORDER  = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
 const CAT_LABEL  = (slug) => CAT_META[slug]?.label || slug;
@@ -160,7 +162,245 @@ const SectionHeader = ({ accent = 'var(--text-muted)', children }) => (
 
 /* ═══════════════════════════════════════════════════════════════════════ */
 
+const growthKpiStyle = (pct) => {
+    const n = Number(pct);
+    if (!Number.isFinite(n) || n === 0) return { '--sales-kpi-accent': 'var(--gold-deep)' };
+    return { '--sales-kpi-accent': n > 0 ? 'var(--emerald)' : 'var(--ruby)' };
+};
+
+const SalesDateBreakdownCards = ({ dates, openDates, dateDetails, onOpenBranch }) => {
+    const openRows = (dates || []).filter((row) => openDates[row.date]);
+    if (!openRows.length) return null;
+
+    return (
+        <div className="sales-expansion-stack">
+            {openRows.map((day) => {
+                const detail = dateDetails[day.date];
+                const dayTotal = Number(day.value) || 0;
+                return (
+                    <section className="sales-expansion-panel" key={day.date}>
+                        <div className="sales-expansion-panel__head">
+                            <div>
+                                <strong>{prettyDate(day.date)}</strong>
+                                <span>{fmtN(day.bills)} bills - {fmtN(day.pieces)} pcs - avg {fmtRs(day.avgTicket)}</span>
+                            </div>
+                            <b title={fmtRsFull(day.value)}>{fmtRs(day.value)}</b>
+                        </div>
+
+                        {detail?.busy ? (
+                            <div className="sales-drill-empty">Loading showroom breakdown...</div>
+                        ) : detail?.branches?.length ? (
+                            <div className="sales-breakdown-card-grid" role="list">
+                                {detail.branches.map((b) => {
+                                    const value = Number(b.value) || 0;
+                                    const share = dayTotal > 0 ? (value / dayTotal) * 100 : 0;
+                                    const code = b.key || b.code || b.name || '-';
+                                    const clickable = code && code !== '-' && code !== 'â€”';
+                                    const open = () => clickable && onOpenBranch?.(code);
+                                    return (
+                                        <article
+                                            key={`${day.date}-${code}`}
+                                            role={clickable ? 'button' : 'listitem'}
+                                            tabIndex={clickable ? 0 : undefined}
+                                            className={`sales-breakdown-card${clickable ? ' is-clickable' : ''}`}
+                                            onClick={open}
+                                            onKeyDown={(e) => {
+                                                if (!clickable || (e.key !== 'Enter' && e.key !== ' ')) return;
+                                                e.preventDefault();
+                                                open();
+                                            }}
+                                            title={clickable ? 'Open showroom profile' : undefined}
+                                        >
+                                            <div className="sales-breakdown-card__top">
+                                                <div>
+                                                    <strong>{code}</strong>
+                                                    {b.name && b.name !== code && <span>{b.name}</span>}
+                                                </div>
+                                                <b>{share.toFixed(1)}%</b>
+                                            </div>
+                                            <div className="sales-breakdown-card__value" title={fmtRsFull(value)}>
+                                                {fmtRs(value)}
+                                            </div>
+                                            <div className="sales-breakdown-card__stats">
+                                                <span><strong>{fmtN(b.bills)}</strong> bills</span>
+                                                <span><strong>{fmtN(b.pieces)}</strong> pcs</span>
+                                                <span>avg <strong title={fmtRsFull(b.avgTicket)}>{fmtRs(b.avgTicket)}</strong></span>
+                                            </div>
+                                            <CategoryMixBar cats={b.byCategory || []} height={10} />
+                                            <CategoryMixLegend cats={b.byCategory || []} compact />
+                                        </article>
+                                    );
+                                })}
+                            </div>
+                        ) : (
+                            <div className="sales-drill-empty">
+                                {detail?.error ? 'Could not load breakdown.' : 'No showroom data for this date.'}
+                            </div>
+                        )}
+                    </section>
+                );
+            })}
+        </div>
+    );
+};
+
+const SalesMonthBreakdownPanels = ({ rows, openMonths, grid, onOpenBranch }) => {
+    const openRows = (rows || []).filter((row) => openMonths[row.month]);
+    if (!openRows.length) return null;
+
+    return (
+        <div className="sales-expansion-stack">
+            {openRows.map((month) => (
+                <section className="sales-expansion-panel" key={month.month}>
+                    <div className="sales-expansion-panel__head">
+                        <div>
+                            <strong>{prettyMonth(month.month)}</strong>
+                            <span>{fmtN(month.bills)} bills - {fmtN(month.pieces)} pcs - avg {fmtRs(month.avgTicket)}</span>
+                        </div>
+                        <b title={fmtRsFull(month.value)}>{fmtRs(month.value)}</b>
+                    </div>
+                    <SalesMonthTrendExpand
+                        month={month.month}
+                        grid={grid}
+                        monthTotal={month.value}
+                        onOpenBranch={onOpenBranch}
+                        categoryMixBar={<CategoryMixBar cats={month.byCategory || []} height={12} />}
+                        categoryMixLegend={<CategoryMixLegend cats={month.byCategory || []} />}
+                    />
+                </section>
+            ))}
+        </div>
+    );
+};
+
+const SalesShowroomTrendCards = ({ grid, months, openBranches, onToggle, onOpenBranch }) => {
+    if (!grid) return null;
+    const rows = grid.rows || [];
+    if (!rows.length) {
+        return <div className="sales-trend-matrix-empty">No showroom data.</div>;
+    }
+
+    const maxValue = Math.max(...rows.map((row) => Number(row.total?.value) || 0), 1);
+
+    return (
+        <div className="sales-showroom-card-grid" role="list">
+            {rows.map((row) => {
+                const key = `${row.branchId ?? 0}::${row.code}`;
+                const open = !!openBranches[key];
+                const clickable = row.code && row.code !== '-' && row.code !== 'â€”';
+                const total = Number(row.total?.value) || 0;
+                const share = Math.max(4, Math.min(100, (total / maxValue) * 100));
+                const monthCells = (row.monthly || [])
+                    .filter((m) => (months || []).includes(m.month))
+                    .slice(0, 6);
+
+                return (
+                    <article
+                        className={`sales-showroom-card${open ? ' is-open' : ''}`}
+                        key={key}
+                        role="listitem"
+                        style={{ '--sales-showroom-share': `${share}%` }}
+                    >
+                        <div className="sales-showroom-card__head">
+                            <div
+                                role={clickable ? 'button' : undefined}
+                                tabIndex={clickable ? 0 : undefined}
+                                onClick={() => clickable && onOpenBranch?.(row.code)}
+                                onKeyDown={(e) => {
+                                    if (!clickable || (e.key !== 'Enter' && e.key !== ' ')) return;
+                                    e.preventDefault();
+                                    onOpenBranch?.(row.code);
+                                }}
+                            >
+                                <strong>{row.code}</strong>
+                                {row.name && <span>{row.name}</span>}
+                            </div>
+                            <button
+                                type="button"
+                                className="sales-card-toggle"
+                                onClick={() => onToggle(key)}
+                                aria-expanded={open}
+                                aria-label={open ? 'Hide category mix' : 'Show category mix'}
+                            >
+                                <IconExpand open={open} />
+                            </button>
+                        </div>
+                        <div className="sales-showroom-card__total" title={fmtRsFull(total)}>{fmtRs(total)}</div>
+                        <div className="sales-showroom-card__meta">
+                            <span>{fmtN(row.total?.bills)} bills</span>
+                            <span>{fmtN(row.total?.pieces)} pcs</span>
+                        </div>
+                        <div className="sales-showroom-card__bar" aria-hidden><span /></div>
+                        <div className="sales-month-strip" aria-label="Recent monthly sale values">
+                            {monthCells.map((m) => (
+                                <span key={m.month} title={`${prettyMonth(m.month)} - ${fmtRsFull(m.value)}`}>
+                                    <b>{prettyMonth(m.month).slice(0, 3)}</b>
+                                    <strong>{m.value > 0 ? fmtRs(m.value) : '-'}</strong>
+                                </span>
+                            ))}
+                        </div>
+                        {open && (
+                            <div className="sales-showroom-card__mix">
+                                <CategoryMixBar cats={row.byCategory || []} height={12} />
+                                <CategoryMixLegend cats={row.byCategory || []} />
+                            </div>
+                        )}
+                    </article>
+                );
+            })}
+        </div>
+    );
+};
+
+const SalesRsoCardList = ({ rows = [], onOpenRso }) => {
+    if (!rows.length) return <div className="empty">No RSOs found.</div>;
+    return (
+        <div className="sales-rso-card-grid" role="list">
+            {rows.map((r, i) => {
+                const clickable = r.name && r.name !== '(UNASSIGNED)';
+                return (
+                    <article
+                        key={`${r.name || '_'}-${i}`}
+                        role={clickable ? 'button' : 'listitem'}
+                        tabIndex={clickable ? 0 : undefined}
+                        className={`sales-rso-card${clickable ? ' is-clickable' : ''}`}
+                        onClick={() => clickable && onOpenRso?.(r.name)}
+                        onKeyDown={(e) => {
+                            if (!clickable || (e.key !== 'Enter' && e.key !== ' ')) return;
+                            e.preventDefault();
+                            onOpenRso?.(r.name);
+                        }}
+                        title={clickable ? 'Open 13-month RSO profile' : undefined}
+                    >
+                        <div className="sales-rso-card__head">
+                            <div>
+                                <strong>{r.name}</strong>
+                                <span>{r.currentBranch?.code || 'No showroom mapped'}</span>
+                            </div>
+                            <b>{Number(r.pct || 0).toFixed(1)}%</b>
+                        </div>
+                        <div className="sales-rso-card__value" title={fmtRsFull(r.value)}>{fmtRs(r.value)}</div>
+                        <div className="sales-rso-card__stats">
+                            <span><strong>{fmtN(r.bills)}</strong> bills</span>
+                            <span><strong>{fmtN(r.pieces)}</strong> pcs</span>
+                            <span>avg <strong title={fmtRsFull(r.avgTicket)}>{fmtRs(r.avgTicket)}</strong></span>
+                        </div>
+                        <CategoryMixBar cats={r.byCategory || []} height={10} />
+                        <CategoryMixLegend cats={r.byCategory || []} compact />
+                    </article>
+                );
+            })}
+        </div>
+    );
+};
+
 export const SalesDashboard = () => {
+    usePageHeaderSet({
+        label: 'Sales',
+        title: 'Sales Overview',
+        tag: 'CEO pulse across range value, growth, showrooms and RSO mix.',
+    });
+
     const { user } = useAuth();
     const allowExport = canExportStock(user);
     const navigate = useNavigate();
@@ -490,10 +730,11 @@ export const SalesDashboard = () => {
                                     <div style={{ marginTop: 10 }}>
                                         <CategoryMixBar cats={pulse?.thisMtd?.byCategory || []} height={6} />
                                     </div>
+                                    <span className="sales-kpi-icon" aria-hidden><IconReports /></span>
                                 </article>
 
                                 {/* LAST MONTH */}
-                                <article className="kpi-card">
+                                <article className="kpi-card" style={growthKpiStyle(pulse?.growth?.mom?.value)}>
                                     <div className="label">{lmLabel} ({prettyDate(pulse?.lmMtd?.window?.from)} to {prettyDate(pulse?.lmMtd?.window?.to)})</div>
                                     <div className="value" title={fmtRsFull(pulse?.lmMtd?.totals?.value)}>
                                         {fmtRs(pulse?.lmMtd?.totals?.value)}
@@ -508,10 +749,11 @@ export const SalesDashboard = () => {
                                     <div style={{ marginTop: 10 }}>
                                         <CategoryMixBar cats={pulse?.lmMtd?.byCategory || []} height={6} />
                                     </div>
+                                    <span className="sales-kpi-icon" aria-hidden><IconCalendar /></span>
                                 </article>
 
                                 {/* LAST YEAR */}
-                                <article className="kpi-card">
+                                <article className="kpi-card" style={growthKpiStyle(pulse?.growth?.yoy?.value)}>
                                     <div className="label">{lyLabel} ({prettyDate(pulse?.lyMtd?.window?.from)} to {prettyDate(pulse?.lyMtd?.window?.to)})</div>
                                     <div className="value" title={fmtRsFull(pulse?.lyMtd?.totals?.value)}>
                                         {fmtRs(pulse?.lyMtd?.totals?.value)}
@@ -526,6 +768,7 @@ export const SalesDashboard = () => {
                                     <div style={{ marginTop: 10 }}>
                                         <CategoryMixBar cats={pulse?.lyMtd?.byCategory || []} height={6} />
                                     </div>
+                                    <span className="sales-kpi-icon" aria-hidden><IconClock /></span>
                                 </article>
                             </div>
 
@@ -658,6 +901,7 @@ export const SalesDashboard = () => {
                             <CategoryMixBar cats={daily?.selectedDay?.byCategory || []} height={10} />
                             <CategoryMixLegend cats={daily?.selectedDay?.byCategory || []} />
                         </div>
+                        <span className="sales-kpi-icon" aria-hidden><IconCalendar /></span>
                     </article>
                     <article className="kpi-card">
                         <div className="label">{prettyDate(daily?.compareDate || prevDateYMD(dailyDate))} total</div>
@@ -669,6 +913,7 @@ export const SalesDashboard = () => {
                             <CategoryMixBar cats={daily?.previousDay?.byCategory || []} height={10} />
                             <CategoryMixLegend cats={daily?.previousDay?.byCategory || []} />
                         </div>
+                        <span className="sales-kpi-icon" aria-hidden><IconClock /></span>
                     </article>
                 </div>
 
@@ -764,10 +1009,33 @@ export const SalesDashboard = () => {
                     <h3>Date-wise Trend ({prettyDate(from)} to {prettyDate(to)})</h3>
                     <p>One row per date in the picked range. Newest first. Re-runs when the From / To picker changes.</p>
                 </div>
+                {range && (
+                    <SalesTrendMatrix
+                        rows={dailyTrendWithTotal.list}
+                        getKey={(row) => row.date}
+                        titleFor={(row) => prettyDate(row.date)}
+                        valueFor={(row) => row.value}
+                        valueLabelFor={(row) => fmtRs(row.value)}
+                        metaFor={(row) => `${fmtN(row.pieces)} pcs · ${fmtN(row.bills)} bills`}
+                        noteFor={(row) => `avg ${fmtRs(row.avgTicket)}`}
+                        isActive={(row) => !!openDates[row.date]}
+                        onSelect={(row) => toggleDate(row.date)}
+                        emptyLabel="No sales in this range."
+                    />
+                )}
+                {range && (
+                    <SalesDateBreakdownCards
+                        dates={dailyTrendWithTotal.list}
+                        openDates={openDates}
+                        dateDetails={dateDetails}
+                        onOpenBranch={openBranchDetail}
+                    />
+                )}
                 <div
                     className={[
                         'table-wrap',
                         'sales-panel-table',
+                        'is-cardified',
                         busy && !range ? 'is-loading-shell' : '',
                         busy && range ? 'is-busy' : '',
                     ].filter(Boolean).join(' ')}
@@ -931,10 +1199,33 @@ export const SalesDashboard = () => {
                     <h3>Monthly Trend (13 months)</h3>
                     <p>Click a month for main-category mix + showroom breakdown. Rolled-up total at the bottom.</p>
                 </div>
+                {range && (
+                    <SalesTrendMatrix
+                        rows={trendWithTotal.list}
+                        getKey={(row) => row.month}
+                        titleFor={(row) => prettyMonth(row.month)}
+                        valueFor={(row) => row.value}
+                        valueLabelFor={(row) => fmtRs(row.value)}
+                        metaFor={(row) => `${fmtN(row.pieces)} pcs · ${fmtN(row.bills)} bills`}
+                        noteFor={(row) => `avg ${fmtRs(row.avgTicket)}`}
+                        isActive={(row) => !!openMonths[row.month]}
+                        onSelect={(row) => toggleMonth(row.month)}
+                        emptyLabel="No monthly trend data."
+                    />
+                )}
+                {range && (
+                    <SalesMonthBreakdownPanels
+                        rows={trendWithTotal.list}
+                        openMonths={openMonths}
+                        grid={grid}
+                        onOpenBranch={openBranchDetail}
+                    />
+                )}
                 <div
                     className={[
                         'table-wrap',
                         'sales-panel-table',
+                        'is-cardified',
                         busy && !range ? 'is-loading-shell' : '',
                         busy && range ? 'is-busy' : '',
                     ].filter(Boolean).join(' ')}
@@ -1040,10 +1331,18 @@ export const SalesDashboard = () => {
                         </AppButton>
                     )}
                 </div>
+                <SalesShowroomTrendCards
+                    grid={grid}
+                    months={gridMonths}
+                    openBranches={openBranches}
+                    onToggle={toggleBranch}
+                    onOpenBranch={openBranchDetail}
+                />
                 <div
                     className={[
                         'table-wrap',
                         'sales-panel-table',
+                        'is-cardified',
                         busy && !grid ? 'is-loading-shell' : '',
                         busy && grid ? 'is-busy' : '',
                     ].filter(Boolean).join(' ')}
@@ -1231,6 +1530,12 @@ export const SalesDashboard = () => {
                         />
                     ) : null}
                     renderTable={() => (
+                        <>
+                            <SalesRsoCardList
+                                rows={rs.rows || []}
+                                onOpenRso={openRsoDetail}
+                            />
+                            <div className="sales-legacy-table-hidden" aria-hidden="true">
                         <table className="data-table sales-rso-table">
                             <thead>
                                 <tr>
@@ -1280,6 +1585,8 @@ export const SalesDashboard = () => {
                                 )}
                             </tbody>
                         </table>
+                            </div>
+                        </>
                     )}
                 />
             </section>

@@ -6,9 +6,9 @@ import { salesApi } from '../../api/sales.js';
 import {
     IconRing, IconGem, IconCircle, IconBox, IconLayers,
     IconSearch, IconRotate, IconDownload, IconCalendar,
-    IconExpand,
+    IconExpand, IconClock, IconReports,
 } from '../../components/ui/Icons.jsx';
-import { Pagination } from '../../components/ui/Pagination.jsx';
+import { AppButton, AppPagination } from '../../components/shared/index.js';
 import { AsyncTableRegion } from '../../components/ui/AsyncTableRegion.jsx';
 import { AsyncContentRegion, CardGridSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import { TableSkeleton } from '../../components/ui/TableSkeleton.jsx';
@@ -18,9 +18,11 @@ import {
     SalesMonthTrendExpand,
     SalesShowroomTrendExpand,
 } from '../../components/sales/SalesTrendDrillPanel.jsx';
+import { SalesTrendMatrix } from '../../components/sales/SalesTrendMatrix.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { resolveGridMonths } from '../../utils/salesMonths.js';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import { compactRs, fullRs, prettyMonth, prettyDate } from '../../utils/numberFormat.js';
@@ -50,25 +52,25 @@ const fmtRs = (n) => compactRs(n);
 const fmtRsFull = (n) => fullRs(n);
 
 const META = {
-    'gold-plain': { label: 'Gold Plain Sales', icon: IconRing,   color: '#c89537',
+    'gold-plain': { label: 'Gold Plain Sales', icon: IconRing,   color: 'var(--gold)',
                     desc: 'Plain gold ornament sales — chains, bangles, kadas, plain rings.' },
-    'diamond':    { label: 'Diamond Sales',    icon: IconGem,    color: '#4f46e5',
+    'diamond':    { label: 'Diamond Sales',    icon: IconGem,    color: 'var(--sapphire)',
                     desc: 'Diamond-set jewellery sales across all branches.' },
-    'pjws':       { label: 'PJWS Sales',       icon: IconCircle, color: '#e11d48',
+    'pjws':       { label: 'PJWS Sales',       icon: IconCircle, color: 'var(--ruby)',
                     desc: 'Precious Jewel With Stone — coloured-stone fine jewellery sales.' },
-    'other':      { label: 'Other Sales',      icon: IconBox,    color: '#64748b',
+    'other':      { label: 'Other Sales',      icon: IconBox,    color: 'var(--text-muted)',
                     desc: 'Sales of items not classified under the three main buckets.' },
 };
 
 const CAT_META = {
-    'gold-plain':        { label: 'Gold Plain', color: '#c89537' },
-    'diamond-jewellery': { label: 'Diamond',    color: '#4f46e5' },
-    'pjws':              { label: 'PJWS',       color: '#e11d48' },
-    'others':            { label: 'Others',     color: '#64748b' },
+    'gold-plain':        { label: 'Gold Plain', color: 'var(--gold-deep)' },
+    'diamond-jewellery': { label: 'Diamond',    color: 'var(--sapphire)' },
+    'pjws':              { label: 'PJWS',       color: 'var(--ruby)' },
+    'others':            { label: 'Others',     color: 'var(--text)' },
 };
 const CAT_ORDER = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
 const CAT_LABEL = (slug) => CAT_META[slug]?.label || slug;
-const CAT_COLOR = (slug) => CAT_META[slug]?.color || '#999';
+const CAT_COLOR = (slug) => CAT_META[slug]?.color || 'var(--text-muted)';
 
 /* Growth pill (same palette as dashboard). */
 const GrowthPill = ({ pct, size = 11 }) => {
@@ -81,7 +83,7 @@ const GrowthPill = ({ pct, size = 11 }) => {
     }
     const up = n > 0;
     return (
-        <span style={{ color: up ? '#16a34a' : '#dc2626', fontSize: size, fontWeight: 600, fontFamily: 'var(--font)' }}>
+        <span style={{ color: up ? 'var(--success)' : 'var(--danger)', fontSize: size, fontWeight: 600, fontFamily: 'var(--font)' }}>
             {up ? '▲' : '▼'} {Math.abs(n).toFixed(1)}%
         </span>
     );
@@ -99,9 +101,9 @@ const SectionHeader = ({ accent = 'var(--text-muted)', children }) => (
 
 const CategoryMixBar = ({ cats = [], height = 8 }) => {
     const total = cats.reduce((acc, c) => acc + (c.value || 0), 0);
-    if (total <= 0) return <div style={{ height, background: '#eef0f3', borderRadius: 999 }} />;
+    if (total <= 0) return <div style={{ height, background: 'var(--bg-deep)', borderRadius: 999 }} />;
     return (
-        <div style={{ display: 'flex', height, borderRadius: 999, overflow: 'hidden', background: '#eef0f3' }}>
+        <div style={{ display: 'flex', height, borderRadius: 999, overflow: 'hidden', background: 'var(--bg-deep)' }}>
             {CAT_ORDER.map((slug) => {
                 const c = cats.find((x) => x.slug === slug);
                 const pct = c?.pct ?? (total > 0 ? ((c?.value || 0) / total) * 100 : 0);
@@ -164,11 +166,17 @@ const branchCode = (row) => {
 
 export const SalesCategory = () => {
     const { cat }     = useParams();
-    const meta        = META[cat] || { label: cat, icon: IconLayers, desc: '', color: '#999' };
+    const meta        = META[cat] || { label: cat, icon: IconLayers, desc: '', color: 'var(--text-muted)' };
     const Icon        = meta.icon;
     const { user }    = useAuth();
     const allowExport = canExportStock(user);
     const navigate    = useNavigate();
+
+    usePageHeaderSet({
+        label: 'Sales',
+        title: meta.label,
+        tag: `${meta.desc} Range pulse, trends, showroom, RSO, vendor and product breakdown.`,
+    });
 
     /* Date state in URL (so Back from RSO/Branch detail returns same view). */
     const [searchParams, setSearchParams] = useSearchParams();
@@ -462,10 +470,9 @@ export const SalesCategory = () => {
             <section className="rise d2 sales-range-controls" style={{ marginBottom: 18 }}>
                 <SalesDateField label="From" value={from} onChange={setFrom} />
                 <SalesDateField label="To" value={to} onChange={setTo} />
-                <button className="btn btn-ghost" onClick={loadCore} disabled={busy}
-                        style={{ padding: '11px 16px', fontSize: 11 }}>
-                    <IconRotate size={13}/> {busy ? 'Loading…' : 'Refresh'}
-                </button>
+                <AppButton variant="ghost" size="sm" onClick={loadCore} loading={busy} icon={<IconRotate size={13}/>}>
+                    {busy ? 'Loading...' : 'Refresh'}
+                </AppButton>
             </section>
 
             {/* TIME PULSE — MTD (default) or custom range vs LM / LY */}
@@ -494,7 +501,8 @@ export const SalesCategory = () => {
                                     <p className="hint" style={{ marginTop: 2 }}>
                                         {fmtN(pulse?.thisMtd?.totals?.branches)} showrooms · {fmtN(pulse?.thisMtd?.totals?.rsos)} RSOs active
                                     </p>
-                                </article>
+                                                                    <span className="sales-kpi-icon" aria-hidden><Icon /></span>
+</article>
                                 <article className="kpi-card">
                                     <div className="label">{lmLabel} ({prettyDate(pulse?.lmMtd?.window?.from)} to {prettyDate(pulse?.lmMtd?.window?.to)})</div>
                                     <div className="value" title={fmtRsFull(pulse?.lmMtd?.totals?.value)}>
@@ -507,7 +515,8 @@ export const SalesCategory = () => {
                                     <p className="hint" style={{ marginTop: 2 }}>
                                         {fmtN(pulse?.lmMtd?.totals?.branches)} showrooms · {fmtN(pulse?.lmMtd?.totals?.rsos)} RSOs active
                                     </p>
-                                </article>
+                                                                    <span className="sales-kpi-icon" aria-hidden><IconCalendar /></span>
+</article>
                                 <article className="kpi-card">
                                     <div className="label">{lyLabel} ({prettyDate(pulse?.lyMtd?.window?.from)} to {prettyDate(pulse?.lyMtd?.window?.to)})</div>
                                     <div className="value" title={fmtRsFull(pulse?.lyMtd?.totals?.value)}>
@@ -520,17 +529,18 @@ export const SalesCategory = () => {
                                     <p className="hint" style={{ marginTop: 2 }}>
                                         {fmtN(pulse?.lyMtd?.totals?.branches)} showrooms · {fmtN(pulse?.lyMtd?.totals?.rsos)} RSOs active
                                     </p>
-                                </article>
+                                                                    <span className="sales-kpi-icon" aria-hidden><IconClock /></span>
+</article>
                             </div>
 
                 {pulse?.comparable && (
-                    <div className="panel" style={{ marginTop: 14, padding: 14, background: '#fffbf2' }}>
+                    <div className="panel" style={{ marginTop: 'var(--space-3)', padding: 'var(--card-pad-sm)', background: 'var(--surface)' }}>
                         <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase',
                                       letterSpacing: '0.24em', marginBottom: 4, fontWeight: 600 }}>
                             Fair growth (only old showrooms counted)
                         </div>
                         <div className="sales-compare-grid">
-                            <div style={{ padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 8, background: '#fff' }}>
+                            <div style={{ padding: 'var(--card-pad-sm)', border: 'var(--app-border-width) solid var(--glass-border)', borderRadius: 'var(--r-control)', background: 'var(--surface)' }}>
                                 <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
                                     MoM · {pulse.comparable.mom.branchCount} showrooms
                                 </div>
@@ -543,7 +553,7 @@ export const SalesCategory = () => {
                                     <GrowthPill pct={pulse.comparable.mom.growth.value} size={13} />
                                 </div>
                             </div>
-                            <div style={{ padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 8, background: '#fff' }}>
+                            <div style={{ padding: 'var(--card-pad-sm)', border: 'var(--app-border-width) solid var(--glass-border)', borderRadius: 'var(--r-control)', background: 'var(--surface)' }}>
                                 <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
                                     YoY · {pulse.comparable.yoy.branchCount} showrooms
                                 </div>
@@ -601,14 +611,16 @@ export const SalesCategory = () => {
                                     {fmtRs(daily?.selectedDay?.totals?.value)}
                                 </div>
                                 <p className="hint">{fmtN(daily?.selectedDay?.totals?.bills)} bills · {fmtN(daily?.selectedDay?.totals?.pieces)} pieces · avg <span title={fmtRsFull(daily?.selectedDay?.totals?.avgTicket)}>{fmtRs(daily?.selectedDay?.totals?.avgTicket)}</span></p>
-                            </article>
+                                                            <span className="sales-kpi-icon" aria-hidden><IconReports /></span>
+</article>
                             <article className="kpi-card" style={{ borderLeft: '3px solid var(--text-muted)' }}>
                                 <div className="label">{prevLabel}</div>
                                 <div className="value" title={fmtRsFull(daily?.previousDay?.totals?.value)}>
                                     {fmtRs(daily?.previousDay?.totals?.value)}
                                 </div>
                                 <p className="hint">{fmtN(daily?.previousDay?.totals?.bills)} bills · {fmtN(daily?.previousDay?.totals?.pieces)} pieces · avg <span title={fmtRsFull(daily?.previousDay?.totals?.avgTicket)}>{fmtRs(daily?.previousDay?.totals?.avgTicket)}</span></p>
-                            </article>
+                                                            <span className="sales-kpi-icon" aria-hidden><IconClock /></span>
+</article>
                         </div>
                     );
                 })()}
@@ -693,6 +705,20 @@ export const SalesCategory = () => {
                     <h3>Monthly Trend (13 months) — {meta.label}</h3>
                     <p>Click a month for showroom breakdown. Rolled-up total at the bottom.</p>
                 </div>
+                {range && (
+                    <SalesTrendMatrix
+                        rows={trendWithTotal.list}
+                        getKey={(row) => row.month}
+                        titleFor={(row) => prettyMonth(row.month)}
+                        valueFor={(row) => row.value}
+                        valueLabelFor={(row) => fmtRs(row.value)}
+                        metaFor={(row) => `${fmtN(row.pieces)} pcs · ${fmtN(row.bills)} bills`}
+                        noteFor={(row) => `${weightLabel}: ${fmtWeight(weightOf(row))}`}
+                        isActive={(row) => !!openMonths[row.month]}
+                        onSelect={(row) => toggleMonth(row.month)}
+                        emptyLabel="No monthly trend data."
+                    />
+                )}
                 <div
                     className={[
                         'table-wrap',
@@ -1050,9 +1076,14 @@ export const SalesCategory = () => {
                                 </div>
                             ) : null}
                             footer={tx && tx.total > 0 ? (
-                                <Pagination page={tx.page} pages={tx.pages} total={tx.total}
-                                            perPage={tx.perPage} onPage={handleTxPage}
-                                            onPerPage={(v) => { setTxPage(1); setTxPerPage(v); }} />
+                                <AppPagination
+                                    currentPage={tx.page}
+                                    totalPages={tx.pages}
+                                    totalItems={tx.total}
+                                    pageSize={tx.perPage}
+                                    onPageChange={handleTxPage}
+                                    onPageSizeChange={(v) => { setTxPage(1); setTxPerPage(v); }}
+                                />
                             ) : null}
                             renderTable={() => (
                                     <table className="data-table">
@@ -1154,9 +1185,14 @@ const PaginatedSection = ({
                 </div>
             ) : null}
             footer={data && data.total > 0 ? (
-                <Pagination page={data.page} pages={data.pages} total={data.total}
-                            perPage={data.perPage} onPage={setPage}
-                            onPerPage={setPerPage ? (v) => { setPage(1); setPerPage(v); } : undefined} />
+                <AppPagination
+                    currentPage={data.page}
+                    totalPages={data.pages}
+                    totalItems={data.total}
+                    pageSize={data.perPage}
+                    onPageChange={setPage}
+                    onPageSizeChange={setPerPage ? (v) => { setPage(1); setPerPage(v); } : undefined}
+                />
             ) : null}
             renderTable={() => (
                     <table className="data-table">

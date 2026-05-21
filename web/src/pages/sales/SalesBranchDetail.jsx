@@ -5,11 +5,14 @@ import toast from 'react-hot-toast';
 import { salesApi } from '../../api/sales.js';
 import {
     IconArrowL, IconCalendar, IconRotate, IconDownload,
-    IconExpand, IconCircle,
+    IconExpand, IconCircle, IconReports, IconFile, IconGrid, IconClock, IconHome,
 } from '../../components/ui/Icons.jsx';
 import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
+import { AppButton } from '../../components/shared/index.js';
+import { SalesTrendMatrix } from '../../components/sales/SalesTrendMatrix.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv } from '../../utils/csv.js';
 import { compactRs, fullRs, prettyMonth, prettyDate } from '../../utils/numberFormat.js';
@@ -27,20 +30,20 @@ const firstOfMonth = () => {
 };
 
 const CAT_META = {
-    'gold-plain':        { label: 'Gold Plain', color: '#c89537' },
-    'diamond-jewellery': { label: 'Diamond',    color: '#4f46e5' },
-    'pjws':              { label: 'PJWS',       color: '#e11d48' },
-    'others':            { label: 'Others',     color: '#64748b' },
+    'gold-plain':        { label: 'Gold Plain', color: 'var(--gold-deep)' },
+    'diamond-jewellery': { label: 'Diamond',    color: 'var(--sapphire)' },
+    'pjws':              { label: 'PJWS',       color: 'var(--ruby)' },
+    'others':            { label: 'Others',     color: 'var(--text)' },
 };
 const CAT_ORDER = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
 const CAT_LABEL = (slug) => CAT_META[slug]?.label || slug;
-const CAT_COLOR = (slug) => CAT_META[slug]?.color || '#999';
+const CAT_COLOR = (slug) => CAT_META[slug]?.color || 'var(--text-muted)';
 
 const CategoryMixBar = ({ cats = [], height = 10 }) => {
     const total = cats.reduce((acc, c) => acc + (c.value || 0), 0);
-    if (total <= 0) return <div style={{ height, background: '#eef0f3', borderRadius: 999 }} />;
+    if (total <= 0) return <div style={{ height, background: 'var(--bg-deep)', borderRadius: 999 }} />;
     return (
-        <div style={{ display: 'flex', height, borderRadius: 999, overflow: 'hidden', background: '#eef0f3' }}>
+        <div style={{ display: 'flex', height, borderRadius: 999, overflow: 'hidden', background: 'var(--bg-deep)' }}>
             {CAT_ORDER.map((slug) => {
                 const c = cats.find((x) => x.slug === slug);
                 const pct = c?.pct ?? ((c?.value || 0) / total) * 100;
@@ -98,6 +101,13 @@ export const SalesBranchDetail = () => {
     const [data, setData] = useState(null);
     const [busy, setBusy] = useState(false);
     const [openMonths, setOpenMonths] = useState({});
+
+    const branchTitle = `${decodeURIComponent(code || '')}${data?.name ? ` - ${data.name}` : ''}`;
+    usePageHeaderSet({
+        label: 'Sales',
+        title: branchTitle || 'Showroom Profile',
+        tag: 'Showroom-level sales pulse, category mix, RSO ranking and product contribution.',
+    });
 
     const load = async () => {
         setBusy(true);
@@ -158,11 +168,15 @@ export const SalesBranchDetail = () => {
 
     return (
         <div className="page sales-page sales-branch-detail-page">
-            <button type="button" className="btn btn-ghost"
-                    onClick={() => navigate(-1)}
-                    style={{ marginBottom: 14, padding: '8px 14px', fontSize: 11 }}>
-                <IconArrowL size={13}/> Back to dashboard
-            </button>
+            <AppButton
+                variant="ghost"
+                size="sm"
+                onClick={() => navigate(-1)}
+                icon={<IconArrowL size={13}/>}
+                className="sales-back-button"
+            >
+                Back to dashboard
+            </AppButton>
 
             <section className="greet rise d1">
                 <div className="label"><IconCircle size={11}/> &nbsp;Sales - Showroom Profile</div>
@@ -179,10 +193,9 @@ export const SalesBranchDetail = () => {
             <section className="rise d2 sales-range-controls" style={{ marginBottom: 18 }}>
                 <SalesDateField label="From" value={from} onChange={setFrom} />
                 <SalesDateField label="To" value={to} onChange={setTo} />
-                <button className="btn btn-ghost" onClick={load} disabled={busy}
-                        style={{ padding: '11px 16px', fontSize: 11 }}>
-                    <IconRotate size={13}/> {busy ? 'Loading…' : 'Refresh'}
-                </button>
+                <AppButton variant="ghost" size="sm" onClick={load} loading={busy} icon={<IconRotate size={13}/>}>
+                    {busy ? 'Loading...' : 'Refresh'}
+                </AppButton>
             </section>
 
             <section className="kpi-grid rise d2" style={{ marginBottom: 18 }}>
@@ -190,32 +203,38 @@ export const SalesBranchDetail = () => {
                     <div className="label">Sale value</div>
                     <div className="value" title={fmtRsFull(data?.totals?.value)}>{fmtRs(data?.totals?.value)}</div>
                     <p className="hint">In selected range.</p>
-                </article>
+                                    <span className="sales-kpi-icon" aria-hidden><IconReports /></span>
+</article>
                 <article className="kpi-card">
                     <div className="label">Pieces</div>
                     <div className="value">{fmtN(data?.totals?.pieces)}</div>
                     <p className="hint">Tag line items.</p>
-                </article>
+                                    <span className="sales-kpi-icon" aria-hidden><IconFile /></span>
+</article>
                 <article className="kpi-card">
                     <div className="label">Bills</div>
                     <div className="value">{fmtN(data?.totals?.bills)}</div>
                     <p className="hint">Unique invoices.</p>
-                </article>
+                                    <span className="sales-kpi-icon" aria-hidden><IconGrid /></span>
+</article>
                 <article className="kpi-card">
                     <div className="label">Avg ticket</div>
                     <div className="value" title={fmtRsFull(data?.totals?.avgTicket)}>{fmtRs(data?.totals?.avgTicket)}</div>
                     <p className="hint">Per bill.</p>
-                </article>
+                                    <span className="sales-kpi-icon" aria-hidden><IconClock /></span>
+</article>
                 <article className="kpi-card">
                     <div className="label">RSOs / Vendors</div>
                     <div className="value">{fmtN(data?.totals?.rsos)} / {fmtN(data?.totals?.vendors)}</div>
                     <p className="hint">Active in range.</p>
-                </article>
+                                    <span className="sales-kpi-icon" aria-hidden><IconHome /></span>
+</article>
                 <article className="kpi-card">
                     <div className="label">Discount</div>
                     <div className="value" title={fmtRsFull(data?.totals?.discount)}>{fmtRs(data?.totals?.discount)}</div>
                     <p className="hint">Total discount given.</p>
-                </article>
+                                    <span className="sales-kpi-icon" aria-hidden><IconCircle /></span>
+</article>
             </section>
 
             <section className="rise d2 panel" style={{ marginBottom: 18 }}>
@@ -241,6 +260,18 @@ export const SalesBranchDetail = () => {
                         </button>
                     )}
                 </div>
+                <SalesTrendMatrix
+                    rows={trendWithTotal.list}
+                    getKey={(row) => row.month}
+                    titleFor={(row) => prettyMonth(row.month)}
+                    valueFor={(row) => row.value}
+                    valueLabelFor={(row) => fmtRs(row.value)}
+                    metaFor={(row) => `${fmtN(row.pieces)} pcs · ${fmtN(row.bills)} bills`}
+                    noteFor={(row) => 'category mix'}
+                    isActive={(row) => !!openMonths[row.month]}
+                    onSelect={(row) => toggleMonth(row.month)}
+                    emptyLabel="No monthly trend data."
+                />
                 <div className={`table-wrap${busy ? ' is-busy' : ''}`}>
                     <table className="data-table sales-trend-table">
                         <thead>

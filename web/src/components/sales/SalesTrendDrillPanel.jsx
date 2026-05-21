@@ -14,62 +14,52 @@ const DRILL_LABEL = {
     fontWeight: 600,
 };
 
-/** Showroom breakdown nested table (month slice from grid). */
 export function SalesShowroomDrillTable({ rows, monthTotal, onOpenBranch }) {
     return (
-        <table className="data-table" style={{ background: '#fff' }}>
-            <thead>
-                <tr>
-                    <th>Showroom</th>
-                    <th className="num">Sale value</th>
-                    <th className="num">Share %</th>
-                    <th className="num">Pieces</th>
-                    <th className="num">Bills</th>
-                </tr>
-            </thead>
-            <tbody>
-                {rows.map((r) => {
-                    const pct = monthTotal > 0 ? (r.value / monthTotal) * 100 : 0;
-                    const clickable = r.code && r.code !== '—';
-                    return (
-                        <tr key={r.code}>
-                            <td>
-                                {clickable ? (
-                                    <strong
-                                        role="button"
-                                        tabIndex={0}
-                                        onClick={() => onOpenBranch?.(r.code)}
-                                        onKeyDown={(e) => {
-                                            if (e.key === 'Enter' || e.key === ' ') {
-                                                e.preventDefault();
-                                                onOpenBranch?.(r.code);
-                                            }
-                                        }}
-                                        style={{ color: 'var(--accent)', cursor: 'pointer' }}
-                                        title="Open showroom profile"
-                                    >
-                                        {r.code}
-                                    </strong>
-                                ) : (
-                                    <strong>{r.code}</strong>
-                                )}
-                                {r.name && (
-                                    <span style={{ color: 'var(--text-muted)', marginLeft: 5 }}>— {r.name}</span>
-                                )}
-                            </td>
-                            <td className="num" title={fmtRsFull(r.value)}>{fmtRs(r.value)}</td>
-                            <td className="num">{pct.toFixed(1)}%</td>
-                            <td className="num">{fmtN(r.pieces)}</td>
-                            <td className="num">{fmtN(r.bills)}</td>
-                        </tr>
-                    );
-                })}
-            </tbody>
-        </table>
+        <div className="sales-drill-card-grid" role="list">
+            {rows.map((r) => {
+                const pct = monthTotal > 0 ? (r.value / monthTotal) * 100 : 0;
+                const clickable = r.code && r.code !== '-';
+                const open = () => clickable && onOpenBranch?.(r.code);
+                return (
+                    <article
+                        key={r.code}
+                        role={clickable ? 'button' : 'listitem'}
+                        tabIndex={clickable ? 0 : undefined}
+                        className={`sales-drill-card${clickable ? ' is-clickable' : ''}`}
+                        style={{ '--sales-drill-share': `${Math.max(0, Math.min(100, pct))}%` }}
+                        onClick={open}
+                        onKeyDown={(e) => {
+                            if (!clickable || (e.key !== 'Enter' && e.key !== ' ')) return;
+                            e.preventDefault();
+                            open();
+                        }}
+                        title={clickable ? 'Open showroom profile' : undefined}
+                    >
+                        <div className="sales-drill-card__head">
+                            <div>
+                                <strong>{r.code}</strong>
+                                {r.name && <span>{r.name}</span>}
+                            </div>
+                            <b>{pct.toFixed(1)}%</b>
+                        </div>
+                        <div className="sales-drill-card__value" title={fmtRsFull(r.value)}>
+                            {fmtRs(r.value)}
+                        </div>
+                        <div className="sales-drill-card__stats">
+                            <span><strong>{fmtN(r.pieces)}</strong> pcs</span>
+                            <span><strong>{fmtN(r.bills)}</strong> bills</span>
+                        </div>
+                        <div className="sales-drill-card__bar" aria-hidden>
+                            <span />
+                        </div>
+                    </article>
+                );
+            })}
+        </div>
     );
 }
 
-/** Expanded row body for Monthly Trend — main-category mix + showroom breakdown. */
 export function SalesMonthTrendExpand({
     month, grid, monthTotal, onOpenBranch,
     categoryMixBar = null, categoryMixLegend = null,
@@ -78,8 +68,8 @@ export function SalesMonthTrendExpand({
 
     if (!rows.length) {
         return (
-            <div style={{ color: 'var(--text-muted)', fontSize: 11 }}>
-                Showroom data load nahi hua — Showroom Trend grid se aata hai.
+            <div className="sales-drill-empty">
+                Showroom data is not available for this month yet.
             </div>
         );
     }
@@ -87,7 +77,7 @@ export function SalesMonthTrendExpand({
     return (
         <>
             {categoryMixBar && (
-                <div style={{ marginBottom: 12 }}>
+                <div className="sales-drill-mix">
                     {categoryMixBar}
                     {categoryMixLegend}
                 </div>
@@ -102,14 +92,13 @@ export function SalesMonthTrendExpand({
     );
 }
 
-/** Expanded row body for Showroom Trend grid — main-category mix for filter range. */
 export function SalesShowroomTrendExpand({
     categoryMixBar, categoryMixLegend,
 }) {
     return (
-        <>
+        <div className="sales-drill-mix">
             {categoryMixBar}
             {categoryMixLegend}
-        </>
+        </div>
     );
 }
