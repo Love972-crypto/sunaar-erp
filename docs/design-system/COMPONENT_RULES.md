@@ -78,6 +78,17 @@ fork a page-specific version.
 
 ---
 
+## Toolbar Height Baseline
+
+Branch `EntityToolbar` is the canonical height for list/report toolbars.
+Search inputs, sort/filter triggers, reload/export/bulk/add buttons, and
+compact report actions must use `--control-height-md` with the same visual
+height across Branch, Stock, Sales, Organisation, and Payments pages. Use
+`--control-height-lg` only for standalone form/date inputs where the extra
+height is intentionally part of the workflow.
+
+---
+
 ## AppButton
 
 ```jsx

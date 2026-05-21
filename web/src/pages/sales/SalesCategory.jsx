@@ -8,7 +8,7 @@ import {
     IconSearch, IconRotate, IconDownload, IconCalendar,
     IconExpand, IconClock, IconReports,
 } from '../../components/ui/Icons.jsx';
-import { AppButton, AppPagination } from '../../components/shared/index.js';
+import { AppButton, AppInput, AppPagination } from '../../components/shared/index.js';
 import { AsyncTableRegion } from '../../components/ui/AsyncTableRegion.jsx';
 import { AsyncContentRegion, CardGridSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import { TableSkeleton } from '../../components/ui/TableSkeleton.jsx';
@@ -19,6 +19,7 @@ import {
     SalesShowroomTrendExpand,
 } from '../../components/sales/SalesTrendDrillPanel.jsx';
 import { SalesTrendMatrix } from '../../components/sales/SalesTrendMatrix.jsx';
+import { SalesSortControl } from '../../components/sales/SalesSortControl.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { resolveGridMonths } from '../../utils/salesMonths.js';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -1143,25 +1144,16 @@ const PaginatedSection = ({
             <p>{desc}</p>
         </div>
         <div className="report-controls" style={{ marginBottom: 12, alignItems: 'flex-end' }}>
-            <div className="ds-sort">
-                <span className="ds-sort-label">Sort by</span>
-                <div className="seg-toggle">
-                    <button type="button" className={`seg-btn ${sortBy === 'value' ? 'is-on' : ''}`}
-                            onClick={() => setSortBy('value')}>Value</button>
-                    <button type="button" className={`seg-btn ${sortBy === 'pieces' ? 'is-on' : ''}`}
-                            onClick={() => setSortBy('pieces')}>Pieces</button>
-                    <button type="button" className={`seg-btn ${sortBy === 'avg_ticket' ? 'is-on' : ''}`}
-                            onClick={() => setSortBy('avg_ticket')}>Avg ticket</button>
-                </div>
+            <SalesSortControl value={sortBy} onChange={setSortBy} />
+            <div className="sales-toolbar-search">
+                <AppInput
+                    placeholder={`Search ${groupLabel}...`}
+                    value={q}
+                    onChange={setQ}
+                    prefix={<IconSearch size={14}/>}
+                    aria-label={`Search ${groupLabel}`}
+                />
             </div>
-            <label className="date-field" style={{ flex: 2, minWidth: 220 }}>
-                <span>Search</span>
-                <div className="search-control">
-                    <input type="text" placeholder={`Search ${groupLabel}...`}
-                           value={q} onChange={(e) => setQ(e.target.value)} />
-                    <span><IconSearch size={14}/></span>
-                </div>
-            </label>
             <button className="btn btn-ghost" onClick={onReload} disabled={busy}
                     style={{ padding: '11px 16px', fontSize: 11 }}>
                 <IconRotate size={13}/> {busy ? 'Loading…' : 'Reload'}

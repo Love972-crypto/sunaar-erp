@@ -18,6 +18,7 @@ import {
     SalesShowroomTrendExpand,
 } from '../../components/sales/SalesTrendDrillPanel.jsx';
 import { SalesTrendMatrix } from '../../components/sales/SalesTrendMatrix.jsx';
+import { SalesSortControl } from '../../components/sales/SalesSortControl.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { resolveGridMonths } from '../../utils/salesMonths.js';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -273,7 +274,7 @@ const SalesMonthBreakdownPanels = ({ rows, openMonths, grid, onOpenBranch }) => 
     );
 };
 
-const SalesShowroomTrendCards = ({ grid, months, openBranches, onToggle, onOpenBranch }) => {
+const SalesShowroomTrendCards = ({ grid, months, openBranches, onToggle }) => {
     if (!grid) return null;
     const rows = grid.rows || [];
     if (!rows.length) {
@@ -287,43 +288,35 @@ const SalesShowroomTrendCards = ({ grid, months, openBranches, onToggle, onOpenB
             {rows.map((row) => {
                 const key = `${row.branchId ?? 0}::${row.code}`;
                 const open = !!openBranches[key];
-                const clickable = row.code && row.code !== '-' && row.code !== 'â€”';
                 const total = Number(row.total?.value) || 0;
                 const share = Math.max(4, Math.min(100, (total / maxValue) * 100));
                 const monthCells = (row.monthly || [])
                     .filter((m) => (months || []).includes(m.month))
-                    .slice(0, 6);
+                    .slice(0, 13);
+                const maxMonthValue = Math.max(...monthCells.map((m) => Number(m.value) || 0), 1);
+                const latestMonth = monthCells.find((m) => Number(m.value) > 0) || monthCells[0];
 
                 return (
                     <article
                         className={`sales-showroom-card${open ? ' is-open' : ''}`}
                         key={key}
-                        role="listitem"
+                        role="button"
+                        tabIndex={0}
                         style={{ '--sales-showroom-share': `${share}%` }}
+                        onClick={() => onToggle(key)}
+                        onKeyDown={(e) => {
+                            if (e.key !== 'Enter' && e.key !== ' ') return;
+                            e.preventDefault();
+                            onToggle(key);
+                        }}
+                        aria-expanded={open}
+                        title={open ? 'Hide 13-month details' : 'Show 13-month details'}
                     >
                         <div className="sales-showroom-card__head">
-                            <div
-                                role={clickable ? 'button' : undefined}
-                                tabIndex={clickable ? 0 : undefined}
-                                onClick={() => clickable && onOpenBranch?.(row.code)}
-                                onKeyDown={(e) => {
-                                    if (!clickable || (e.key !== 'Enter' && e.key !== ' ')) return;
-                                    e.preventDefault();
-                                    onOpenBranch?.(row.code);
-                                }}
-                            >
+                            <div>
                                 <strong>{row.code}</strong>
                                 {row.name && <span>{row.name}</span>}
                             </div>
-                            <button
-                                type="button"
-                                className="sales-card-toggle"
-                                onClick={() => onToggle(key)}
-                                aria-expanded={open}
-                                aria-label={open ? 'Hide category mix' : 'Show category mix'}
-                            >
-                                <IconExpand open={open} />
-                            </button>
                         </div>
                         <div className="sales-showroom-card__total" title={fmtRsFull(total)}>{fmtRs(total)}</div>
                         <div className="sales-showroom-card__meta">
@@ -331,16 +324,39 @@ const SalesShowroomTrendCards = ({ grid, months, openBranches, onToggle, onOpenB
                             <span>{fmtN(row.total?.pieces)} pcs</span>
                         </div>
                         <div className="sales-showroom-card__bar" aria-hidden><span /></div>
-                        <div className="sales-month-strip" aria-label="Recent monthly sale values">
-                            {monthCells.map((m) => (
-                                <span key={m.month} title={`${prettyMonth(m.month)} - ${fmtRsFull(m.value)}`}>
-                                    <b>{prettyMonth(m.month).slice(0, 3)}</b>
-                                    <strong>{m.value > 0 ? fmtRs(m.value) : '-'}</strong>
-                                </span>
-                            ))}
+                        <div className="sales-showroom-card__latest">
+                            <span>Latest</span>
+                            <strong title={fmtRsFull(latestMonth?.value)}>
+                                {latestMonth ? `${prettyMonth(latestMonth.month)} - ${latestMonth.value > 0 ? fmtRs(latestMonth.value) : '-'}` : '-'}
+                            </strong>
+                        </div>
+                        <div className="sales-month-spark" aria-label="13-month trend preview">
+                            {monthCells.map((m) => {
+                                const value = Number(m.value) || 0;
+                                return (
+                                    <span
+                                        key={m.month}
+                                        title={`${prettyMonth(m.month)} - ${fmtRsFull(value)}`}
+                                        style={{ '--sales-month-height': `${Math.max(8, Math.min(100, (value / maxMonthValue) * 100))}%` }}
+                                    />
+                                );
+                            })}
                         </div>
                         {open && (
                             <div className="sales-showroom-card__mix">
+                                <div className="sales-month-strip" aria-label="13-month sale values">
+                                    {monthCells.map((m) => {
+                                        const value = Number(m.value) || 0;
+                                        const pct = maxMonthValue > 0 ? (value / maxMonthValue) * 100 : 0;
+                                        return (
+                                            <span key={m.month} title={`${prettyMonth(m.month)} - ${fmtRsFull(value)}`}>
+                                                <b>{prettyMonth(m.month)}</b>
+                                                <i aria-hidden><em style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} /></i>
+                                                <strong>{value > 0 ? fmtRs(value) : '-'}</strong>
+                                            </span>
+                                        );
+                                    })}
+                                </div>
                                 <CategoryMixBar cats={row.byCategory || []} height={12} />
                                 <CategoryMixLegend cats={row.byCategory || []} />
                             </div>
@@ -1021,6 +1037,7 @@ export const SalesDashboard = () => {
                         isActive={(row) => !!openDates[row.date]}
                         onSelect={(row) => toggleDate(row.date)}
                         emptyLabel="No sales in this range."
+                        limit={dailyTrendWithTotal.list.length}
                     />
                 )}
                 {range && (
@@ -1318,7 +1335,7 @@ export const SalesDashboard = () => {
                 <div className="panel-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                     <div>
                         <h3>Showroom Trend (last 13 months)</h3>
-                        <p>Newest month first. Chevron → main-category mix; code → showroom profile.</p>
+                        <p>Newest month first. Click any showroom card to open the 13-month detail.</p>
                     </div>
                     {allowExport && (
                         <AppButton
@@ -1336,7 +1353,6 @@ export const SalesDashboard = () => {
                     months={gridMonths}
                     openBranches={openBranches}
                     onToggle={toggleBranch}
-                    onOpenBranch={openBranchDetail}
                 />
                 <div
                     className={[
@@ -1465,24 +1481,14 @@ export const SalesDashboard = () => {
                     <p>Who sold how much in the selected range. Each row shows their gold / diamond / pjws / others split.</p>
                 </div>
                 <div className="report-controls" style={{ marginBottom: 12, alignItems: 'flex-end' }}>
-                    <div className="ds-sort">
-                        <span className="ds-sort-label">Sort by</span>
-                        <div className="seg-toggle">
-                            <button type="button" className={`seg-btn ${rsSortBy === 'value' ? 'is-on' : ''}`}
-                                    onClick={() => setRsSortBy('value')}>Value</button>
-                            <button type="button" className={`seg-btn ${rsSortBy === 'pieces' ? 'is-on' : ''}`}
-                                    onClick={() => setRsSortBy('pieces')}>Pieces</button>
-                            <button type="button" className={`seg-btn ${rsSortBy === 'avg_ticket' ? 'is-on' : ''}`}
-                                    onClick={() => setRsSortBy('avg_ticket')}>Avg ticket</button>
-                        </div>
-                    </div>
-                    <div style={{ flex: 2, minWidth: 220 }}>
+                    <SalesSortControl value={rsSortBy} onChange={setRsSortBy} />
+                    <div className="sales-toolbar-search">
                         <AppInput
-                            label="Search RSO"
                             placeholder="RSO name…"
                             value={rsQ}
                             onChange={setRsQ}
                             prefix={<IconSearch size={14}/>}
+                            aria-label="Search RSO"
                         />
                     </div>
                     <AppButton
