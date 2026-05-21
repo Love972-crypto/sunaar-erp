@@ -163,6 +163,39 @@ const branchCode = (row) => {
     return String(row?.name || '').split('—')[0].trim();
 };
 
+/** "Updated X ago" indicator next to the page title. Refreshes every 5s
+ * so the CEO always knows how stale the numbers are. `ts` is the Date.now()
+ * of the last successful load — null while still loading the first time. */
+const SyncBadge = ({ ts }) => {
+    const [, force] = useState(0);
+    useEffect(() => {
+        if (!ts) return undefined;
+        const id = setInterval(() => force((n) => n + 1), 5_000);
+        return () => clearInterval(id);
+    }, [ts]);
+    if (!ts) return (
+        <span className="sales-page__sync-badge" aria-live="polite">
+            <span className="sales-page__sync-badge__dot" />
+            Loading…
+        </span>
+    );
+    const ageSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    let label;
+    if (ageSec < 5)        label = 'Just now';
+    else if (ageSec < 60)  label = `${ageSec}s ago`;
+    else if (ageSec < 3600) label = `${Math.floor(ageSec / 60)}m ago`;
+    else                    label = `${Math.floor(ageSec / 3600)}h ago`;
+    const cls = ageSec < 60 ? 'is-live' : ageSec > 600 ? 'is-stale' : '';
+    return (
+        <span className={`sales-page__sync-badge ${cls}`.trim()}
+              title={`Last refreshed ${new Date(ts).toLocaleTimeString()}`}
+              aria-live="polite">
+            <span className="sales-page__sync-badge__dot" />
+            Updated {label}
+        </span>
+    );
+};
+
 /** Section header used between blocks. Token-locked: label-sized
  *  uppercase letterforms with the standard 0.08em letter-spacing — NEVER
  *  the legacy 0.24em which spread letters too wide. */
@@ -521,6 +554,10 @@ export const SalesDashboard = () => {
     const [dateDetails, setDateDetails]   = useState({});
 
     const [busyExport, setBusyExport]   = useState(null);
+    /* Tracks the wall-clock time of the last successful core load. Drives
+     * the "Updated X ago" indicator next to the page title so CEO can
+     * always see how fresh the numbers are. */
+    const [lastSyncAt, setLastSyncAt] = useState(null);
 
     /* (yesterdayStr removed — pulse now uses today as asOf) */
 
@@ -540,6 +577,7 @@ export const SalesDashboard = () => {
             setPulse(p);
             setRange(r);
             setGrid(g);
+            setLastSyncAt(Date.now());
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not load sales dashboard.'));
         } finally { setBusy(false); }
@@ -751,15 +789,20 @@ export const SalesDashboard = () => {
     return (
         <div className="page sales-page sales-dashboard-page">
             <section className="greet rise d1">
-                <div className="label"><IconReports size={11}/> &nbsp;Sales - CEO Pulse</div>
+                <div className="label">
+                    <IconReports size={11}/> &nbsp;Sales - CEO Pulse
+                    <span style={{ marginLeft: 'var(--space-3)' }}>
+                        <SyncBadge ts={lastSyncAt} />
+                    </span>
+                </div>
                 <h1 className="name">Sales Overview</h1>
                 <p className="tag">
                     Where are we vs last month and last year? What's growing, what's falling, who's selling.
                 </p>
             </section>
 
-            {/* Date range + reload */}
-            <section className="rise d2 sales-range-controls" style={{ marginBottom: 'var(--section-gap)' }}>
+            {/* Date range + reload — sticky so the active window is always visible while scrolling. */}
+            <section className="rise d2 sales-range-controls is-sticky" style={{ marginBottom: 'var(--section-gap)' }}>
                 <SalesDateField label="From" value={from} onChange={setFrom} />
                 <SalesDateField label="To" value={to} onChange={setTo} />
                 <AppButton

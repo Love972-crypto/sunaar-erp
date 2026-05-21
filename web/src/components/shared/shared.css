@@ -4675,6 +4675,76 @@
     overflow-x: hidden;
 }
 
+/* ─── Phase D — sticky filter rail + sync indicator ──────────────────
+ * The filter row sticks to the top of the scroll container so the user
+ * always sees what date range / search the dashboard is reflecting.
+ * `sales-page__sync-badge` is a small "Updated X ago" pill in the page
+ * header that confirms the data is live. */
+
+.sales-page .sales-range-controls.is-sticky,
+.sales-page .report-controls.is-sticky {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-sticky, 200);
+    margin-inline: calc(var(--space-1) * -1);
+    padding-inline: var(--space-1) !important;
+}
+
+/* `is-pinned` is added by JS when the rail has actually stuck — gives
+ * us a chance to draw a subtle bottom shadow only when needed. */
+.sales-page .sales-range-controls.is-pinned,
+.sales-page .report-controls.is-pinned {
+    box-shadow: inset 0 1px 0 var(--glass-rim-top),
+                0 4px 16px -8px rgba(8, 13, 12, 0.18);
+}
+
+.sales-page__sync-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-2);
+    background: var(--color-canvas-very-subtle);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--radius-pill);
+    color: var(--text-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: 0;
+    text-transform: none;
+    line-height: 1;
+    vertical-align: middle;
+}
+
+.sales-page__sync-badge.is-live {
+    background: var(--color-primary-soft);
+    border-color: color-mix(in srgb, var(--emerald) 32%, var(--glass-border));
+    color: var(--emerald);
+}
+
+.sales-page__sync-badge.is-stale {
+    background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+    border-color: color-mix(in srgb, var(--danger) 26%, var(--glass-border));
+    color: var(--danger);
+}
+
+.sales-page__sync-badge__dot {
+    width: 6px;
+    height: 6px;
+    border-radius: var(--radius-pill);
+    background: currentColor;
+    flex-shrink: 0;
+}
+
+@media (max-width: 767px) {
+    /* On mobile the sticky filter rail is too tall to keep pinned for
+     * dense scrolling — disable stickiness, the filters live at top of
+     * page only. Tier 3 will replace with a proper drawer pattern. */
+    .sales-page .sales-range-controls.is-sticky,
+    .sales-page .report-controls.is-sticky {
+        position: static;
+    }
+}
+
 .sales-page .greet,
 .sales-page .panel,
 .sales-page .sales-range-controls,

@@ -7,7 +7,7 @@ import {
     IconCheck, IconX, IconReports, IconClock,
 } from '../../components/ui/Icons.jsx';
 import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
-import { AppPagination } from '../../components/shared/index.js';
+import { AppPagination, AppButton } from '../../components/shared/index.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
@@ -229,14 +229,15 @@ export const SalesAudit = () => {
                         <span><IconSearch size={14}/></span>
                     </div>
                 </label>
-                <button className="btn btn-ghost" onClick={() => load(page)} disabled={busy}
-                        style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 11 }}>
-                    <IconRotate size={13}/> {busy ? 'Loading…' : 'Reload'}
-                </button>
+                <AppButton variant="ghost" size="md" onClick={() => load(page)} disabled={busy}
+                           icon={<IconRotate size={13} />} loading={busy}>
+                    {busy ? 'Loading…' : 'Reload'}
+                </AppButton>
                 {allowExport && (
-                    <button className="btn-download" onClick={exportCsv} disabled={busyExport}>
-                        <IconDownload size={13}/> {busyExport ? 'Exporting…' : 'Download CSV'}
-                    </button>
+                    <AppButton variant="ghost" size="md" onClick={exportCsv} disabled={busyExport}
+                               icon={<IconDownload size={13} />} loading={busyExport}>
+                        {busyExport ? 'Exporting…' : 'Download CSV'}
+                    </AppButton>
                 )}
             </section>
 

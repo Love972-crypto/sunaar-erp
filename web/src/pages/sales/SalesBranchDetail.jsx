@@ -203,7 +203,7 @@ export const SalesBranchDetail = () => {
                 </p>
             </section>
 
-            <section className="rise d2 sales-range-controls" style={{ marginBottom: 'var(--section-gap)' }}>
+            <section className="rise d2 sales-range-controls is-sticky" style={{ marginBottom: 'var(--section-gap)' }}>
                 <SalesDateField label="From" value={from} onChange={setFrom} />
                 <SalesDateField label="To" value={to} onChange={setTo} />
                 <AppButton variant="ghost" size="sm" onClick={load} loading={busy} icon={<IconRotate size={13}/>}>

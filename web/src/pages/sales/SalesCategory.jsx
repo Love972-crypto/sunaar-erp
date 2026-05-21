@@ -481,7 +481,7 @@ export const SalesCategory = () => {
                 <p className="tag">{meta.desc} CEO pulse, 13-month trend, showroom breakdown.</p>
             </section>
 
-            <section className="rise d2 sales-range-controls" style={{ marginBottom: 'var(--section-gap)' }}>
+            <section className="rise d2 sales-range-controls is-sticky" style={{ marginBottom: 'var(--section-gap)' }}>
                 <SalesDateField label="From" value={from} onChange={setFrom} />
                 <SalesDateField label="To" value={to} onChange={setTo} />
                 <AppButton variant="ghost" size="sm" onClick={loadCore} loading={busy} icon={<IconRotate size={13}/>}>
