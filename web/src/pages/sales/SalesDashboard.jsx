@@ -435,6 +435,7 @@ const SalesShowroomTrendCards = ({ grid, months, openBranches, onToggle }) => {
                                 <div className="sales-month-value-grid" aria-label={`${row.code} 13-month sale values`}>
                                     {monthCells.map((m) => {
                                         const value = Number(m.value) || 0;
+                                        const cats = m.byCategory;
                                         return (
                                             <span
                                                 key={m.month}
@@ -444,6 +445,22 @@ const SalesShowroomTrendCards = ({ grid, months, openBranches, onToggle }) => {
                                                 <b>{prettyMonth(m.month)}</b>
                                                 <strong>{value > 0 ? fmtRs(value) : '-'}</strong>
                                                 <em>{fmtN(m.bills)} bills - {fmtN(m.pieces)} pcs</em>
+                                                {cats?.length > 0 && value > 0 && (
+                                                    <span className="sales-month-mini-mix" aria-hidden>
+                                                        {CAT_ORDER.map((slug) => {
+                                                            const c = cats.find((x) => x.slug === slug);
+                                                            if (!c || (c.value || 0) <= 0) return null;
+                                                            const pct = Number(c.pct) || 0;
+                                                            return (
+                                                                <span
+                                                                    key={slug}
+                                                                    title={`${CAT_LABEL(slug)} ${pct.toFixed(1)}% - ${fmtRsFull(c.value)}`}
+                                                                    style={{ '--sales-cat-color': CAT_COLOR(slug), '--sales-cat-pct': `${pct}%` }}
+                                                                />
+                                                            );
+                                                        })}
+                                                    </span>
+                                                )}
                                             </span>
                                         );
                                     })}
