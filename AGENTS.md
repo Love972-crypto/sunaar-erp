@@ -94,6 +94,20 @@ flag it to the user — don't pick silently.
 19. **No silent dependencies.** Ask before installing any npm package.
 20. **No full rewrites.** Phased migration only.
 
+### Database (PostgreSQL)
+21. **`public` schema is OFF-LIMITS for business tables.** Every table lives in a logical schema. Current homes:
+    - `identity` → admins, password_resets, anything auth/account
+    - `core`     → branches, categories, shared master data
+    - `hr`       → employees, payroll, roles
+    - `audit`    → login_audit, change logs
+    - `inventory`→ stock_*, stock_norm_*
+    - `sales`    → transactions, sync_log, branch_day_sync, rso_*
+    - `payments` → collections, sync_log, branch_*
+22. **Ask before creating ANY new table.** Stop and ask which schema it belongs to — never default to `public`, never invent a schema. If none of the existing schemas fit, propose a new schema name and wait for confirmation before creating it.
+23. **Schema-qualify all DDL** (`CREATE TABLE schema.name`, `REFERENCES schema.name(col)`, `ALTER TABLE schema.name`, `CREATE INDEX … ON schema.name`). App-layer DML (`SELECT … FROM tbl`) can stay unqualified because the pool's `search_path` is set in [`backend/src/config/db.js`](backend/src/config/db.js) — but DDL must be explicit so it never lands in the wrong schema based on path order.
+24. **Schema additions go in [`backend/db/00-schemas.sql`](backend/db/00-schemas.sql)** (the move/create script that runs first), with a matching entry in the `search_path` in [`backend/src/config/db.js`](backend/src/config/db.js).
+25. **`information_schema` / `pg_*` lookups must hardcode the schema** (`table_schema = 'inventory'`, not `current_schema()`). `current_schema()` returns the first path entry, not the table's actual home.
+
 ### AI behavior
 21. **Read existing code before proposing changes.** Use Grep / Glob / Read.
 22. **Never claim "done" without a Task Completion Report.** See [AI_EXECUTION_RULES.md](docs/design-system/AI_EXECUTION_RULES.md#task-completion-report).
@@ -114,6 +128,8 @@ See [ANTI_PATTERNS.md](docs/design-system/ANTI_PATTERNS.md) for the full list. T
 - Claiming "task complete" with no verification steps → **STOP**, fill the report.
 - Inventing a logo / monogram / icon mark → **STOP**, typography only.
 - Adding Italiana / Cormorant / Manrope → **STOP**, Oswald only.
+- `CREATE TABLE new_table (...)` (bare, no schema) → **STOP**, ask which schema. Never land in `public`.
+- `CREATE TABLE public.anything` → **STOP**, `public` is reserved empty.
 
 ---
 
@@ -171,6 +187,7 @@ We are an ERP. Their dashboards are the reference, not their landings.
 [ ] Oswald everywhere — no other font family
 [ ] No new npm packages installed without asking
 [ ] Business logic / API calls untouched
+[ ] No new table created in `public` — every new table lives in identity/core/hr/audit/inventory/sales/payments (or a schema confirmed with user)
 [ ] Task Completion Report filled with file paths + verify steps
 ```
 

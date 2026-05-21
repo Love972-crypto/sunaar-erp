@@ -1,29 +1,34 @@
 /* ───────────────────────────────────────────────────────────────────────
-   Payments + Sales analytical VIEWs — rename-safe identifiers.
+   Payments + Sales analytical VIEWs — rename-STABLE identifiers.
 
-   Why this file exists
-   ────────────────────
-   Showroom codes can change in the `branches` (showrooms) table. The
-   raw `code` column in payments.collections / sales.transactions is
-   whatever the MSSQL feed sent — it does NOT auto-update when a code
-   is renamed. To keep identity stable, we resolve codes through
-   `branches.id` (numeric, stable) and project the CURRENT code/name
-   back via JOIN. A simple rename in `branches` cascades everywhere
-   without touching any historical row.
+   v3 design (May 2026):
+     - Internal unique keys use `_branch_id::text` (numeric, never
+       changes when a showroom is renamed in `core.branches`):
+         unique_bill_id     = fy_year || '/' || _branch_id || '/' || invoice_no
+         unique_customer_id = _branch_id || '/' || customer_id
+       These are for JOIN / dedup / aggregation only — never for UI.
+     - For UI / dashboards / tables, show the RAW SP identifiers:
+         invoice_no   (e.g. "1304")
+         customer_id  (e.g. "2215")
+       Branch identity for display = `branch_code` (current code via JOIN).
+     - `payments.v_bill_origin` matview is keyed on `(_branch_id,
+       invoice_no)` — rename-immune.
 
-   Two unique business keys per row:
-     - `unique_bill_id`     = FY-year || '/' || resolved_code || '/' || invoice_no
-     - `unique_customer_id` = resolved_code || '/' || customer_id
+   Standardised view column headers (same across crm/payments/sales):
+       branch_id, branch_code, branch_name,
+       invoice_no, customer_id, customer_name,
+       rso_name, rso_emp_code, rso_name_raw,
+       unique_bill_id, unique_customer_id.
+   Legacy aliases (`invno`, `rsoname`, `cut_name`) are kept on the
+   sales/payments views so existing app queries continue to work.
 
    FY-year = invoice month >= 4 ? year : year-1  (Indian FY: Apr–Mar).
-   Choosing FY-year keeps the invoice-number reset behaviour from
-   colliding across financial years.
 
    Net-bill VIEWs aggregate every row sharing the same unique_bill_id
    so a sale-then-return pair nets to zero automatically.
 
    All VIEWs are read-only and recompute on every query — completely
-   dynamic.
+   dynamic. Matviews are refreshed by the JS layer post-sync.
    ─────────────────────────────────────────────────────────────────── */
 
 
@@ -31,24 +36,32 @@
    0) DROP existing views in reverse-dependency order.
 
    PostgreSQL's CREATE OR REPLACE VIEW rejects column ordering changes —
-   it only allows APPENDING new columns at the end. When we add columns
-   in the middle of a view (e.g. inserting total_paid before net_app),
-   CREATE OR REPLACE fails silently inside the bootstrap try/catch, the
-   old view definition stays, and analytics queries that reference the
-   new columns fail with "column does not exist" → 500.
-
-   Dropping first sidesteps this entirely. CASCADE drops any dependent
-   views which we re-create below. VIEWs hold no data so this is safe.
+   dropping first sidesteps that. CASCADE drops any dependent views which
+   are re-created below.
    ═══════════════════════════════════════════════════════════════════════ */
-/* Cheap regular views — always recreated. */
 DROP VIEW IF EXISTS sales.v_bill_payment_check CASCADE;
 DROP VIEW IF EXISTS sales.v_transactions       CASCADE;
 DROP VIEW IF EXISTS payments.v_collections     CASCADE;
 
-/* One-time transition: if a prior deploy left these as REGULAR views
-   (when they should now be MATERIALIZED), drop them so the matview
-   create below can run cleanly. We do NOT drop existing matviews — they
-   are preserved across boots, refreshed by the JS layer post-sync. */
+/* One-shot v2 migration: drop the old matviews so the IF NOT EXISTS
+   CREATEs below rebuild them with _branch_id-based keys. Guarded by
+   payments.system_flags so re-runs don't re-drop. */
+DO $migrate_matviews_v2$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM payments.system_flags WHERE flag = 'unique_keys_v2_branch_id_views') THEN
+        DROP MATERIALIZED VIEW IF EXISTS payments.v_bill_origin CASCADE;
+        DROP MATERIALIZED VIEW IF EXISTS payments.v_bill_net    CASCADE;
+        DROP MATERIALIZED VIEW IF EXISTS sales.v_bill_net       CASCADE;
+        INSERT INTO payments.system_flags (flag, note)
+        VALUES ('unique_keys_v2_branch_id_views',
+                'Dropped matviews so they rebuild with _branch_id-based unique keys.');
+        RAISE NOTICE 'Dropped payments/sales matviews for v2 rebuild on _branch_id keys.';
+    END IF;
+END
+$migrate_matviews_v2$;
+
+/* Legacy transition (kept from v1): if a prior deploy left these as
+   REGULAR views (when they should now be MATERIALIZED), drop them. */
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_views WHERE schemaname='payments' AND viewname='v_bill_origin') THEN
@@ -67,56 +80,46 @@ $$;
 /* ═══════════════════════════════════════════════════════════════════════
    1a) BILL-ORIGIN HELPER — earliest occurrence of each (branch, invno).
 
+   Re-keyed on `_branch_id` (numeric, stable). Rows without a resolved
+   _branch_id are excluded — they can't participate in a stable key
+   space.
+
    A return entry may appear in a LATER FY than the original sale (e.g.
    sale on 31-Mar-2026 = FY 2025, return on 19-May-2026 = FY 2026).
-   If `unique_bill_id` used each row's own fy_year, the sale and return
-   would end up with DIFFERENT ids and would not net together.
-
-   This view scans BOTH `payments.collections` and `sales.transactions`
-   to find the absolute earliest date for every (branch, invoice_no)
-   pair, then derives the bill's canonical FY year from that earliest
-   date. Both `payments.v_collections` and `sales.v_transactions`
-   LEFT-JOIN this view to project `bill_fy_year` onto every row — so
-   sale and return rows of the same bill always share one
-   `unique_bill_id`, regardless of when the return happened.
+   This matview anchors the canonical FY year on the bill's earliest
+   occurrence across BOTH payments and sales, so the sale + return rows
+   share one `unique_bill_id`.
    ═══════════════════════════════════════════════════════════════════════ */
-/* MATERIALIZED so the (branch_code, invoice_no) → first_date lookup
-   doesn't re-scan both tables on every dashboard query. Refreshed by
-   the JS layer after each sync (~10 min cadence).
-
-   IF NOT EXISTS — once created, kept across boots. To change the SQL,
-   manually `DROP MATERIALIZED VIEW payments.v_bill_origin CASCADE;` then
-   restart so the view rebuilds. */
 CREATE MATERIALIZED VIEW IF NOT EXISTS payments.v_bill_origin AS
 WITH combined AS (
-    SELECT UPPER(COALESCE(b.code, p.code)) AS branch_code,
-           p.invoice_no                    AS invoice_no,
-           p.invoice_date                  AS d
+    SELECT p._branch_id,
+           p.invoice_no   AS invoice_no,
+           p.invoice_date AS d
       FROM payments.collections p
-      LEFT JOIN core.branches b ON b.id = p._branch_id
-     WHERE p.invoice_no IS NOT NULL AND TRIM(p.invoice_no) <> ''
+     WHERE p._branch_id IS NOT NULL
+       AND p.invoice_no IS NOT NULL AND TRIM(p.invoice_no) <> ''
     UNION ALL
-    SELECT UPPER(COALESCE(b.code, s.code)) AS branch_code,
-           s.invno                          AS invoice_no,
-           s.sale_date                      AS d
+    SELECT s._branch_id,
+           s.invno     AS invoice_no,
+           s.sale_date AS d
       FROM sales.transactions s
-      LEFT JOIN core.branches b ON b.id = s._branch_id
-     WHERE s.invno IS NOT NULL AND TRIM(s.invno) <> ''
+     WHERE s._branch_id IS NOT NULL
+       AND s.invno IS NOT NULL AND TRIM(s.invno) <> ''
 )
-SELECT branch_code,
+SELECT _branch_id,
        invoice_no,
-       MIN(d)                              AS first_bill_date,
-       MAX(d)                              AS last_seen_date,
+       MIN(d)  AS first_bill_date,
+       MAX(d)  AS last_seen_date,
        CASE WHEN EXTRACT(MONTH FROM MIN(d)) >= 4
             THEN EXTRACT(YEAR  FROM MIN(d))::int
             ELSE EXTRACT(YEAR  FROM MIN(d))::int - 1
-       END                                 AS bill_fy_year
+       END     AS bill_fy_year
   FROM combined
- GROUP BY branch_code, invoice_no;
+ GROUP BY _branch_id, invoice_no;
 
 /* UNIQUE index — required for REFRESH MATERIALIZED VIEW CONCURRENTLY. */
 CREATE UNIQUE INDEX IF NOT EXISTS ix_v_bill_origin_pk
-    ON payments.v_bill_origin (branch_code, invoice_no);
+    ON payments.v_bill_origin (_branch_id, invoice_no);
 
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -125,11 +128,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS ix_v_bill_origin_pk
 CREATE OR REPLACE VIEW payments.v_collections AS
 SELECT
     p.invoice_date,
-    /* Resolved branch identity — falls back to raw code when the row
-       isn't yet linked to a branches row. */
+
+    /* Display branch identity — current code (auto-updates on rename). */
     COALESCE(b.code, p.code)              AS branch_code,
     COALESCE(b.name, p.code)              AS branch_name,
-    p._branch_id,
+    p._branch_id,                                    -- legacy alias kept for back-compat
+    p._branch_id                          AS branch_id,
 
     /* Row-level FY — for analytical bucketing on the row's own date. */
     CASE WHEN EXTRACT(MONTH FROM p.invoice_date) >= 4
@@ -137,9 +141,7 @@ SELECT
          ELSE EXTRACT(YEAR  FROM p.invoice_date)::int - 1
     END                                   AS fy_year,
 
-    /* Bill-level FY — derived from earliest occurrence ACROSS sales+payments.
-       This ensures a sale + return spanning the April-1 boundary still
-       share one unique_bill_id. */
+    /* Bill-level FY — derived from earliest occurrence ACROSS sales+payments. */
     COALESCE(o.bill_fy_year,
         CASE WHEN EXTRACT(MONTH FROM p.invoice_date) >= 4
              THEN EXTRACT(YEAR  FROM p.invoice_date)::int
@@ -148,26 +150,31 @@ SELECT
     )                                     AS bill_fy_year,
     o.first_bill_date                     AS bill_first_date,
 
-    /* Stable bill key. Uses BILL's canonical FY (not row's own FY). */
+    /* ── STABLE keys (use numeric _branch_id, rename-immune) ─────── */
     COALESCE(o.bill_fy_year,
         CASE WHEN EXTRACT(MONTH FROM p.invoice_date) >= 4
              THEN EXTRACT(YEAR  FROM p.invoice_date)::int
              ELSE EXTRACT(YEAR  FROM p.invoice_date)::int - 1
         END
     )::text
-      || '/' || UPPER(COALESCE(b.code, p.code))
+      || '/' || COALESCE(p._branch_id::text, '0')
       || '/' || COALESCE(p.invoice_no, '')                  AS unique_bill_id,
 
-    /* Stable customer key — code + customer_id. */
-    UPPER(COALESCE(b.code, p.code))
+    COALESCE(p._branch_id::text, '0')
       || '/' || COALESCE(p.customer_id, '')                 AS unique_customer_id,
 
+    /* Raw user-facing identifiers — show these in dashboards/tables. */
     p.invoice_no,
     p.doc_id,
     p.rownumber,
     p.customer_id,
-    p.cut_name,
+    p.cut_name                                              AS customer_name,
+    p.cut_name,                                             -- legacy alias kept for back-compat
     p.rso_name,
+    /* Parsed RSO emp code from rso_name. Matches every common separator:
+       "Vipin-09" / "Vipin 09" / "Vipin,09" / "Vipin/09" / "Vipin_09". */
+    NULLIF((regexp_match(p.rso_name, '(?:[\s,/_\-]+|^)(\d+)\s*$'))[1], '')::INTEGER
+                                                            AS rso_emp_code,
     p.invoice_amt,
     p.app, p.cash, p.cc, p.cheque, p.cn, p.credit, p.neft, p.upi,
     p.adv, p.bok, p.coa, p.gep, p.grn, p.ibt, p.sep, p.sls,
@@ -176,51 +183,21 @@ SELECT
   FROM payments.collections p
   LEFT JOIN core.branches b ON b.id = p._branch_id
   LEFT JOIN payments.v_bill_origin o
-         ON o.branch_code = UPPER(COALESCE(b.code, p.code))
-        AND o.invoice_no  = p.invoice_no;
+         ON o._branch_id = p._branch_id
+        AND o.invoice_no = p.invoice_no;
 
 
 /* ═══════════════════════════════════════════════════════════════════════
    2) PAYMENTS — net per bill (sale + return collapsed)
 
-   IMPORTANT: SP `sp_PaymentWiseCollection` returns ONE ROW PER VOUCHER for
-   a bill. Each row carries a fragment of the bill in the mode columns
-   (gep/cash/cc/...). The `invoice_amt` column behaviour varies by source
-   schema — it may be the per-voucher amount OR the full bill amount
-   repeated on every row.
-
-   To avoid the "invoice_amt × row_count" inflation, we compute the
-   authoritative `total_paid` as the SUM of all 16 mode columns across
-   all rows of the bill. This is mathematically guaranteed to equal the
-   actual money flow regardless of how the SP shapes `invoice_amt`.
-
-   Returns flow naturally as negative because the mode columns are signed.
+   Joins sales-side returns by the STABLE `unique_bill_id` (built from
+   _branch_id, not branch_code) so a rename of the showroom code never
+   splits sale-return pairs across two different keys.
    ═══════════════════════════════════════════════════════════════════════ */
-/* CRITICAL DESIGN NOTE — Returns come from SALES, not payments.
-
-   The MSSQL SP `sp_PaymentWiseCollection` does NOT emit a row when a bill
-   is returned. The original sale's voucher row stays in payments.collections
-   with positive amounts forever. Returns are only visible on the SALES side
-   (sales.transactions has qty = -1 rows with signed values).
-
-   To make the payments dashboard match sales totals, we LEFT-JOIN every
-   bill in payments to its sales-side return aggregate. The `net_corrected`
-   column subtracts the sales return from the payment gross:
-
-       net_corrected = total_paid + sales_return_value
-                                      (negative, so it subtracts)
-
-   We aggregate sales returns directly from `sales.transactions` inside a
-   CTE so this view has no ordering dependency on `sales.v_bill_net`.
-
-   MATERIALIZED — full-table CTEs make this expensive to compute on every
-   query. Refreshed by the JS layer after each sync (~10 min cadence).
-   IF NOT EXISTS — kept across boots. */
 CREATE MATERIALIZED VIEW IF NOT EXISTS payments.v_bill_net AS
 WITH sales_returns AS (
-    /* Per-bill sale aggregates from the sales table — used to subtract
-       returns from payment totals. Keys match the unique_bill_id format
-       used by payments.v_collections (FY-year || branch_code || invno). */
+    /* Per-bill sale aggregates from the sales table — keys match the
+       stable unique_bill_id format used by payments.v_collections. */
     SELECT
         COALESCE(o.bill_fy_year,
             CASE WHEN EXTRACT(MONTH FROM s.sale_date) >= 4
@@ -228,7 +205,7 @@ WITH sales_returns AS (
                  ELSE EXTRACT(YEAR  FROM s.sale_date)::int - 1
             END
         )::text
-          || '/' || UPPER(COALESCE(b.code, s.code))
+          || '/' || COALESCE(s._branch_id::text, '0')
           || '/' || COALESCE(s.invno, '')                AS unique_bill_id,
         SUM(COALESCE(s.qty, 0) * COALESCE(s.finalsalepricewithtax, 0))::numeric(18,2)
                                                          AS sale_net_value,
@@ -245,11 +222,11 @@ WITH sales_returns AS (
         MIN(s.sale_date)                                 AS sale_first_date,
         MAX(s.sale_date)                                 AS sale_last_date
       FROM sales.transactions s
-      LEFT JOIN core.branches b ON b.id = s._branch_id
       LEFT JOIN payments.v_bill_origin o
-             ON o.branch_code = UPPER(COALESCE(b.code, s.code))
-            AND o.invoice_no  = s.invno
-     WHERE s.invno IS NOT NULL AND TRIM(s.invno) <> ''
+             ON o._branch_id = s._branch_id
+            AND o.invoice_no = s.invno
+     WHERE s._branch_id IS NOT NULL
+       AND s.invno IS NOT NULL AND TRIM(s.invno) <> ''
      GROUP BY 1
 ),
 pay_agg AS (
@@ -264,16 +241,17 @@ pay_agg AS (
         MIN(invoice_date)                                   AS first_date,
         MAX(invoice_date)                                   AS last_date,
         MAX(customer_id)                                    AS customer_id,
+        MAX(customer_name)                                  AS customer_name,
         MAX(cut_name)                                       AS cut_name,
         MAX(unique_customer_id)                             AS unique_customer_id,
         MAX(rso_name)                                       AS rso_name,
+        MAX(rso_emp_code)                                   AS rso_emp_code,
         COUNT(*)::int                                       AS doc_count,
         SUM(COALESCE(invoice_amt, 0))::numeric(18,2)        AS net_invoice_amt,
         SUM(GREATEST(COALESCE(invoice_amt, 0), 0))::numeric(18,2)
                                                             AS gross_invoice_amt,
         SUM(LEAST(COALESCE(invoice_amt, 0), 0))::numeric(18,2)
                                                             AS return_invoice_amt,
-        /* Total paid via modes — payments side gross (no returns from SP). */
         (
             SUM(COALESCE(app,    0)) + SUM(COALESCE(cash,   0)) +
             SUM(COALESCE(cc,     0)) + SUM(COALESCE(cheque, 0)) +
@@ -308,19 +286,15 @@ SELECT
     p.unique_bill_id, p.fy_year, p.bill_first_date,
     p.branch_code, p.branch_name, p._branch_id,
     p.invoice_no, p.first_date, p.last_date,
-    p.customer_id, p.cut_name, p.unique_customer_id,
-    p.rso_name, p.doc_count,
+    p.customer_id, p.customer_name, p.cut_name, p.unique_customer_id,
+    p.rso_name, p.rso_emp_code, p.doc_count,
     p.net_invoice_amt, p.gross_invoice_amt, p.return_invoice_amt,
     p.total_paid,
-    /* total_paid_gross = total_paid for the no-return case, since
-       payments side carries no negative entries. Returns are sourced
-       from sales below. */
     p.total_paid                                                    AS total_paid_gross,
     p.net_app, p.net_cash, p.net_cc, p.net_cheque, p.net_cn,
     p.net_credit, p.net_neft, p.net_upi, p.net_adv, p.net_bok,
     p.net_coa, p.net_gep, p.net_grn, p.net_ibt, p.net_sep, p.net_sls,
 
-    /* ── Sales-side return correction (authoritative) ─────────────── */
     COALESCE(sr.sale_return_value, 0)::numeric(18,2)                AS sales_return_value,
     COALESCE(sr.sale_gross_value,  p.total_paid)::numeric(18,2)     AS sales_gross_value,
     COALESCE(sr.sale_net_value,    p.total_paid)::numeric(18,2)     AS sales_net_value,
@@ -331,22 +305,17 @@ SELECT
     sr.sale_first_date,
     sr.sale_last_date,
 
-    /* NET CORRECTED = payment gross + sales-side return (signed). This is
-       the headline number the dashboard should show. By construction it
-       equals `sales.v_bill_net.net_value` when both sides have data. */
     (p.total_paid + COALESCE(sr.sale_return_value, 0))::numeric(18,2)
                                                                     AS net_corrected
   FROM pay_agg p
   LEFT JOIN sales_returns sr ON sr.unique_bill_id = p.unique_bill_id;
 
-/* UNIQUE index — required for REFRESH MATERIALIZED VIEW CONCURRENTLY.
-   Other indexes accelerate the dashboard's date + branch filters. */
 CREATE UNIQUE INDEX IF NOT EXISTS ix_pay_bill_net_pk
     ON payments.v_bill_net (unique_bill_id);
 CREATE INDEX IF NOT EXISTS ix_pay_bill_net_dates
     ON payments.v_bill_net (last_date, first_date);
 CREATE INDEX IF NOT EXISTS ix_pay_bill_net_branch
-    ON payments.v_bill_net (branch_code);
+    ON payments.v_bill_net (_branch_id);
 CREATE INDEX IF NOT EXISTS ix_pay_bill_net_customer
     ON payments.v_bill_net (unique_customer_id);
 
@@ -354,25 +323,23 @@ CREATE INDEX IF NOT EXISTS ix_pay_bill_net_customer
 /* ═══════════════════════════════════════════════════════════════════════
    3) SALES — resolved row view (mirrors payments.v_collections)
 
-   Uses the SAME `payments.v_bill_origin` helper so that `unique_bill_id`
-   anchors on the bill's first occurrence date across BOTH tables. This
-   makes cross-FY returns net together (a sale on 31-Mar-2026 and its
-   return on 19-May-2026 share `bill_fy_year=2025` here).
+   Same stable-key + display-key pattern. Joins payments.v_bill_origin
+   by (_branch_id, invoice_no) so the FY anchoring works across both
+   pipelines.
    ═══════════════════════════════════════════════════════════════════════ */
 CREATE OR REPLACE VIEW sales.v_transactions AS
 SELECT
     s.sale_date,
     COALESCE(b.code, s.code)              AS branch_code,
     COALESCE(b.name, s.code)              AS branch_name,
-    s._branch_id,
+    s._branch_id,                                   -- legacy alias kept for back-compat
+    s._branch_id                          AS branch_id,
 
-    /* Row-level FY — for analytical bucketing on the row's own date. */
     CASE WHEN EXTRACT(MONTH FROM s.sale_date) >= 4
          THEN EXTRACT(YEAR  FROM s.sale_date)::int
          ELSE EXTRACT(YEAR  FROM s.sale_date)::int - 1
     END                                   AS fy_year,
 
-    /* Bill-level FY — from cross-table earliest occurrence. */
     COALESCE(o.bill_fy_year,
         CASE WHEN EXTRACT(MONTH FROM s.sale_date) >= 4
              THEN EXTRACT(YEAR  FROM s.sale_date)::int
@@ -381,17 +348,19 @@ SELECT
     )                                     AS bill_fy_year,
     o.first_bill_date                     AS bill_first_date,
 
-    /* Stable bill key — uses BILL's canonical FY. */
+    /* ── STABLE unique_bill_id (uses _branch_id) ─────────────────── */
     COALESCE(o.bill_fy_year,
         CASE WHEN EXTRACT(MONTH FROM s.sale_date) >= 4
              THEN EXTRACT(YEAR  FROM s.sale_date)::int
              ELSE EXTRACT(YEAR  FROM s.sale_date)::int - 1
         END
     )::text
-      || '/' || UPPER(COALESCE(b.code, s.code))
+      || '/' || COALESCE(s._branch_id::text, '0')
       || '/' || COALESCE(s.invno, '')                       AS unique_bill_id,
 
-    s.invno,
+    /* Raw user-facing identifiers — show these in dashboards/tables. */
+    s.invno,                                                -- legacy alias kept for back-compat
+    s.invno                                AS invoice_no,
     s.ordertype,
     s.tagid,
     s.qty,
@@ -402,23 +371,24 @@ SELECT
     s.nw, s.gw, s.dmdwt,
     s.finalsalepricewithtax,
     s.taxamount, s.totaldiscount,
-    s.rsoname,
+    s.rsoname,                                              -- legacy alias kept for back-compat
+    s.rsoname                              AS rso_name,
+    /* Parsed RSO emp code — same regex used in payments.v_collections. */
+    NULLIF((regexp_match(s.rsoname, '(?:[\s,/_\-]+|^)(\d+)\s*$'))[1], '')::INTEGER
+                                           AS rso_emp_code,
     s.vendorname,
     s.sourcename,
     s.grndate
   FROM sales.transactions s
   LEFT JOIN core.branches b ON b.id = s._branch_id
   LEFT JOIN payments.v_bill_origin o
-         ON o.branch_code = UPPER(COALESCE(b.code, s.code))
-        AND o.invoice_no  = s.invno;
+         ON o._branch_id = s._branch_id
+        AND o.invoice_no = s.invno;
 
 
 /* ═══════════════════════════════════════════════════════════════════════
    4) SALES — net per bill (qty=+1 sale, qty=-1 return → net)
    ═══════════════════════════════════════════════════════════════════════ */
-/* MATERIALIZED — sales.transactions is the biggest table; aggregating
-   it for every dashboard query is too slow. Refreshed by the JS layer
-   after each sync (~10 min cadence). IF NOT EXISTS — kept across boots. */
 CREATE MATERIALIZED VIEW IF NOT EXISTS sales.v_bill_net AS
 SELECT
     unique_bill_id,
@@ -428,9 +398,11 @@ SELECT
     MAX(branch_name)                                    AS branch_name,
     MAX(_branch_id)                                     AS _branch_id,
     MAX(invno)                                          AS invno,
+    MAX(invoice_no)                                     AS invoice_no,
     MIN(sale_date)                                      AS first_date,
     MAX(sale_date)                                      AS last_date,
-    MAX(rsoname)                                        AS rso_name,
+    MAX(rso_name)                                       AS rso_name,
+    MAX(rso_emp_code)                                   AS rso_emp_code,
     SUM(COALESCE(qty, 0))::int                          AS net_qty,
     SUM(GREATEST(COALESCE(qty, 0), 0))::int             AS sale_qty,
     SUM(LEAST(COALESCE(qty, 0), 0))::int                AS return_qty,
@@ -458,15 +430,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS ix_sales_bill_net_pk
 CREATE INDEX IF NOT EXISTS ix_sales_bill_net_dates
     ON sales.v_bill_net (last_date, first_date);
 CREATE INDEX IF NOT EXISTS ix_sales_bill_net_branch
-    ON sales.v_bill_net (branch_code);
+    ON sales.v_bill_net (_branch_id);
 
 
 /* ═══════════════════════════════════════════════════════════════════════
    5) CROSS-CHECK — sales bills with payment status
 
-   Left-joins sales.v_bill_net to payments.v_bill_net by unique_bill_id
-   so the user can see: did the payment side capture the same bill?
-   Did the return flow through to payments?
+   Joins by the STABLE unique_bill_id — rename-immune.
    ═══════════════════════════════════════════════════════════════════════ */
 CREATE OR REPLACE VIEW sales.v_bill_payment_check AS
 SELECT
@@ -474,7 +444,11 @@ SELECT
     s.fy_year,
     s.branch_code,
     s.branch_name,
+    s._branch_id,
     s.invno,
+    s.invoice_no,
+    s.rso_name,
+    s.rso_emp_code,
     s.first_date                                AS sale_first_date,
     s.last_date                                 AS sale_last_date,
     s.net_qty,
@@ -486,8 +460,6 @@ SELECT
 
     p.first_date                                AS pay_first_date,
     p.last_date                                 AS pay_last_date,
-    /* net_corrected = payment gross + sales-side return. By construction
-       this equals sales.net_value when both sides have full data. */
     p.net_corrected                             AS pay_net_value,
     p.total_paid                                AS pay_gross_value,
     p.sales_return_value                        AS pay_return_value,
@@ -496,7 +468,6 @@ SELECT
     p.is_fully_returned                         AS pay_fully_returned,
     p.is_partial_return                         AS pay_partial_return,
 
-    /* Health flags — anchored on net_corrected for reliable diffs. */
     (p.unique_bill_id IS NULL)                  AS missing_in_payments,
     CASE
         WHEN p.unique_bill_id IS NULL THEN NULL

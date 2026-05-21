@@ -20,8 +20,11 @@
    doc_id is the SP-provided unique invoice/voucher identifier.
 
    Unique business key (derived):  `customer_branch_key`
-   = branch_code || '-' || customer_id
-   (user requirement: "showroom code & customer id mila k unique id banegi")
+   = _branch_id || '/' || customer_id
+   (RENAME-STABLE — uses the numeric branch_id, not the raw SP code, so
+    a showroom code rename in `core.branches` doesn't break the key.
+    The display label is computed in `payments.v_collections` from the
+    CURRENT `core.branches.code` — see payments-views.sql.)
    ─────────────────────────────────────────────────────────────────── */
 
 CREATE SCHEMA IF NOT EXISTS payments;
@@ -39,8 +42,10 @@ CREATE TABLE IF NOT EXISTS payments.collections (
     -- Customer
     customer_id   TEXT,                          -- raw customer id (string in SP)
     cut_name      TEXT,                          -- customer/cut name
+    -- Stable customer key — uses numeric _branch_id, survives showroom code renames.
+    -- NULL when _branch_id couldn't be resolved (unhealthy row).
     customer_branch_key TEXT
-        GENERATED ALWAYS AS (code || '-' || COALESCE(customer_id, '')) STORED,
+        GENERATED ALWAYS AS (_branch_id::text || '/' || COALESCE(customer_id, '')) STORED,
 
     -- RSO
     rso_name      TEXT,
@@ -84,6 +89,40 @@ CREATE INDEX IF NOT EXISTS idx_payments_collections_invoice
     ON payments.collections (invoice_no);
 CREATE INDEX IF NOT EXISTS idx_payments_collections_synced
     ON payments.collections (synced_at);
+
+/* ─── system_flags (must exist before the migrations below) ─────────── */
+CREATE TABLE IF NOT EXISTS payments.system_flags (
+    flag       TEXT        PRIMARY KEY,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    note       TEXT
+);
+
+/* ─── One-shot migration: rename-stable customer_branch_key ────────────
+   Old expression: code || '-' || customer_id   (raw SP code, fragile)
+   New expression: _branch_id::text || '/' || customer_id  (rename-safe)
+
+   PG rebuilds the STORED column for all existing rows automatically when
+   DROP COLUMN + ADD COLUMN runs (cascades through every partition). Heavy
+   one-time table rewrite — minutes on a multi-million-row table. After
+   this, every row carries the stable key. The matching index gets dropped
+   too; recreated below.
+   ─────────────────────────────────────────────────────────────────── */
+DO $cbk_v2$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM payments.system_flags WHERE flag = 'customer_branch_key_v2_branch_id') THEN
+        ALTER TABLE payments.collections DROP COLUMN IF EXISTS customer_branch_key;
+        ALTER TABLE payments.collections
+            ADD COLUMN customer_branch_key TEXT
+            GENERATED ALWAYS AS (_branch_id::text || '/' || COALESCE(customer_id, '')) STORED;
+        INSERT INTO payments.system_flags (flag, note)
+        VALUES ('customer_branch_key_v2_branch_id',
+                'customer_branch_key now uses _branch_id (rename-stable) instead of raw SP code.');
+        RAISE NOTICE 'Migrated payments.collections.customer_branch_key to _branch_id-based key.';
+    END IF;
+END
+$cbk_v2$;
+CREATE INDEX IF NOT EXISTS idx_payments_collections_cbk
+    ON payments.collections (customer_branch_key);
 
 /* Audit / sync history — mirrors sales.sync_log shape. */
 CREATE TABLE IF NOT EXISTS payments.sync_log (
@@ -147,3 +186,45 @@ CREATE TABLE IF NOT EXISTS payments.branch_heal_queue (
 
 CREATE INDEX IF NOT EXISTS idx_payments_heal_status_next
     ON payments.branch_heal_queue (status, next_attempt_at);
+
+/* ───────────────────────────────────────────────────────────────────────
+   RSO change audit + reviews — mirrors sales.rso_changes / rso_change_reviews.
+   Captures every voucher whose rso_name flipped between syncs. Used by
+   CEO to spot mid-period reassignments and credit-grab manipulation.
+   Auto-populated by paymentsStorage replaceDay/replaceMonth/storeReportRows.
+   ─────────────────────────────────────────────────────────────────── */
+CREATE TABLE IF NOT EXISTS payments.rso_changes (
+    id            BIGSERIAL    PRIMARY KEY,
+    invoice_date  DATE         NOT NULL,
+    code          TEXT         NOT NULL,        -- branch code as SP returned at detection
+    _branch_id    INTEGER,                       -- resolved branch_id (audit)
+    invoice_no    TEXT,
+    doc_id        TEXT         NOT NULL,
+    old_rso       TEXT,
+    new_rso       TEXT,
+    old_emp_code  INTEGER,
+    new_emp_code  INTEGER,
+    detected_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_pay_rso_changes_inv     ON payments.rso_changes (invoice_no);
+CREATE INDEX IF NOT EXISTS idx_pay_rso_changes_doc     ON payments.rso_changes (doc_id);
+CREATE INDEX IF NOT EXISTS idx_pay_rso_changes_branch  ON payments.rso_changes (_branch_id, invoice_date);
+CREATE INDEX IF NOT EXISTS idx_pay_rso_changes_new     ON payments.rso_changes (new_rso);
+CREATE INDEX IF NOT EXISTS idx_pay_rso_changes_old     ON payments.rso_changes (old_rso);
+CREATE INDEX IF NOT EXISTS idx_pay_rso_changes_new_emp ON payments.rso_changes (new_emp_code);
+CREATE INDEX IF NOT EXISTS idx_pay_rso_changes_detect  ON payments.rso_changes (detected_at DESC);
+
+CREATE TABLE IF NOT EXISTS payments.rso_change_reviews (
+    id            BIGSERIAL    PRIMARY KEY,
+    invoice_date  DATE         NOT NULL,
+    code          TEXT         NOT NULL,
+    invoice_no    TEXT,
+    doc_id        TEXT         NOT NULL,
+    reviewed_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    reviewed_by   INTEGER,                            -- soft FK to identity.admins / hr.employees
+    reviewer_name TEXT,
+    note          TEXT,
+    UNIQUE (invoice_date, code, doc_id)
+);
+CREATE INDEX IF NOT EXISTS idx_pay_rso_reviews_inv      ON payments.rso_change_reviews (invoice_no);
+CREATE INDEX IF NOT EXISTS idx_pay_rso_reviews_reviewed ON payments.rso_change_reviews (reviewed_at DESC);

@@ -181,6 +181,33 @@ export const saleSummaryPrevFY = ({ fromDate, toDate }) =>
         ToDate:   { type: sql.DateTime, value: toDate   ? parseSqlDateToJs(toDate)   : null },
     });
 
+// ─── 6) SP_DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO  @DateFrom, @DateTo ─
+/* When run interactively (Reports → "New Customers — Date-Wise"), the
+   rows are also UPSERTed into crm.customers in the background so the
+   master grows automatically. Cron handles the canonical day/month
+   syncs; report-triggered writes use the same UPSERT path. */
+export const newCustomerCreateDateWise = async ({ fromDate, toDate, autoStore = true } = {}) => {
+    const result = await exec('SP_DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO', {
+        DateFrom: { type: sql.VarChar(20), value: fromDate },
+        DateTo:   { type: sql.VarChar(20), value: toDate   },
+    });
+    if (autoStore && result?.recordset?.length) {
+        try {
+            const crm = await import('./crmStorage.service.js');
+            const savePromise = crm.storeReportRows(result.recordset, 'report-trigger')
+                .then((saved) => {
+                    console.log(`  · crm-store  inserted=${saved.inserted}  updated=${saved.updated}  skipped=${saved.skipped}/${saved.sp_rows}  source=report-trigger`);
+                });
+            savePromise.catch((err) =>
+                console.error('  · crm-store FAILED:', err.message),
+            );
+        } catch (err) {
+            console.error('  · crm-store import FAILED:', err.message);
+        }
+    }
+    return result;
+};
+
 // Convert DD/MM/YYYY → JS Date (for sql.DateTime parameters)
 const parseSqlDateToJs = (ddmmyyyy) => {
     if (!ddmmyyyy) return null;

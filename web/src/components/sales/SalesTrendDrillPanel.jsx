@@ -50,8 +50,8 @@ export function SalesShowroomDrillTable({ rows, monthTotal, onOpenBranch }) {
                             <span><strong>{fmtN(r.pieces)}</strong> pcs</span>
                             <span><strong>{fmtN(r.bills)}</strong> bills</span>
                         </div>
-                        <div className="sales-drill-card__bar" aria-hidden>
-                            <span />
+                        <div className="sales-drill-card__insight">
+                            <span><b>Month share</b><strong>{pct.toFixed(1)}%</strong></span>
                         </div>
                     </article>
                 );

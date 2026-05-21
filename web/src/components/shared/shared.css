@@ -5105,6 +5105,26 @@
     white-space: nowrap;
 }
 
+.sales-page .sales-inline-date-controls {
+    grid-template-columns: minmax(0, 1fr) auto !important;
+    align-items: end !important;
+    justify-self: end;
+    width: min(100%, calc(var(--control-height-md) * 10));
+}
+
+.sales-page .sales-inline-date-controls .date-field,
+.sales-page .sales-inline-date-controls .sales-date-field {
+    grid-column: auto !important;
+}
+
+.sales-page .sales-inline-date-controls .app-button {
+    width: auto !important;
+    min-width: calc(var(--control-height-md) * 2.5) !important;
+    min-height: var(--control-height-lg) !important;
+    padding-inline: var(--space-4) !important;
+    white-space: nowrap;
+}
+
 .sales-page .report-controls .btn,
 .sales-page .report-controls .btn-download,
 .sales-page .report-controls .app-button,
@@ -5166,6 +5186,45 @@
 
 .sales-page .report-controls .entity-filter__popover {
     z-index: var(--z-modal);
+}
+
+.sales-page .report-controls .sales-sort-filter .entity-filter__scrim {
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+.sales-page .report-controls .sales-sort-filter .entity-filter__popover {
+    position: absolute !important;
+    inset: auto auto auto auto !important;
+    top: calc(100% + var(--space-2)) !important;
+    right: auto !important;
+    bottom: auto !important;
+    left: 0 !important;
+    min-width: 100%;
+    width: min(calc(var(--control-height-md) * 6.25), calc(100vw - (var(--space-3) * 2))) !important;
+    max-width: calc(100vw - (var(--space-3) * 2)) !important;
+    transform-origin: top left;
+}
+
+.sales-page .report-controls .sales-sort-filter .entity-filter-section {
+    margin-top: 0;
+}
+
+.sales-page .report-controls .sales-sort-filter .entity-filter__body {
+    padding: var(--space-3);
+}
+
+.sales-page .report-controls .sales-sort-filter .entity-filter-chips {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-content: stretch;
+}
+
+.sales-page .report-controls .sales-sort-filter .entity-filter-chip {
+    justify-content: flex-start;
+    width: 100%;
+    border-radius: var(--r-control);
 }
 
 .sales-page .ds-sort {
@@ -5360,11 +5419,150 @@
     z-index: 1;
 }
 
+.sales-page .sales-category-text {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-3);
+    min-width: 0;
+    margin-top: var(--space-2);
+    color: var(--text-soft);
+    font-size: var(--fs-caption);
+    font-weight: var(--fw-label);
+    line-height: var(--lh-body);
+}
+
+.sales-page .sales-category-text__item {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--space-1);
+    min-width: 0;
+    max-width: 100%;
+}
+
+.sales-page .sales-category-text__name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+    font-weight: var(--fw-label);
+}
+
+.sales-page .sales-category-text__metrics {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--space-1);
+    min-width: 0;
+    color: var(--text-soft);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.sales-page .sales-category-text__metrics strong {
+    color: var(--text);
+    font-weight: var(--fw-label);
+}
+
+.sales-page .sales-category-text__metrics b {
+    color: var(--text-soft);
+    font-weight: var(--fw-body);
+}
+
+.sales-page .sales-category-text__metrics em {
+    color: var(--text-faint);
+    font-style: normal;
+}
+
+.sales-page .sales-category-text.is-empty {
+    color: var(--text-muted);
+}
+
+.sales-page .kpi-card .sales-category-text {
+    padding-top: var(--space-2);
+    border-top: var(--app-border-width) solid color-mix(in srgb, var(--text-inv) 18%, transparent);
+    color: color-mix(in srgb, var(--text-inv) 78%, transparent) !important;
+}
+
+.sales-page .kpi-card .sales-category-text__metrics,
+.sales-page .kpi-card .sales-category-text__metrics b {
+    color: color-mix(in srgb, var(--text-inv) 76%, transparent) !important;
+}
+
+.sales-page .kpi-card .sales-category-text__name,
+.sales-page .kpi-card .sales-category-text__metrics strong {
+    color: var(--text-inv) !important;
+}
+
+.sales-page .kpi-card .sales-category-text__metrics em {
+    color: color-mix(in srgb, var(--text-inv) 42%, transparent) !important;
+}
+
+.sales-page .sales-category-legend {
+    display: none !important;
+}
+
 .sales-page .sales-trend-matrix {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--control-height-lg) * 3.9)), 1fr));
     gap: var(--space-3);
     margin: var(--space-3) 0;
+}
+
+.sales-page .sales-trend-chart {
+    display: grid;
+    gap: var(--space-2);
+    margin: var(--space-3) 0;
+    padding: var(--card-pad-sm);
+    background: linear-gradient(135deg, var(--surface), color-mix(in srgb, var(--emerald-soft) 18%, var(--surface)));
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-card);
+    box-shadow: inset 0 1px 0 var(--glass-rim-top), var(--shadow-card);
+}
+
+.sales-page .sales-trend-chart__head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.sales-page .sales-trend-chart__head strong {
+    color: var(--text);
+    font-size: var(--fs-body);
+    font-weight: var(--fw-section-title);
+    line-height: var(--lh-title);
+}
+
+.sales-page .sales-trend-chart__head span {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text-soft);
+    font-size: var(--fs-caption);
+    font-weight: var(--fw-label);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sales-page .sales-trend-chart svg {
+    width: 100%;
+    height: calc(var(--control-height-lg) * 1.3);
+    overflow: visible;
+}
+
+.sales-page .sales-trend-chart__area {
+    fill: color-mix(in srgb, var(--emerald) 14%, transparent);
+    stroke: none;
+}
+
+.sales-page .sales-trend-chart__line {
+    fill: none;
+    stroke: var(--emerald);
+    stroke-width: 2.25;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
 }
 
 .sales-page .sales-trend-card {
@@ -5449,21 +5647,42 @@
     font-weight: var(--fw-label);
 }
 
-.sales-page .sales-trend-card__bar {
-    display: block;
-    height: var(--space-2);
+.sales-page .sales-trend-card__numbers {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
     margin-top: var(--space-3);
-    overflow: hidden;
-    background: color-mix(in srgb, var(--emerald) 9%, var(--bg-deep));
-    border-radius: var(--r-pill);
 }
 
-.sales-page .sales-trend-card__bar span {
-    display: block;
-    width: var(--sales-trend-share);
-    height: 100%;
-    background: linear-gradient(90deg, var(--gold), var(--emerald));
-    border-radius: inherit;
+.sales-page .sales-trend-card__numbers span,
+.sales-page .sales-drill-card__insight span,
+.sales-page .sales-showroom-card__insight span {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+    padding: var(--space-2);
+    background: color-mix(in srgb, var(--bg-deep) 72%, transparent);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-control);
+}
+
+.sales-page .sales-trend-card__numbers b,
+.sales-page .sales-drill-card__insight b,
+.sales-page .sales-showroom-card__insight b {
+    color: var(--text-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--fw-label);
+    letter-spacing: var(--ls-label);
+    text-transform: uppercase;
+}
+
+.sales-page .sales-trend-card__numbers strong,
+.sales-page .sales-drill-card__insight strong,
+.sales-page .sales-showroom-card__insight strong {
+    color: var(--text);
+    font-size: var(--fs-caption);
+    font-weight: var(--fw-section-title);
+    font-variant-numeric: tabular-nums;
 }
 
 .sales-page .sales-trend-matrix-empty {
@@ -5744,24 +5963,6 @@
     font-weight: var(--fw-label);
 }
 
-.sales-page .sales-drill-card__bar,
-.sales-page .sales-showroom-card__bar {
-    height: var(--space-2);
-    margin-top: var(--space-3);
-    overflow: hidden;
-    background: color-mix(in srgb, var(--sapphire) 14%, var(--bg-deep));
-    border-radius: var(--r-pill);
-}
-
-.sales-page .sales-drill-card__bar span,
-.sales-page .sales-showroom-card__bar span {
-    display: block;
-    width: var(--sales-drill-share, var(--sales-showroom-share, 0%));
-    height: 100%;
-    background: linear-gradient(90deg, var(--emerald), var(--gold));
-    border-radius: inherit;
-}
-
 .sales-page .sales-showroom-card__latest {
     display: flex;
     align-items: center;
@@ -5771,6 +5972,19 @@
     color: var(--text-soft);
     font-size: var(--fs-caption);
     font-weight: var(--fw-label);
+}
+
+.sales-page .sales-showroom-card__insight {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+    margin-top: var(--space-3);
+}
+
+.sales-page .sales-drill-card__insight {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: var(--space-3);
 }
 
 .sales-page .sales-showroom-card__latest strong {
@@ -5923,14 +6137,18 @@
         width: 100%;
     }
 
-    .sales-page .report-controls .entity-filter__popover {
-        position: fixed !important;
-        inset: auto var(--space-3) max(var(--space-3), env(safe-area-inset-bottom)) var(--space-3) !important;
-        width: auto !important;
-        max-width: none !important;
+    .sales-page .report-controls .sales-sort-filter .entity-filter__popover {
+        position: absolute !important;
+        inset: auto auto auto auto !important;
+        top: calc(100% + var(--space-2)) !important;
+        right: auto !important;
+        bottom: auto !important;
+        left: 0 !important;
+        width: 100% !important;
+        max-width: 100% !important;
         max-height: min(72dvh, calc(var(--control-height-lg) * 10)) !important;
-        border-radius: var(--r-modal) var(--r-modal) var(--r-card) var(--r-card);
-        transform-origin: bottom center;
+        border-radius: var(--r-card);
+        transform-origin: top left;
     }
 
     .sales-page .sales-range-controls {
@@ -6029,6 +6247,10 @@
 
     .sales-page .sales-inline-date-controls .btn {
         font-size: 0 !important;
+    }
+
+    .sales-page .sales-inline-date-controls .app-button__label {
+        display: none;
     }
 
     .sales-page .sales-inline-date-controls .btn svg {

@@ -41,27 +41,40 @@ const CAT_COLOR = (slug) => CAT_META[slug]?.color || 'var(--text-muted)';
 
 const CategoryMixBar = ({ cats = [], height = 10 }) => {
     const total = cats.reduce((acc, c) => acc + (c.value || 0), 0);
-    if (total <= 0) return <div style={{ height, background: 'var(--bg-deep)', borderRadius: 999 }} />;
+    const rows = CAT_ORDER.map((slug) => {
+        const c = cats.find((x) => x.slug === slug);
+        const value = Number(c?.value) || 0;
+        const pct = c?.pct ?? (total > 0 ? (value / total) * 100 : 0);
+        return { slug, value, pct: Number(pct) || 0 };
+    });
+    const visible = rows.filter((row) => row.value > 0 || row.pct > 0);
+
+    if (!visible.length) {
+        return <div className="sales-category-text is-empty">No mix</div>;
+    }
     return (
-        <div style={{ display: 'flex', height, borderRadius: 999, overflow: 'hidden', background: 'var(--bg-deep)' }}>
-            {CAT_ORDER.map((slug) => {
-                const c = cats.find((x) => x.slug === slug);
-                const pct = c?.pct ?? ((c?.value || 0) / total) * 100;
-                if (!pct) return null;
-                return (
-                    <div key={slug}
-                         title={`${CAT_LABEL(slug)} ${Number(pct).toFixed(1)}% · ${fmtRsFull(c?.value)}`}
-                         style={{ width: `${pct}%`, background: CAT_COLOR(slug) }} />
-                );
-            })}
+        <div className="sales-category-text" role="list" aria-label="Category mix">
+            {visible.map((row) => (
+                <span
+                    className="sales-category-text__item"
+                    key={row.slug}
+                    role="listitem"
+                    title={`${CAT_LABEL(row.slug)} ${row.pct.toFixed(1)}% - ${fmtRsFull(row.value)}`}
+                >
+                    <strong className="sales-category-text__name">{CAT_LABEL(row.slug)}</strong>
+                    <span className="sales-category-text__metrics">
+                        <strong title={fmtRsFull(row.value)}>{fmtRs(row.value)}</strong>
+                        <em aria-hidden>{'\u00B7'}</em>
+                        <b>{row.pct.toFixed(1)}%</b>
+                    </span>
+                </span>
+            ))}
         </div>
     );
+
 };
 const CategoryMixLegend = ({ cats = [] }) => (
-    <div style={{
-        display: 'flex', flexWrap: 'wrap', gap: 14, marginTop: 6,
-        fontSize: 11, color: 'var(--text-muted)', fontFamily: 'var(--font)',
-    }}>
+    <div className="sales-category-legend">
         {CAT_ORDER.map((slug) => {
             const c = cats.find((x) => x.slug === slug);
             if (!c || c.value <= 0) return null;

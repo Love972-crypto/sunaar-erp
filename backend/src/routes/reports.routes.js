@@ -14,11 +14,12 @@ router.get('/catalog', ctrl.catalog);
 // Gated to super_admin + admin — anyone else gets 403.
 const allowReports = requireRole('super_admin', 'admin');
 
-router.get ('/stock-all-branches',       allowReports, ctrl.stockAllBranches);
-router.post('/payment-wise-collection',  allowReports, ctrl.paymentWiseCollection);
-router.post('/rso-daily-performance',    allowReports, ctrl.rsoDailyPerformance);
-router.post('/tag-wise-sale-details-ho', allowReports, ctrl.tagWiseSaleDetailsHo);
-router.post('/sale-summary-prev-fy',     allowReports, ctrl.saleSummaryPrevFY);
+router.get ('/stock-all-branches',          allowReports, ctrl.stockAllBranches);
+router.post('/payment-wise-collection',     allowReports, ctrl.paymentWiseCollection);
+router.post('/rso-daily-performance',       allowReports, ctrl.rsoDailyPerformance);
+router.post('/tag-wise-sale-details-ho',    allowReports, ctrl.tagWiseSaleDetailsHo);
+router.post('/sale-summary-prev-fy',        allowReports, ctrl.saleSummaryPrevFY);
+router.post('/new-customer-create-datewise', allowReports, ctrl.newCustomerCreateDateWise);
 
 // Legacy stub kept for backwards compat with the dashboard call.
 router.get('/overview', requireAuth, (req, res) => {

@@ -86,36 +86,45 @@ const GrowthPill = ({ pct, size = 11 }) => {
     );
 };
 
-/** Stacked horizontal main-category ratio bar (gold/diamond/pjws/others). */
+/** Main-category mix as compact inline numbers. */
 const CategoryMixBar = ({ cats = [], height = 8 }) => {
     const total = cats.reduce((acc, c) => acc + (c.value || 0), 0);
-    if (total <= 0) {
-        return <div style={{ height, background: 'var(--bg-deep)', borderRadius: 999 }} />;
+    const rows = CAT_ORDER.map((slug) => {
+        const c = cats.find((x) => x.slug === slug);
+        const value = Number(c?.value) || 0;
+        const pct = c?.pct ?? (total > 0 ? (value / total) * 100 : 0);
+        return { slug, value, pct: Number(pct) || 0 };
+    });
+    const visible = rows.filter((row) => row.value > 0 || row.pct > 0);
+
+    if (!visible.length) {
+        return <div className="sales-category-text is-empty">No mix</div>;
     }
     return (
-        <div style={{ display: 'flex', height, borderRadius: 999, overflow: 'hidden', background: 'var(--bg-deep)' }}>
-            {CAT_ORDER.map((slug) => {
-                const c = cats.find((x) => x.slug === slug);
-                const pct = c?.pct ?? (total > 0 ? ((c?.value || 0) / total) * 100 : 0);
-                if (!pct) return null;
-                return (
-                    <div key={slug}
-                         title={`${CAT_LABEL(slug)} ${Number(pct).toFixed(1)}% · ${fmtRsFull(c?.value)}`}
-                         style={{ width: `${pct}%`, background: CAT_COLOR(slug) }} />
-                );
-            })}
+        <div className="sales-category-text" role="list" aria-label="Category mix">
+            {visible.map((row) => (
+                <span
+                    className="sales-category-text__item"
+                    key={row.slug}
+                    role="listitem"
+                    title={`${CAT_LABEL(row.slug)} ${row.pct.toFixed(1)}% - ${fmtRsFull(row.value)}`}
+                >
+                    <strong className="sales-category-text__name">{CAT_LABEL(row.slug)}</strong>
+                    <span className="sales-category-text__metrics">
+                        <strong title={fmtRsFull(row.value)}>{fmtRs(row.value)}</strong>
+                        <em aria-hidden>{'\u00B7'}</em>
+                        <b>{row.pct.toFixed(1)}%</b>
+                    </span>
+                </span>
+            ))}
         </div>
     );
+
 };
 
 /** Legend dots — under a CategoryMixBar to show numbers. */
 const CategoryMixLegend = ({ cats = [], compact = false }) => (
-    <div style={{
-        display: 'flex', flexWrap: 'wrap',
-        gap: compact ? 8 : 14,
-        marginTop: 6, fontSize: 11, color: 'var(--text-muted)',
-        fontFamily: 'var(--font)',
-    }}>
+    <div className={`sales-category-legend${compact ? ' is-compact' : ''}`}>
         {CAT_ORDER.map((slug) => {
             const c = cats.find((x) => x.slug === slug);
             if (!c || c.value <= 0) return null;
@@ -282,6 +291,7 @@ const SalesShowroomTrendCards = ({ grid, months, openBranches, onToggle }) => {
     }
 
     const maxValue = Math.max(...rows.map((row) => Number(row.total?.value) || 0), 1);
+    const rangeTotal = rows.reduce((acc, row) => acc + (Number(row.total?.value) || 0), 0);
 
     return (
         <div className="sales-showroom-card-grid" role="list">
@@ -290,6 +300,7 @@ const SalesShowroomTrendCards = ({ grid, months, openBranches, onToggle }) => {
                 const open = !!openBranches[key];
                 const total = Number(row.total?.value) || 0;
                 const share = Math.max(4, Math.min(100, (total / maxValue) * 100));
+                const rangeShare = rangeTotal > 0 ? (total / rangeTotal) * 100 : 0;
                 const monthCells = (row.monthly || [])
                     .filter((m) => (months || []).includes(m.month))
                     .slice(0, 13);
@@ -323,7 +334,10 @@ const SalesShowroomTrendCards = ({ grid, months, openBranches, onToggle }) => {
                             <span>{fmtN(row.total?.bills)} bills</span>
                             <span>{fmtN(row.total?.pieces)} pcs</span>
                         </div>
-                        <div className="sales-showroom-card__bar" aria-hidden><span /></div>
+                        <div className="sales-showroom-card__insight">
+                            <span><b>Range share</b><strong>{rangeShare.toFixed(1)}%</strong></span>
+                            <span><b>Peak scale</b><strong>{share.toFixed(0)}%</strong></span>
+                        </div>
                         <div className="sales-showroom-card__latest">
                             <span>Latest</span>
                             <strong title={fmtRsFull(latestMonth?.value)}>
@@ -900,6 +914,7 @@ export const SalesDashboard = () => {
                             onClick={() => loadDaily(dailyDate)}
                             loading={busyDaily}
                             icon={<IconRotate size={13}/>}
+                            aria-label="Refresh daily showroom mix"
                         >
                             {busyDaily ? 'Loading…' : 'Refresh'}
                         </AppButton>

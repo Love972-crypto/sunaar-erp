@@ -19,6 +19,8 @@ export function SalesSortControl({
             className="sales-sort-filter stock-sort-filter"
             title={title}
             triggerLabel={`Sort: ${current}`}
+            closeOnSelect
+            hideFooter
             sections={[{
                 key: 'sort',
                 label: 'Sort by',

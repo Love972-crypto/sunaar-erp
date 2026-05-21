@@ -13,6 +13,7 @@ const run = async () => {
         'sales-schema.sql',
         'payments-schema.sql',
         'payments-views.sql',
+        'crm-schema.sql',
     ];
     for (const f of files) {
         const fullPath = path.join(__dirname, f);

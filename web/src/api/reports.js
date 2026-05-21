@@ -12,19 +12,21 @@ export const reportsApi = {
     stockAllBranches:      (fresh, signal) =>
         api.get(`/reports/stock-all-branches${fresh ? '?fresh=1' : ''}`, cfg(signal)).then(r => r.data),
 
-    paymentWiseCollection: (body, signal)  => api.post('/reports/payment-wise-collection',  body, cfg(signal)).then(r => r.data),
-    rsoDailyPerformance:   (body, signal)  => api.post('/reports/rso-daily-performance',    body, cfg(signal)).then(r => r.data),
-    tagWiseSaleDetailsHo:  (body, signal)  => api.post('/reports/tag-wise-sale-details-ho', body, cfg(signal)).then(r => r.data),
-    saleSummaryPrevFY:     (body, signal)  => api.post('/reports/sale-summary-prev-fy',     body, cfg(signal)).then(r => r.data),
+    paymentWiseCollection:     (body, signal) => api.post('/reports/payment-wise-collection',      body, cfg(signal)).then(r => r.data),
+    rsoDailyPerformance:       (body, signal) => api.post('/reports/rso-daily-performance',        body, cfg(signal)).then(r => r.data),
+    tagWiseSaleDetailsHo:      (body, signal) => api.post('/reports/tag-wise-sale-details-ho',     body, cfg(signal)).then(r => r.data),
+    saleSummaryPrevFY:         (body, signal) => api.post('/reports/sale-summary-prev-fy',         body, cfg(signal)).then(r => r.data),
+    newCustomerCreateDateWise: (body, signal) => api.post('/reports/new-customer-create-datewise', body, cfg(signal)).then(r => r.data),
 };
 
 export const runReport = (key, { fromDate, toDate, fresh, signal } = {}) => {
     switch (key) {
-        case 'stock-all-branches':       return reportsApi.stockAllBranches(fresh, signal);
-        case 'payment-wise-collection':  return reportsApi.paymentWiseCollection({ fromDate, toDate }, signal);
-        case 'rso-daily-performance':    return reportsApi.rsoDailyPerformance({ fromDate, toDate }, signal);
-        case 'tag-wise-sale-details-ho': return reportsApi.tagWiseSaleDetailsHo({ fromDate, toDate }, signal);
-        case 'sale-summary-prev-fy':     return reportsApi.saleSummaryPrevFY({ fromDate, toDate }, signal);
+        case 'stock-all-branches':           return reportsApi.stockAllBranches(fresh, signal);
+        case 'payment-wise-collection':      return reportsApi.paymentWiseCollection({ fromDate, toDate }, signal);
+        case 'rso-daily-performance':        return reportsApi.rsoDailyPerformance({ fromDate, toDate }, signal);
+        case 'tag-wise-sale-details-ho':     return reportsApi.tagWiseSaleDetailsHo({ fromDate, toDate }, signal);
+        case 'sale-summary-prev-fy':         return reportsApi.saleSummaryPrevFY({ fromDate, toDate }, signal);
+        case 'new-customer-create-datewise': return reportsApi.newCustomerCreateDateWise({ fromDate, toDate }, signal);
         default: return Promise.reject(new Error(`Unknown report: ${key}`));
     }
 };

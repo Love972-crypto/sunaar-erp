@@ -32,6 +32,7 @@ Before any UI / UX / component / layout change, read the relevant docs in
 - **Shared components only** — extend, never fork.
 - **Tokens only** — no invented px / hex / rem.
 - **Read before write**, **plan before code**, **report before "done"**.
+- **`public` schema is empty by design.** Never create a table in `public`. Every new table → ask the user which schema (identity / core / hr / audit / inventory / sales / payments — or a new one). See [AGENTS.md §3 → Database](AGENTS.md#database-postgresql).
 - See the validation checklist at the end of [AGENTS.md](AGENTS.md#7-validation-checklist-run-before-saying-done).
 
 ## Stale README warning

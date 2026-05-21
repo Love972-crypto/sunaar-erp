@@ -16,6 +16,8 @@ import { startSalesCron }        from './src/cron/salesDaily.js';
 import { startSalesHealingCron } from './src/cron/salesHealing.js';
 import { startPaymentsCron }        from './src/cron/paymentsDaily.js';
 import { startPaymentsHealingCron } from './src/cron/paymentsHealing.js';
+import { startCrmCron }              from './src/cron/crmDaily.js';
+import { startCrmHealingCron }       from './src/cron/crmHealing.js';
 
 /* ─── Boot-time secret validation ──────────────────────────────────────
  * Refuse to start if JWT_SECRET is missing, too short, or still the
@@ -102,6 +104,10 @@ if (process.env.DISABLE_CRONS === '1') {
     startPaymentsCron();
     // Payments auto-heal — same as sales healing pattern, every 5 min.
     if (process.env.DISABLE_PAYMENTS_HEAL_CRON !== '1') startPaymentsHealingCron();
+    // CRM customer master — boot-time 2022→prev-month backfill + daily/intraday refresh.
+    startCrmCron();
+    // CRM auto-heal — every 15 min, detect missing (month, branch) cells + retry.
+    if (process.env.DISABLE_CRM_HEAL_CRON !== '1') startCrmHealingCron();
 }
 
 // Graceful shutdown — so nodemon restarts (or Ctrl+C) release the port

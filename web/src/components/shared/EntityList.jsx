@@ -92,6 +92,8 @@ export const EntityFilterPopover = ({
     triggerLabel = 'Filters',
     sections = [],
     className = '',
+    closeOnSelect = false,
+    hideFooter = false,
 }) => {
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState('');
@@ -214,24 +216,32 @@ export const EntityFilterPopover = ({
                                 {sections.map((section) => (
                                     <EntityFilterSection
                                         key={section.key || section.label}
-                                        section={section}
+                                        section={{
+                                            ...section,
+                                            onChange: (next) => {
+                                                section.onChange?.(next);
+                                                if (closeOnSelect) setOpen(false);
+                                            },
+                                        }}
                                         query={query}
                                     />
                                 ))}
                             </div>
-                            <div className="entity-filter__foot">
-                                <button
-                                    type="button"
-                                    className="entity-filter__clear"
-                                    onClick={clearAll}
-                                    disabled={activeCount === 0}
-                                >
-                                    Clear all
-                                </button>
-                                <AppButton variant="primary" size="sm" onClick={() => setOpen(false)}>
-                                    Done
-                                </AppButton>
-                            </div>
+                            {!hideFooter && (
+                                <div className="entity-filter__foot">
+                                    <button
+                                        type="button"
+                                        className="entity-filter__clear"
+                                        onClick={clearAll}
+                                        disabled={activeCount === 0}
+                                    >
+                                        Clear all
+                                    </button>
+                                    <AppButton variant="primary" size="sm" onClick={() => setOpen(false)}>
+                                        Done
+                                    </AppButton>
+                                </div>
+                            )}
                         </motion.div>
                     </>
                 )}

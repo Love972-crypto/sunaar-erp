@@ -327,6 +327,103 @@ const bulkInsert = async (client, rows) => {
     return inserted;
 };
 
+/* ─── RSO change detection ────────────────────────────────────────── */
+
+/** Extract trailing/leading emp code from "Name-09" / "Name 09" / "Name,09"
+ *  etc. Mirrors the parser used in crmStorage + the SQL regex used in
+ *  payments.v_collections / sales.v_transactions. */
+const parseEmpCode = (raw) => {
+    if (raw === null || raw === undefined) return null;
+    const s = String(raw).trim();
+    if (!s) return null;
+    let m = s.match(/^.+?[\s,/_\-]+(\d+)\s*$/);
+    if (m) return Number(m[1]);
+    m = s.match(/^(\d+)[\s,/_\-]+.+$/);
+    if (m) return Number(m[1]);
+    return null;
+};
+
+/** Capture every (invoice_date, code, doc_id) where rso_name flips
+ *  between the PREVIOUS payments.collections row and the incoming SP
+ *  batch. MUST be called BEFORE the DELETE that wipes the day/month, so
+ *  we can still see the old value to diff against.
+ *
+ *  Mirrors sales.rso_changes population pattern. */
+const recordRsoChanges = async (client, cleaned) => {
+    if (!cleaned.length) return 0;
+    /* Index incoming rows by composite PK so we can join O(N). */
+    const newByKey = new Map();
+    for (const r of cleaned) {
+        newByKey.set(`${r.invoice_date}|${r.code}|${r.doc_id}`, r);
+    }
+    /* Fetch existing rows for the same PKs. Chunk to stay under PG param
+       limit. 1000 keys × 3 cols = 3000 params, safe. */
+    const KEYS_PER_QUERY = 1000;
+    const allExisting = [];
+    const keys = [...cleaned];
+    for (let i = 0; i < keys.length; i += KEYS_PER_QUERY) {
+        const slice = keys.slice(i, i + KEYS_PER_QUERY);
+        const params = [];
+        const values = [];
+        slice.forEach((r, j) => {
+            values.push(`($${j*3+1}::date, $${j*3+2}::text, $${j*3+3}::text)`);
+            params.push(r.invoice_date, r.code, r.doc_id);
+        });
+        const { rows } = await client.query(`
+            SELECT c.invoice_date, c.code, c.doc_id, c.invoice_no, c._branch_id, c.rso_name
+              FROM payments.collections c
+              JOIN (VALUES ${values.join(', ')}) v(invoice_date, code, doc_id)
+                ON c.invoice_date = v.invoice_date
+               AND c.code         = v.code
+               AND c.doc_id       = v.doc_id
+        `, params);
+        allExisting.push(...rows);
+    }
+    /* Diff. */
+    const changes = [];
+    for (const e of allExisting) {
+        const key = `${e.invoice_date instanceof Date ? e.invoice_date.toISOString().slice(0,10) : e.invoice_date}|${e.code}|${e.doc_id}`;
+        const next = newByKey.get(key);
+        if (!next) continue;
+        const oldRso = e.rso_name || '';
+        const newRso = next.rso_name || '';
+        if (oldRso !== newRso) {
+            changes.push({
+                invoice_date: next.invoice_date,
+                code:         next.code,
+                _branch_id:   next._branch_id ?? e._branch_id ?? null,
+                invoice_no:   next.invoice_no ?? e.invoice_no ?? null,
+                doc_id:       next.doc_id,
+                old_rso:      e.rso_name,
+                new_rso:      next.rso_name,
+                old_emp_code: parseEmpCode(e.rso_name),
+                new_emp_code: parseEmpCode(next.rso_name),
+            });
+        }
+    }
+    if (!changes.length) return 0;
+    /* Bulk insert into audit. */
+    const INSERT_CHUNK = 500;
+    let written = 0;
+    for (let i = 0; i < changes.length; i += INSERT_CHUNK) {
+        const slice = changes.slice(i, i + INSERT_CHUNK);
+        const cp = [];
+        const cv = [];
+        slice.forEach((c, j) => {
+            const b = j * 9;
+            cv.push(`($${b+1}::date, $${b+2}::text, $${b+3}::int, $${b+4}, $${b+5}::text, $${b+6}, $${b+7}, $${b+8}::int, $${b+9}::int)`);
+            cp.push(c.invoice_date, c.code, c._branch_id, c.invoice_no, c.doc_id, c.old_rso, c.new_rso, c.old_emp_code, c.new_emp_code);
+        });
+        const r = await client.query(`
+            INSERT INTO payments.rso_changes
+                (invoice_date, code, _branch_id, invoice_no, doc_id, old_rso, new_rso, old_emp_code, new_emp_code)
+            VALUES ${cv.join(', ')}
+        `, cp);
+        written += r.rowCount;
+    }
+    return written;
+};
+
 /* ─── Public sync helpers ─────────────────────────────────────────── */
 
 export const replaceMonth = async (yyyyMM, rawRows = [], source = 'sp_PaymentWiseCollection') => {
@@ -350,9 +447,11 @@ export const replaceMonth = async (yyyyMM, rawRows = [], source = 'sp_PaymentWis
 
     const client = await pool.connect();
     let started = new Date();
-    let deleted = 0, inserted = 0;
+    let deleted = 0, inserted = 0, rsoChanges = 0;
     try {
         await client.query('BEGIN');
+        /* RSO change audit BEFORE the DELETE so we still see the old rso_name. */
+        rsoChanges = await recordRsoChanges(client, cleaned);
         const d = await client.query(
             `DELETE FROM payments.collections
               WHERE invoice_date >= $1::date AND invoice_date < $2::date`,
@@ -405,7 +504,8 @@ export const replaceMonth = async (yyyyMM, rawRows = [], source = 'sp_PaymentWis
        multiple syncs land back-to-back. */
     refreshAnalyticsCache().catch((e) =>
         console.warn('[payments-analytics] refresh after replaceMonth failed:', e.message));
-    return { inserted, deleted, sp_rows: rawRows.length };
+    if (rsoChanges) console.log(`[payments-store] replaceMonth ${yyyyMM} rso_changes=${rsoChanges}`);
+    return { inserted, deleted, rso_changes: rsoChanges, sp_rows: rawRows.length };
 };
 
 /** Smart store-by-date for ad-hoc report runs.
@@ -456,9 +556,11 @@ export const replaceDay = async (yyyyMMdd, rawRows = [], source = 'sp_PaymentWis
     }
     const client = await pool.connect();
     let started = new Date();
-    let deleted = 0, inserted = 0;
+    let deleted = 0, inserted = 0, rsoChanges = 0;
     try {
         await client.query('BEGIN');
+        /* RSO change audit BEFORE the DELETE so old rso_name is still visible. */
+        rsoChanges = await recordRsoChanges(client, cleaned);
         const d = await client.query(
             `DELETE FROM payments.collections WHERE invoice_date = $1::date`,
             [yyyyMMdd],
@@ -506,5 +608,6 @@ export const replaceDay = async (yyyyMMdd, rawRows = [], source = 'sp_PaymentWis
     /* Fire-and-forget matview refresh — throttled internally. */
     refreshAnalyticsCache().catch((e) =>
         console.warn('[payments-analytics] refresh after replaceDay failed:', e.message));
-    return { inserted, deleted, sp_rows: rawRows.length };
+    if (rsoChanges) console.log(`[payments-store] replaceDay ${yyyyMMdd} rso_changes=${rsoChanges}`);
+    return { inserted, deleted, rso_changes: rsoChanges, sp_rows: rawRows.length };
 };

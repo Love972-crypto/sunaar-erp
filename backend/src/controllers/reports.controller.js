@@ -106,6 +106,17 @@ export const saleSummaryPrevFY = handle(async (req) => {
     return svc.saleSummaryPrevFY({ fromDate, toDate });
 });
 
+// ─── 6) /new-customer-create-datewise ─────────────────────────────────
+export const newCustomerCreateDateWise = handle(async (req) => {
+    const fromDate = dateParam(req.body.fromDate);
+    const toDate   = dateParam(req.body.toDate);
+    if (!fromDate || !toDate) {
+        const e = new Error('fromDate and toDate are required.');
+        e.status = 400; throw e;
+    }
+    return svc.newCustomerCreateDateWise({ fromDate, toDate });
+});
+
 // ─── /catalog  — frontend reads this to render the report list ────────
 export const catalog = (req, res) => {
     res.json({
@@ -151,6 +162,14 @@ export const catalog = (req, res) => {
                 path:   '/api/reports/sale-summary-prev-fy',
                 needsDates: true,
                 datesOptional: true,
+            },
+            {
+                key:    'new-customer-create-datewise',
+                name:   'New Customers — Date-Wise (HO)',
+                desc:   'Customers newly created in the selected date range, across all branches at HO.',
+                method: 'POST',
+                path:   '/api/reports/new-customer-create-datewise',
+                needsDates: true,
             },
         ],
     });
