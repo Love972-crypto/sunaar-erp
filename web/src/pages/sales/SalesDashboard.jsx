@@ -65,11 +65,16 @@ const CAT_META = {
 const CAT_ORDER  = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
 const CAT_LABEL  = (slug) => CAT_META[slug]?.label || slug;
 const CAT_COLOR  = (slug) => CAT_META[slug]?.color || 'var(--text-muted)';
+const CARD_ACCENTS = ['var(--sapphire)', 'var(--emerald)', 'var(--gold-deep)', 'var(--ruby)'];
+const cardAccent = (index = 0) => CARD_ACCENTS[Math.max(0, index) % CARD_ACCENTS.length];
 
 /* ─── Tiny presentational components ───────────────────────────────── */
 
-/** Coloured growth pill — ▲ green / ▼ red / ▬ flat / — when no base. */
-const GrowthPill = ({ pct, size = 11 }) => {
+/** Coloured growth pill — ▲ green / ▼ red / ▬ flat / — when no base.
+ * `size` defaults to the label token (12.16px) so this never renders below
+ * the WCAG body-text minimum. Callers can override with a different token
+ * string or an explicit px number; mixing is intentional. */
+const GrowthPill = ({ pct, size = 'var(--fs-label)' }) => {
     if (pct === null || pct === undefined) {
         return <span style={{ color: 'var(--text-muted)', fontSize: size }}>— no base</span>;
     }
@@ -80,7 +85,7 @@ const GrowthPill = ({ pct, size = 11 }) => {
     const up = n > 0;
     const color = up ? 'var(--emerald)' : 'var(--ruby)';
     return (
-        <span style={{ color, fontSize: size, fontWeight: 600, fontFamily: 'var(--font)' }}>
+        <span style={{ color, fontSize: size, fontWeight: 'var(--font-weight-label)', fontFamily: 'var(--font)' }}>
             {up ? '▲' : '▼'} {Math.abs(n).toFixed(1)}%
         </span>
     );
@@ -107,6 +112,7 @@ const CategoryMixBar = ({ cats = [], height = 8 }) => {
                     className="sales-category-text__item"
                     key={row.slug}
                     role="listitem"
+                    style={{ '--sales-cat-color': CAT_COLOR(row.slug) }}
                     title={`${CAT_LABEL(row.slug)} ${row.pct.toFixed(1)}% - ${fmtRsFull(row.value)}`}
                 >
                     <strong className="sales-category-text__name">{CAT_LABEL(row.slug)}</strong>
@@ -129,10 +135,10 @@ const CategoryMixLegend = ({ cats = [], compact = false }) => (
             const c = cats.find((x) => x.slug === slug);
             if (!c || c.value <= 0) return null;
             return (
-                <span key={slug} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <span key={slug} style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1)' }}>
                     <span style={{
-                        width: 8, height: 8, borderRadius: 2, background: CAT_COLOR(slug),
-                        display: 'inline-block',
+                        width: 8, height: 8, borderRadius: 'var(--radius-dot)', background: CAT_COLOR(slug),
+                        display: 'inline-block', flexShrink: 0,
                     }} />
                     <strong style={{ color: 'var(--text)' }}>{CAT_LABEL(slug)}</strong>
                     <span title={fmtRsFull(c.value)}>{fmtRs(c.value)}</span>
@@ -157,16 +163,19 @@ const branchCode = (row) => {
     return String(row?.name || '').split('—')[0].trim();
 };
 
-/** Section header used between blocks. fontSize comes from the label
- * token (--fs-label, ~12.2px) — previously 8.5px which failed
- * accessibility (see docs/design-system/ACCESSIBILITY.md). */
+/** Section header used between blocks. Token-locked: label-sized
+ *  uppercase letterforms with the standard 0.08em letter-spacing — NEVER
+ *  the legacy 0.24em which spread letters too wide. */
 const SectionHeader = ({ accent = 'var(--text-muted)', children }) => (
     <h3 style={{
-        margin: '0 0 6px',
-        fontFamily: 'var(--font)', fontWeight: 600,
-        fontSize: 'var(--fs-label)', letterSpacing: 'var(--ls-label)',
-        textTransform: 'uppercase', color: accent,
-        lineHeight: 1.5,
+        margin: `0 0 var(--space-2)`,
+        fontFamily: 'var(--font)',
+        fontWeight: 'var(--font-weight-label)',
+        fontSize: 'var(--fs-label)',
+        letterSpacing: 'var(--ls-label)',
+        textTransform: 'uppercase',
+        color: accent,
+        lineHeight: 'var(--line-height-ui)',
     }}>{children}</h3>
 );
 
@@ -292,93 +301,128 @@ const SalesShowroomTrendCards = ({ grid, months, openBranches, onToggle }) => {
 
     const maxValue = Math.max(...rows.map((row) => Number(row.total?.value) || 0), 1);
     const rangeTotal = rows.reduce((acc, row) => acc + (Number(row.total?.value) || 0), 0);
+    const axisTicks = [maxValue, maxValue * 0.75, maxValue * 0.5, maxValue * 0.25, 0];
+    const rowKey = (row) => `${row.branchId ?? 0}::${row.code}`;
+    const monthCellsFor = (row) => (row.monthly || [])
+        .filter((m) => (months || []).includes(m.month))
+        .slice(0, 13);
+    const openRows = rows.filter((row) => openBranches[rowKey(row)]);
 
     return (
-        <div className="sales-showroom-card-grid" role="list">
-            {rows.map((row) => {
-                const key = `${row.branchId ?? 0}::${row.code}`;
-                const open = !!openBranches[key];
-                const total = Number(row.total?.value) || 0;
-                const share = Math.max(4, Math.min(100, (total / maxValue) * 100));
-                const rangeShare = rangeTotal > 0 ? (total / rangeTotal) * 100 : 0;
-                const monthCells = (row.monthly || [])
-                    .filter((m) => (months || []).includes(m.month))
-                    .slice(0, 13);
-                const maxMonthValue = Math.max(...monthCells.map((m) => Number(m.value) || 0), 1);
-                const latestMonth = monthCells.find((m) => Number(m.value) > 0) || monthCells[0];
-
-                return (
-                    <article
-                        className={`sales-showroom-card${open ? ' is-open' : ''}`}
-                        key={key}
-                        role="button"
-                        tabIndex={0}
-                        style={{ '--sales-showroom-share': `${share}%` }}
-                        onClick={() => onToggle(key)}
-                        onKeyDown={(e) => {
-                            if (e.key !== 'Enter' && e.key !== ' ') return;
-                            e.preventDefault();
-                            onToggle(key);
-                        }}
-                        aria-expanded={open}
-                        title={open ? 'Hide 13-month details' : 'Show 13-month details'}
+        <>
+            <div className="sales-trend-chart sales-showroom-chart" aria-label="Showroom sales bar chart">
+                <div className="sales-trend-chart__head">
+                    <strong>Showroom bar chart</strong>
+                    <span>Click a bar to open 13-month detail and category ratio.</span>
+                </div>
+                <div className="sales-bar-chart sales-bar-chart--showrooms">
+                    <div className="sales-bar-chart__axis" aria-hidden="true">
+                        {axisTicks.map((tick, index) => (
+                            <span key={`${tick}-${index}`}>{fmtRs(tick)}</span>
+                        ))}
+                    </div>
+                    <div
+                        className="sales-bar-chart__stage"
+                        style={{ '--sales-chart-min': `${Math.max(rows.length * 7.5, 44)}rem` }}
                     >
-                        <div className="sales-showroom-card__head">
-                            <div>
-                                <strong>{row.code}</strong>
-                                {row.name && <span>{row.name}</span>}
-                            </div>
+                        <div className="sales-bar-chart__grid" aria-hidden="true">
+                            <span />
+                            <span />
+                            <span />
+                            <span />
+                            <span />
                         </div>
-                        <div className="sales-showroom-card__total" title={fmtRsFull(total)}>{fmtRs(total)}</div>
-                        <div className="sales-showroom-card__meta">
-                            <span>{fmtN(row.total?.bills)} bills</span>
-                            <span>{fmtN(row.total?.pieces)} pcs</span>
-                        </div>
-                        <div className="sales-showroom-card__insight">
-                            <span><b>Range share</b><strong>{rangeShare.toFixed(1)}%</strong></span>
-                            <span><b>Peak scale</b><strong>{share.toFixed(0)}%</strong></span>
-                        </div>
-                        <div className="sales-showroom-card__latest">
-                            <span>Latest</span>
-                            <strong title={fmtRsFull(latestMonth?.value)}>
-                                {latestMonth ? `${prettyMonth(latestMonth.month)} - ${latestMonth.value > 0 ? fmtRs(latestMonth.value) : '-'}` : '-'}
-                            </strong>
-                        </div>
-                        <div className="sales-month-spark" aria-label="13-month trend preview">
-                            {monthCells.map((m) => {
-                                const value = Number(m.value) || 0;
+                        <div className="sales-bar-chart__bars" role="list">
+                            {rows.map((row, index) => {
+                                const key = rowKey(row);
+                                const open = !!openBranches[key];
+                                const total = Number(row.total?.value) || 0;
+                                const share = Math.max(0, Math.min(100, (total / maxValue) * 100));
+                                const rangeShare = rangeTotal > 0 ? (total / rangeTotal) * 100 : 0;
+                                const monthCells = monthCellsFor(row);
+                                const latestMonth = monthCells.find((m) => Number(m.value) > 0) || monthCells[0];
+
                                 return (
-                                    <span
-                                        key={m.month}
-                                        title={`${prettyMonth(m.month)} - ${fmtRsFull(value)}`}
-                                        style={{ '--sales-month-height': `${Math.max(8, Math.min(100, (value / maxMonthValue) * 100))}%` }}
-                                    />
+                                    <article
+                                        className={`sales-bar-chart__item sales-showroom-bar${open ? ' is-active' : ''}`}
+                                        key={key}
+                                        role="button"
+                                        tabIndex={0}
+                                        style={{
+                                            '--sales-bar-height': `${total > 0 ? Math.max(8, share) : 0}%`,
+                                            '--sales-card-accent': cardAccent(index),
+                                        }}
+                                        onClick={() => onToggle(key)}
+                                        onKeyDown={(e) => {
+                                            if (e.key !== 'Enter' && e.key !== ' ') return;
+                                            e.preventDefault();
+                                            onToggle(key);
+                                        }}
+                                        aria-expanded={open}
+                                        title={open ? 'Hide 13-month details' : 'Show 13-month details'}
+                                    >
+                                        <span className="sales-bar-chart__value" title={fmtRsFull(total)}>
+                                            <strong>{fmtRs(total)}</strong>
+                                            <em>{rangeShare.toFixed(1)}% sales</em>
+                                        </span>
+                                        <span className="sales-bar-chart__bar" aria-hidden="true">
+                                            <i />
+                                        </span>
+                                        <span className="sales-bar-chart__label">
+                                            <strong>{row.code}</strong>
+                                            <em>{row.name || `${fmtN(row.total?.bills)} bills`}</em>
+                                            <b title={fmtRsFull(latestMonth?.value)}>
+                                                {latestMonth ? `${prettyMonth(latestMonth.month)} - ${latestMonth.value > 0 ? fmtRs(latestMonth.value) : '-'}` : '-'}
+                                            </b>
+                                        </span>
+                                    </article>
                                 );
                             })}
                         </div>
-                        {open && (
-                            <div className="sales-showroom-card__mix">
-                                <div className="sales-month-strip" aria-label="13-month sale values">
+                    </div>
+                </div>
+            </div>
+
+            {!!openRows.length && (
+                <div className="sales-showroom-chart-expansions">
+                    {openRows.map((row) => {
+                        const key = rowKey(row);
+                        const monthCells = monthCellsFor(row);
+                        const total = Number(row.total?.value) || 0;
+                        const rangeShare = rangeTotal > 0 ? (total / rangeTotal) * 100 : 0;
+                        return (
+                            <section className="sales-expansion-panel" key={`open-${key}`}>
+                                <div className="sales-expansion-panel__head">
+                                    <div>
+                                        <strong>{row.code} - {row.name || 'Showroom'}</strong>
+                                        <span>{fmtN(row.total?.bills)} bills - {fmtN(row.total?.pieces)} pcs - {rangeShare.toFixed(1)}% sales share</span>
+                                    </div>
+                                    <b title={fmtRsFull(total)}>{fmtRs(total)}</b>
+                                </div>
+                                <div className="sales-month-value-grid" aria-label={`${row.code} 13-month sale values`}>
                                     {monthCells.map((m) => {
                                         const value = Number(m.value) || 0;
-                                        const pct = maxMonthValue > 0 ? (value / maxMonthValue) * 100 : 0;
                                         return (
-                                            <span key={m.month} title={`${prettyMonth(m.month)} - ${fmtRsFull(value)}`}>
+                                            <span
+                                                key={m.month}
+                                                className={value > 0 ? '' : 'is-empty'}
+                                                title={`${prettyMonth(m.month)} - ${fmtRsFull(value)}`}
+                                            >
                                                 <b>{prettyMonth(m.month)}</b>
-                                                <i aria-hidden><em style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} /></i>
                                                 <strong>{value > 0 ? fmtRs(value) : '-'}</strong>
+                                                <em>{fmtN(m.bills)} bills - {fmtN(m.pieces)} pcs</em>
                                             </span>
                                         );
                                     })}
                                 </div>
                                 <CategoryMixBar cats={row.byCategory || []} height={12} />
                                 <CategoryMixLegend cats={row.byCategory || []} />
-                            </div>
-                        )}
-                    </article>
-                );
-            })}
-        </div>
+                            </section>
+                        );
+                    })}
+                </div>
+            )}
+        </>
     );
 };
 
@@ -394,6 +438,7 @@ const SalesRsoCardList = ({ rows = [], onOpenRso }) => {
                         role={clickable ? 'button' : 'listitem'}
                         tabIndex={clickable ? 0 : undefined}
                         className={`sales-rso-card${clickable ? ' is-clickable' : ''}`}
+                        style={{ '--sales-card-accent': cardAccent(i) }}
                         onClick={() => clickable && onOpenRso?.(r.name)}
                         onKeyDown={(e) => {
                             if (!clickable || (e.key !== 'Enter' && e.key !== ' ')) return;
@@ -714,7 +759,7 @@ export const SalesDashboard = () => {
             </section>
 
             {/* Date range + reload */}
-            <section className="rise d2 sales-range-controls" style={{ marginBottom: 18 }}>
+            <section className="rise d2 sales-range-controls" style={{ marginBottom: 'var(--section-gap)' }}>
                 <SalesDateField label="From" value={from} onChange={setFrom} />
                 <SalesDateField label="To" value={to} onChange={setTo} />
                 <AppButton
@@ -742,7 +787,7 @@ export const SalesDashboard = () => {
                 return (
                     <>
                         <SectionHeader accent="var(--accent)">{headerTitle}</SectionHeader>
-                        <section className="rise d2" style={{ marginBottom: 24 }}>
+                        <section className="rise d2" style={{ marginBottom: 'var(--space-6)' }}>
                             <div className="kpi-grid sales-pulse-grid">
                                 {/* THIS */}
                                 <article className="kpi-card" style={{ borderTop: '3px solid var(--accent)' }}>
@@ -757,7 +802,7 @@ export const SalesDashboard = () => {
                                     <p className="hint" style={{ marginTop: 2 }}>
                                         {fmtN(pulse?.thisMtd?.totals?.branches)} showrooms · {fmtN(pulse?.thisMtd?.totals?.rsos)} RSOs active
                                     </p>
-                                    <div style={{ marginTop: 10 }}>
+                                    <div style={{ marginTop: 'var(--space-3)' }}>
                                         <CategoryMixBar cats={pulse?.thisMtd?.byCategory || []} height={6} />
                                     </div>
                                     <span className="sales-kpi-icon" aria-hidden><IconReports /></span>
@@ -776,7 +821,7 @@ export const SalesDashboard = () => {
                                     <p className="hint" style={{ marginTop: 2 }}>
                                         {fmtN(pulse?.lmMtd?.totals?.branches)} showrooms · {fmtN(pulse?.lmMtd?.totals?.rsos)} RSOs active
                                     </p>
-                                    <div style={{ marginTop: 10 }}>
+                                    <div style={{ marginTop: 'var(--space-3)' }}>
                                         <CategoryMixBar cats={pulse?.lmMtd?.byCategory || []} height={6} />
                                     </div>
                                     <span className="sales-kpi-icon" aria-hidden><IconCalendar /></span>
@@ -795,7 +840,7 @@ export const SalesDashboard = () => {
                                     <p className="hint" style={{ marginTop: 2 }}>
                                         {fmtN(pulse?.lyMtd?.totals?.branches)} showrooms · {fmtN(pulse?.lyMtd?.totals?.rsos)} RSOs active
                                     </p>
-                                    <div style={{ marginTop: 10 }}>
+                                    <div style={{ marginTop: 'var(--space-3)' }}>
                                         <CategoryMixBar cats={pulse?.lyMtd?.byCategory || []} height={6} />
                                     </div>
                                     <span className="sales-kpi-icon" aria-hidden><IconClock /></span>
@@ -803,9 +848,9 @@ export const SalesDashboard = () => {
                             </div>
 
                 {/* Per-category MoM + YoY growth strip */}
-                <div className="panel" style={{ marginTop: 14, padding: 14 }}>
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase',
-                                  letterSpacing: '0.24em', marginBottom: 10, fontWeight: 600 }}>
+                <div className="panel" style={{ marginTop: 'var(--space-3)', padding: 'var(--card-pad-sm)' }}>
+                    <div style={{ fontSize: 'var(--fs-label)', color: 'var(--text-muted)', textTransform: 'uppercase',
+                                  letterSpacing: 'var(--ls-label)', marginBottom: 'var(--space-3)', fontWeight: 600 }}>
                         Category-level growth ({isRange ? 'range value' : 'MTD value'})
                     </div>
                     <div style={{
@@ -819,23 +864,23 @@ export const SalesDashboard = () => {
                             const share = Number(t?.pct || 0);
                             return (
                                 <div key={slug} style={{
-                                    padding: '10px 12px', border: '1px solid var(--border)',
-                                    borderRadius: 8, background: 'var(--bg-soft)',
+                                    padding: 'var(--card-pad-sm)', border: '1px solid var(--border)',
+                                    borderRadius: 'var(--radius-md)', background: 'var(--bg-soft)',
                                 }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 'var(--space-1-5)' }}>
                                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                                            <span style={{ width: 10, height: 10, borderRadius: 2, background: CAT_COLOR(slug) }} />
+                                            <span style={{ width: 10, height: 10, borderRadius: 'var(--radius-dot)', background: CAT_COLOR(slug) }} />
                                             <strong style={{ fontSize: 13 }}>{CAT_LABEL(slug)}</strong>
                                         </span>
                                         <span style={{
-                                            fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999,
+                                            fontSize: 'var(--fs-label)', fontWeight: 700, padding: 'var(--space-1) var(--space-2)', borderRadius: 'var(--radius-pill)',
                                             background: 'rgba(42, 29, 16, 0.06)', color: 'var(--text-muted)',
                                             fontFamily: 'var(--font)', fontVariantNumeric: 'tabular-nums',
                                         }} title={`${share.toFixed(1)}% of MTD total`}>
                                             {share.toFixed(1)}%
                                         </span>
                                     </div>
-                                    <div style={{ fontSize: 16, fontWeight: 700, fontFamily: 'var(--font)', marginBottom: 4 }}
+                                    <div style={{ fontSize: 'var(--fs-body)', fontWeight: 700, fontFamily: 'var(--font)', marginBottom: 4 }}
                                          title={fmtRsFull(t?.value)}>
                                         {fmtRs(t?.value)}
                                     </div>
@@ -853,19 +898,19 @@ export const SalesDashboard = () => {
                     Cuts out the inflation when new showrooms opened in between.
                     Wrapped in a min-height shell so it doesn't pop-in and push
                     everything below when pulse data arrives. */}
-                <div style={{ minHeight: 140, marginTop: 14 }}>
+                <div style={{ minHeight: 140, marginTop: 'var(--space-3)' }}>
                 {pulse?.comparable && (
-                    <div className="panel" style={{ padding: 14, background: 'var(--surface-2)' }}>
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase',
-                                      letterSpacing: '0.24em', marginBottom: 4, fontWeight: 600 }}>
+                    <div className="panel" style={{ padding: 'var(--card-pad-sm)', background: 'var(--surface-2)' }}>
+                        <div style={{ fontSize: 'var(--fs-label)', color: 'var(--text-muted)', textTransform: 'uppercase',
+                                      letterSpacing: 'var(--ls-label)', marginBottom: 4, fontWeight: 600 }}>
                             Fair growth (only old showrooms counted)
                         </div>
                         <div className="sales-compare-grid">
-                            <div style={{ padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg-soft)' }}>
-                                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
+                            <div style={{ padding: 'var(--card-pad-sm)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', background: 'var(--bg-soft)' }}>
+                                <div style={{ fontSize: 'var(--fs-label)', color: 'var(--text-muted)', marginBottom: 4 }}>
                                     MoM · {pulse.comparable.mom.branchCount} showrooms in both windows
                                 </div>
-                                <div style={{ fontSize: 15, fontWeight: 700, fontFamily: 'var(--font)' }}>
+                                <div style={{ fontSize: 'var(--fs-body-sm)', fontWeight: 'var(--font-weight-heading)', fontFamily: 'var(--font)' }}>
                                     <span title={fmtRsFull(pulse.comparable.mom.thisMtd.value)}>{fmtRs(pulse.comparable.mom.thisMtd.value)}</span>
                                     <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> vs </span>
                                     <span title={fmtRsFull(pulse.comparable.mom.lmMtd.value)}>{fmtRs(pulse.comparable.mom.lmMtd.value)}</span>
@@ -874,11 +919,11 @@ export const SalesDashboard = () => {
                                     <GrowthPill pct={pulse.comparable.mom.growth.value} size={13} />
                                 </div>
                             </div>
-                            <div style={{ padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg-soft)' }}>
-                                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
+                            <div style={{ padding: 'var(--card-pad-sm)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', background: 'var(--bg-soft)' }}>
+                                <div style={{ fontSize: 'var(--fs-label)', color: 'var(--text-muted)', marginBottom: 4 }}>
                                     YoY · {pulse.comparable.yoy.branchCount} showrooms in both windows
                                 </div>
-                                <div style={{ fontSize: 15, fontWeight: 700, fontFamily: 'var(--font)' }}>
+                                <div style={{ fontSize: 'var(--fs-body-sm)', fontWeight: 'var(--font-weight-heading)', fontFamily: 'var(--font)' }}>
                                     <span title={fmtRsFull(pulse.comparable.yoy.thisMtd.value)}>{fmtRs(pulse.comparable.yoy.thisMtd.value)}</span>
                                     <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> vs </span>
                                     <span title={fmtRsFull(pulse.comparable.yoy.lyMtd.value)}>{fmtRs(pulse.comparable.yoy.lyMtd.value)}</span>
@@ -900,7 +945,7 @@ export const SalesDashboard = () => {
             {/* 2.  YESTERDAY + TODAY snapshot with main-cat ratio          */}
             {/* ═══════════════════════════════════════════════════════════ */}
             <SectionHeader>Daily Showroom Mix ({prettyDate(daily?.date || dailyDate)} vs {prettyDate(daily?.compareDate || prevDateYMD(dailyDate))})</SectionHeader>
-            <section id="daily-showroom-mix" className="rise d2 panel sales-daily-mix-panel" style={{ marginBottom: 24 }}>
+            <section id="daily-showroom-mix" className="rise d2 panel sales-daily-mix-panel" style={{ marginBottom: 'var(--space-6)' }}>
                 <div className="panel-head sales-daily-head">
                     <div>
                         <h3>Showroom Mix</h3>
@@ -928,7 +973,7 @@ export const SalesDashboard = () => {
                             {fmtRs(daily?.selectedDay?.totals?.value)}
                         </div>
                         <p className="hint">{fmtN(daily?.selectedDay?.totals?.bills)} bills · {fmtN(daily?.selectedDay?.totals?.pieces)} pieces · avg <span title={fmtRsFull(daily?.selectedDay?.totals?.avgTicket)}>{fmtRs(daily?.selectedDay?.totals?.avgTicket)}</span></p>
-                        <div style={{ marginTop: 10 }}>
+                        <div style={{ marginTop: 'var(--space-3)' }}>
                             <CategoryMixBar cats={daily?.selectedDay?.byCategory || []} height={10} />
                             <CategoryMixLegend cats={daily?.selectedDay?.byCategory || []} />
                         </div>
@@ -940,7 +985,7 @@ export const SalesDashboard = () => {
                             {fmtRs(daily?.previousDay?.totals?.value)}
                         </div>
                         <p className="hint">{fmtN(daily?.previousDay?.totals?.bills)} bills · {fmtN(daily?.previousDay?.totals?.pieces)} pieces · avg <span title={fmtRsFull(daily?.previousDay?.totals?.avgTicket)}>{fmtRs(daily?.previousDay?.totals?.avgTicket)}</span></p>
-                        <div style={{ marginTop: 10 }}>
+                        <div style={{ marginTop: 'var(--space-3)' }}>
                             <CategoryMixBar cats={daily?.previousDay?.byCategory || []} height={10} />
                             <CategoryMixLegend cats={daily?.previousDay?.byCategory || []} />
                         </div>
@@ -1035,7 +1080,7 @@ export const SalesDashboard = () => {
             {/* ═══════════════════════════════════════════════════════════ */}
             {/* 3.  DATE-WISE TREND — one row per date in picked from/to    */}
             {/* ═══════════════════════════════════════════════════════════ */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
+            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
                 <div className="panel-head">
                     <h3>Date-wise Trend ({prettyDate(from)} to {prettyDate(to)})</h3>
                     <p>One row per date in the picked range. Newest first. Re-runs when the From / To picker changes.</p>
@@ -1047,6 +1092,7 @@ export const SalesDashboard = () => {
                         titleFor={(row) => prettyDate(row.date)}
                         valueFor={(row) => row.value}
                         valueLabelFor={(row) => fmtRs(row.value)}
+                        scaleLabelFor={(value) => fmtRs(value)}
                         metaFor={(row) => `${fmtN(row.pieces)} pcs · ${fmtN(row.bills)} bills`}
                         noteFor={(row) => `avg ${fmtRs(row.avgTicket)}`}
                         isActive={(row) => !!openDates[row.date]}
@@ -1116,14 +1162,14 @@ export const SalesDashboard = () => {
                                         {isOpen && (
                                             <tr style={{ background: 'var(--bg-soft)' }}>
                                                 <td colSpan={5}>
-                                                    <div style={{ padding: '8px 6px 12px' }}>
+                                                    <div style={{ padding: 'var(--space-2) var(--space-2) var(--space-3)' }}>
                                                         <div style={{ fontSize: 'var(--fs-label)', color: 'var(--text-muted)',
                                                                        textTransform: 'uppercase', letterSpacing: 'var(--ls-label)',
                                                                        marginBottom: 8, fontWeight: 600 }}>
                                                             {prettyDate(d.date)} — showroom breakdown
                                                         </div>
                                                         {detail?.busy ? (
-                                                            <div style={{ padding: '6px 4px', fontSize: 11, color: 'var(--text-muted)' }}>
+                                                            <div style={{ padding: 'var(--space-2) var(--space-1)', fontSize: 'var(--fs-label)', color: 'var(--text-muted)' }}>
                                                                 Loading showroom breakdown…
                                                             </div>
                                                         ) : detail?.branches?.length ? (
@@ -1177,7 +1223,7 @@ export const SalesDashboard = () => {
                                                                                             )}
                                                                                             {chips.map((c) => (
                                                                                                 <span key={c.slug} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                                                                                    <span style={{ width: 7, height: 7, borderRadius: 2, background: CAT_COLOR(c.slug) }} />
+                                                                                                    <span style={{ width: 7, height: 7, borderRadius: 'var(--radius-dot)', background: CAT_COLOR(c.slug) }} />
                                                                                                     <strong>{c.label}</strong>
                                                                                                     <span style={{ color: 'var(--text-muted)' }}>{c.pct.toFixed(1)}%</span>
                                                                                                 </span>
@@ -1192,7 +1238,7 @@ export const SalesDashboard = () => {
                                                                 </table>
                                                             </div>
                                                         ) : (
-                                                            <div style={{ padding: '6px 4px', fontSize: 11, color: 'var(--text-muted)' }}>
+                                                            <div style={{ padding: 'var(--space-2) var(--space-1)', fontSize: 'var(--fs-label)', color: 'var(--text-muted)' }}>
                                                                 {detail?.error ? 'Could not load breakdown.' : 'No showroom data for this date.'}
                                                             </div>
                                                         )}
@@ -1226,7 +1272,7 @@ export const SalesDashboard = () => {
             {/* ═══════════════════════════════════════════════════════════ */}
             {/* 4.  13-MONTH TREND — expandable per month + TOTAL footer    */}
             {/* ═══════════════════════════════════════════════════════════ */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
+            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
                 <div className="panel-head">
                     <h3>Monthly Trend (13 months)</h3>
                     <p>Click a month for main-category mix + showroom breakdown. Rolled-up total at the bottom.</p>
@@ -1238,6 +1284,7 @@ export const SalesDashboard = () => {
                         titleFor={(row) => prettyMonth(row.month)}
                         valueFor={(row) => row.value}
                         valueLabelFor={(row) => fmtRs(row.value)}
+                        scaleLabelFor={(value) => fmtRs(value)}
                         metaFor={(row) => `${fmtN(row.pieces)} pcs · ${fmtN(row.bills)} bills`}
                         noteFor={(row) => `avg ${fmtRs(row.avgTicket)}`}
                         isActive={(row) => !!openMonths[row.month]}
@@ -1302,7 +1349,7 @@ export const SalesDashboard = () => {
                                         {open && (
                                             <tr style={{ background: 'var(--bg-soft)' }}>
                                                 <td colSpan={5}>
-                                                    <div style={{ padding: '8px 6px 12px' }}>
+                                                    <div style={{ padding: 'var(--space-2) var(--space-2) var(--space-3)' }}>
                                                         <div style={{ fontSize: 'var(--fs-label)', color: 'var(--text-muted)',
                                                                        textTransform: 'uppercase', letterSpacing: 'var(--ls-label)',
                                                                        marginBottom: 8, fontWeight: 600 }}>
@@ -1346,7 +1393,7 @@ export const SalesDashboard = () => {
             {/* ═══════════════════════════════════════════════════════════ */}
             {/* 5.  SHOWROOM × 13-month GRID (expandable with cat ratio)    */}
             {/* ═══════════════════════════════════════════════════════════ */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
+            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
                 <div className="panel-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                     <div>
                         <h3>Showroom Trend (last 13 months)</h3>
@@ -1451,7 +1498,7 @@ export const SalesDashboard = () => {
                                         {open && (
                                             <tr className="sales-grid-expand" style={{ background: 'var(--bg-soft)' }}>
                                                 <td colSpan={gridMonths.length + 2}>
-                                                    <div style={{ padding: '8px 6px 12px' }}>
+                                                    <div style={{ padding: 'var(--space-2) var(--space-2) var(--space-3)' }}>
                                                         <SalesShowroomTrendExpand
                                                             from={from}
                                                             to={to}
@@ -1490,12 +1537,12 @@ export const SalesDashboard = () => {
             {/* ═══════════════════════════════════════════════════════════ */}
             {/* 6.  RSO LEADERBOARD with category-mix bar                   */}
             {/* ═══════════════════════════════════════════════════════════ */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
+            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
                 <div className="panel-head">
                     <h3>RSO Performance — with category mix</h3>
                     <p>Who sold how much in the selected range. Each row shows their gold / diamond / pjws / others split.</p>
                 </div>
-                <div className="report-controls" style={{ marginBottom: 12, alignItems: 'flex-end' }}>
+                <div className="report-controls" style={{ marginBottom: 'var(--space-3)', alignItems: 'flex-end' }}>
                     <SalesSortControl value={rsSortBy} onChange={setRsSortBy} />
                     <div className="sales-toolbar-search">
                         <AppInput
@@ -1583,9 +1630,9 @@ export const SalesDashboard = () => {
                                                 {r.currentBranch ? (
                                                     <span title={r.currentBranch.name || r.currentBranch.code}
                                                           style={{
-                                                              display: 'inline-block', padding: '2px 7px',
-                                                              background: 'var(--bg-deep)', borderRadius: 4,
-                                                              fontSize: 11, fontWeight: 600,
+                                                              display: 'inline-block', padding: 'var(--space-1) var(--space-2)',
+                                                              background: 'var(--bg-deep)', borderRadius: 'var(--radius-xs)',
+                                                              fontSize: 'var(--fs-label)', fontWeight: 600,
                                                           }}>{r.currentBranch.code}</span>
                                                 ) : <span style={{ color: 'var(--text-muted)' }}>—</span>}
                                             </td>

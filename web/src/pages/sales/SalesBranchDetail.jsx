@@ -79,9 +79,9 @@ const CategoryMixLegend = ({ cats = [] }) => (
             const c = cats.find((x) => x.slug === slug);
             if (!c || c.value <= 0) return null;
             return (
-                <span key={slug} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <span style={{ width: 8, height: 8, borderRadius: 2,
-                                   background: CAT_COLOR(slug), display: 'inline-block' }} />
+                <span key={slug} style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1)' }}>
+                    <span style={{ width: 8, height: 8, borderRadius: 'var(--radius-dot)',
+                                   background: CAT_COLOR(slug), display: 'inline-block', flexShrink: 0 }} />
                     <strong style={{ color: 'var(--text)' }}>{CAT_LABEL(slug)}</strong>
                     <span title={fmtRsFull(c.value)}>{fmtRs(c.value)}</span>
                     <span>·</span>
@@ -195,7 +195,7 @@ export const SalesBranchDetail = () => {
                 <div className="label"><IconCircle size={11}/> &nbsp;Sales - Showroom Profile</div>
                 <h1 className="name">
                     {decodeURIComponent(code || '')}
-                    {data?.name && <span style={{ color: 'var(--text-muted)', fontWeight: 400, marginLeft: 10 }}>— {data.name}</span>}
+                    {data?.name && <span style={{ color: 'var(--text-muted)', fontWeight: 400, marginLeft: 'var(--space-3)' }}>— {data.name}</span>}
                 </h1>
                 <p className="tag">
                     Showroom-level pulse — 13-month trend with main-category mix, top RSOs at this branch,
@@ -203,7 +203,7 @@ export const SalesBranchDetail = () => {
                 </p>
             </section>
 
-            <section className="rise d2 sales-range-controls" style={{ marginBottom: 18 }}>
+            <section className="rise d2 sales-range-controls" style={{ marginBottom: 'var(--section-gap)' }}>
                 <SalesDateField label="From" value={from} onChange={setFrom} />
                 <SalesDateField label="To" value={to} onChange={setTo} />
                 <AppButton variant="ghost" size="sm" onClick={load} loading={busy} icon={<IconRotate size={13}/>}>
@@ -211,7 +211,7 @@ export const SalesBranchDetail = () => {
                 </AppButton>
             </section>
 
-            <section className="kpi-grid rise d2" style={{ marginBottom: 18 }}>
+            <section className="kpi-grid rise d2" style={{ marginBottom: 'var(--section-gap)' }}>
                 <article className="kpi-card">
                     <div className="label">Sale value</div>
                     <div className="value" title={fmtRsFull(data?.totals?.value)}>{fmtRs(data?.totals?.value)}</div>
@@ -250,18 +250,18 @@ export const SalesBranchDetail = () => {
 </article>
             </section>
 
-            <section className="rise d2 panel" style={{ marginBottom: 18 }}>
+            <section className="rise d2 panel" style={{ marginBottom: 'var(--section-gap)' }}>
                 <div className="panel-head">
                     <h3>Category Mix ({prettyDate(from)} to {prettyDate(to)})</h3>
                     <p>Gold / Diamond / PJWS / Others split for this showroom.</p>
                 </div>
-                <div style={{ padding: '6px 4px 4px' }}>
+                <div style={{ padding: 'var(--space-2) var(--space-1) var(--space-1)' }}>
                     <CategoryMixBar cats={data?.byCategory || []} height={14} />
                     <CategoryMixLegend cats={data?.byCategory || []} />
                 </div>
             </section>
 
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
+            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
                 <div className="panel-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
                     <div>
                         <h3>13-Month Trend</h3>
@@ -279,6 +279,7 @@ export const SalesBranchDetail = () => {
                     titleFor={(row) => prettyMonth(row.month)}
                     valueFor={(row) => row.value}
                     valueLabelFor={(row) => fmtRs(row.value)}
+                    scaleLabelFor={(value) => fmtRs(value)}
                     metaFor={(row) => `${fmtN(row.pieces)} pcs · ${fmtN(row.bills)} bills`}
                     noteFor={(row) => 'category mix'}
                     isActive={(row) => !!openMonths[row.month]}
@@ -312,11 +313,11 @@ export const SalesBranchDetail = () => {
                                             <td className="num" title={fmtRsFull(t.value)}>{fmtRs(t.value)}</td>
                                         </tr>
                                         {open && (
-                                            <tr style={{ background: '#fafbfc' }}>
+                                            <tr style={{ background: 'var(--color-row-alt)' }}>
                                                 <td colSpan={4}>
-                                                    <div style={{ padding: '8px 6px 12px' }}>
-                                                        <div style={{ fontSize: 11, color: 'var(--text-muted)',
-                                                                       textTransform: 'uppercase', letterSpacing: '0.2em',
+                                                    <div style={{ padding: 'var(--space-2) var(--space-2) var(--space-3)' }}>
+                                                        <div style={{ fontSize: 'var(--fs-label)', color: 'var(--text-muted)',
+                                                                       textTransform: 'uppercase', letterSpacing: 'var(--ls-label)',
                                                                        marginBottom: 8, fontWeight: 600 }}>
                                                             {prettyMonth(t.month)} — category mix
                                                         </div>
@@ -335,7 +336,7 @@ export const SalesBranchDetail = () => {
                         </tbody>
                         {trendWithTotal.list.length > 0 && (
                             <tfoot>
-                                <tr style={{ background: '#f8fafc', fontWeight: 700 }}>
+                                <tr style={{ background: 'var(--color-canvas-subtle)', fontWeight: 'var(--font-weight-heading)' }}>
                                     <td><strong>TOTAL (13 months)</strong></td>
                                     <td className="num">{fmtN(trendWithTotal.total.pieces)}</td>
                                     <td className="num">{fmtN(trendWithTotal.total.bills)}</td>
@@ -348,7 +349,7 @@ export const SalesBranchDetail = () => {
             </section>
 
             {/* Top RSOs at this branch — clickable to RSO detail */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
+            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
                 <div className="panel-head">
                     <h3>RSO Performance (this branch)</h3>
                     <p>Top sellers at this showroom in the selected range. Click an RSO for their 13-month profile.</p>
@@ -389,7 +390,7 @@ export const SalesBranchDetail = () => {
             </section>
 
             {/* Sub-category mix */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
+            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
                 <div className="panel-head">
                     <h3>Product Mix (sub-category)</h3>
                     <p>What this showroom sells most of.</p>

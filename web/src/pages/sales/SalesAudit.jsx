@@ -218,7 +218,7 @@ export const SalesAudit = () => {
             </section>
 
             {/* Filters */}
-            <section className="rise d2 report-controls sales-audit-filters" style={{ marginBottom: 14 }}>
+            <section className="rise d2 report-controls sales-audit-filters" style={{ marginBottom: 'var(--space-3)' }}>
                 <SalesDateField label="From" value={from} onChange={setFrom} />
                 <SalesDateField label="To" value={to} onChange={setTo} />
                 <label className="date-field" style={{ minWidth: 240, flex: 1 }}>
@@ -230,7 +230,7 @@ export const SalesAudit = () => {
                     </div>
                 </label>
                 <button className="btn btn-ghost" onClick={() => load(page)} disabled={busy}
-                        style={{ padding: '11px 16px', fontSize: 11 }}>
+                        style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 11 }}>
                     <IconRotate size={13}/> {busy ? 'Loading…' : 'Reload'}
                 </button>
                 {allowExport && (
@@ -241,7 +241,7 @@ export const SalesAudit = () => {
             </section>
 
             {/* Status filter chips */}
-            <section className="rise d2 sales-audit-status" style={{ marginBottom: 18 }}>
+            <section className="rise d2 sales-audit-status" style={{ marginBottom: 'var(--section-gap)' }}>
                 <div className="seg-toggle">
                     <button type="button"
                             className={`seg-btn ${statusFilter === 'active' ? 'is-on' : ''}`}
@@ -266,7 +266,7 @@ export const SalesAudit = () => {
                 </div>
             </section>
             {/* Headline KPI strip */}
-            <section className="kpi-grid rise d2" style={{ marginBottom: 18 }}>
+            <section className="kpi-grid rise d2" style={{ marginBottom: 'var(--section-gap)' }}>
                 <article className="kpi-card">
                     <div className="label">Total bills with changes</div>
                     <div className="value">{fmtN(head.total_groups)}</div>
@@ -294,7 +294,7 @@ export const SalesAudit = () => {
             </section>
 
             {/* Audit table */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
+            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
                 <div className="panel-head">
                     <h3>
                         {statusFilter === 'active'   ? 'Active changes (needs review)' :
@@ -307,7 +307,7 @@ export const SalesAudit = () => {
                 {busy && !data && <div className="empty">Loading audit log…</div>}
                 {data && (
                     <>
-                        <div className="result-meta" style={{ marginBottom: 8 }}>
+                        <div className="result-meta" style={{ marginBottom: 'var(--space-2)' }}>
                             <span><strong>{fmtN(data.total)}</strong> groups</span>
                             {dQ && <span>matching "{dQ}"</span>}
                             <span>Showing {data.rows?.length || 0} on this page</span>
@@ -341,9 +341,9 @@ export const SalesAudit = () => {
                                                     <td>{r.tagid}</td>
                                                     <td>
                                                         <span style={{
-                                                            display: 'inline-block', padding: '2px 7px',
-                                                            background: '#f1f5f9', borderRadius: 4,
-                                                            fontSize: 11, fontWeight: 600,
+                                                            display: 'inline-block', padding: 'var(--space-1) var(--space-2)',
+                                                            background: 'var(--color-canvas-very-subtle)', borderRadius: 'var(--radius-xs)',
+                                                            fontSize: 'var(--fs-label)', fontWeight: 'var(--font-weight-label)',
                                                         }}>{r.branch_code || '—'}</span>
                                                     </td>
                                                     <td><span style={{ color: 'var(--danger)', fontWeight: 600 }}>{r.first_old_rso || '(unset)'}</span></td>
@@ -356,10 +356,10 @@ export const SalesAudit = () => {
                                                             <button type="button"
                                                                     onClick={() => toggleDetail(r)}
                                                                     style={{
-                                                                        padding: '4px 8px', fontSize: 11,
+                                                                        padding: 'var(--space-1) var(--space-2)', fontSize: 'var(--fs-label)',
                                                                         background: 'transparent',
                                                                         border: '1px solid var(--border)',
-                                                                        borderRadius: 4, cursor: 'pointer',
+                                                                        borderRadius: 'var(--radius-xs)', cursor: 'pointer',
                                                                     }}>
                                                                 {isExpanded ? 'Hide' : 'Detail'}
                                                             </button>
@@ -368,9 +368,9 @@ export const SalesAudit = () => {
                                                                         disabled={busyRow === key}
                                                                         onClick={() => setNoteFor({ key, note: '' })}
                                                                         style={{
-                                                                            padding: '4px 8px', fontSize: 11,
+                                                                            padding: 'var(--space-1) var(--space-2)', fontSize: 'var(--fs-label)',
                                                                             background: 'var(--success)', color: 'var(--text-inv)',
-                                                                            border: 'none', borderRadius: 4,
+                                                                            border: 'none', borderRadius: 'var(--radius-xs)',
                                                                             cursor: 'pointer',
                                                                         }}>
                                                                     <IconCheck size={11}/> Mark Reviewed
@@ -381,9 +381,9 @@ export const SalesAudit = () => {
                                                                         disabled={busyRow === key}
                                                                         onClick={() => unmarkReviewed(r)}
                                                                         style={{
-                                                                            padding: '4px 8px', fontSize: 11,
+                                                                            padding: 'var(--space-1) var(--space-2)', fontSize: 'var(--fs-label)',
                                                                             background: 'transparent', color: 'var(--text-muted)',
-                                                                            border: '1px solid var(--border)', borderRadius: 4,
+                                                                            border: '1px solid var(--border)', borderRadius: 'var(--radius-xs)',
                                                                             cursor: 'pointer',
                                                                         }}>
                                                                     <IconX size={11}/> Undo review
@@ -393,27 +393,27 @@ export const SalesAudit = () => {
                                                     </td>
                                                 </tr>
                                                 {showNoteInput && (
-                                                    <tr style={{ background: '#fffbf2' }}>
+                                                    <tr style={{ background: 'var(--color-accent-soft)' }}>
                                                         <td colSpan={10}>
-                                                            <div style={{ padding: '10px 8px', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                                                            <div style={{ padding: 'var(--space-3) var(--space-2)', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                                                                 <span style={{ fontSize: 12 }}>Reason / note (optional):</span>
                                                                 <input type="text"
                                                                        value={noteFor.note}
                                                                        onChange={(e) => setNoteFor({ ...noteFor, note: e.target.value })}
-                                                                       style={{ flex: 1, minWidth: 240, padding: '6px 10px', border: '1px solid var(--border)', borderRadius: 4 }}
+                                                                       style={{ flex: 1, minWidth: 240, padding: 'var(--space-1-5) var(--space-3)', border: 'var(--app-border-width) solid var(--border)', borderRadius: 'var(--radius-xs)' }}
                                                                        placeholder="e.g. Manager approved transfer to Avinash"
                                                                        autoFocus />
                                                                 <button type="button"
                                                                         disabled={busyRow === key}
                                                                         onClick={() => markReviewed(r, noteFor.note || null)}
                                                                         className="btn btn-ghost"
-                                                                        style={{ padding: '7px 14px', fontSize: 11, background: 'var(--success)', color: 'var(--text-inv)' }}>
+                                                                        style={{ padding: 'var(--space-2) var(--space-4)', fontSize: 'var(--fs-label)', background: 'var(--success)', color: 'var(--text-inv)' }}>
                                                                     {busyRow === key ? 'Saving…' : 'Save review'}
                                                                 </button>
                                                                 <button type="button"
                                                                         onClick={() => setNoteFor(null)}
                                                                         className="btn btn-ghost"
-                                                                        style={{ padding: '7px 14px', fontSize: 11 }}>
+                                                                        style={{ padding: 'var(--space-2) var(--space-4)', fontSize: 11 }}>
                                                                     Cancel
                                                                 </button>
                                                             </div>
@@ -421,9 +421,9 @@ export const SalesAudit = () => {
                                                     </tr>
                                                 )}
                                                 {isExpanded && (
-                                                    <tr style={{ background: '#fafbfc' }}>
+                                                    <tr style={{ background: 'var(--color-row-alt)' }}>
                                                         <td colSpan={10}>
-                                                            <div style={{ padding: '10px 12px', fontSize: 12, color: 'var(--text-muted)' }}>
+                                                            <div style={{ padding: 'var(--card-pad-sm)', fontSize: 'var(--fs-label)', color: 'var(--text-muted)' }}>
                                                                 <div><strong>First detected:</strong> {fmtTime(r.first_detected)}</div>
                                                                 <div><strong>Last detected:</strong> {fmtTime(r.last_detected)}</div>
                                                                 <div><strong>Total flips:</strong> {r.flips}</div>
@@ -455,7 +455,7 @@ export const SalesAudit = () => {
                                                                 )}
                                                                 {r.reviewed_at && (
                                                                     <>
-                                                                        <div style={{ marginTop: 6 }}>
+                                                                        <div style={{ marginTop: 'var(--space-1-5)' }}>
                                                                             <strong>Reviewed by:</strong> {r.reviewer_name || '—'} at {fmtTime(r.reviewed_at)}
                                                                         </div>
                                                                         {r.review_note && <div><strong>Note:</strong> {r.review_note}</div>}

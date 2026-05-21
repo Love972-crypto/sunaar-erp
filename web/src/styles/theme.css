@@ -66,6 +66,8 @@
     --color-surface-muted: var(--color-neutral-25);
     --color-surface-raised: var(--color-neutral-0);
     --color-surface-inset: var(--color-neutral-100);
+    --color-row-alt: #fafbfc;                  /* alternate-row gray for tables (sales reporting) */
+    --color-canvas-very-subtle: #f1f5f9;       /* very subtle gray for inline panels / expand rows */
     --color-border: var(--color-neutral-200);
     --color-border-strong: var(--color-neutral-300);
     --color-border-interactive: rgba(15, 102, 89, 0.28);
@@ -124,6 +126,7 @@
     /* Spacing scale: components may only use these tokens or aliases. */
     --space-0: 0;
     --space-1: 0.25rem;
+    --space-1-5: 0.375rem;     /* 6px — between-tokens gap for tight indicators */
     --space-2: 0.5rem;
     --space-3: 0.75rem;
     --space-4: 1rem;
@@ -155,11 +158,12 @@
     --touch-target-min: 2.75rem;
 
     /* Radius */
-    --radius-xs: 0.25rem;
-    --radius-sm: 0.375rem;
-    --radius-md: 0.5rem;
-    --radius-lg: 0.5rem;
-    --radius-xl: 0.75rem;
+    --radius-dot: 2px;          /* tiny indicator dots (category swatches) */
+    --radius-xs: 0.25rem;        /* 4px */
+    --radius-sm: 0.375rem;       /* 6px */
+    --radius-md: 0.5rem;         /* 8px */
+    --radius-lg: 0.5rem;         /* 8px (alias) */
+    --radius-xl: 0.75rem;        /* 12px */
     --radius-pill: 999px;
 
     /* Elevation and layer priority */
@@ -261,6 +265,8 @@
     --color-surface-muted: #16211f;
     --color-surface-raised: #1a2623;
     --color-surface-inset: #0d1413;
+    --color-row-alt: #131c1a;                  /* dark alternate row */
+    --color-canvas-very-subtle: #0e1614;       /* very subtle dark inset */
     --color-border: rgba(226, 235, 232, 0.12);
     --color-border-strong: rgba(226, 235, 232, 0.2);
     --color-border-interactive: rgba(94, 194, 180, 0.42);

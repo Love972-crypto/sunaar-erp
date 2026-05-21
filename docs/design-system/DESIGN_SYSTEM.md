@@ -28,15 +28,30 @@ Google Font.** No exceptions.
 
 ### Weight scale
 
+Values below match `web/src/styles/theme.css`. **Do not edit this table
+without also updating theme.css and verifying visually** — these are the
+single source of truth that downstream pages copy from.
+
 ```css
---fw-regular:        400;  /* body text */
---fw-body:           500;  /* dense body / table cells */
---fw-label:          650;  /* form labels, KPI labels */
---fw-button:         750;  /* button text */
---fw-card-title:     750;  /* card headings */
---fw-section-title:  800;  /* section headings */
---fw-page-title:     850;  /* page title */
+--font-weight-regular:  400;  /* body text */
+--font-weight-body:     450;  /* dense body / table cells */
+--font-weight-label:    600;  /* form labels, KPI labels (uppercase) */
+--font-weight-control:  650;  /* form controls, buttons */
+--font-weight-heading:  700;  /* card / section headings */
+--font-weight-display:  760;  /* page title / hero numbers */
 ```
+
+Legacy `--fw-*` aliases (still recognised in shared.css for back-compat):
+
+| Alias | Resolves to |
+|---|---|
+| `--fw-regular`        | `--font-weight-regular` (400) |
+| `--fw-body`           | `--font-weight-body` (450) |
+| `--fw-label`          | `--font-weight-label` (600) |
+| `--fw-button`         | `--font-weight-control` (650) |
+| `--fw-card-title`     | `--font-weight-heading` (700) |
+| `--fw-section-title`  | `--font-weight-heading` (700) |
+| `--fw-page-title`     | `--font-weight-display` (760) |
 
 ### Size scale (rem-based, scales with root)
 
@@ -59,10 +74,10 @@ Google Font.** No exceptions.
 ### Line-height
 
 ```css
---lh-tight:  1.08;  /* display numbers */
---lh-title:  1.16;  /* headings */
---lh-body:   1.52;  /* paragraph text */
---lh-ui:     1.25;  /* UI labels, buttons */
+--line-height-tight:  1.08;  /* display numbers */
+--line-height-title:  1.16;  /* headings */
+--line-height-body:   1.5;   /* paragraph text */
+--line-height-ui:     1.25;  /* UI labels, buttons */
 ```
 
 ### Letter-spacing

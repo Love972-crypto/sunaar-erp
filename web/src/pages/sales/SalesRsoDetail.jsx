@@ -82,9 +82,9 @@ const CategoryMixLegend = ({ cats = [] }) => (
             const c = cats.find((x) => x.slug === slug);
             if (!c || c.value <= 0) return null;
             return (
-                <span key={slug} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <span style={{ width: 8, height: 8, borderRadius: 2,
-                                   background: CAT_COLOR(slug), display: 'inline-block' }} />
+                <span key={slug} style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1)' }}>
+                    <span style={{ width: 8, height: 8, borderRadius: 'var(--radius-dot)',
+                                   background: CAT_COLOR(slug), display: 'inline-block', flexShrink: 0 }} />
                     <strong style={{ color: 'var(--text)' }}>{CAT_LABEL(slug)}</strong>
                     <span title={fmtRsFull(c.value)}>{fmtRs(c.value)}</span>
                     <span>·</span>
@@ -226,7 +226,7 @@ export const SalesRsoDetail = () => {
             </section>
 
             {/* Date range */}
-            <section className="rise d2 sales-range-controls" style={{ marginBottom: 18 }}>
+            <section className="rise d2 sales-range-controls" style={{ marginBottom: 'var(--section-gap)' }}>
                 <SalesDateField label="From" value={from} onChange={setFrom} />
                 <SalesDateField label="To" value={to} onChange={setTo} />
                 <AppButton variant="ghost" size="sm" onClick={load} loading={busy} icon={<IconRotate size={13}/>}>
@@ -235,7 +235,7 @@ export const SalesRsoDetail = () => {
             </section>
 
             {/* Hero KPIs */}
-            <section className="kpi-grid rise d2" style={{ marginBottom: 18 }}>
+            <section className="kpi-grid rise d2" style={{ marginBottom: 'var(--section-gap)' }}>
                 <article className="kpi-card">
                     <div className="label">Sale value</div>
                     <div className="value" title={fmtRsFull(data?.totals?.value)}>{fmtRs(data?.totals?.value)}</div>
@@ -275,19 +275,19 @@ export const SalesRsoDetail = () => {
             </section>
 
             {/* Main-cat mix bar for the range */}
-            <section className="rise d2 panel" style={{ marginBottom: 18 }}>
+            <section className="rise d2 panel" style={{ marginBottom: 'var(--section-gap)' }}>
                 <div className="panel-head">
                     <h3>Category Mix ({prettyDate(from)} to {prettyDate(to)})</h3>
                     <p>Gold / Diamond / PJWS / Others split for the selected range.</p>
                 </div>
-                <div style={{ padding: '6px 4px 4px' }}>
+                <div style={{ padding: 'var(--space-2) var(--space-1) var(--space-1)' }}>
                     <CategoryMixBar cats={data?.byCategory || []} height={14} />
                     <CategoryMixLegend cats={data?.byCategory || []} />
                 </div>
             </section>
 
             {/* 13-month trend — expandable per month */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
+            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
                 <div className="panel-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
                     <div>
                         <h3>13-Month Trend</h3>
@@ -305,6 +305,7 @@ export const SalesRsoDetail = () => {
                     titleFor={(row) => prettyMonth(row.month)}
                     valueFor={(row) => row.value}
                     valueLabelFor={(row) => fmtRs(row.value)}
+                    scaleLabelFor={(value) => fmtRs(value)}
                     metaFor={(row) => `${fmtN(row.pieces)} pcs · ${fmtN(row.bills)} bills`}
                     noteFor={(row) => 'category mix'}
                     isActive={(row) => !!openMonths[row.month]}
@@ -338,11 +339,11 @@ export const SalesRsoDetail = () => {
                                             <td className="num" title={fmtRsFull(t.value)}>{fmtRs(t.value)}</td>
                                         </tr>
                                         {open && (
-                                            <tr style={{ background: '#fafbfc' }}>
+                                            <tr style={{ background: 'var(--color-row-alt)' }}>
                                                 <td colSpan={4}>
-                                                    <div style={{ padding: '8px 6px 12px' }}>
-                                                        <div style={{ fontSize: 11, color: 'var(--text-muted)',
-                                                                       textTransform: 'uppercase', letterSpacing: '0.2em',
+                                                    <div style={{ padding: 'var(--space-2) var(--space-2) var(--space-3)' }}>
+                                                        <div style={{ fontSize: 'var(--fs-label)', color: 'var(--text-muted)',
+                                                                       textTransform: 'uppercase', letterSpacing: 'var(--ls-label)',
                                                                        marginBottom: 8, fontWeight: 600 }}>
                                                             {prettyMonth(t.month)} — category mix
                                                         </div>
@@ -361,7 +362,7 @@ export const SalesRsoDetail = () => {
                         </tbody>
                         {trendWithTotal.list.length > 0 && (
                             <tfoot>
-                                <tr style={{ background: '#f8fafc', fontWeight: 700 }}>
+                                <tr style={{ background: 'var(--color-canvas-subtle)', fontWeight: 'var(--font-weight-heading)' }}>
                                     <td><strong>TOTAL (13 months)</strong></td>
                                     <td className="num">{fmtN(trendWithTotal.total.pieces)}</td>
                                     <td className="num">{fmtN(trendWithTotal.total.bills)}</td>
@@ -393,7 +394,7 @@ export const SalesRsoDetail = () => {
                 const toggleMaster = (slug) =>
                     setOpenMasters((m) => ({ ...m, [slug]: !m[slug] }));
                 return (
-                    <section className="rise d3 panel" style={{ marginBottom: 18 }}>
+                    <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
                         <div className="panel-head">
                             <h3>Product Mix (master category)</h3>
                             <p>Click a category to drill into its sub-categories (Finger Ring, Chain, etc.).</p>
@@ -424,7 +425,7 @@ export const SalesRsoDetail = () => {
                                                     <td>
                                                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--accent)' }}>
                                                             {hasData ? <IconExpand open={isOpen} /> : <span style={{ width: 14 }} />}
-                                                            <span style={{ width: 10, height: 10, borderRadius: 2, background: CAT_COLOR(slug) }} />
+                                                            <span style={{ width: 10, height: 10, borderRadius: 'var(--radius-dot)', background: CAT_COLOR(slug) }} />
                                                             <strong style={{ color: 'var(--text)' }}>{CAT_LABEL(slug)}</strong>
                                                         </span>
                                                     </td>
@@ -434,15 +435,15 @@ export const SalesRsoDetail = () => {
                                                     <td className="num">{Number(mc.pct || 0).toFixed(1)}%</td>
                                                 </tr>
                                                 {isOpen && childs.length > 0 && (
-                                                    <tr style={{ background: '#fafbfc' }}>
+                                                    <tr style={{ background: 'var(--color-row-alt)' }}>
                                                         <td colSpan={5}>
-                                                            <div style={{ padding: '8px 6px 12px' }}>
+                                                            <div style={{ padding: 'var(--space-2) var(--space-2) var(--space-3)' }}>
                                                                 <div style={{ fontSize: 9.5, color: 'var(--text-muted)',
-                                                                              textTransform: 'uppercase', letterSpacing: '0.22em',
+                                                                              textTransform: 'uppercase', letterSpacing: 'var(--ls-label)',
                                                                               marginBottom: 8, fontWeight: 600 }}>
                                                                     {CAT_LABEL(slug)} — sub-category breakdown · {childs.length} item(s)
                                                                 </div>
-                                                                <table className="data-table" style={{ background: '#fff' }}>
+                                                                <table className="data-table" style={{ background: 'var(--color-surface)' }}>
                                                                     <thead>
                                                                         <tr>
                                                                             <th>Sub-category</th>
@@ -481,7 +482,7 @@ export const SalesRsoDetail = () => {
                                     })}
                                 </tbody>
                                 <tfoot>
-                                    <tr style={{ background: '#f8fafc', fontWeight: 700 }}>
+                                    <tr style={{ background: 'var(--color-canvas-subtle)', fontWeight: 'var(--font-weight-heading)' }}>
                                         <td><strong>TOTAL</strong></td>
                                         <td className="num">{fmtN(data?.totals?.pieces)}</td>
                                         <td className="num">{fmtN(data?.totals?.bills)}</td>

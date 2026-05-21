@@ -73,8 +73,9 @@ const CAT_ORDER = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
 const CAT_LABEL = (slug) => CAT_META[slug]?.label || slug;
 const CAT_COLOR = (slug) => CAT_META[slug]?.color || 'var(--text-muted)';
 
-/* Growth pill (same palette as dashboard). */
-const GrowthPill = ({ pct, size = 11 }) => {
+/* Growth pill (same palette as dashboard). Token-locked sizes so it
+ * never renders below the WCAG accessibility floor (12px). */
+const GrowthPill = ({ pct, size = 'var(--fs-label)' }) => {
     if (pct === null || pct === undefined) {
         return <span style={{ color: 'var(--text-muted)', fontSize: size }}>— no base</span>;
     }
@@ -84,19 +85,25 @@ const GrowthPill = ({ pct, size = 11 }) => {
     }
     const up = n > 0;
     return (
-        <span style={{ color: up ? 'var(--success)' : 'var(--danger)', fontSize: size, fontWeight: 600, fontFamily: 'var(--font)' }}>
+        <span style={{ color: up ? 'var(--success)' : 'var(--danger)', fontSize: size, fontWeight: 'var(--font-weight-label)', fontFamily: 'var(--font)' }}>
             {up ? '▲' : '▼'} {Math.abs(n).toFixed(1)}%
         </span>
     );
 };
 
+/** Section header — was previously 8.5px which fails WCAG. Locked to
+ *  the label token (~12.2px) and standard --ls-label (0.08em) instead
+ *  of the legacy 0.22em which spread letters way too wide. */
 const SectionHeader = ({ accent = 'var(--text-muted)', children }) => (
     <h3 style={{
-        margin: '0 0 6px',
-        fontFamily: 'var(--font)', fontWeight: 600,
-        fontSize: 8.5, letterSpacing: '0.22em',
-        textTransform: 'uppercase', color: accent,
-        lineHeight: 1.5,
+        margin: `0 0 var(--space-2)`,
+        fontFamily: 'var(--font)',
+        fontWeight: 'var(--font-weight-label)',
+        fontSize: 'var(--fs-label)',
+        letterSpacing: 'var(--ls-label)',
+        textTransform: 'uppercase',
+        color: accent,
+        lineHeight: 'var(--line-height-ui)',
     }}>{children}</h3>
 );
 
@@ -141,10 +148,10 @@ const CategoryMixLegend = ({ cats = [] }) => (
             const c = cats.find((x) => x.slug === slug);
             if (!c || c.value <= 0) return null;
             return (
-                <span key={slug} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <span key={slug} style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1)' }}>
                     <span style={{
-                        width: 8, height: 8, borderRadius: 2, background: CAT_COLOR(slug),
-                        display: 'inline-block',
+                        width: 8, height: 8, borderRadius: 'var(--radius-dot)', background: CAT_COLOR(slug),
+                        display: 'inline-block', flexShrink: 0,
                     }} />
                     <strong style={{ color: 'var(--text)' }}>{CAT_LABEL(slug)}</strong>
                     <span title={fmtRsFull(c.value)}>{fmtRs(c.value)}</span>
@@ -474,7 +481,7 @@ export const SalesCategory = () => {
                 <p className="tag">{meta.desc} CEO pulse, 13-month trend, showroom breakdown.</p>
             </section>
 
-            <section className="rise d2 sales-range-controls" style={{ marginBottom: 18 }}>
+            <section className="rise d2 sales-range-controls" style={{ marginBottom: 'var(--section-gap)' }}>
                 <SalesDateField label="From" value={from} onChange={setFrom} />
                 <SalesDateField label="To" value={to} onChange={setTo} />
                 <AppButton variant="ghost" size="sm" onClick={loadCore} loading={busy} icon={<IconRotate size={13}/>}>
@@ -494,7 +501,7 @@ export const SalesCategory = () => {
                 return (
                     <>
                         <SectionHeader accent="var(--accent)">{headerTitle}</SectionHeader>
-                        <section className="rise d2" style={{ marginBottom: 24 }}>
+                        <section className="rise d2" style={{ marginBottom: 'var(--space-6)' }}>
                             <div className="kpi-grid sales-pulse-grid">
                                 <article className="kpi-card" style={{ borderTop: `3px solid ${meta.color}` }}>
                                     <div className="label">{thisLabel} ({prettyDate(pulse?.thisMtd?.window?.from)} to {prettyDate(pulse?.thisMtd?.window?.to)})</div>
@@ -542,16 +549,16 @@ export const SalesCategory = () => {
 
                 {pulse?.comparable && (
                     <div className="panel" style={{ marginTop: 'var(--space-3)', padding: 'var(--card-pad-sm)', background: 'var(--surface)' }}>
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase',
-                                      letterSpacing: '0.24em', marginBottom: 4, fontWeight: 600 }}>
+                        <div style={{ fontSize: 'var(--fs-label)', color: 'var(--text-muted)', textTransform: 'uppercase',
+                                      letterSpacing: 'var(--ls-label)', marginBottom: 4, fontWeight: 600 }}>
                             Fair growth (only old showrooms counted)
                         </div>
                         <div className="sales-compare-grid">
                             <div style={{ padding: 'var(--card-pad-sm)', border: 'var(--app-border-width) solid var(--glass-border)', borderRadius: 'var(--r-control)', background: 'var(--surface)' }}>
-                                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
+                                <div style={{ fontSize: 'var(--fs-label)', color: 'var(--text-muted)', marginBottom: 4 }}>
                                     MoM · {pulse.comparable.mom.branchCount} showrooms
                                 </div>
-                                <div style={{ fontSize: 15, fontWeight: 700, fontFamily: 'var(--font)' }}>
+                                <div style={{ fontSize: 'var(--fs-body-sm)', fontWeight: 'var(--font-weight-heading)', fontFamily: 'var(--font)' }}>
                                     <span title={fmtRsFull(pulse.comparable.mom.thisMtd.value)}>{fmtRs(pulse.comparable.mom.thisMtd.value)}</span>
                                     <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> vs </span>
                                     <span title={fmtRsFull(pulse.comparable.mom.lmMtd.value)}>{fmtRs(pulse.comparable.mom.lmMtd.value)}</span>
@@ -561,10 +568,10 @@ export const SalesCategory = () => {
                                 </div>
                             </div>
                             <div style={{ padding: 'var(--card-pad-sm)', border: 'var(--app-border-width) solid var(--glass-border)', borderRadius: 'var(--r-control)', background: 'var(--surface)' }}>
-                                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
+                                <div style={{ fontSize: 'var(--fs-label)', color: 'var(--text-muted)', marginBottom: 4 }}>
                                     YoY · {pulse.comparable.yoy.branchCount} showrooms
                                 </div>
-                                <div style={{ fontSize: 15, fontWeight: 700, fontFamily: 'var(--font)' }}>
+                                <div style={{ fontSize: 'var(--fs-body-sm)', fontWeight: 'var(--font-weight-heading)', fontFamily: 'var(--font)' }}>
                                     <span title={fmtRsFull(pulse.comparable.yoy.thisMtd.value)}>{fmtRs(pulse.comparable.yoy.thisMtd.value)}</span>
                                     <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> vs </span>
                                     <span title={fmtRsFull(pulse.comparable.yoy.lyMtd.value)}>{fmtRs(pulse.comparable.yoy.lyMtd.value)}</span>
@@ -585,7 +592,7 @@ export const SalesCategory = () => {
                 cards inside the Daily Showroom Mix block below — no duplicate. */}
 
             <SectionHeader>Daily Showroom Mix ({prettyDate(daily?.date || dailyDate)} vs {prettyDate(daily?.compareDate || prevDateYMD(dailyDate))})</SectionHeader>
-            <section className="rise d2 panel sales-daily-mix-panel" style={{ marginBottom: 24 }}>
+            <section className="rise d2 panel sales-daily-mix-panel" style={{ marginBottom: 'var(--space-6)' }}>
                 <div className="panel-head sales-daily-head">
                     <div>
                         <h3>Showroom Mix</h3>
@@ -594,7 +601,7 @@ export const SalesCategory = () => {
                     <div className="sales-range-controls sales-inline-date-controls">
                         <SalesDateField label="Date" value={dailyDate} onChange={setDailyDate} />
                         <button className="btn btn-ghost" onClick={() => loadDaily(dailyDate)} disabled={busyDaily}
-                                style={{ padding: '11px 16px', fontSize: 11 }}>
+                                style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--fs-label)' }}>
                             <IconRotate size={13}/> {busyDaily ? 'Loading...' : 'Refresh'}
                         </button>
                     </div>
@@ -707,7 +714,7 @@ export const SalesCategory = () => {
 
             {/* 13-MONTH TREND for this category — pieces / bills / value /
                 avg ticket / NW (g) for gold-plain & pjws & others, Carat for diamond. */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
+            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
                 <div className="panel-head">
                     <h3>Monthly Trend (13 months) — {meta.label}</h3>
                     <p>Click a month for showroom breakdown. Rolled-up total at the bottom.</p>
@@ -719,6 +726,7 @@ export const SalesCategory = () => {
                         titleFor={(row) => prettyMonth(row.month)}
                         valueFor={(row) => row.value}
                         valueLabelFor={(row) => fmtRs(row.value)}
+                        scaleLabelFor={(value) => fmtRs(value)}
                         metaFor={(row) => `${fmtN(row.pieces)} pcs · ${fmtN(row.bills)} bills`}
                         noteFor={(row) => `${weightLabel}: ${fmtWeight(weightOf(row))}`}
                         isActive={(row) => !!openMonths[row.month]}
@@ -775,11 +783,11 @@ export const SalesCategory = () => {
                                             <td className="num">{fmtWeight(weightOf(t))}</td>
                                         </tr>
                                         {open && (
-                                            <tr style={{ background: '#fafbfc' }}>
+                                            <tr style={{ background: 'var(--color-row-alt)' }}>
                                                 <td colSpan={6}>
-                                                    <div style={{ padding: '8px 6px 12px' }}>
+                                                    <div style={{ padding: 'var(--space-2) var(--space-2) var(--space-3)' }}>
                                                         <div style={{ fontSize: 9.5, color: 'var(--text-muted)',
-                                                                       textTransform: 'uppercase', letterSpacing: '0.22em',
+                                                                       textTransform: 'uppercase', letterSpacing: 'var(--ls-label)',
                                                                        marginBottom: 8, fontWeight: 600 }}>
                                                             {prettyMonth(t.month)} — breakdown
                                                         </div>
@@ -804,7 +812,7 @@ export const SalesCategory = () => {
                         </tbody>
                         {trendWithTotal.list.length > 0 && (
                             <tfoot>
-                                <tr style={{ background: '#f8fafc', fontWeight: 700 }}>
+                                <tr style={{ background: 'var(--color-canvas-subtle)', fontWeight: 'var(--font-weight-heading)' }}>
                                     <td><strong>TOTAL (13 months)</strong></td>
                                     <td className="num">{fmtN(trendWithTotal.total.pieces)}</td>
                                     <td className="num">{fmtN(trendWithTotal.total.bills)}</td>
@@ -820,7 +828,7 @@ export const SalesCategory = () => {
             </section>
 
             {/* SHOWROOM 13-month grid (cat-scoped) — clickable code → branch detail */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
+            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
                 <div className="panel-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                     <div>
                         <h3>Showroom Trend (last 13 months) — {meta.label}</h3>
@@ -910,9 +918,9 @@ export const SalesCategory = () => {
                                             </td>
                                         </tr>
                                         {open && (
-                                            <tr className="sales-grid-expand" style={{ background: '#fafbfc' }}>
+                                            <tr className="sales-grid-expand" style={{ background: 'var(--color-row-alt)' }}>
                                                 <td colSpan={gridMonths.length + 2}>
-                                                    <div style={{ padding: '8px 6px 12px' }}>
+                                                    <div style={{ padding: 'var(--space-2) var(--space-2) var(--space-3)' }}>
                                                         <SalesShowroomTrendExpand
                                                             from={from}
                                                             to={to}
@@ -934,7 +942,7 @@ export const SalesCategory = () => {
                         </tbody>
                         {grid?.monthlyTotals?.length > 0 && (
                             <tfoot>
-                                <tr style={{ background: '#f1f5f9', fontWeight: 700 }}>
+                                <tr style={{ background: 'var(--color-canvas-very-subtle)', fontWeight: 'var(--font-weight-heading)' }}>
                                     <td><strong>TOTAL</strong></td>
                                     {grid.monthlyTotals.map((m) => (
                                         <td key={m.month} className="num" title={fmtRsFull(m.value)}>{fmtRs(m.value)}</td>
@@ -950,7 +958,7 @@ export const SalesCategory = () => {
 
             {/* Karat profile (when present) */}
             {range?.karats?.length > 0 && (
-                <section className="rise d3 panel" style={{ marginBottom: 18 }}>
+                <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
                     <div className="panel-head">
                         <h3>Karat / Material Profile</h3>
                         <p>Sales by raw material grade (22 KT, 18 KT, etc.).</p>
@@ -1037,20 +1045,20 @@ export const SalesCategory = () => {
             />
 
             {/* Tag-level drill-down */}
-            <section className="rise d3 panel" style={{ marginBottom: 18 }}>
+            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
                 <div className="panel-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
                     <div>
                         <h3>Tag-level Sales Drill-down</h3>
                         <p>Every line item — bill, tag, RSO, vendor, prices.</p>
                     </div>
                     <button className="btn btn-ghost" onClick={() => setShowTx((s) => !s)}
-                            style={{ padding: '9px 16px', fontSize: 11 }}>
+                            style={{ padding: 'var(--space-2) var(--space-4)', fontSize: 'var(--fs-label)' }}>
                         {showTx ? 'Hide table' : 'Show table'}
                     </button>
                 </div>
                 {showTx && (
                     <>
-                        <div className="report-controls" style={{ marginBottom: 12, alignItems: 'flex-end' }}>
+                        <div className="report-controls" style={{ marginBottom: 'var(--space-3)', alignItems: 'flex-end' }}>
                             <label className="date-field" style={{ flex: 2, minWidth: 220 }}>
                                 <span>Search</span>
                                 <div className="search-control">
@@ -1060,7 +1068,7 @@ export const SalesCategory = () => {
                                 </div>
                             </label>
                             <button className="btn btn-ghost" onClick={() => loadTx(txPage)} disabled={busyTx}
-                                    style={{ padding: '11px 16px', fontSize: 11 }}>
+                                    style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--fs-label)' }}>
                                 <IconRotate size={13}/> {busyTx ? 'Loading…' : 'Reload'}
                             </button>
                             {allowExport && (
@@ -1144,12 +1152,12 @@ const PaginatedSection = ({
     onRowClick, rowClickableWhen,
     showCurrentBranch = false,
 }) => (
-    <section className="rise d3 panel" style={{ marginBottom: 18 }}>
+    <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
         <div className="panel-head">
             <h3>{title}</h3>
             <p>{desc}</p>
         </div>
-        <div className="report-controls" style={{ marginBottom: 12, alignItems: 'flex-end' }}>
+        <div className="report-controls" style={{ marginBottom: 'var(--space-3)', alignItems: 'flex-end' }}>
             <SalesSortControl value={sortBy} onChange={setSortBy} />
             <div className="sales-toolbar-search">
                 <AppInput
@@ -1161,7 +1169,7 @@ const PaginatedSection = ({
                 />
             </div>
             <button className="btn btn-ghost" onClick={onReload} disabled={busy}
-                    style={{ padding: '11px 16px', fontSize: 11 }}>
+                    style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--fs-label)' }}>
                 <IconRotate size={13}/> {busy ? 'Loading…' : 'Reload'}
             </button>
             {allowExport && (
@@ -1219,9 +1227,9 @@ const PaginatedSection = ({
                                                 {r.currentBranch ? (
                                                     <span title={r.currentBranch.name || r.currentBranch.code}
                                                           style={{
-                                                              display: 'inline-block', padding: '2px 7px',
-                                                              background: '#f1f5f9', borderRadius: 4,
-                                                              fontSize: 11, fontWeight: 600,
+                                                              display: 'inline-block', padding: 'var(--space-1) var(--space-2)',
+                                                              background: 'var(--color-canvas-very-subtle)', borderRadius: 'var(--radius-xs)',
+                                                              fontSize: 'var(--fs-label)', fontWeight: 600,
                                                           }}>{r.currentBranch.code}</span>
                                                 ) : <span style={{ color: 'var(--text-muted)' }}>—</span>}
                                             </td>

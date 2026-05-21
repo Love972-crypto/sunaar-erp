@@ -629,7 +629,7 @@
 .app-filter-drawer {
     position: fixed;
     inset: 0;
-    z-index: var(--app-drawer-z);
+    z-index: var(--z-drawer);
 }
 
 .app-filter-drawer__backdrop {
@@ -2584,116 +2584,6 @@
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
 }
 
-.stock-category-card-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cols-card-min)), 1fr));
-    gap: var(--grid-gap);
-}
-
-.stock-category-card {
-    display: grid;
-    gap: var(--space-4);
-    min-width: 0;
-    padding: var(--card-pad-sm);
-    color: var(--text);
-    text-decoration: none;
-    background: var(--glass-fill-soft);
-    border: var(--app-border-width) solid var(--glass-border);
-    border-radius: var(--r-card);
-    transition:
-        border-color var(--duration-base) var(--ease-ios),
-        transform var(--duration-slow) var(--ease-ios),
-        background var(--duration-base) var(--ease-ios);
-}
-
-.stock-category-card:hover {
-    color: var(--text);
-    background: var(--gold-soft);
-    border-color: var(--glass-border-hi);
-    transform: translateY(calc(var(--space-1) * -1));
-}
-
-.stock-category-card:focus-visible {
-    outline: 2px solid var(--gold);
-    outline-offset: 3px;
-}
-
-.stock-category-card__head,
-.stock-category-card__stats {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    min-width: 0;
-}
-
-.stock-category-card__icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: var(--control-height-sm);
-    height: var(--control-height-sm);
-    color: var(--gold-deep);
-    background: var(--gold-soft);
-    border: var(--app-border-width) solid var(--glass-border-hi);
-    border-radius: var(--r-control);
-    flex: 0 0 auto;
-}
-
-.stock-category-card__title {
-    min-width: 0;
-    color: var(--text);
-    font-family: var(--font);
-    font-size: var(--fs-body-sm);
-    font-weight: var(--fw-card-title);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.stock-category-card__cta {
-    margin-left: auto;
-    color: var(--gold-deep);
-    font-family: var(--font);
-    font-size: var(--fs-label);
-    font-weight: var(--fw-label);
-    letter-spacing: var(--ls-label);
-    text-transform: uppercase;
-    white-space: nowrap;
-}
-
-.stock-category-card__stats {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-.stock-category-card__stats span {
-    display: grid;
-    gap: var(--space-1);
-    min-width: 0;
-}
-
-.stock-category-card__stats strong {
-    color: var(--text);
-    font-family: var(--font);
-    font-size: var(--fs-card-title);
-    font-weight: var(--fw-page-title);
-    line-height: var(--lh-title);
-    font-variant-numeric: tabular-nums;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.stock-category-card__stats em,
-.stock-category-empty {
-    color: var(--text-muted);
-    font-family: var(--font);
-    font-size: var(--fs-label);
-    font-style: normal;
-    font-weight: var(--fw-label);
-    letter-spacing: var(--ls-label);
-    text-transform: uppercase;
-}
-
 .stock-age-meter {
     display: grid;
     gap: var(--space-2);
@@ -3415,7 +3305,6 @@
     }
 
     .stock-overview-kpi-grid,
-    .stock-category-card-grid,
     .stock-overview-skeleton__grid {
         grid-template-columns: minmax(0, 1fr);
         gap: var(--space-3);
@@ -3439,10 +3328,6 @@
     .stock-category-panel,
     .stock-report-panel {
         padding: var(--card-pad-sm);
-    }
-
-    .stock-category-card__stats {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
     .stock-age-meter__row {
@@ -3513,8 +3398,7 @@
 }
 
 @media (max-width: 22.5rem) {
-    .stock-breakdown-strip,
-    .stock-category-card__stats {
+    .stock-breakdown-strip {
         grid-template-columns: minmax(0, 1fr);
     }
 }
@@ -4220,36 +4104,6 @@
     -webkit-box-orient: vertical;
 }
 
-.stock-category-card-grid {
-    align-items: stretch;
-}
-
-.stock-category-card {
-    grid-template-rows: auto auto minmax(0, 1fr);
-    min-height: calc(var(--control-height-lg) * 5.25);
-}
-
-.stock-category-card__head {
-    align-self: start;
-}
-
-.stock-category-card__stats {
-    align-items: start;
-}
-
-.stock-category-card__stats span {
-    align-content: start;
-}
-
-.stock-category-card__stats strong {
-    white-space: nowrap;
-}
-
-.stock-category-card .stock-age-meter,
-.stock-category-empty {
-    align-self: end;
-}
-
 .stock-drill-toolbar {
     display: grid !important;
     grid-template-columns: auto minmax(0, 1fr);
@@ -4366,10 +4220,6 @@
     .stock-last-run-pill {
         width: 100%;
         justify-self: stretch;
-    }
-
-    .stock-category-card {
-        min-height: 0;
     }
 
     .stock-category-kpi .stock-overview-kpi__copy strong {
@@ -4786,198 +4636,6 @@
 
     .entity-filter__foot .app-button {
         width: 100%;
-    }
-}
-
-/* Stock Overview: readable "By category" cards. */
-.stock-overview-page .stock-category-card-grid {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--cols-card-min) + var(--space-4))), 1fr));
-    align-items: stretch;
-}
-
-.stock-overview-page .stock-category-card {
-    --stock-category-accent: var(--emerald);
-    --stock-category-tint: color-mix(in srgb, var(--emerald) 8%, var(--surface));
-    --stock-category-track: color-mix(in srgb, var(--emerald) 10%, var(--bg-deep));
-    grid-template-rows: auto auto minmax(calc(var(--control-height-lg) * 2.4), 1fr);
-    min-height: calc(var(--control-height-lg) * 6.2);
-    gap: var(--space-3);
-    background: linear-gradient(180deg, var(--glass-fill-strong), var(--stock-category-tint));
-    border-color: color-mix(in srgb, var(--stock-category-accent) 24%, var(--glass-border));
-    box-shadow: inset 0 1px 0 var(--glass-rim-top), var(--shadow-card);
-}
-
-.stock-overview-page .stock-category-card[data-tone="gold-plain"] {
-    --stock-category-accent: var(--gold-deep);
-    --stock-category-tint: color-mix(in srgb, var(--gold-soft) 22%, var(--surface));
-    --stock-category-track: color-mix(in srgb, var(--gold-soft) 34%, var(--bg-deep));
-}
-
-.stock-overview-page .stock-category-card[data-tone="diamond"] {
-    --stock-category-accent: var(--emerald);
-    --stock-category-tint: color-mix(in srgb, var(--emerald) 8%, var(--surface));
-    --stock-category-track: color-mix(in srgb, var(--emerald) 12%, var(--bg-deep));
-}
-
-.stock-overview-page .stock-category-card[data-tone="pjws"] {
-    --stock-category-accent: var(--sapphire);
-    --stock-category-tint: color-mix(in srgb, var(--sapphire) 8%, var(--surface));
-    --stock-category-track: color-mix(in srgb, var(--sapphire) 12%, var(--bg-deep));
-}
-
-.stock-overview-page .stock-category-card[data-tone="other"] {
-    --stock-category-accent: var(--text-muted);
-    --stock-category-tint: color-mix(in srgb, var(--surface-3) 42%, var(--surface));
-    --stock-category-track: color-mix(in srgb, var(--surface-3) 56%, var(--bg-deep));
-}
-
-.stock-overview-page .stock-category-card:hover {
-    background: linear-gradient(180deg, var(--surface), var(--stock-category-tint));
-    border-color: color-mix(in srgb, var(--stock-category-accent) 44%, var(--glass-border));
-}
-
-.stock-overview-page .stock-category-card__head {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: var(--space-3);
-    width: 100%;
-}
-
-.stock-overview-page .stock-category-card__icon {
-    color: var(--stock-category-accent);
-    background: color-mix(in srgb, var(--stock-category-accent) 10%, var(--surface));
-    border-color: color-mix(in srgb, var(--stock-category-accent) 28%, var(--glass-border));
-}
-
-.stock-overview-page .stock-category-card__title {
-    font-size: var(--fs-body);
-    line-height: var(--lh-ui);
-}
-
-.stock-overview-page .stock-category-card__cta {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    margin-left: 0;
-    padding: var(--space-1) var(--space-2);
-    color: var(--stock-category-accent);
-    background: color-mix(in srgb, var(--stock-category-accent) 8%, var(--surface));
-    border: var(--app-border-width) solid color-mix(in srgb, var(--stock-category-accent) 22%, var(--glass-border));
-    border-radius: var(--r-pill);
-}
-
-.stock-overview-page .stock-category-card__stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: stretch;
-    gap: var(--space-2);
-}
-
-.stock-overview-page .stock-category-card__stat {
-    display: grid;
-    align-content: center;
-    gap: var(--space-1);
-    min-width: 0;
-    min-height: var(--control-height-lg);
-    padding: var(--space-2) var(--space-3);
-    background: color-mix(in srgb, var(--surface) 84%, var(--stock-category-tint));
-    border: var(--app-border-width) solid var(--glass-border);
-    border-radius: var(--r-control);
-    box-shadow: inset 0 1px 0 var(--glass-rim-top);
-}
-
-.stock-overview-page .stock-category-card__stat.is-value {
-    grid-column: 1 / -1;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: end;
-}
-
-.stock-overview-page .stock-category-card__stat.is-value em {
-    justify-self: end;
-    align-self: center;
-}
-
-.stock-overview-page .stock-category-card__stats strong {
-    overflow: visible;
-    color: var(--text);
-    font-size: var(--fs-body);
-    line-height: var(--lh-ui);
-    text-overflow: clip;
-    white-space: normal;
-    overflow-wrap: anywhere;
-}
-
-.stock-overview-page .stock-category-card__stat.is-value strong {
-    font-size: var(--fs-card-title);
-}
-
-.stock-overview-page .stock-category-card__stats em {
-    line-height: var(--lh-ui);
-    white-space: nowrap;
-}
-
-.stock-overview-page .stock-category-card .stock-age-meter {
-    align-self: stretch;
-    padding: var(--space-3);
-    background: color-mix(in srgb, var(--surface) 82%, var(--stock-category-tint));
-    border: var(--app-border-width) solid var(--glass-border);
-    border-radius: var(--r-control);
-    box-shadow: inset 0 1px 0 var(--glass-rim-top);
-}
-
-.stock-overview-page .stock-category-card .stock-age-meter__row {
-    grid-template-columns: minmax(var(--space-20), auto) minmax(0, 1fr) minmax(var(--space-10), auto);
-}
-
-.stock-overview-page .stock-category-card .stock-age-meter progress,
-.stock-overview-page .stock-category-card .stock-age-meter progress::-webkit-progress-bar {
-    background: var(--stock-category-track);
-}
-
-.stock-overview-page .stock-category-card .stock-category-empty {
-    display: grid;
-    align-self: stretch;
-    align-content: center;
-    min-height: calc(var(--control-height-lg) * 2.4);
-    padding: var(--space-3);
-    color: var(--text-muted);
-    background: color-mix(in srgb, var(--surface) 86%, var(--stock-category-tint));
-    border: var(--app-border-width) dashed color-mix(in srgb, var(--stock-category-accent) 24%, var(--glass-border));
-    border-radius: var(--r-control);
-    line-height: var(--lh-ui);
-}
-
-@media (max-width: 47.9375rem) {
-    .stock-overview-page .stock-category-card {
-        grid-template-rows: auto auto auto;
-        min-height: 0;
-    }
-
-    .stock-overview-page .stock-category-card__head {
-        grid-template-columns: auto minmax(0, 1fr);
-    }
-
-    .stock-overview-page .stock-category-card__cta {
-        grid-column: 1 / -1;
-        justify-self: start;
-    }
-
-    .stock-overview-page .stock-category-card .stock-age-meter__row {
-        grid-template-columns: minmax(var(--space-16), auto) minmax(0, 1fr) minmax(var(--space-10), auto);
-    }
-}
-
-@media (max-width: 22.5rem) {
-    .stock-overview-page .stock-category-card__stats,
-    .stock-overview-page .stock-category-card__stat.is-value {
-        grid-template-columns: minmax(0, 1fr);
-    }
-
-    .stock-overview-page .stock-category-card__stat.is-value {
-        grid-column: auto;
-    }
-
-    .stock-overview-page .stock-category-card__stat.is-value em {
-        justify-self: start;
     }
 }
 
@@ -5423,6 +5081,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
+    justify-content: center;
     gap: var(--space-1) var(--space-3);
     min-width: 0;
     margin-top: var(--space-2);
@@ -5433,11 +5092,17 @@
 }
 
 .sales-page .sales-category-text__item {
+    --sales-cat-color: var(--emerald);
     display: inline-flex;
     align-items: baseline;
     gap: var(--space-1);
     min-width: 0;
     max-width: 100%;
+    min-height: var(--control-height-sm);
+    padding-inline: var(--space-2);
+    background: color-mix(in srgb, var(--sales-cat-color) 9%, var(--surface));
+    border: var(--app-border-width) solid color-mix(in srgb, var(--sales-cat-color) 20%, var(--glass-border));
+    border-radius: var(--r-pill);
 }
 
 .sales-page .sales-category-text__name {
@@ -5445,7 +5110,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--text);
+    color: color-mix(in srgb, var(--sales-cat-color) 76%, var(--ink));
     font-weight: var(--fw-label);
 }
 
@@ -5460,12 +5125,12 @@
 }
 
 .sales-page .sales-category-text__metrics strong {
-    color: var(--text);
+    color: color-mix(in srgb, var(--sales-cat-color) 76%, var(--ink));
     font-weight: var(--fw-label);
 }
 
 .sales-page .sales-category-text__metrics b {
-    color: var(--text-soft);
+    color: color-mix(in srgb, var(--sales-cat-color) 58%, var(--text-soft));
     font-weight: var(--fw-body);
 }
 
@@ -5479,9 +5144,18 @@
 }
 
 .sales-page .kpi-card .sales-category-text {
+    justify-content: start;
     padding-top: var(--space-2);
     border-top: var(--app-border-width) solid color-mix(in srgb, var(--text-inv) 18%, transparent);
     color: color-mix(in srgb, var(--text-inv) 78%, transparent) !important;
+}
+
+.sales-page .kpi-card .sales-category-text__item {
+    min-height: auto;
+    padding-inline: var(--space-0);
+    background: transparent;
+    border: 0;
+    border-radius: 0;
 }
 
 .sales-page .kpi-card .sales-category-text__metrics,
@@ -5502,6 +5176,25 @@
     display: none !important;
 }
 
+.sales-page .sales-showroom-card .sales-category-text,
+.sales-page .sales-rso-card .sales-category-text,
+.sales-page .sales-breakdown-card .sales-category-text,
+.sales-page .sales-drill-card .sales-category-text {
+    padding-top: var(--space-2);
+    border-top: var(--app-border-width) solid color-mix(in srgb, var(--sales-card-accent, var(--emerald)) 16%, var(--glass-border));
+}
+
+.sales-page .sales-showroom-card .sales-category-text__item,
+.sales-page .sales-rso-card .sales-category-text__item,
+.sales-page .sales-breakdown-card .sales-category-text__item,
+.sales-page .sales-drill-card .sales-category-text__item {
+    min-height: var(--control-height-sm);
+    padding-inline: var(--space-2);
+    background: color-mix(in srgb, var(--sales-cat-color, var(--emerald)) 9%, var(--surface));
+    border: var(--app-border-width) solid color-mix(in srgb, var(--sales-cat-color, var(--emerald)) 20%, var(--glass-border));
+    border-radius: var(--r-pill);
+}
+
 .sales-page .sales-trend-matrix {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--control-height-lg) * 3.9)), 1fr));
@@ -5511,11 +5204,13 @@
 
 .sales-page .sales-trend-chart {
     display: grid;
-    gap: var(--space-2);
+    gap: var(--space-3);
     margin: var(--space-3) 0;
     padding: var(--card-pad-sm);
-    background: linear-gradient(135deg, var(--surface), color-mix(in srgb, var(--emerald-soft) 18%, var(--surface)));
-    border: var(--app-border-width) solid var(--glass-border);
+    background:
+        radial-gradient(70% 120% at 100% 0%, color-mix(in srgb, var(--emerald-soft) 54%, transparent), transparent 62%),
+        linear-gradient(135deg, var(--surface), color-mix(in srgb, var(--gold-soft) 18%, var(--surface)));
+    border: var(--app-border-width) solid color-mix(in srgb, var(--emerald) 18%, var(--glass-border));
     border-radius: var(--r-card);
     box-shadow: inset 0 1px 0 var(--glass-rim-top), var(--shadow-card);
 }
@@ -5545,49 +5240,237 @@
     white-space: nowrap;
 }
 
-.sales-page .sales-trend-chart svg {
+.sales-page .sales-bar-chart {
+    display: grid;
+    grid-template-columns: minmax(calc(var(--control-height-lg) * 1.35), auto) minmax(0, 1fr);
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.sales-page .sales-bar-chart__axis {
+    display: grid;
+    grid-template-rows: repeat(5, 1fr);
+    align-items: start;
+    min-height: calc(var(--control-height-lg) * 5.35);
+    padding-top: calc(var(--control-height-sm) + var(--space-2));
+    padding-bottom: calc(var(--control-height-lg) + var(--space-2));
+    color: var(--text-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--fw-label);
+    font-variant-numeric: tabular-nums;
+    line-height: var(--lh-ui);
+    text-align: right;
+    white-space: nowrap;
+}
+
+.sales-page .sales-bar-chart__stage {
+    --sales-chart-min: 40rem;
+    position: relative;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: var(--space-1);
+    -webkit-overflow-scrolling: touch;
+}
+
+.sales-page .sales-bar-chart__grid {
+    position: absolute;
+    inset: calc(var(--control-height-sm) + var(--space-2)) 0 calc(var(--control-height-lg) + var(--space-2));
+    z-index: 0;
+    display: grid;
+    grid-template-rows: repeat(5, 1fr);
+    min-width: var(--sales-chart-min);
+    pointer-events: none;
+}
+
+.sales-page .sales-bar-chart__grid span {
+    border-top: var(--app-border-width) solid color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+.sales-page .sales-bar-chart__bars {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: stretch;
+    gap: var(--space-3);
+    min-width: var(--sales-chart-min);
+    min-height: calc(var(--control-height-lg) * 6.35);
+}
+
+.sales-page .sales-bar-chart__item {
+    --sales-bar-height: 0%;
+    --sales-card-accent: var(--emerald);
+    display: grid;
+    grid-template-rows: var(--control-height-sm) minmax(calc(var(--control-height-lg) * 4.2), 1fr) var(--control-height-lg);
+    align-items: end;
+    justify-items: center;
+    flex: 1 0 calc(var(--control-height-lg) * 2.1);
+    min-width: calc(var(--control-height-lg) * 2.1);
+    max-width: calc(var(--control-height-lg) * 3.7);
+    min-height: calc(var(--control-height-lg) * 6.35);
+    padding: var(--space-1) var(--space-1) var(--space-0);
+    border: var(--app-border-width) solid transparent;
+    border-radius: var(--r-control);
+    cursor: pointer;
+    transition:
+        border-color var(--duration-base) var(--ease-ios),
+        background var(--duration-base) var(--ease-ios),
+        transform var(--duration-base) var(--ease-ios);
+}
+
+.sales-page .sales-bar-chart__item:hover,
+.sales-page .sales-bar-chart__item:focus-visible,
+.sales-page .sales-bar-chart__item.is-active {
+    background: color-mix(in srgb, var(--sales-card-accent) 8%, transparent);
+    border-color: color-mix(in srgb, var(--sales-card-accent) 28%, var(--glass-border));
+    outline: none;
+    transform: translateY(calc(var(--space-1) * -1));
+}
+
+.sales-page .sales-bar-chart__item:focus-visible {
+    box-shadow: 0 0 0 var(--app-focus-width) var(--gold-glow);
+}
+
+.sales-page .sales-bar-chart__value {
+    display: grid;
+    gap: var(--space-1);
+    align-self: start;
+    justify-items: center;
+    max-width: 100%;
+    overflow: hidden;
+    text-align: center;
+}
+
+.sales-page .sales-bar-chart__value strong,
+.sales-page .sales-bar-chart__value em {
+    max-width: 100%;
+    overflow: hidden;
+    line-height: var(--lh-ui);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sales-page .sales-bar-chart__value strong {
+    color: var(--text);
+    font-size: var(--fs-caption);
+    font-weight: var(--fw-section-title);
+}
+
+.sales-page .sales-bar-chart__value em {
+    color: color-mix(in srgb, var(--sales-card-accent) 68%, var(--text-soft));
+    font-size: var(--fs-label);
+    font-style: normal;
+    font-weight: var(--fw-label);
+}
+
+.sales-page .sales-bar-chart__bar {
+    position: relative;
+    display: flex;
+    align-items: end;
+    justify-content: center;
     width: 100%;
-    height: calc(var(--control-height-lg) * 1.3);
-    overflow: visible;
+    height: 100%;
+    min-height: calc(var(--control-height-lg) * 4.2);
 }
 
-.sales-page .sales-trend-chart__area {
-    fill: color-mix(in srgb, var(--emerald) 14%, transparent);
-    stroke: none;
+.sales-page .sales-bar-chart__bar i {
+    position: relative;
+    display: block;
+    width: min(100%, calc(var(--control-height-lg) * 1.15));
+    height: var(--sales-bar-height);
+    min-height: var(--space-1);
+    background:
+        linear-gradient(90deg, color-mix(in srgb, var(--text-inv) 20%, transparent), transparent 22% 72%, color-mix(in srgb, var(--ink) 20%, transparent)),
+        linear-gradient(180deg, color-mix(in srgb, var(--sales-card-accent) 82%, var(--text-inv)), var(--sales-card-accent));
+    border: var(--app-border-width) solid color-mix(in srgb, var(--sales-card-accent) 66%, var(--ink));
+    border-radius: var(--r-control) var(--r-control) var(--space-1) var(--space-1);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-inv) 34%, transparent), var(--shadow-card);
 }
 
-.sales-page .sales-trend-chart__line {
-    fill: none;
-    stroke: var(--emerald);
-    stroke-width: 2.25;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    vector-effect: non-scaling-stroke;
+.sales-page .sales-bar-chart__bar i::after {
+    content: "";
+    position: absolute;
+    inset: var(--space-1) var(--space-1) auto auto;
+    width: 34%;
+    height: calc(100% - var(--space-2));
+    background: color-mix(in srgb, var(--text-inv) 16%, transparent);
+    border-radius: inherit;
+}
+
+.sales-page .sales-bar-chart__label {
+    display: grid;
+    gap: var(--space-1);
+    align-self: start;
+    justify-items: center;
+    max-width: 100%;
+    min-width: 0;
+    padding-top: var(--space-2);
+    text-align: center;
+}
+
+.sales-page .sales-bar-chart__label strong,
+.sales-page .sales-bar-chart__label em,
+.sales-page .sales-bar-chart__label b {
+    max-width: 100%;
+    overflow: hidden;
+    line-height: var(--lh-ui);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sales-page .sales-bar-chart__label strong {
+    color: var(--text);
+    font-size: var(--fs-label);
+    font-weight: var(--fw-section-title);
+}
+
+.sales-page .sales-bar-chart__label em {
+    color: var(--text-muted);
+    font-size: var(--fs-label);
+    font-style: normal;
+    font-weight: var(--fw-label);
+}
+
+.sales-page .sales-bar-chart__label b {
+    color: color-mix(in srgb, var(--sales-card-accent) 66%, var(--text-soft));
+    font-size: var(--fs-label);
+    font-weight: var(--fw-label);
 }
 
 .sales-page .sales-trend-card {
     --sales-trend-share: 0%;
+    --sales-card-accent: var(--emerald);
+    position: relative;
     min-width: 0;
     padding: var(--card-pad-sm);
     color: var(--text);
     background:
-        linear-gradient(135deg, color-mix(in srgb, var(--gold-soft) 24%, var(--surface)), var(--surface));
-    border: var(--app-border-width) solid var(--glass-border);
+        linear-gradient(135deg, color-mix(in srgb, var(--sales-card-accent) 9%, var(--surface)), var(--surface));
+    border: var(--app-border-width) solid color-mix(in srgb, var(--sales-card-accent) 18%, var(--glass-border));
     border-radius: var(--r-card);
     box-shadow: inset 0 1px 0 var(--glass-rim-top), var(--shadow-card);
     cursor: pointer;
+    overflow: hidden;
     transition:
         border-color var(--duration-base) var(--ease-ios),
         transform var(--duration-base) var(--ease-ios),
         background var(--duration-base) var(--ease-ios);
 }
 
+.sales-page .sales-trend-card::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: var(--space-1);
+    background: var(--sales-card-accent);
+}
+
 .sales-page .sales-trend-card:hover,
 .sales-page .sales-trend-card:focus-visible,
 .sales-page .sales-trend-card.is-active {
-    border-color: color-mix(in srgb, var(--gold) 40%, var(--glass-border));
+    border-color: color-mix(in srgb, var(--sales-card-accent) 42%, var(--glass-border));
     background:
-        linear-gradient(135deg, color-mix(in srgb, var(--gold-soft) 42%, var(--surface)), color-mix(in srgb, var(--emerald-soft) 18%, var(--surface)));
+        linear-gradient(135deg, color-mix(in srgb, var(--sales-card-accent) 15%, var(--surface)), color-mix(in srgb, var(--gold-soft) 14%, var(--surface)));
     transform: translateY(calc(var(--space-1) * -1));
     outline: none;
 }
@@ -5661,8 +5544,8 @@
     gap: var(--space-1);
     min-width: 0;
     padding: var(--space-2);
-    background: color-mix(in srgb, var(--bg-deep) 72%, transparent);
-    border: var(--app-border-width) solid var(--glass-border);
+    background: color-mix(in srgb, var(--bg-deep) 68%, var(--sales-card-accent, var(--emerald)) 8%);
+    border: var(--app-border-width) solid color-mix(in srgb, var(--sales-card-accent, var(--emerald)) 18%, var(--glass-border));
     border-radius: var(--r-control);
 }
 
@@ -5835,23 +5718,47 @@
 
 .sales-page .sales-showroom-card-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--control-height-lg) * 6.7)), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--control-height-lg) * 5.6)), 1fr));
     gap: var(--space-3);
     min-width: 0;
+}
+
+.sales-page .sales-showroom-chart-expansions {
+    display: grid;
+    gap: var(--space-3);
+    margin-top: var(--space-3);
+}
+
+.sales-page .sales-showroom-chart .sales-bar-chart__item {
+    flex-basis: calc(var(--control-height-lg) * 2.35);
+    min-width: calc(var(--control-height-lg) * 2.35);
 }
 
 .sales-page .sales-breakdown-card,
 .sales-page .sales-drill-card,
 .sales-page .sales-showroom-card,
 .sales-page .sales-rso-card {
+    --sales-card-accent: var(--emerald);
+    position: relative;
     min-width: 0;
     padding: var(--card-pad-sm);
     color: var(--text);
     background:
-        linear-gradient(135deg, var(--surface), color-mix(in srgb, var(--gold-soft) 26%, var(--surface)));
-    border: var(--app-border-width) solid var(--glass-border);
+        radial-gradient(76% 90% at 100% 0%, color-mix(in srgb, var(--sales-card-accent) 12%, transparent), transparent 58%),
+        linear-gradient(135deg, var(--surface), color-mix(in srgb, var(--gold-soft) 14%, var(--surface)));
+    border: var(--app-border-width) solid color-mix(in srgb, var(--sales-card-accent) 18%, var(--glass-border));
     border-radius: var(--r-card);
     box-shadow: inset 0 1px 0 var(--glass-rim-top);
+    overflow: hidden;
+}
+
+.sales-page .sales-showroom-card::before,
+.sales-page .sales-rso-card::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: var(--space-1);
+    background: linear-gradient(90deg, var(--sales-card-accent), transparent);
 }
 
 .sales-page .sales-showroom-card {
@@ -5872,7 +5779,7 @@
 .sales-page .sales-showroom-card:focus-within,
 .sales-page .sales-rso-card.is-clickable:hover,
 .sales-page .sales-rso-card.is-clickable:focus-visible {
-    border-color: color-mix(in srgb, var(--gold) 42%, var(--glass-border));
+    border-color: color-mix(in srgb, var(--sales-card-accent) 42%, var(--glass-border));
     box-shadow: 0 0 0 var(--app-focus-width) var(--gold-glow), var(--shadow-card);
     outline: none;
 }
@@ -5930,9 +5837,9 @@
     flex: 0 0 auto;
     min-height: var(--control-height-sm);
     padding: 0 var(--space-3);
-    color: var(--emerald-ink);
-    background: var(--emerald-soft);
-    border: var(--app-border-width) solid color-mix(in srgb, var(--emerald) 28%, var(--glass-border));
+    color: color-mix(in srgb, var(--sales-card-accent) 72%, var(--ink));
+    background: color-mix(in srgb, var(--sales-card-accent) 10%, var(--surface));
+    border: var(--app-border-width) solid color-mix(in srgb, var(--sales-card-accent) 28%, var(--glass-border));
     border-radius: var(--r-pill);
     font-size: var(--fs-caption);
     line-height: var(--control-height-sm);
@@ -5996,73 +5903,70 @@
     white-space: nowrap;
 }
 
-.sales-page .sales-month-spark {
+.sales-page .sales-showroom-month-peek {
     display: grid;
-    grid-template-columns: repeat(13, minmax(var(--space-2), 1fr));
-    align-items: end;
-    gap: var(--space-1);
-    height: calc(var(--control-height-sm) * 1.2);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-2);
     margin-top: var(--space-3);
+}
+
+.sales-page .sales-showroom-month-peek span,
+.sales-page .sales-month-value-grid span {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
     padding: var(--space-2);
-    background: color-mix(in srgb, var(--bg-deep) 70%, transparent);
-    border: var(--app-border-width) solid var(--glass-border);
+    background: color-mix(in srgb, var(--surface) 76%, var(--sales-card-accent) 9%);
+    border: var(--app-border-width) solid color-mix(in srgb, var(--sales-card-accent) 18%, var(--glass-border));
     border-radius: var(--r-control);
 }
 
-.sales-page .sales-month-spark span {
-    display: block;
-    height: var(--sales-month-height);
-    min-height: var(--space-1);
-    background: linear-gradient(180deg, var(--emerald), var(--gold-deep));
-    border-radius: var(--r-pill);
+.sales-page .sales-showroom-month-peek b,
+.sales-page .sales-month-value-grid b {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--fw-label);
+    line-height: var(--lh-ui);
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+    white-space: nowrap;
 }
 
-.sales-page .sales-month-strip {
+.sales-page .sales-showroom-month-peek strong,
+.sales-page .sales-month-value-grid strong {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text);
+    font-size: var(--fs-caption);
+    font-weight: var(--fw-section-title);
+    line-height: var(--lh-ui);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sales-page .sales-month-value-grid {
     display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--control-height-lg) * 2.35)), 1fr));
     gap: var(--space-2);
     margin-bottom: var(--space-3);
 }
 
-.sales-page .sales-month-strip span {
-    display: grid;
-    grid-template-columns: minmax(calc(var(--control-height-lg) * 1.1), auto) minmax(0, 1fr) max-content;
-    align-items: center;
-    gap: var(--space-1);
+.sales-page .sales-month-value-grid em {
     min-width: 0;
-    padding: var(--space-2);
-    background: color-mix(in srgb, var(--bg-deep) 72%, transparent);
-    border: var(--app-border-width) solid var(--glass-border);
-    border-radius: var(--r-control);
-}
-
-.sales-page .sales-month-strip b {
+    overflow: hidden;
     color: var(--text-muted);
     font-size: var(--fs-label);
+    font-style: normal;
     font-weight: var(--fw-label);
-    text-transform: uppercase;
-}
-
-.sales-page .sales-month-strip i {
-    display: block;
-    height: var(--space-2);
-    overflow: hidden;
-    background: color-mix(in srgb, var(--sapphire) 12%, var(--bg-deep));
-    border-radius: var(--r-pill);
-}
-
-.sales-page .sales-month-strip i em {
-    display: block;
-    height: 100%;
-    background: linear-gradient(90deg, var(--emerald), var(--gold-deep));
-    border-radius: inherit;
-}
-
-.sales-page .sales-month-strip strong {
-    color: var(--text);
-    font-size: var(--fs-caption);
-    font-variant-numeric: tabular-nums;
-    text-align: right;
+    line-height: var(--lh-ui);
+    text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.sales-page .sales-month-value-grid span.is-empty {
+    opacity: 0.62;
 }
 
 .sales-page .sales-card-toggle {
@@ -6263,6 +6167,45 @@
     .sales-page .sales-compare-grid {
         grid-template-columns: minmax(0, 1fr) !important;
         gap: var(--space-3) !important;
+    }
+
+    .sales-page .sales-trend-chart__head {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .sales-page .sales-trend-chart__head span {
+        white-space: normal;
+    }
+
+    .sales-page .sales-bar-chart {
+        grid-template-columns: minmax(calc(var(--control-height-lg) * 1.1), auto) minmax(0, 1fr);
+        gap: var(--space-2);
+    }
+
+    .sales-page .sales-bar-chart__axis {
+        min-height: calc(var(--control-height-lg) * 4.75);
+        padding-top: calc(var(--control-height-sm) + var(--space-2));
+        padding-bottom: calc(var(--control-height-lg) + var(--space-2));
+    }
+
+    .sales-page .sales-bar-chart__bars {
+        min-height: calc(var(--control-height-lg) * 5.75);
+    }
+
+    .sales-page .sales-bar-chart__item {
+        grid-template-rows: var(--control-height-sm) minmax(calc(var(--control-height-lg) * 3.6), 1fr) var(--control-height-lg);
+        flex-basis: calc(var(--control-height-lg) * 2);
+        min-width: calc(var(--control-height-lg) * 2);
+        min-height: calc(var(--control-height-lg) * 5.75);
+    }
+
+    .sales-page .sales-bar-chart__bar {
+        min-height: calc(var(--control-height-lg) * 3.6);
+    }
+
+    .sales-page .sales-showroom-month-peek {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
     .sales-page .result-meta {
