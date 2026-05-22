@@ -212,7 +212,21 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
          GROUP BY 1
          ORDER BY 1`;
 
-    const [totals, cats, branches, rsos, trend, trendCat, dailyTrend] = await Promise.all([
+    /* Daily trend × main-category — drives the chart tooltip's
+     * per-day Gold/Diamond/PJWS/Others ratio. Mirrors trendCatSql but
+     * bucketed by date instead of month. */
+    const dailyTrendCatSql = `
+        SELECT
+            to_char(sale_date, 'YYYY-MM-DD')               AS date,
+            COALESCE(_main_category, 'others')             AS cat,
+            COUNT(*)::int                                  AS pieces,
+            COALESCE(SUM(finalsalepricewithtax), 0)::float AS value
+          FROM sales.transactions
+         WHERE sale_date >= $1::date AND sale_date <= $2::date
+           ${dailyTrendScope.sql}
+         GROUP BY 1, 2`;
+
+    const [totals, cats, branches, rsos, trend, trendCat, dailyTrend, dailyTrendCat] = await Promise.all([
         pool.query(totalsSql, params),
         pool.query(catSql,    params),
         pool.query(branchSql, params),
@@ -220,6 +234,7 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
         pool.query(trendSql,  [range.from, range.to, ...trendScope.params]),
         pool.query(trendCatSql, [range.from, range.to, ...trendScope.params]),
         pool.query(dailyTrendSql, [range.from, range.to, ...dailyTrendScope.params]),
+        pool.query(dailyTrendCatSql, [range.from, range.to, ...dailyTrendScope.params]),
     ]);
 
     /* Pivot trendCat → { month → { cat → {value, pieces} } } */
@@ -227,6 +242,16 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
     for (const r of trendCat.rows) {
         if (!catByMonth.has(r.month)) catByMonth.set(r.month, {});
         catByMonth.get(r.month)[r.cat] = {
+            value:  Number(r.value)  || 0,
+            pieces: Number(r.pieces) || 0,
+        };
+    }
+
+    /* Pivot dailyTrendCat → { date → { cat → {value, pieces} } } */
+    const catByDate = new Map();
+    for (const r of dailyTrendCat.rows) {
+        if (!catByDate.has(r.date)) catByDate.set(r.date, {});
+        catByDate.get(r.date)[r.cat] = {
             value:  Number(r.value)  || 0,
             pieces: Number(r.pieces) || 0,
         };
@@ -302,14 +327,30 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
             };
         }),
         /* Daily trend for the selected from/to range — newest first so the
-         * table reads top-down as recent → older. */
-        dailyTrend: dailyTrend.rows.slice().reverse().map((r) => ({
-            date:      r.date,
-            pieces:    Number(r.pieces)     || 0,
-            bills:     Number(r.bills)      || 0,
-            value:     Number(r.value)      || 0,
-            avgTicket: Number(r.avg_ticket) || 0,
-        })),
+         * table reads top-down as recent → older. byCategory attached so
+         * the chart's hover tooltip can show the per-day Gold / Diamond /
+         * PJWS / Others ratio without a second round-trip. */
+        dailyTrend: dailyTrend.rows.slice().reverse().map((r) => {
+            const m = catByDate.get(r.date) || {};
+            const total = CATEGORY_SLUGS.reduce((acc, slug) => acc + (m[slug]?.value || 0), 0);
+            return {
+                date:      r.date,
+                pieces:    Number(r.pieces)     || 0,
+                bills:     Number(r.bills)      || 0,
+                value:     Number(r.value)      || 0,
+                avgTicket: Number(r.avg_ticket) || 0,
+                byCategory: CATEGORY_SLUGS.map((slug) => {
+                    const v = m[slug]?.value  || 0;
+                    const p = m[slug]?.pieces || 0;
+                    return {
+                        slug,
+                        value:  v,
+                        pieces: p,
+                        pct:    total > 0 ? Number(((v / total) * 100).toFixed(1)) : 0,
+                    };
+                }),
+            };
+        }),
         /* Trend returned newest-first (most recent month at index 0) so
          * tables read top-down as recent → older. */
         trend: trend.rows.slice().reverse().map((t) => {

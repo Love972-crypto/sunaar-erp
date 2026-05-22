@@ -4681,13 +4681,57 @@
  * `sales-page__sync-badge` is a small "Updated X ago" pill in the page
  * header that confirms the data is live. */
 
+/* Sales pages — tighter top padding + greet margin so the date band
+ * sits near the topbar instead of being pushed down by a large empty
+ * header strip. */
+.sales-page {
+    padding-top: var(--space-3) !important;
+}
+
+.sales-page .greet {
+    margin-bottom: var(--space-3) !important;
+}
+
+.sales-page .sales-back-button {
+    margin-bottom: var(--space-2);
+}
+
 .sales-page .sales-range-controls.is-sticky,
 .sales-page .report-controls.is-sticky {
     position: sticky;
-    top: 0;
-    z-index: var(--z-sticky, 200);
+    /* Stick BELOW the shell topbar (sticky, z-index 20, ~64px tall) so
+     * the date pickers stay visible while the page body scrolls
+     * without ever covering the brand / nav. Z-index sits below the
+     * topbar to keep stacking correct on overlap edge-cases. */
+    top: 64px;
+    z-index: 15;
     margin-inline: calc(var(--space-1) * -1);
-    padding-inline: var(--space-1) !important;
+    /* Tight vertical padding (--space-1) so the date inputs hug the
+     * band edges — earlier --space-2 was bloating the card height.
+     * Inline padding stays generous so the controls don't crowd the
+     * left/right rim. */
+    padding-block: var(--space-1);
+    padding-inline: var(--space-3) !important;
+    /* Bigger bottom gap — section-gap alone collapses with the
+     * `.rise + .rise` margin-top above the next section to a single
+     * 20px. Force an extra-wide breather + a soft drop shadow so the
+     * band reads as its own floating card, never glued to the panel
+     * below. */
+    margin-bottom: var(--space-8) !important;
+    box-shadow:
+        inset 0 1px 0 var(--glass-rim-top),
+        0 6px 18px -10px rgba(8, 13, 12, 0.18);
+    /* Solid translucent backdrop so content scrolling underneath
+     * doesn't visually bleed through the date controls — same glass
+     * vocabulary as the topbar so the two read as a single band. */
+    background: linear-gradient(180deg,
+        color-mix(in srgb, var(--surface) 92%, transparent),
+        color-mix(in srgb, var(--surface) 86%, transparent)
+    );
+    backdrop-filter: blur(14px) saturate(140%);
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+    border-bottom: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-md);
 }
 
 /* `is-pinned` is added by JS when the rail has actually stuck — gives
@@ -4786,6 +4830,29 @@
 .sales-page .sales-toolbar-search {
     min-width: min(100%, calc(var(--control-height-md) * 7.5)) !important;
     width: 100%;
+}
+
+/* Report-controls on narrow viewports — full-width stacked controls
+ * so each item gets its own line instead of awkwardly wrapping 1-or-2
+ * items per row. Sort filter, search box, and action buttons each
+ * become a single wide row, easier to tap and easier to scan. */
+@media (max-width: 640px) {
+    .sales-page .report-controls {
+        flex-direction: column;
+        align-items: stretch !important;
+        gap: var(--space-2);
+    }
+    .sales-page .report-controls > * {
+        width: 100% !important;
+    }
+    .sales-page .report-controls .sales-toolbar-search {
+        min-width: 0 !important;
+    }
+    .sales-page .report-controls .app-button,
+    .sales-page .report-controls .btn,
+    .sales-page .report-controls .btn-download {
+        justify-content: center !important;
+    }
 }
 
 .sales-page .sales-range-controls > *,
@@ -5150,12 +5217,12 @@
 .sales-page .sales-category-text {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
+    align-items: center;
     justify-content: center;
     gap: var(--space-1) var(--space-3);
     min-width: 0;
     margin-top: var(--space-2);
-    color: var(--text-soft);
+    color: var(--text);
     font-size: var(--fs-caption);
     font-weight: var(--fw-label);
     line-height: var(--lh-body);
@@ -5164,15 +5231,17 @@
 .sales-page .sales-category-text__item {
     --sales-cat-color: var(--emerald);
     display: inline-flex;
-    align-items: baseline;
+    align-items: center;
     gap: var(--space-1);
     min-width: 0;
     max-width: 100%;
     min-height: var(--control-height-sm);
-    padding-inline: var(--space-2);
-    background: color-mix(in srgb, var(--sales-cat-color) 9%, var(--surface));
-    border: var(--app-border-width) solid color-mix(in srgb, var(--sales-cat-color) 20%, var(--glass-border));
+    padding-block: var(--space-1);
+    padding-inline: var(--space-2-5, var(--space-2));
+    background: color-mix(in srgb, var(--sales-cat-color) 14%, var(--surface));
+    border: var(--app-border-width) solid color-mix(in srgb, var(--sales-cat-color) 38%, var(--glass-border));
     border-radius: var(--r-pill);
+    line-height: 1;
 }
 
 .sales-page .sales-category-text__name {
@@ -5180,28 +5249,28 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: color-mix(in srgb, var(--sales-cat-color) 76%, var(--ink));
-    font-weight: var(--fw-label);
+    color: var(--sales-cat-color);
+    font-weight: 700;
 }
 
 .sales-page .sales-category-text__metrics {
     display: inline-flex;
-    align-items: baseline;
+    align-items: center;
     gap: var(--space-1);
     min-width: 0;
-    color: var(--text-soft);
+    color: var(--text);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
 
 .sales-page .sales-category-text__metrics strong {
-    color: color-mix(in srgb, var(--sales-cat-color) 76%, var(--ink));
-    font-weight: var(--fw-label);
+    color: var(--sales-cat-color);
+    font-weight: 700;
 }
 
 .sales-page .sales-category-text__metrics b {
-    color: color-mix(in srgb, var(--sales-cat-color) 58%, var(--text-soft));
-    font-weight: var(--fw-body);
+    color: color-mix(in srgb, var(--sales-cat-color) 80%, var(--text));
+    font-weight: 600;
 }
 
 .sales-page .sales-category-text__metrics em {
@@ -5380,7 +5449,10 @@
     min-height: calc(var(--control-height-lg) * 6.35);
     padding: var(--space-1) var(--space-1) var(--space-0);
     border: var(--app-border-width) solid transparent;
-    border-radius: var(--r-control);
+    /* radius-xl = 12px so top + bottom corners are equally curved when
+     * the active panel is visible. Original 8px (--r-control) made the
+     * top corners visually hug the value text and read as "flat". */
+    border-radius: var(--radius-xl);
     cursor: pointer;
     transition:
         border-color var(--duration-base) var(--ease-ios),
@@ -5453,11 +5525,10 @@
         linear-gradient(90deg, color-mix(in srgb, var(--text-inv) 20%, transparent), transparent 22% 72%, color-mix(in srgb, var(--ink) 20%, transparent)),
         linear-gradient(180deg, color-mix(in srgb, var(--sales-card-accent) 82%, var(--text-inv)), var(--sales-card-accent));
     border: var(--app-border-width) solid color-mix(in srgb, var(--sales-card-accent) 66%, var(--ink));
-    /* Pronounced top rounding (capsule-feel), planted bottom on baseline.
-     * Previous radii were too gentle (8px top / 4px bottom) — the inset
-     * top shadow visually flattened them. Bumped to xl (12px) and removed
-     * the inner top shadow so the curve reads cleanly. */
-    border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xs) var(--radius-xs);
+    /* Clearly-rounded TOP corners (16px), planted bottom (4px). User
+     * wants the top obviously curved + the soft drop shadow kept so the
+     * bar feels like a 3D object. */
+    border-radius: var(--space-4) var(--space-4) var(--radius-xs) var(--radius-xs);
     box-shadow: var(--shadow-card);
     transition:
         height var(--duration-slow) var(--ease-emphasized),
@@ -5677,6 +5748,835 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* ── Daily Pulse — expandable per-showroom rows ─────────────────────
+ * Replaces the older grid-of-cards layout. Each row collapses to a
+ * single bar (badge + name + headline value + chevron); clicking
+ * expands a category breakdown table and a metrics strip. Pattern
+ * mirrors the BranchCard on the Branches page so muscle memory
+ * carries between the two screens. */
+.sales-page .sales-daily-rows {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.sales-page .sales-daily-row {
+    background: linear-gradient(180deg, var(--glass-fill-strong), var(--glass-fill));
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-card);
+    overflow: hidden;
+    box-shadow: inset 0 1px 0 var(--glass-rim-top), var(--shadow-card);
+    transition:
+        border-color 0.2s var(--ease-ios),
+        box-shadow 0.25s var(--ease-ios);
+}
+
+.sales-page .sales-daily-row.is-open {
+    border-color: var(--glass-border-hi);
+}
+
+.sales-page .sales-daily-row__head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: var(--space-3);
+    width: 100%;
+    padding: var(--space-2) var(--space-3);
+    background: linear-gradient(180deg, var(--glass-fill-soft), transparent);
+    border: 0;
+    text-align: left;
+    font-family: var(--font);
+    color: inherit;
+    cursor: pointer;
+    transition: background 0.2s var(--ease-ios);
+}
+
+.sales-page .sales-daily-row__head:hover:not(:disabled) {
+    background: var(--gold-soft);
+}
+
+.sales-page .sales-daily-row__head:focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: -2px;
+}
+
+/* Static info-only rows (no expansion, no navigation). Restore normal
+ * cursor + opacity so the disabled button doesn't look greyed out. */
+.sales-page .sales-daily-row.is-static .sales-daily-row__head {
+    cursor: default;
+    opacity: 1;
+    color: inherit;
+}
+
+.sales-page .sales-daily-row.is-static .sales-daily-row__head:disabled {
+    cursor: default;
+}
+
+.sales-page .sales-daily-row__code {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 56px;
+    padding: var(--space-1) var(--space-2);
+    background: var(--bg-deep);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-sm);
+    font-family: var(--font-mono);
+    font-size: var(--fs-label);
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--gold-deep);
+    white-space: nowrap;
+}
+
+.sales-page .sales-daily-row.is-open .sales-daily-row__code {
+    background: var(--gold-soft);
+    border-color: var(--glass-border-hi);
+}
+
+.sales-page .sales-daily-row__main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.sales-page .sales-daily-row__main strong {
+    font-family: var(--font);
+    font-size: var(--fs-body-sm);
+    font-weight: 600;
+    color: var(--text);
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sales-page .sales-daily-row__main span {
+    font-family: var(--font);
+    font-size: var(--fs-label);
+    font-weight: 500;
+    color: var(--text-muted);
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sales-page .sales-daily-row__value {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    font-family: var(--font);
+    font-size: var(--fs-body);
+    font-weight: 700;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.sales-page .sales-daily-row__chev {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    color: var(--text-muted);
+    transition:
+        transform 0.25s var(--ease-ios),
+        color 0.25s var(--ease-ios);
+}
+
+.sales-page .sales-daily-row.is-open .sales-daily-row__chev {
+    transform: rotate(180deg);
+    color: var(--gold-deep);
+}
+
+.sales-page .sales-daily-row__body {
+    overflow: hidden;
+    border-top: var(--app-border-width) solid var(--glass-border);
+    background: var(--glass-fill-soft);
+}
+
+.sales-page .sales-daily-row__body-inner {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-3);
+}
+
+.sales-page .sales-daily-row__metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    background: var(--surface);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-md);
+}
+
+.sales-page .sales-daily-row__metrics > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.sales-page .sales-daily-row__metrics > div > span {
+    font-family: var(--font);
+    font-size: var(--fs-label);
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: var(--ls-label);
+}
+
+.sales-page .sales-daily-row__metrics > div > strong {
+    font-family: var(--font);
+    font-size: var(--fs-body-sm);
+    font-weight: 700;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+}
+
+/* Category breakdown grid — 4 mini-cards + a TOTAL footer. Replaces
+ * the old <table>-based layout. Each cell carries its category accent
+ * via a CSS variable so the dot, heading text, and headline value all
+ * adopt that colour without duplicating the palette. */
+.sales-page .sales-cat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: var(--space-2);
+    font-family: var(--font);
+}
+
+.sales-page .sales-cat-grid__cell {
+    --sales-cat-color: var(--text-muted);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: var(--space-2) var(--space-3);
+    background: color-mix(in srgb, var(--sales-cat-color) 6%, var(--surface));
+    border: var(--app-border-width) solid color-mix(in srgb, var(--sales-cat-color) 28%, var(--glass-border));
+    border-radius: var(--r-md);
+    min-width: 0;
+}
+
+.sales-page .sales-cat-grid__cell-head {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.sales-page .sales-cat-grid__cell-head strong {
+    font-size: var(--fs-body-sm);
+    font-weight: 700;
+    color: var(--sales-cat-color);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sales-page .sales-cat-grid__cell-pct {
+    font-size: var(--fs-label);
+    font-weight: 700;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.sales-page .sales-cat-grid__cell-value {
+    font-size: var(--fs-body);
+    font-weight: 700;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+}
+
+.sales-page .sales-cat-grid__cell-meta {
+    font-size: var(--fs-label);
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.sales-page .sales-cat-grid__dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: var(--radius-dot);
+    flex: 0 0 auto;
+}
+
+.sales-page .sales-cat-grid__total {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    background: var(--surface-2);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-md);
+    font-variant-numeric: tabular-nums;
+}
+
+.sales-page .sales-cat-grid__total-label {
+    font-size: var(--fs-label);
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: var(--ls-label);
+}
+
+.sales-page .sales-cat-grid__total-value {
+    font-size: var(--fs-body);
+    font-weight: 700;
+    color: var(--text);
+}
+
+.sales-page .sales-cat-grid__total-meta {
+    font-size: var(--fs-label);
+    color: var(--text-muted);
+    text-align: right;
+}
+
+.sales-page .sales-daily-row__actions {
+    display: flex;
+    justify-content: flex-end;
+    padding-top: var(--space-2);
+    border-top: 1px dashed var(--glass-border);
+}
+
+/* Nested daily-rows (showrooms inside a Date-wise Trend date row) —
+ * subtly de-emphasise so the visual hierarchy stays Date > Showroom >
+ * Category. Smaller pill / chevron / value, no shadow, lighter card. */
+.sales-page .sales-daily-rows.is-nested {
+    gap: var(--space-1);
+}
+
+.sales-page .sales-daily-rows.is-nested .sales-daily-row {
+    box-shadow: none;
+    background: var(--surface);
+}
+
+.sales-page .sales-daily-rows.is-nested .sales-daily-row__head {
+    padding: var(--space-1-5) var(--space-3);
+}
+
+.sales-page .sales-daily-rows.is-nested .sales-daily-row__code {
+    min-width: 48px;
+    font-size: 10.5px;
+}
+
+.sales-page .sales-daily-rows.is-nested .sales-daily-row__value {
+    font-size: var(--fs-body-sm);
+}
+
+/* ── Date-wise trend line chart ─────────────────────────────────────
+ * Responsive SVG. ResizeObserver in the component keeps width fresh
+ * (we don't stretch via preserveAspectRatio — strokes stay consistent
+ * at every container width). The head row shows min / max / avg of
+ * the visible range so the chart is interpretable in one glance. */
+.sales-page .sales-trend-line-chart {
+    position: relative;
+    width: 100%;
+    margin-bottom: var(--space-3);
+    padding: var(--space-3);
+    background: var(--surface);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-card);
+    box-shadow: inset 0 1px 0 var(--glass-rim-top);
+    /* overflow stays visible — the tooltip is allowed to escape the
+     * chart card slightly when there is no room inside (a clipped
+     * tooltip is worse than one that bleeds 4px past the border). */
+}
+
+.sales-page .sales-trend-line-chart.is-empty {
+    padding: var(--space-6);
+    color: var(--text-muted);
+    text-align: center;
+    font-family: var(--font);
+}
+
+.sales-page .sales-trend-line-chart__head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--space-2);
+    margin-bottom: var(--space-2);
+    font-family: var(--font);
+}
+
+.sales-page .sales-trend-line-chart__head strong {
+    font-size: var(--fs-body-sm);
+    font-weight: 700;
+    color: var(--text);
+    text-transform: uppercase;
+    letter-spacing: var(--ls-label);
+}
+
+.sales-page .sales-trend-line-chart__head span {
+    font-size: var(--fs-label);
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.sales-page .sales-trend-line-chart__head span b {
+    color: var(--text);
+    font-weight: 700;
+}
+
+.sales-page .sales-trend-line-chart__viewport {
+    position: relative;
+    width: 100%;
+    /* Hard-clip any tooltip overflow inside the chart box. The
+     * placement logic already tries to fit the tooltip; this is a
+     * defensive guard for very narrow viewports where the tooltip
+     * would otherwise bleed past the chart card's rounded edge. */
+    overflow: hidden;
+    border-radius: var(--r-md);
+}
+
+.sales-page .sales-trend-line-chart__svg {
+    display: block;
+    /* DO NOT stretch via width: 100% — the SVG's internal coordinate
+     * system is set in JS using ResizeObserver-measured pixels, and
+     * the tooltip is positioned in those same pixels (not SVG-coord
+     * stretched values). Forcing width:100% caused the SVG to render
+     * at a CSS-stretched size while the JS still thought it was W
+     * pixels wide → tooltip + dots ended up at different screen
+     * positions, producing the "tooltip far from dot" bug on mobile. */
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    font-family: var(--font);
+}
+
+/* Date-wise Trend section's header summary — sits inside the panel-
+ * head and replaces the old description paragraph. Shows the picked
+ * range's grand total + bills/pcs/avg + a coloured Gold / Diamond /
+ * PJWS / Others ratio bar (the chart's macro answer, presented as
+ * the section's headline). */
+.sales-page .sales-trend-head {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.sales-page .sales-trend-head__row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+}
+
+/* Sub-category mini-cards — used on the Branch detail page Product Mix
+ * section and anywhere a small grid of named values is needed. */
+.sales-page .sales-subcat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: var(--space-2);
+    font-family: var(--font);
+}
+
+.sales-page .sales-subcat-card {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: var(--space-2) var(--space-3);
+    background: var(--surface);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-md);
+    min-width: 0;
+}
+
+.sales-page .sales-subcat-card__head {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: var(--space-2);
+    align-items: baseline;
+    min-width: 0;
+}
+
+.sales-page .sales-subcat-card__head strong {
+    font-size: var(--fs-body-sm);
+    font-weight: 700;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sales-page .sales-subcat-card__head span {
+    font-size: var(--fs-label);
+    font-weight: 700;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.sales-page .sales-subcat-card__value {
+    font-size: var(--fs-body);
+    font-weight: 700;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+}
+
+.sales-page .sales-subcat-card__meta {
+    font-size: var(--fs-label);
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+/* Transaction cards on the Category page — replaces the wide
+ * transactions table. Compact glass cards, grid-laid-out, with
+ * bill+date head, value, and stacked meta lines. */
+.sales-page .sales-tx-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: var(--space-2);
+}
+
+.sales-page .sales-tx-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-3);
+    background: var(--surface);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-md);
+    box-shadow: inset 0 1px 0 var(--glass-rim-top);
+    min-width: 0;
+    font-family: var(--font);
+}
+
+.sales-page .sales-tx-card__head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.sales-page .sales-tx-card__head strong {
+    font-size: var(--fs-body-sm);
+    font-weight: 700;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sales-page .sales-tx-card__head span {
+    font-size: var(--fs-label);
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.sales-page .sales-tx-card__value {
+    font-size: var(--fs-body);
+    font-weight: 700;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+}
+
+.sales-page .sales-tx-card__meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: var(--fs-label);
+    color: var(--text-muted);
+}
+
+.sales-page .sales-tx-card__meta b {
+    color: var(--text);
+    font-weight: 700;
+}
+
+/* Summary card's coloured mix bar — used in the shared SalesSummaryCard
+ * helper from SalesCadenceParts. */
+.sales-page .sales-summary-mixbar {
+    display: flex;
+    width: 100%;
+    height: 8px;
+    border-radius: var(--r-pill);
+    overflow: hidden;
+    background: var(--bg-deep);
+    margin-top: var(--space-2);
+}
+
+.sales-page .sales-summary-mixbar > span {
+    height: 100%;
+}
+
+.sales-page .sales-trend-summary {
+    padding: var(--space-3);
+    background: linear-gradient(180deg, var(--glass-fill-strong), var(--glass-fill));
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-md);
+    box-shadow: inset 0 1px 0 var(--glass-rim-top);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.sales-page .sales-trend-summary__top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.sales-page .sales-trend-summary__label {
+    font-family: var(--font);
+    font-size: var(--fs-label);
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: var(--ls-label);
+}
+
+.sales-page .sales-trend-summary__value {
+    font-family: var(--font);
+    font-size: var(--fs-card-value);
+    font-weight: var(--font-weight-heading);
+    color: var(--text);
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+}
+
+.sales-page .sales-trend-summary__stats {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    font-family: var(--font);
+    font-size: var(--fs-body-sm);
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.sales-page .sales-trend-summary__stats strong {
+    color: var(--text);
+    font-weight: 700;
+    margin-right: 2px;
+}
+
+/* Toggle bar between the line chart and the date-row list — hides
+ * the day-by-day breakdown by default and reveals it on click.
+ * Mirrors the same glass / chevron vocabulary as a collapsed daily
+ * row so the affordance reads instantly to a user who's already
+ * clicked the expandable rows below. */
+.sales-page .sales-trend-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: var(--space-2) var(--space-3);
+    margin-bottom: var(--space-2);
+    background: var(--surface);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-md);
+    font-family: var(--font);
+    color: var(--text);
+    cursor: pointer;
+    transition:
+        background 0.2s var(--ease-ios),
+        border-color 0.2s var(--ease-ios);
+}
+
+.sales-page .sales-trend-toggle:hover {
+    background: var(--gold-soft);
+    border-color: var(--glass-border-hi);
+}
+
+.sales-page .sales-trend-toggle:focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: -2px;
+}
+
+.sales-page .sales-trend-toggle__label {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    font-size: var(--fs-body-sm);
+    font-weight: 600;
+    color: var(--text);
+}
+
+.sales-page .sales-trend-toggle__label em {
+    font-style: normal;
+    font-size: var(--fs-label);
+    font-weight: 500;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: var(--ls-label);
+}
+
+.sales-page .sales-trend-toggle__chev {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    color: var(--text-muted);
+    transition:
+        transform 0.25s var(--ease-ios),
+        color 0.25s var(--ease-ios);
+}
+
+.sales-page .sales-trend-toggle[aria-expanded="true"] .sales-trend-toggle__chev {
+    transform: rotate(180deg);
+    color: var(--gold-deep);
+}
+
+/* Hover tooltip — glass card, colour ratio bar + per-category list.
+ * Positioned absolutely *next to* the hovered dot (right by default,
+ * flips to the left of the dot when there isn't enough room on the
+ * right). The component sets `left` / `top` numerically; CSS only
+ * controls the scale animation's pivot. */
+.sales-page .sales-trend-line-chart__tooltip {
+    position: absolute;
+    z-index: 4;
+    padding: var(--space-3);
+    background: linear-gradient(180deg, var(--glass-fill-strong), var(--glass-fill));
+    border: var(--app-border-width) solid var(--glass-border-hi);
+    border-radius: var(--r-md);
+    box-shadow: 0 12px 28px -10px rgba(8, 13, 12, 0.32), inset 0 1px 0 var(--glass-rim-top);
+    backdrop-filter: blur(12px) saturate(120%);
+    -webkit-backdrop-filter: blur(12px) saturate(120%);
+    font-family: var(--font);
+    color: var(--text);
+    pointer-events: none;
+    /* Final guard — tooltip width can never exceed the viewport
+     * (`overflow: hidden` clips the rest, but capping max-width here
+     * ensures the content reflows instead of being chopped). */
+    max-width: calc(100% - 8px);
+    box-sizing: border-box;
+}
+
+.sales-page .sales-trend-line-chart__tooltip.is-right {
+    transform-origin: 0 50%;
+}
+
+.sales-page .sales-trend-line-chart__tooltip.is-left {
+    transform-origin: 100% 50%;
+}
+
+/* Vertical fallback placements used on narrow screens where neither
+ * side has room for the tooltip. Pivot from the side closest to the
+ * dot so the pop-in scale animation reads naturally. */
+.sales-page .sales-trend-line-chart__tooltip.is-top {
+    transform-origin: 50% 100%;
+}
+
+.sales-page .sales-trend-line-chart__tooltip.is-bottom {
+    transform-origin: 50% 0;
+}
+
+.sales-page .sales-trend-line-chart__tooltip-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--space-3);
+    margin-bottom: var(--space-1);
+}
+
+.sales-page .sales-trend-line-chart__tooltip-head strong {
+    font-size: var(--fs-body-sm);
+    font-weight: 700;
+    color: var(--text);
+}
+
+.sales-page .sales-trend-line-chart__tooltip-head b {
+    font-size: var(--fs-body);
+    font-weight: 700;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+}
+
+.sales-page .sales-trend-line-chart__tooltip-meta {
+    font-size: var(--fs-label);
+    color: var(--text-muted);
+    margin-bottom: var(--space-2);
+    font-variant-numeric: tabular-nums;
+}
+
+/* Segmented ratio bar — paints each visible category as a coloured
+ * proportional stripe. Order is canonical so two days with the same
+ * mix look identical. */
+.sales-page .sales-trend-line-chart__tooltip-ratio {
+    display: flex;
+    width: 100%;
+    height: 6px;
+    border-radius: var(--r-pill);
+    overflow: hidden;
+    background: var(--bg-deep);
+    margin-bottom: var(--space-2);
+}
+
+.sales-page .sales-trend-line-chart__tooltip-ratio > span {
+    height: 100%;
+}
+
+.sales-page .sales-trend-line-chart__tooltip-cats {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--space-1);
+    font-size: var(--fs-label);
+}
+
+.sales-page .sales-trend-line-chart__tooltip-cat-row {
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+}
+
+.sales-page .sales-trend-line-chart__tooltip-cat-row strong {
+    font-weight: 600;
+    color: var(--text);
+}
+
+.sales-page .sales-trend-line-chart__tooltip-cat-row span {
+    color: var(--text-muted);
+}
+
+.sales-page .sales-trend-line-chart__tooltip-cat-row b {
+    font-weight: 700;
+    color: var(--text);
+}
+
+.sales-page .sales-trend-line-chart__tooltip-cat-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: var(--radius-dot);
+}
+
+/* Compact variant of the inline date controls — Showroom Pulse panel
+ * uses md control height (not lg) so the date+refresh sub-toolbar
+ * does not overshadow the panel's own title. No card chrome (the
+ * panel already provides one). */
+.sales-page .sales-inline-date-controls.is-compact {
+    padding: 0;
+}
+
+.sales-page .sales-inline-date-controls.is-compact .sales-date-input-wrap,
+.sales-page .sales-inline-date-controls.is-compact .date-display-input-wrap {
+    min-height: var(--control-height-md);
+}
+
+.sales-page .sales-inline-date-controls.is-compact .app-button {
+    min-height: var(--control-height-md) !important;
 }
 
 .sales-page .result-meta {
@@ -6032,23 +6932,72 @@
     margin-bottom: var(--space-3);
 }
 
-/* Per-month mini category mix bar — tiny stacked colour bar that
- * appears inside each month cell when byCategory is present. Sits in
- * the MIDDLE of the card (after the value, before the bills/pieces
- * line). Each <span> child draws its slice with --sales-cat-color and
- * --sales-cat-pct set inline. */
+/* TOTAL summary card — replaces the old <tfoot> TOTAL row from the
+ * date-wise / monthly trend tables. Sits at the bottom of the section
+ * after the matrix + breakdown panels. Single bold value with the
+ * supporting bills / pieces / avg ticket line under it. */
+.sales-page .sales-total-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin-top: var(--space-4);
+    padding: var(--card-pad-sm);
+    background: linear-gradient(180deg,
+        color-mix(in srgb, var(--accent) 8%, var(--surface)),
+        var(--surface));
+    border: var(--app-border-width) solid color-mix(in srgb, var(--accent) 32%, var(--glass-border));
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-card);
+}
+
+.sales-page .sales-total-card__label {
+    color: var(--text-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
+    text-transform: uppercase;
+}
+
+.sales-page .sales-total-card__value {
+    color: var(--text);
+    font-size: var(--fs-section-title);
+    font-weight: var(--font-weight-display);
+    line-height: var(--line-height-tight);
+}
+
+.sales-page .sales-total-card__stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-4);
+    color: var(--text-muted);
+    font-size: var(--fs-body-sm);
+}
+
+.sales-page .sales-total-card__stats strong {
+    color: var(--text);
+    font-weight: var(--font-weight-heading);
+}
+
+/* Per-month mini category mix bar — uses <div> (not <span>) so the
+ * surrounding `.sales-month-value-grid span { display:grid; padding:…; }`
+ * rule can't reach it. Stacked colour strip showing Gold/Diamond/PJWS
+ * percentages, sits in the middle of each month cell. */
 .sales-page .sales-month-mini-mix {
     display: flex;
+    align-items: stretch;
     width: 100%;
     height: var(--space-1-5);
-    margin-block: var(--space-1);
+    margin: var(--space-1) 0 0;
+    padding: 0;
+    gap: 0;
     background: color-mix(in srgb, var(--text-faint) 18%, transparent);
     border-radius: var(--radius-pill);
     overflow: hidden;
 }
 
-.sales-page .sales-month-mini-mix > span {
+.sales-page .sales-month-mini-mix > div {
     flex: 0 0 var(--sales-cat-pct, 0);
+    height: 100%;
     background: var(--sales-cat-color, var(--text-muted));
     transition: flex-basis var(--duration-slow) var(--ease-emphasized);
 }

@@ -1,3 +1,4 @@
+export { AnimatedRupee } from './AnimatedRupee.jsx';
 export { AppButton } from './AppButton.jsx';
 export { AppInput } from './AppInput.jsx';
 export { AppTextarea } from './AppTextarea.jsx';

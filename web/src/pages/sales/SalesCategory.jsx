@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, Fragment } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
+import { AnimatePresence, motion } from 'framer-motion';
 
 import { salesApi } from '../../api/sales.js';
 import {
@@ -8,10 +9,18 @@ import {
     IconSearch, IconRotate, IconDownload, IconCalendar,
     IconExpand, IconClock, IconReports,
 } from '../../components/ui/Icons.jsx';
-import { AppButton, AppInput, AppPagination } from '../../components/shared/index.js';
-import { AsyncTableRegion } from '../../components/ui/AsyncTableRegion.jsx';
+import { AnimatedRupee, AppButton, AppInput, AppPagination } from '../../components/shared/index.js';
 import { AsyncContentRegion, CardGridSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import { TableSkeleton } from '../../components/ui/TableSkeleton.jsx';
+import {
+    SalesEntityRow,
+    SalesPeriodRow,
+    SalesTrendLineChart,
+    SalesCadenceToggle,
+    SalesSummaryCard,
+    DAILY_LIST_VARIANTS,
+    STAGGER_EASE,
+} from '../../components/sales/SalesCadenceParts.jsx';
 import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
 import { SalesGridColGroup } from '../../components/sales/SalesGridColGroup.jsx';
 import {
@@ -250,6 +259,10 @@ export const SalesCategory = () => {
 
     const [openBranches, setOpenBranches] = useState({});
     const [openMonths, setOpenMonths]     = useState({});
+    /* Monthly Cadence + Showroom Cadence list visibility toggles —
+     * default closed so the chart + summary read first. */
+    const [showMonthBreakdown, setShowMonthBreakdown] = useState(false);
+    const [showShowroomBreakdown, setShowShowroomBreakdown] = useState(false);
     const [busyExport, setBusyExport]   = useState(null);
 
     const todayStr     = todayYMD();
@@ -404,6 +417,28 @@ export const SalesCategory = () => {
         () => ['Showroom', ...gridMonths.map((m) => prettyMonth(m)), '13-mo total'],
         [gridMonths],
     );
+
+    /* 13-month line chart for Showroom Cadence section — sums across
+     * all showrooms per month. Backend already cat-scopes the grid
+     * when `cat` is passed, so this is the cat-specific network trend. */
+    const showroomCadenceChart = useMemo(
+        () => (grid?.monthlyTotals || []).map((m) => ({
+            month:     m.month,
+            value:     Number(m.value)  || 0,
+            bills:     Number(m.bills)  || 0,
+            pieces:    Number(m.pieces) || 0,
+            avgTicket: 0,
+            byCategory: [],
+        })),
+        [grid?.monthlyTotals],
+    );
+
+    /* Grand total avg ticket for the Showroom Cadence summary card. */
+    const gridAvgTicket = useMemo(() => {
+        const v = Number(grid?.grandTotal?.value) || 0;
+        const b = Number(grid?.grandTotal?.bills) || 0;
+        return b > 0 ? v / b : 0;
+    }, [grid?.grandTotal]);
     /* Diamond uses Carat, everyone else NW (g) — matches Stock module convention. */
     const isDiamond     = cat === 'diamond';
     const weightLabel   = isDiamond ? 'Carat'    : 'Net wt (g)';
@@ -591,14 +626,14 @@ export const SalesCategory = () => {
             {/* Yesterday + Today are now rendered as the "Today / Yesterday"
                 cards inside the Daily Showroom Mix block below — no duplicate. */}
 
-            <SectionHeader>Daily Showroom Mix ({prettyDate(daily?.date || dailyDate)} vs {prettyDate(daily?.compareDate || prevDateYMD(dailyDate))})</SectionHeader>
+            <SectionHeader>Showroom Pulse ({prettyDate(daily?.date || dailyDate)} vs {prettyDate(daily?.compareDate || prevDateYMD(dailyDate))})</SectionHeader>
             <section className="rise d2 panel sales-daily-mix-panel" style={{ marginBottom: 'var(--space-6)' }}>
                 <div className="panel-head sales-daily-head">
                     <div>
-                        <h3>Showroom Mix</h3>
-                        <p>Selected day vs previous day, per showroom.</p>
+                        <h3>Showroom Pulse</h3>
+                        <p>Per-showroom performance for the picked day, expandable for category split.</p>
                     </div>
-                    <div className="sales-range-controls sales-inline-date-controls">
+                    <div className="sales-range-controls sales-inline-date-controls is-compact">
                         <SalesDateField label="Date" value={dailyDate} onChange={setDailyDate} />
                         <button className="btn btn-ghost" onClick={() => loadDaily(dailyDate)} disabled={busyDaily}
                                 style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--fs-label)' }}>
@@ -672,327 +707,246 @@ export const SalesCategory = () => {
                             {!daily.rows?.length && <div className="empty">No showroom sales for this date.</div>}
                         </div>
 
-                        <div className="table-wrap sales-daily-table-wrap">
-                            <table className="data-table sales-daily-table">
-                                <thead>
-                                    <tr>
-                                        <th>Showroom</th>
-                                        <th className="num">Pieces</th>
-                                        <th className="num">Bills</th>
-                                        <th className="num">{prettyDate(daily.date)}</th>
-                                        <th className="num">{prettyDate(daily.compareDate)}</th>
-                                        <th className="num">Growth</th>
-                                        <th className="num">Avg ticket</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {(daily.rows || []).map((r) => (
-                                        <tr key={r.key || r.code || r.name || `row-${r.branchId ?? ''}`}>
-                                            <td>
-                                                <button type="button" className="sales-link-cell" onClick={() => openBranchDetail(r.code)}>
-                                                    {r.name}
-                                                </button>
-                                            </td>
-                                            <td className="num">{fmtN(r.pieces)}</td>
-                                            <td className="num">{fmtN(r.bills)}</td>
-                                            <td className="num" title={fmtRsFull(r.value)}>{fmtRs(r.value)}</td>
-                                            <td className="num" title={fmtRsFull(r.previous?.value)}>{fmtRs(r.previous?.value)}</td>
-                                            <td className="num"><GrowthPill pct={r.growth} /></td>
-                                            <td className="num" title={fmtRsFull(r.avgTicket)}>{fmtRs(r.avgTicket)}</td>
-                                        </tr>
-                                    ))}
-                                    {!daily.rows?.length && (
-                                        <tr><td colSpan={7} className="empty">No showroom sales for this date.</td></tr>
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
                     </>
                 )}
                 </AsyncContentRegion>
             </section>
 
-            {/* 13-MONTH TREND for this category — pieces / bills / value /
-                avg ticket / NW (g) for gold-plain & pjws & others, Carat for diamond. */}
+            {/* 13-MONTH TREND for this category — chart + summary + toggle + expandable month rows. */}
             <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
-                <div className="panel-head">
-                    <h3>Monthly Trend (13 months) — {meta.label}</h3>
-                    <p>Click a month for showroom breakdown. Rolled-up total at the bottom.</p>
+                <div className="panel-head sales-trend-head">
+                    <h3>Monthly Cadence (13 months) — {meta.label}</h3>
+                    {trendWithTotal.list.length > 0 && (
+                        <SalesSummaryCard
+                            label={`TOTAL · 13 MONTHS · ${weightLabel}: ${fmtWeight(weightOf(trendWithTotal.total))}`}
+                            totalValue={trendWithTotal.total.value}
+                            totalBills={trendWithTotal.total.bills}
+                            totalPieces={trendWithTotal.total.pieces}
+                            avgTicket={trendWithTotal.total.avgTicket}
+                            byCategory={[]}
+                        />
+                    )}
                 </div>
-                {range && (
-                    <SalesTrendMatrix
-                        rows={trendWithTotal.list}
-                        getKey={(row) => row.month}
-                        titleFor={(row) => prettyMonth(row.month)}
-                        valueFor={(row) => row.value}
-                        valueLabelFor={(row) => fmtRs(row.value)}
-                        scaleLabelFor={(value) => fmtRs(value)}
-                        metaFor={(row) => `${fmtN(row.pieces)} pcs · ${fmtN(row.bills)} bills`}
-                        noteFor={(row) => `${weightLabel}: ${fmtWeight(weightOf(row))}`}
-                        isActive={(row) => !!openMonths[row.month]}
-                        onSelect={(row) => toggleMonth(row.month)}
-                        emptyLabel="No monthly trend data."
+
+                {busy && !range && (
+                    <CardGridSkeleton cards={6} />
+                )}
+
+                {trendWithTotal.list.length > 0 && (
+                    <SalesTrendLineChart
+                        data={trendWithTotal.list}
+                        xKey="month"
+                        xLabel={prettyMonth}
+                        headTitle={`Monthly trend — ${meta.label}`}
                     />
                 )}
-                <div
-                    className={[
-                        'table-wrap',
-                        'sales-panel-table',
-                        busy && !range ? 'is-loading-shell' : '',
-                        busy && range ? 'is-busy' : '',
-                    ].filter(Boolean).join(' ')}
-                    style={busy && !range ? { minHeight: 220 } : undefined}
-                    aria-busy={busy || undefined}
-                >
-                    {busy && !range && (
-                        <TableSkeleton
-                            columns={6}
-                            rows={8}
-                            headers={['Month', 'Pieces', 'Bills', 'Sale value', 'Avg ticket', weightLabel]}
-                            className="data-table sales-trend-table"
-                        />
-                    )}
-                    {range && (
-                    <table className="data-table sales-trend-table">
-                        <thead>
-                            <tr>
-                                <th>Month</th>
-                                <th className="num">Pieces</th>
-                                <th className="num">Bills</th>
-                                <th className="num">Sale value</th>
-                                <th className="num">Avg ticket</th>
-                                <th className="num">{weightLabel}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {trendWithTotal.list.map((t) => {
-                                const open = !!openMonths[t.month];
-                                return (
-                                    <Fragment key={t.month}>
-                                        <tr style={{ cursor: 'pointer' }} onClick={() => toggleMonth(t.month)}>
-                                            <td>
-                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--accent)' }}>
-                                                    <IconExpand open={open} />
-                                                    <strong style={{ color: 'var(--text)' }}>{prettyMonth(t.month)}</strong>
-                                                </span>
-                                            </td>
-                                            <td className="num">{fmtN(t.pieces)}</td>
-                                            <td className="num">{fmtN(t.bills)}</td>
-                                            <td className="num" title={fmtRsFull(t.value)}>{fmtRs(t.value)}</td>
-                                            <td className="num" title={fmtRsFull(t.avgTicket)}>{fmtRs(t.avgTicket)}</td>
-                                            <td className="num">{fmtWeight(weightOf(t))}</td>
-                                        </tr>
-                                        {open && (
-                                            <tr style={{ background: 'var(--color-row-alt)' }}>
-                                                <td colSpan={6}>
-                                                    <div style={{ padding: 'var(--space-2) var(--space-2) var(--space-3)' }}>
-                                                        <div style={{ fontSize: 9.5, color: 'var(--text-muted)',
-                                                                       textTransform: 'uppercase', letterSpacing: 'var(--ls-label)',
-                                                                       marginBottom: 8, fontWeight: 600 }}>
-                                                            {prettyMonth(t.month)} — breakdown
-                                                        </div>
-                                                        <SalesMonthTrendExpand
-                                                            month={t.month}
-                                                            grid={grid}
-                                                            monthTotal={t.value}
-                                                            cat={cat}
-                                                            onOpenBranch={openBranchDetail}
-                                                            onOpenRso={openRsoDetail}
-                                                        />
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        )}
-                                    </Fragment>
-                                );
-                            })}
-                            {!trendWithTotal.list.length && (
-                                <tr><td colSpan={6} className="empty">No data.</td></tr>
-                            )}
-                        </tbody>
-                        {trendWithTotal.list.length > 0 && (
-                            <tfoot>
-                                <tr style={{ background: 'var(--color-canvas-subtle)', fontWeight: 'var(--font-weight-heading)' }}>
-                                    <td><strong>TOTAL (13 months)</strong></td>
-                                    <td className="num">{fmtN(trendWithTotal.total.pieces)}</td>
-                                    <td className="num">{fmtN(trendWithTotal.total.bills)}</td>
-                                    <td className="num" title={fmtRsFull(trendWithTotal.total.value)}>{fmtRs(trendWithTotal.total.value)}</td>
-                                    <td className="num" title={fmtRsFull(trendWithTotal.total.avgTicket)}>{fmtRs(trendWithTotal.total.avgTicket)}</td>
-                                    <td className="num">{fmtWeight(weightOf(trendWithTotal.total))}</td>
-                                </tr>
-                            </tfoot>
-                        )}
-                    </table>
-                    )}
-                </div>
-            </section>
 
-            {/* SHOWROOM 13-month grid (cat-scoped) — clickable code → branch detail */}
-            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
-                <div className="panel-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                    <div>
-                        <h3>Showroom Trend (last 13 months) — {meta.label}</h3>
-                        <p>Newest month first. Chevron → category mix for range; code → showroom profile.</p>
-                    </div>
-                    {allowExport && grid?.rows?.length > 0 && (
-                        <button className="btn-download" onClick={() => exportSection('branchesGrid')}>
-                            <IconDownload size={13}/> Download CSV
-                        </button>
-                    )}
-                </div>
-                <div
-                    className={[
-                        'table-wrap',
-                        'sales-panel-table',
-                        busy && !grid ? 'is-loading-shell' : '',
-                        busy && grid ? 'is-busy' : '',
-                    ].filter(Boolean).join(' ')}
-                    style={busy && !grid ? { minHeight: 280 } : undefined}
-                    aria-busy={busy || undefined}
-                >
-                    {busy && !grid && (
-                        <TableSkeleton
-                            columns={gridHeaderLabels}
-                            rows={6}
-                            className="data-table sales-trend-table sales-wide-table sales-grid-table"
-                        />
-                    )}
-                    {grid && (
-                    <table className="data-table sales-trend-table sales-wide-table sales-grid-table">
-                        <SalesGridColGroup months={gridMonths} />
-                        <thead>
-                            <tr>
-                                <th>Showroom</th>
-                                {gridMonths.map((m) => (
-                                    <th key={m} className="num" title={m}>{prettyMonth(m)}</th>
+                {trendWithTotal.list.length > 0 && (
+                    <SalesCadenceToggle
+                        open={showMonthBreakdown}
+                        onToggle={() => setShowMonthBreakdown((s) => !s)}
+                        label="month-by-month breakdown"
+                        count={trendWithTotal.list.length}
+                        unit={trendWithTotal.list.length === 1 ? 'month' : 'months'}
+                        id="sales-category-month-list"
+                    />
+                )}
+
+                <AnimatePresence initial={false}>
+                    {showMonthBreakdown && trendWithTotal.list.length > 0 && (
+                        <motion.div
+                            id="sales-category-month-list"
+                            key="trend-month-list"
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: 'auto', opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            transition={{ duration: 0.3, ease: STAGGER_EASE }}
+                            style={{ overflow: 'hidden' }}
+                        >
+                            <motion.div
+                                className="sales-daily-rows"
+                                role="list"
+                                initial="hidden"
+                                animate="show"
+                                variants={DAILY_LIST_VARIANTS}
+                            >
+                                {trendWithTotal.list.map((m) => (
+                                    <SalesPeriodRow
+                                        key={m.month}
+                                        row={m}
+                                        isOpen={!!openMonths[m.month]}
+                                        onToggle={() => toggleMonth(m.month)}
+                                        showCategoryGrid={false}
+                                    />
                                 ))}
-                                <th className="num sales-grid-total-col">13-mo total</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {(grid?.rows || []).map((r) => {
-                                const key = `${r.branchId ?? 0}::${r.code}`;
-                                const open = !!openBranches[key];
-                                const clickable = r.code && r.code !== '—';
-                                return (
-                                    <Fragment key={key}>
-                                        <tr>
-                                            <td>
-                                                <span className="sales-grid-showroom-cell">
-                                                    <span
-                                                        className="sales-grid-chev"
-                                                        role="button"
-                                                        tabIndex={0}
-                                                        onClick={(e) => { e.stopPropagation(); toggleBranch(key); }}
-                                                        onKeyDown={(e) => {
-                                                            if (e.key === 'Enter' || e.key === ' ') {
-                                                                e.preventDefault();
-                                                                toggleBranch(key);
-                                                            }
-                                                        }}
-                                                        title="Toggle breakdown"
-                                                        aria-expanded={open}
-                                                        style={{ color: 'var(--accent)' }}
-                                                    >
-                                                        <IconExpand open={open} />
-                                                    </span>
-                                                    <span
-                                                        className="sales-grid-label"
-                                                        onClick={() => clickable && openBranchDetail(r.code)}
-                                                        style={{ cursor: clickable ? 'pointer' : 'default' }}
-                                                        title={clickable ? 'Open showroom profile' : ''}
-                                                    >
-                                                        <strong style={{ color: clickable ? 'var(--accent)' : 'inherit' }}>{r.code}</strong>
-                                                        {r.name && <span style={{ color: 'var(--text-muted)', marginLeft: 6 }}>— {r.name}</span>}
-                                                    </span>
-                                                </span>
-                                            </td>
-                                            {r.monthly.map((m) => (
-                                                <td key={m.month} className="num" title={`${m.month} · ${fmtRsFull(m.value)}`}>
-                                                    {m.value > 0 ? fmtRs(m.value) : '—'}
-                                                </td>
-                                            ))}
-                                            <td className="num sales-grid-total-col"
-                                                title={fmtRsFull(r.total.value)}>
-                                                {fmtRs(r.total.value)}
-                                            </td>
-                                        </tr>
-                                        {open && (
-                                            <tr className="sales-grid-expand" style={{ background: 'var(--color-row-alt)' }}>
-                                                <td colSpan={gridMonths.length + 2}>
-                                                    <div style={{ padding: 'var(--space-2) var(--space-2) var(--space-3)' }}>
-                                                        <SalesShowroomTrendExpand
-                                                            from={from}
-                                                            to={to}
-                                                            categoryMixBar={<CategoryMixBar cats={r.byCategory || []} height={12} />}
-                                                            categoryMixLegend={<CategoryMixLegend cats={r.byCategory || []} />}
-                                                        />
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        )}
-                                    </Fragment>
-                                );
-                            })}
-                            {!grid?.rows?.length && (
-                                <tr className="sales-grid-empty">
-                                    <td colSpan={gridMonths.length + 2} className="empty">No showroom data.</td>
-                                </tr>
-                            )}
-                        </tbody>
-                        {grid?.monthlyTotals?.length > 0 && (
-                            <tfoot>
-                                <tr style={{ background: 'var(--color-canvas-very-subtle)', fontWeight: 'var(--font-weight-heading)' }}>
-                                    <td><strong>TOTAL</strong></td>
-                                    {grid.monthlyTotals.map((m) => (
-                                        <td key={m.month} className="num" title={fmtRsFull(m.value)}>{fmtRs(m.value)}</td>
-                                    ))}
-                                    <td className="num sales-grid-total-col" title={fmtRsFull(grid.grandTotal.value)}>{fmtRs(grid.grandTotal.value)}</td>
-                                </tr>
-                            </tfoot>
-                        )}
-                    </table>
+                            </motion.div>
+                        </motion.div>
                     )}
-                </div>
+                </AnimatePresence>
+
+                {!busy && !trendWithTotal.list.length && (
+                    <div className="empty">No monthly trend data.</div>
+                )}
             </section>
 
-            {/* Karat profile (when present) */}
+            {/* SHOWROOM 13-month cadence (cat-scoped) — expandable rows, per-showroom mini chart. */}
+            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
+                <div className="panel-head sales-trend-head">
+                    <div className="sales-trend-head__row">
+                        <h3>Showroom Cadence (last 13 months) — {meta.label}</h3>
+                        {allowExport && grid?.rows?.length > 0 && (
+                            <AppButton
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => exportSection('branchesGrid')}
+                                icon={<IconDownload size={13}/>}
+                            >
+                                Download CSV
+                            </AppButton>
+                        )}
+                    </div>
+                    {grid?.rows?.length > 0 && (
+                        <SalesSummaryCard
+                            label={`TOTAL · ${grid.rows.length} ${grid.rows.length === 1 ? 'SHOWROOM' : 'SHOWROOMS'} · 13 MONTHS · ${meta.label}`}
+                            totalValue={grid?.grandTotal?.value || 0}
+                            totalBills={grid?.grandTotal?.bills || 0}
+                            totalPieces={grid?.grandTotal?.pieces || 0}
+                            avgTicket={gridAvgTicket}
+                            byCategory={[]}
+                        />
+                    )}
+                </div>
+
+                {busy && !grid && (
+                    <CardGridSkeleton cards={6} />
+                )}
+
+                {grid && showroomCadenceChart.length > 0 && (
+                    <SalesTrendLineChart
+                        data={showroomCadenceChart}
+                        xKey="month"
+                        xLabel={prettyMonth}
+                        headTitle={`Network 13-month trend — ${meta.label}`}
+                    />
+                )}
+
+                {grid && grid.rows?.length > 0 && (
+                    <SalesCadenceToggle
+                        open={showShowroomBreakdown}
+                        onToggle={() => setShowShowroomBreakdown((s) => !s)}
+                        label="showroom-by-showroom breakdown"
+                        count={grid.rows.length}
+                        unit={grid.rows.length === 1 ? 'showroom' : 'showrooms'}
+                        id="sales-category-showroom-list"
+                    />
+                )}
+
+                <AnimatePresence initial={false}>
+                    {showShowroomBreakdown && grid && grid.rows?.length > 0 && (
+                        <motion.div
+                            id="sales-category-showroom-list"
+                            key="trend-showroom-list"
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: 'auto', opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            transition={{ duration: 0.3, ease: STAGGER_EASE }}
+                            style={{ overflow: 'hidden' }}
+                        >
+                            <motion.div
+                                className="sales-daily-rows"
+                                role="list"
+                                initial="hidden"
+                                animate="show"
+                                variants={DAILY_LIST_VARIANTS}
+                            >
+                                {grid.rows.map((r) => {
+                                    const key = `${r.branchId ?? 0}::${r.code}`;
+                                    const codeShort = String(r.code || r.name || '').split('—')[0].trim() || '—';
+                                    const clickable = codeShort && codeShort !== '—';
+                                    const chartData = (r.monthly || []).map((m) => ({
+                                        month: m.month,
+                                        value: Number(m.value) || 0,
+                                        bills: 0, pieces: 0, avgTicket: 0, byCategory: [],
+                                    }));
+                                    return (
+                                        <SalesEntityRow
+                                            key={key}
+                                            row={{
+                                                value:  r.total?.value  || 0,
+                                                bills:  r.total?.bills  || 0,
+                                                pieces: r.total?.pieces || 0,
+                                            }}
+                                            isOpen={!!openBranches[key]}
+                                            onToggle={() => toggleBranch(key)}
+                                            badge={codeShort}
+                                            title={r.name || codeShort}
+                                            subtitle={`13-month ${meta.label.toLowerCase()}`}
+                                            showCategoryGrid={false}
+                                            extras={(
+                                                <>
+                                                    {chartData.length > 0 && (
+                                                        <SalesTrendLineChart
+                                                            data={chartData}
+                                                            xKey="month"
+                                                            xLabel={prettyMonth}
+                                                            headTitle={`${codeShort} · 13-month trend — ${meta.label}`}
+                                                        />
+                                                    )}
+                                                    {clickable && (
+                                                        <div className="sales-daily-row__actions">
+                                                            <AppButton
+                                                                variant="secondary"
+                                                                size="sm"
+                                                                onClick={() => openBranchDetail(codeShort)}
+                                                            >
+                                                                Open 13-month profile
+                                                            </AppButton>
+                                                        </div>
+                                                    )}
+                                                </>
+                                            )}
+                                        />
+                                    );
+                                })}
+                            </motion.div>
+                        </motion.div>
+                    )}
+                </AnimatePresence>
+
+                {grid && !grid.rows?.length && (
+                    <div className="empty">No showroom data.</div>
+                )}
+            </section>
+
+            {/* Karat profile (when present) — grid of mini-cards. */}
             {range?.karats?.length > 0 && (
                 <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
                     <div className="panel-head">
                         <h3>Karat / Material Profile</h3>
                         <p>Sales by raw material grade (22 KT, 18 KT, etc.).</p>
                     </div>
-                    <div className="table-wrap">
-                        <table className="data-table">
-                            <thead>
-                                <tr>
-                                    <th>Material</th>
-                                    <th className="num">Pieces</th>
-                                    <th className="num">Weight (g)</th>
-                                    <th className="num">Sale value</th>
-                                    <th className="num">Share</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {range.karats.map((k) => (
-                                    <tr key={k.karat}>
-                                        <td><strong>{k.karat}</strong></td>
-                                        <td className="num">{fmtN(k.pieces)}</td>
-                                        <td className="num">{fmtN(k.weight, 2)}</td>
-                                        <td className="num" title={fmtRsFull(k.value)}>{fmtRs(k.value)}</td>
-                                        <td className="num">{Number(k.pct || 0).toFixed(1)}%</td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
+                    <div className="sales-subcat-grid">
+                        {range.karats.map((k) => (
+                            <div key={k.karat} className="sales-subcat-card">
+                                <div className="sales-subcat-card__head">
+                                    <strong>{k.karat}</strong>
+                                    <span>{Number(k.pct || 0).toFixed(1)}%</span>
+                                </div>
+                                <div className="sales-subcat-card__value" title={fmtRsFull(k.value)}>
+                                    {fmtRs(k.value)}
+                                </div>
+                                <div className="sales-subcat-card__meta">
+                                    {fmtN(k.pieces)} pcs · {fmtN(k.weight, 2)} g
+                                </div>
+                            </div>
+                        ))}
                     </div>
                 </section>
             )}
 
             {/* RSO Leaderboard — clickable rows */}
             <PaginatedSection
-                title={`RSO Performance — ${meta.label}`}
+                title={`RSO Pulse — ${meta.label}`}
                 desc="Per-RSO leaderboard scoped to this category. Click a row for the 13-month profile."
                 data={rs} busy={busyRs}
                 page={rsPage} setPage={handleListPage('rsos', setRsPage)}
@@ -1010,9 +964,9 @@ export const SalesCategory = () => {
                 showCurrentBranch
             />
 
-            {/* Vendor performance */}
+            {/* Vendor leaderboard */}
             <PaginatedSection
-                title="Vendor Performance"
+                title={`Vendor Pulse — ${meta.label}`}
                 desc="Per-vendor sales in this category — whose stock moves fastest."
                 data={vn} busy={busyVn}
                 page={vnPage} setPage={handleListPage('vendors', setVnPage)}
@@ -1029,7 +983,7 @@ export const SalesCategory = () => {
 
             {/* Products (CAT) */}
             <PaginatedSection
-                title="Products"
+                title={`Product Pulse — ${meta.label}`}
                 desc="Best-selling product types in this category."
                 data={pr} busy={busyPr}
                 page={prPage} setPage={handleListPage('products', setPrPage)}
@@ -1078,66 +1032,68 @@ export const SalesCategory = () => {
                                 </button>
                             )}
                         </div>
-                        <AsyncTableRegion
+                        {tx && (
+                            <div className="result-meta" style={{ marginBottom: 'var(--space-2)' }}>
+                                <span><strong>{fmtN(tx.total)}</strong> sale rows</span>
+                                {txDQ && <span>matching "{txDQ}"</span>}
+                                <span>Showing {tx.rows?.length || 0} on this page</span>
+                            </div>
+                        )}
+                        <AsyncContentRegion
                             busy={busyTx}
                             ready={!!tx}
-                            skeletonColumns={10}
-                            skeletonRows={10}
-                            meta={tx ? (
-                                <div className="result-meta" style={{ marginBottom: 8 }}>
-                                    <span><strong>{fmtN(tx.total)}</strong> sale rows</span>
-                                    {txDQ && <span>matching "{txDQ}"</span>}
-                                    <span>Showing {tx.rows?.length || 0} on this page</span>
-                                </div>
-                            ) : null}
-                            footer={tx && tx.total > 0 ? (
-                                <AppPagination
-                                    currentPage={tx.page}
-                                    totalPages={tx.pages}
-                                    totalItems={tx.total}
-                                    pageSize={tx.perPage}
-                                    onPageChange={handleTxPage}
-                                    onPageSizeChange={(v) => { setTxPage(1); setTxPerPage(v); }}
-                                />
-                            ) : null}
-                            renderTable={() => (
-                                    <table className="data-table">
-                                        <thead>
-                                            <tr>
-                                                <th>Date</th>
-                                                <th>Bill</th>
-                                                <th>Tag</th>
-                                                <th>Branch</th>
-                                                <th>Product</th>
-                                                <th>RSO</th>
-                                                <th>Vendor</th>
-                                                <th>Source</th>
-                                                <th className="num">NW (g)</th>
-                                                <th className="num">Sale (₹)</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {(tx.rows || []).map((r, i) => (
-                                                <tr key={i}>
-                                                    <td>{String(r.sale_date).slice(0,10)}</td>
-                                                    <td>{r.invno}</td>
-                                                    <td>{r.tagid}</td>
-                                                    <td>{r.branch_code}</td>
-                                                    <td>{r.cat || '—'}</td>
-                                                    <td>{r.rsoname || '—'}</td>
-                                                    <td>{r.vendorname || '—'}</td>
-                                                    <td>{r.sourcename || '—'}</td>
-                                                    <td className="num">{fmtN(r.nw, 2)}</td>
-                                                    <td className="num">{fmtRs(r.finalsalepricewithtax)}</td>
-                                                </tr>
-                                            ))}
-                                            {(!tx.rows || tx.rows.length === 0) && (
-                                                <tr><td colSpan={10} className="empty">No rows.</td></tr>
-                                            )}
-                                        </tbody>
-                                    </table>
+                            minHeight={400}
+                            skeleton={<CardGridSkeleton cards={10} />}
+                        >
+                            {tx && (tx.rows || []).length > 0 && (
+                                <motion.div
+                                    className="sales-tx-grid"
+                                    role="list"
+                                    initial="hidden"
+                                    animate="show"
+                                    variants={DAILY_LIST_VARIANTS}
+                                >
+                                    {tx.rows.map((r, i) => (
+                                        <motion.article
+                                            key={i}
+                                            className="sales-tx-card"
+                                            variants={{ hidden: { opacity: 0, y: 8 }, show: { opacity: 1, y: 0, transition: { duration: 0.25, ease: STAGGER_EASE } } }}
+                                        >
+                                            <div className="sales-tx-card__head">
+                                                <strong>{r.invno}</strong>
+                                                <span>{String(r.sale_date).slice(0, 10)}</span>
+                                            </div>
+                                            <div className="sales-tx-card__value" title={fmtRsFull(r.finalsalepricewithtax)}>
+                                                <AnimatedRupee value={r.finalsalepricewithtax} />
+                                            </div>
+                                            <div className="sales-tx-card__meta">
+                                                <span><b>{r.branch_code || '—'}</b> · {r.cat || '—'}</span>
+                                                <span>Tag: {r.tagid || '—'} · NW {fmtN(r.nw, 2)}g</span>
+                                                <span>RSO: {r.rsoname || '—'} · Vendor: {r.vendorname || '—'}</span>
+                                                <span>Source: {r.sourcename || '—'}</span>
+                                            </div>
+                                        </motion.article>
+                                    ))}
+                                </motion.div>
                             )}
-                        />
+
+                            {tx && (!tx.rows || tx.rows.length === 0) && (
+                                <div className="empty">No rows.</div>
+                            )}
+
+                            {tx && tx.total > 0 && (
+                                <div style={{ marginTop: 'var(--space-3)' }}>
+                                    <AppPagination
+                                        currentPage={tx.page}
+                                        totalPages={tx.pages}
+                                        totalItems={tx.total}
+                                        pageSize={tx.perPage}
+                                        onPageChange={handleTxPage}
+                                        onPageSizeChange={(v) => { setTxPage(1); setTxPerPage(v); }}
+                                    />
+                                </div>
+                            )}
+                        </AsyncContentRegion>
                     </>
                 )}
             </section>
@@ -1178,77 +1134,66 @@ const PaginatedSection = ({
                 </button>
             )}
         </div>
-        <AsyncTableRegion
+        {data && (
+            <div className="result-meta" style={{ marginBottom: 'var(--space-2)' }}>
+                <span><strong>{fmtN(data.total)}</strong> {groupLabel.toLowerCase()}s</span>
+                {debouncedQ && <span>matching "{debouncedQ}"</span>}
+                <span>Showing {data.rows?.length || 0} on this page</span>
+            </div>
+        )}
+        <AsyncContentRegion
             busy={busy}
             ready={!!data}
-            skeletonColumns={showCurrentBranch ? 7 : 6}
-            skeletonRows={10}
-            meta={data ? (
-                <div className="result-meta" style={{ marginBottom: 8 }}>
-                    <span><strong>{fmtN(data.total)}</strong> {groupLabel.toLowerCase()}s</span>
-                    {debouncedQ && <span>matching "{debouncedQ}"</span>}
-                    <span>Showing {data.rows?.length || 0} on this page</span>
-                </div>
-            ) : null}
-            footer={data && data.total > 0 ? (
-                <AppPagination
-                    currentPage={data.page}
-                    totalPages={data.pages}
-                    totalItems={data.total}
-                    pageSize={data.perPage}
-                    onPageChange={setPage}
-                    onPageSizeChange={setPerPage ? (v) => { setPage(1); setPerPage(v); } : undefined}
-                />
-            ) : null}
-            renderTable={() => (
-                    <table className="data-table">
-                        <thead>
-                            <tr>
-                                <th>{groupLabel}</th>
-                                {showCurrentBranch && <th>Showroom (now)</th>}
-                                <th className="num">Pieces</th>
-                                <th className="num">Bills</th>
-                                <th className="num">Sale value</th>
-                                <th className="num">Share</th>
-                                <th className="num">Avg ticket</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {(data.rows || []).map((r, i) => {
-                                const clickable = onRowClick && (rowClickableWhen ? rowClickableWhen(r) : true);
-                                return (
-                                    <tr key={`${r.name || '_'}-${i}`}
-                                        onClick={() => clickable && onRowClick(r)}
-                                        style={{ cursor: clickable ? 'pointer' : 'default' }}
-                                        title={clickable ? 'Click for detail' : ''}>
-                                        <td><strong style={{ color: clickable ? 'var(--accent)' : 'inherit' }}>{r.name}</strong></td>
-                                        {showCurrentBranch && (
-                                            <td>
-                                                {r.currentBranch ? (
-                                                    <span title={r.currentBranch.name || r.currentBranch.code}
-                                                          style={{
-                                                              display: 'inline-block', padding: 'var(--space-1) var(--space-2)',
-                                                              background: 'var(--color-canvas-very-subtle)', borderRadius: 'var(--radius-xs)',
-                                                              fontSize: 'var(--fs-label)', fontWeight: 600,
-                                                          }}>{r.currentBranch.code}</span>
-                                                ) : <span style={{ color: 'var(--text-muted)' }}>—</span>}
-                                            </td>
-                                        )}
-                                        <td className="num">{fmtN(r.pieces)}</td>
-                                        <td className="num">{fmtN(r.bills)}</td>
-                                        <td className="num" title={fmtRsFull(r.value)}>{fmtRs(r.value)}</td>
-                                        <td className="num">{Number(r.pct || 0).toFixed(1)}%</td>
-                                        <td className="num" title={fmtRsFull(r.avgTicket)}>{fmtRs(r.avgTicket)}</td>
-                                    </tr>
-                                );
-                            })}
-                            {(!data.rows || data.rows.length === 0) && (
-                                <tr><td colSpan={showCurrentBranch ? 7 : 6} className="empty">No data.</td></tr>
-                            )}
-                        </tbody>
-                    </table>
+            minHeight={360}
+            skeleton={<CardGridSkeleton cards={10} />}
+        >
+            {data && (data.rows || []).length > 0 && (
+                <motion.div
+                    className="sales-daily-rows"
+                    role="list"
+                    initial="hidden"
+                    animate="show"
+                    variants={DAILY_LIST_VARIANTS}
+                >
+                    {(data.rows || []).map((r, i) => {
+                        const clickable = onRowClick && (rowClickableWhen ? rowClickableWhen(r) : true);
+                        const name = r.name || '(UNASSIGNED)';
+                        const badge = String(name).trim().split(/\s+/)[0].slice(0, 3).toUpperCase() || groupLabel.slice(0, 3).toUpperCase();
+                        const branchSub = showCurrentBranch && r.currentBranch?.code
+                            ? `${r.currentBranch.code}`
+                            : '';
+                        return (
+                            <SalesEntityRow
+                                key={`${name}-${i}`}
+                                row={r}
+                                onClick={clickable ? () => onRowClick(r) : undefined}
+                                badge={badge}
+                                title={name}
+                                subtitle={branchSub ? `${branchSub} · ${Number(r.pct || 0).toFixed(1)}% share` : `${Number(r.pct || 0).toFixed(1)}% share`}
+                                showCategoryGrid={false}
+                            />
+                        );
+                    })}
+                </motion.div>
             )}
-        />
+
+            {data && (!data.rows || data.rows.length === 0) && (
+                <div className="empty">No data.</div>
+            )}
+
+            {data && data.total > 0 && (
+                <div style={{ marginTop: 'var(--space-3)' }}>
+                    <AppPagination
+                        currentPage={data.page}
+                        totalPages={data.pages}
+                        totalItems={data.total}
+                        pageSize={data.perPage}
+                        onPageChange={setPage}
+                        onPageSizeChange={setPerPage ? (v) => { setPage(1); setPerPage(v); } : undefined}
+                    />
+                </div>
+            )}
+        </AsyncContentRegion>
     </section>
 );
 

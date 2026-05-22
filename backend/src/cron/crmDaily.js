@@ -1,16 +1,21 @@
 /* ───────────────────────────────────────────────────────────────────────
    CRM customer-master sync cron.
 
-   Schedules (IST):
-     1. BOOT       — kick the one-shot backfill 2022-01 → previous month
-                     in the background. Resumable via crm.system_flags so
-                     server restarts don't redo finished months.
+   Schedules (IST) — matches sales / payments pattern:
+     1. BOOT       — opt-in (CRM_BOOT_BACKFILL=1). Heavy 2022→prev-month
+                     backfill. Resumable via crm.system_flags.
 
-     2. MIDNIGHT   — refresh the current calendar month (catches any
-                     customers created near midnight).
+     2. MIDNIGHT (00:15) — refresh the current calendar month (catches
+                     any customers created near midnight).
 
-     3. INTRADAY   — every 30 min between 09:00 and 21:00, refresh TODAY
-                     only so newly created customers show up promptly.
+     3. INTRADAY (every 10 min, 06:00–23:50) — refresh the rolling
+                     3-day window (day-before-yesterday → yesterday →
+                     today). Mirrors sales/payments intraday so:
+                       (a) new customer profiles created today show up
+                           within 10 min, AND
+                       (b) back-dated corrections / additions made at HO
+                           on yesterday/day-before flow in automatically
+                           (without waiting for midnight).
    ─────────────────────────────────────────────────────────────────── */
 
 import cron from 'node-cron';
@@ -21,8 +26,9 @@ import {
     syncRange,
 } from '../services/crmStorage.service.js';
 
-const MIDNIGHT_SCHEDULE = process.env.CRM_CRON_MIDNIGHT || '15 0 * * *';      // 00:15 IST (after sales + payments)
-const INTRADAY_SCHEDULE = process.env.CRM_CRON_INTRADAY || '*/30 9-21 * * *';
+const MIDNIGHT_SCHEDULE = process.env.CRM_CRON_MIDNIGHT || '15 0 * * *';        // 00:15 IST (after sales + payments)
+const INTRADAY_SCHEDULE = process.env.CRM_CRON_INTRADAY || '*/10 6-23 * * *';   // every 10 min, 06:00–23:50
+const INTRADAY_WINDOW   = Number(process.env.CRM_CRON_INTRADAY_WINDOW || 3);    // 3 days = today + 2 prior
 const BACKFILL_START    = process.env.CRM_BACKFILL_FROM || '2022-01';
 const TZ                = process.env.CRM_CRON_TZ       || 'Asia/Kolkata';
 
@@ -37,6 +43,13 @@ const todayYMD = () => {
     const d = new Date();
     const ist = new Date(d.toLocaleString('en-US', { timeZone: TZ }));
     return `${ist.getFullYear()}-${String(ist.getMonth() + 1).padStart(2,'0')}-${String(ist.getDate()).padStart(2,'0')}`;
+};
+
+/** Returns yyyy-mm-dd N days before the IST `todayYMD()`. */
+const ymdMinusDays = (days) => {
+    const [y, m, d] = todayYMD().split('-').map(Number);
+    const dt = new Date(y, m - 1, d - days);
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
 };
 
 const currentMonthKey = () => todayYMD().slice(0, 7);
@@ -59,9 +72,13 @@ const runIntraday = async () => {
     if (intradayBusy) return;
     intradayBusy = true;
     try {
+        /* Rolling N-day window (default 3 = today + yesterday + day-before)
+           — matches sales / payments intraday so back-dated corrections
+           flow in within 10 min instead of waiting for midnight. */
         const today = todayYMD();
-        const r = await syncRange(today, today, 'cron-intraday');
-        console.log(`[crm-cron] ${stamp()} intraday ${today}  inserted=${r.inserted} updated=${r.updated} skipped=${r.skipped} sp_rows=${r.sp_rows}`);
+        const from  = ymdMinusDays(INTRADAY_WINDOW - 1);
+        const r = await syncRange(from, today, 'cron-intraday');
+        console.log(`[crm-cron] ${stamp()} intraday ${from}→${today}  inserted=${r.inserted} updated=${r.updated} skipped=${r.skipped} sp_rows=${r.sp_rows}`);
     } catch (e) {
         console.warn(`[crm-cron] ${stamp()} intraday failed:`, e.message);
     } finally {
@@ -104,7 +121,7 @@ export const startCrmCron = () => {
 
     midnightTask = cron.schedule(MIDNIGHT_SCHEDULE, runMidnight, { timezone: TZ });
     intradayTask = cron.schedule(INTRADAY_SCHEDULE, runIntraday, { timezone: TZ });
-    console.log(`[crm-cron] scheduled midnight=${MIDNIGHT_SCHEDULE} intraday=${INTRADAY_SCHEDULE} tz=${TZ} backfill_from=${BACKFILL_START}`);
+    console.log(`[crm-cron] scheduled midnight=${MIDNIGHT_SCHEDULE}  intraday=${INTRADAY_SCHEDULE} (rolling ${INTRADAY_WINDOW}-day window)  tz=${TZ}`);
 };
 
 export const stopCrmCron = () => {

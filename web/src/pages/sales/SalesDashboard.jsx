@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useState, Fragment } from 'react';
+import { useEffect, useMemo, useRef, useState, Fragment } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
+import { AnimatePresence, motion } from 'framer-motion';
 
 import { salesApi } from '../../api/sales.js';
 import {
     IconCalendar, IconRotate, IconSearch, IconDownload, IconReports,
-    IconExpand, IconClock,
+    IconExpand, IconClock, IconChevD,
 } from '../../components/ui/Icons.jsx';
-import { AppButton, AppInput, AppPagination } from '../../components/shared/index.js';
+import { AnimatedRupee, AppButton, AppInput, AppPagination } from '../../components/shared/index.js';
 import { AsyncTableRegion } from '../../components/ui/AsyncTableRegion.jsx';
 import { AsyncContentRegion, CardGridSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import { TableSkeleton } from '../../components/ui/TableSkeleton.jsx';
@@ -67,6 +68,33 @@ const CAT_LABEL  = (slug) => CAT_META[slug]?.label || slug;
 const CAT_COLOR  = (slug) => CAT_META[slug]?.color || 'var(--text-muted)';
 const CARD_ACCENTS = ['var(--sapphire)', 'var(--emerald)', 'var(--gold-deep)', 'var(--ruby)'];
 const cardAccent = (index = 0) => CARD_ACCENTS[Math.max(0, index) % CARD_ACCENTS.length];
+
+/* Stagger entry variants for KPI / category cards. Each card fades up
+ * 8px over 250ms (--ease-ios). Plays once on mount — subsequent
+ * data refreshes are signalled by the inner AnimatedRupee count-up
+ * (no re-stagger, no card flash). Category strip starts ~180ms after
+ * the pulse strip so the two reveals don't visually compete. */
+const STAGGER_EASE = [0.32, 0.72, 0, 1];
+const PULSE_PARENT_VARIANTS = {
+    hidden: { opacity: 1 },
+    show:   { opacity: 1, transition: { staggerChildren: 0.06 } },
+};
+const CAT_PARENT_VARIANTS = {
+    hidden: { opacity: 1 },
+    show:   { opacity: 1, transition: { staggerChildren: 0.05, delayChildren: 0.18 } },
+};
+const STAGGER_ITEM_VARIANTS = {
+    hidden: { opacity: 0, y: 8 },
+    show:   { opacity: 1, y: 0, transition: { duration: 0.25, ease: STAGGER_EASE } },
+};
+
+/* Daily-pulse list variants — same idea but tighter stagger because
+ * showroom rows can run 5–10 deep and we don't want the last row to
+ * still be coming in when the user has already grabbed the mouse. */
+const DAILY_LIST_VARIANTS = {
+    hidden: { opacity: 1 },
+    show:   { opacity: 1, transition: { staggerChildren: 0.04 } },
+};
 
 /* ─── Tiny presentational components ───────────────────────────────── */
 
@@ -446,20 +474,20 @@ const SalesShowroomTrendCards = ({ grid, months, openBranches, onToggle }) => {
                                                 <strong>{value > 0 ? fmtRs(value) : '-'}</strong>
                                                 <em>{fmtN(m.bills)} bills - {fmtN(m.pieces)} pcs</em>
                                                 {cats?.length > 0 && value > 0 && (
-                                                    <span className="sales-month-mini-mix" aria-hidden>
+                                                    <div className="sales-month-mini-mix" aria-hidden>
                                                         {CAT_ORDER.map((slug) => {
                                                             const c = cats.find((x) => x.slug === slug);
                                                             if (!c || (c.value || 0) <= 0) return null;
                                                             const pct = Number(c.pct) || 0;
                                                             return (
-                                                                <span
+                                                                <div
                                                                     key={slug}
                                                                     title={`${CAT_LABEL(slug)} ${pct.toFixed(1)}% - ${fmtRsFull(c.value)}`}
                                                                     style={{ '--sales-cat-color': CAT_COLOR(slug), '--sales-cat-pct': `${pct}%` }}
                                                                 />
                                                             );
                                                         })}
-                                                    </span>
+                                                    </div>
                                                 )}
                                             </span>
                                         );
@@ -473,6 +501,847 @@ const SalesShowroomTrendCards = ({ grid, months, openBranches, onToggle }) => {
                 </div>
             )}
         </>
+    );
+};
+
+/** Per-category breakdown grid — replaces the old <table> with a
+ *  responsive grid of mini-cards (4 categories + TOTAL footer). Each
+ *  cell carries the category accent colour as a CSS variable so the
+ *  outline + headline value adopt that colour. Values count up via
+ *  AnimatedRupee on every data change. Used everywhere a breakdown
+ *  is needed — showroom rows, month rows, RSO rows — so the dashboard
+ *  stays consistent. */
+const SalesCategoryGrid = ({ byCategory = [], totalValue = 0, totalPieces = 0 }) => {
+    const cats = CAT_ORDER.map((slug) => {
+        const c = (byCategory || []).find((x) => x.slug === slug);
+        return {
+            slug,
+            label: CAT_LABEL(slug),
+            color: CAT_COLOR(slug),
+            value: Number(c?.value) || 0,
+            pct:   Number(c?.pct)   || 0,
+            pieces: Number(c?.pieces) || 0,
+        };
+    });
+    return (
+        <div className="sales-cat-grid">
+            {cats.map((c) => (
+                <div
+                    className="sales-cat-grid__cell"
+                    key={c.slug}
+                    style={{ '--sales-cat-color': c.color }}
+                >
+                    <div className="sales-cat-grid__cell-head">
+                        <span className="sales-cat-grid__dot" aria-hidden style={{ background: c.color }} />
+                        <strong>{c.label}</strong>
+                        <span className="sales-cat-grid__cell-pct">{c.pct.toFixed(1)}%</span>
+                    </div>
+                    <div className="sales-cat-grid__cell-value" title={fmtRsFull(c.value)}>
+                        <AnimatedRupee value={c.value} />
+                    </div>
+                    <div className="sales-cat-grid__cell-meta">
+                        {fmtN(c.pieces)} pieces
+                    </div>
+                </div>
+            ))}
+            <div className="sales-cat-grid__total">
+                <span className="sales-cat-grid__total-label">TOTAL</span>
+                <strong className="sales-cat-grid__total-value" title={fmtRsFull(totalValue)}>
+                    <AnimatedRupee value={totalValue} />
+                </strong>
+                <span className="sales-cat-grid__total-meta">{fmtN(totalPieces)} pcs · 100.0%</span>
+            </div>
+        </div>
+    );
+};
+
+/** Expandable per-showroom row for the Daily Pulse list. Collapsed
+ *  state mirrors the BranchCard pattern (badge + name + headline value
+ *  + chevron). Expanded body shows a category-level table (Gold Plain
+ *  / Diamond / PJWS / Others) with sales, share %, and pieces, plus a
+ *  metrics strip (bills, pieces, avg ticket, previous day, day-over-
+ *  day growth). The numeric headline + every cell value is wrapped in
+ *  AnimatedRupee so a date-change smoothly counts the value into its
+ *  new figure. */
+const SalesDailyShowroomRow = ({ row, isOpen, onToggle, onOpenBranch }) => {
+    const detailId = `sales-daily-row-${row.key || row.code || row.name || 'x'}-detail`;
+    const total = Number(row.value) || 0;
+    const prev  = Number(row.previous?.value) || 0;
+    const pieces = Number(row.pieces) || 0;
+    const bills  = Number(row.bills) || 0;
+    /* Normalise to short code regardless of upstream shape — Showroom
+     * Pulse pre-runs branchCode() upstream so row.code is already a
+     * short code; the nested Date-wise Trend feed delivers raw branch
+     * rows where row.code can be the full "CHK — Sector 22" string.
+     * Stripping at the "—" handles both, so the badge stays uniform. */
+    const codeShort = (String(row?.code || row?.key || row?.name || '').split('—')[0].trim()) || '—';
+    /* Pretty name = full name minus the leading code prefix, so a
+     * row labeled "CHK — Sector 22" reads as "Sector 22" in the main
+     * column and avoids duplicating what the badge already shows. */
+    const rawName = String(row?.name || '').trim();
+    const namePretty = rawName
+        ? rawName.replace(new RegExp(`^${codeShort}\\s*[—-]+\\s*`), '').trim() || rawName
+        : codeShort;
+    const code = codeShort;
+    const clickable = code && code !== '—';
+
+    return (
+        <motion.article
+            className={`sales-daily-row${isOpen ? ' is-open' : ''}`}
+            variants={STAGGER_ITEM_VARIANTS}
+            role="listitem"
+        >
+            <button
+                type="button"
+                className="sales-daily-row__head"
+                onClick={onToggle}
+                aria-expanded={isOpen}
+                aria-controls={detailId}
+            >
+                <span className="sales-daily-row__code">{code}</span>
+                <span className="sales-daily-row__main">
+                    <strong title={namePretty}>{namePretty}</strong>
+                    <span>
+                        {fmtN(bills)} bills · {fmtN(pieces)} pcs · avg <span title={fmtRsFull(row.avgTicket)}>{fmtRs(row.avgTicket)}</span>
+                    </span>
+                </span>
+                <span className="sales-daily-row__value" title={fmtRsFull(total)}>
+                    <AnimatedRupee value={total} />
+                    <GrowthPill pct={row.growth} />
+                </span>
+                <span className="sales-daily-row__chev" aria-hidden>
+                    <IconChevD size={16} />
+                </span>
+            </button>
+
+            <AnimatePresence initial={false}>
+                {isOpen && (
+                    <motion.div
+                        key="body"
+                        id={detailId}
+                        className="sales-daily-row__body"
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.25, ease: STAGGER_EASE }}
+                    >
+                        <div className="sales-daily-row__body-inner">
+                            <div className="sales-daily-row__metrics">
+                                <div>
+                                    <span>Total sales</span>
+                                    <strong title={fmtRsFull(total)}>
+                                        <AnimatedRupee value={total} />
+                                    </strong>
+                                </div>
+                                <div>
+                                    <span>Previous day</span>
+                                    <strong title={fmtRsFull(prev)}>
+                                        <AnimatedRupee value={prev} />
+                                    </strong>
+                                </div>
+                                <div>
+                                    <span>Day-over-day</span>
+                                    <strong><GrowthPill pct={row.growth} size={13} /></strong>
+                                </div>
+                                <div>
+                                    <span>Bills</span>
+                                    <strong>{fmtN(bills)}</strong>
+                                </div>
+                                <div>
+                                    <span>Pieces</span>
+                                    <strong>{fmtN(pieces)}</strong>
+                                </div>
+                                <div>
+                                    <span>Avg ticket</span>
+                                    <strong title={fmtRsFull(row.avgTicket)}>
+                                        <AnimatedRupee value={row.avgTicket} />
+                                    </strong>
+                                </div>
+                            </div>
+
+                            <SalesCategoryGrid
+                                byCategory={row.byCategory || []}
+                                totalValue={total}
+                                totalPieces={pieces}
+                            />
+
+                            {clickable && (
+                                <div className="sales-daily-row__actions">
+                                    <AppButton
+                                        variant="secondary"
+                                        size="sm"
+                                        onClick={() => onOpenBranch?.(code)}
+                                    >
+                                        Open 13-month profile
+                                    </AppButton>
+                                </div>
+                            )}
+                        </div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+        </motion.article>
+    );
+};
+
+/** Responsive SVG line chart for the Date-wise Trend. Uses framer-
+ *  motion `pathLength` to draw the line in from left to right, then
+ *  pops the dots in along the same path. ResizeObserver keeps the SVG
+ *  width in sync with its container so the chart re-flows when the
+ *  side-rail or browser is resized — without distorting strokes.
+ *
+ *  Hover (or focus) on a dot pops a rich tooltip showing the day's
+ *  total, basic bill/piece/avg stats, and the category split (Gold /
+ *  Diamond / PJWS / Others) with values + percentages and a coloured
+ *  segmented ratio bar. The tooltip is HTML positioned over the SVG —
+ *  cheaper to style with tokens and the CategoryMixBar component than
+ *  to recreate the same look in foreignObject. */
+const SalesTrendLineChart = ({
+    data = [],
+    /* Generic across daily/monthly: read x-value from this key, label
+     * with this formatter, head title comes from the consumer. Defaults
+     * preserve the original daily-cadence behaviour. */
+    xKey = 'date',
+    xLabel = prettyDate,
+    headTitle = 'Daily trend',
+}) => {
+    const containerRef = useRef(null);
+    const [containerW, setContainerW] = useState(800);
+    const [hoverIdx, setHoverIdx] = useState(null);
+
+    useEffect(() => {
+        const el = containerRef.current;
+        if (!el || typeof ResizeObserver === 'undefined') return undefined;
+        const ro = new ResizeObserver((entries) => {
+            for (const entry of entries) {
+                setContainerW(Math.max(280, Math.round(entry.contentRect.width)));
+            }
+        });
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, []);
+
+    /* Chronological order for the line (oldest → newest) — the row
+     * list below uses newest-first which is fine because we don't share
+     * the same sort here. */
+    const sorted = useMemo(
+        () => [...(data || [])].sort((a, b) => String(a[xKey]).localeCompare(String(b[xKey]))),
+        [data, xKey],
+    );
+
+    const H = 220;
+    /* padR is generous on purpose — the rightmost x-label uses
+     * textAnchor="end" but a wider right gutter still gives the area
+     * fill some breathing room before the panel border. */
+    const padL = 56;
+    const padR = 28;
+    const padT = 16;
+    const padB = 36;
+    const W = containerW;
+    const innerW = Math.max(0, W - padL - padR);
+    const innerH = H - padT - padB;
+
+    /* Stats strip — Min / Max / Avg of the picked range. Cheap, useful
+     * to a CEO who looks at the chart for one second. */
+    const stats = useMemo(() => {
+        if (!sorted.length) return null;
+        const values = sorted.map((d) => Number(d.value) || 0);
+        const sum = values.reduce((a, v) => a + v, 0);
+        return {
+            min: Math.min(...values),
+            max: Math.max(...values),
+            avg: sum / values.length,
+        };
+    }, [sorted]);
+
+    if (!sorted.length || innerW <= 0) {
+        return (
+            <div ref={containerRef} className="sales-trend-line-chart is-empty">
+                No trend data.
+            </div>
+        );
+    }
+
+    const max = Math.max(stats.max, 1);
+
+    const points = sorted.map((d, i) => ({
+        x: padL + (sorted.length > 1 ? (i / (sorted.length - 1)) * innerW : innerW / 2),
+        y: padT + innerH - ((Number(d.value) || 0) / max) * innerH,
+        xv: d[xKey],
+        value: Number(d.value) || 0,
+        bills: Number(d.bills) || 0,
+        pieces: Number(d.pieces) || 0,
+        avgTicket: Number(d.avgTicket) || 0,
+        byCategory: d.byCategory || [],
+    }));
+
+    const linePath = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+    const baseY = padT + innerH;
+    const areaPath = `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${baseY} L ${points[0].x.toFixed(1)} ${baseY} Z`;
+
+    const yTicks = [1, 0.75, 0.5, 0.25, 0].map((t) => ({
+        v: max * t,
+        y: padT + innerH - t * innerH,
+    }));
+
+    const xLabelIndices = sorted.length <= 5
+        ? sorted.map((_, i) => i)
+        : [0, Math.floor(sorted.length * 0.25), Math.floor(sorted.length * 0.5), Math.floor(sorted.length * 0.75), sorted.length - 1];
+
+    /* First label anchors to start, last to end — keeps both inside the
+     * chart's drawable area even at tight container widths. */
+    const xAnchor = (idx) =>
+        idx === 0 ? 'start' : idx === sorted.length - 1 ? 'end' : 'middle';
+
+    /* Re-draw the line whenever the data fingerprint changes (range or
+     * row count). Same fingerprint → motion morphs instead of redraws. */
+    const dataKey = `${sorted[0][xKey]}::${sorted[sorted.length - 1][xKey]}::${sorted.length}`;
+
+    /* Tooltip positioning — place it horizontally ADJACENT to the dot
+     * (right by default, flips to left if there isn't room on the
+     * right). Adjacent placement avoids the above/below clipping that
+     * happens at the chart's vertical edges, and the tooltip never
+     * overlaps the dot itself. Vertical position is clamped so the
+     * card always sits fully inside the chart viewport. */
+    const tooltipW = 264;
+    const tooltipH = 200;
+    const tipGap = 14;
+    const hoverPoint = hoverIdx != null ? points[hoverIdx] : null;
+
+    const wantRightX = hoverPoint ? hoverPoint.x + tipGap : 0;
+    const fitsRight  = hoverPoint ? wantRightX + tooltipW <= W - 4 : true;
+    const tipOnLeft  = hoverPoint ? !fitsRight : false;
+    const tipLeft    = hoverPoint
+        ? (tipOnLeft ? hoverPoint.x - tipGap - tooltipW : wantRightX)
+        : 0;
+    const tipTop     = hoverPoint
+        ? Math.min(H - tooltipH - 8, Math.max(8, hoverPoint.y - tooltipH / 2))
+        : 0;
+
+    return (
+        <div ref={containerRef} className="sales-trend-line-chart">
+            <div className="sales-trend-line-chart__head">
+                <strong>{headTitle}</strong>
+                <span>
+                    Min <b title={fmtRsFull(stats.min)}>{fmtRs(stats.min)}</b>
+                    {' · '}Max <b title={fmtRsFull(stats.max)}>{fmtRs(stats.max)}</b>
+                    {' · '}Avg <b title={fmtRsFull(stats.avg)}>{fmtRs(stats.avg)}</b>
+                </span>
+            </div>
+            <div className="sales-trend-line-chart__viewport">
+                <svg
+                    width={W}
+                    height={H}
+                    viewBox={`0 0 ${W} ${H}`}
+                    role="img"
+                    aria-label="Daily sales trend"
+                    className="sales-trend-line-chart__svg"
+                    onMouseLeave={() => setHoverIdx(null)}
+                >
+                    <defs>
+                        <linearGradient id="sales-trend-area" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0" stopColor="var(--accent)" stopOpacity="0.32" />
+                            <stop offset="1" stopColor="var(--accent)" stopOpacity="0" />
+                        </linearGradient>
+                    </defs>
+
+                    {yTicks.map((t, i) => (
+                        <g key={`y-${i}`}>
+                            <line
+                                x1={padL} y1={t.y} x2={W - padR} y2={t.y}
+                                stroke="var(--glass-border)" strokeDasharray="3 4" strokeWidth="1"
+                            />
+                            <text
+                                x={padL - 8} y={t.y + 3}
+                                textAnchor="end" fontSize="10"
+                                fill="var(--text-muted)" fontFamily="var(--font)"
+                            >
+                                {fmtRs(t.v)}
+                            </text>
+                        </g>
+                    ))}
+
+                    {xLabelIndices.map((i) => (
+                        <text
+                            key={`x-${i}`}
+                            x={points[i].x} y={H - 12}
+                            textAnchor={xAnchor(i)} fontSize="10"
+                            fill="var(--text-muted)" fontFamily="var(--font)"
+                        >
+                            {xLabel(points[i].xv)}
+                        </text>
+                    ))}
+
+                    <motion.path
+                        key={`area-${dataKey}`}
+                        d={areaPath}
+                        fill="url(#sales-trend-area)"
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        transition={{ duration: 0.4, ease: STAGGER_EASE, delay: 0.4 }}
+                    />
+
+                    <motion.path
+                        key={`line-${dataKey}`}
+                        d={linePath}
+                        fill="none"
+                        stroke="var(--accent)"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        initial={{ pathLength: 0 }}
+                        animate={{ pathLength: 1 }}
+                        transition={{ duration: 0.9, ease: STAGGER_EASE }}
+                    />
+
+                    {/* Vertical guide line at the hovered x. */}
+                    {hoverPoint && (
+                        <line
+                            x1={hoverPoint.x} y1={padT}
+                            x2={hoverPoint.x} y2={baseY}
+                            stroke="var(--accent)" strokeOpacity="0.32"
+                            strokeWidth="1" strokeDasharray="3 4"
+                        />
+                    )}
+
+                    {points.map((p, i) => {
+                        const active = hoverIdx === i;
+                        return (
+                            <g key={`pt-${dataKey}-${i}`}>
+                                {/* Halo on hover — sits underneath the dot. */}
+                                {active && (
+                                    <circle
+                                        cx={p.x} cy={p.y} r={9}
+                                        fill="var(--accent)" fillOpacity="0.18"
+                                    />
+                                )}
+                                <motion.circle
+                                    cx={p.x} cy={p.y} r={active ? 5 : 3}
+                                    fill="var(--accent)"
+                                    stroke="var(--surface)" strokeWidth="1.5"
+                                    initial={{ scale: 0, opacity: 0 }}
+                                    animate={{ scale: 1, opacity: 1 }}
+                                    transition={{
+                                        duration: 0.18, ease: STAGGER_EASE,
+                                        delay: 0.4 + (i / Math.max(points.length - 1, 1)) * 0.5,
+                                    }}
+                                />
+                                {/* Transparent hit-area for easier hover/tap. */}
+                                <circle
+                                    cx={p.x} cy={p.y} r={16}
+                                    fill="transparent"
+                                    style={{ cursor: 'pointer' }}
+                                    tabIndex={0}
+                                    onMouseEnter={() => setHoverIdx(i)}
+                                    onFocus={() => setHoverIdx(i)}
+                                    onBlur={() => setHoverIdx(null)}
+                                />
+                            </g>
+                        );
+                    })}
+                </svg>
+
+                <AnimatePresence>
+                    {hoverPoint && (
+                        <motion.div
+                            key={hoverPoint.xv}
+                            className={`sales-trend-line-chart__tooltip is-${tipOnLeft ? 'left' : 'right'}`}
+                            style={{
+                                left: `${tipLeft}px`,
+                                top: `${tipTop}px`,
+                                width: `${tooltipW}px`,
+                            }}
+                            initial={{ opacity: 0, scale: 0.94 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.97 }}
+                            transition={{ duration: 0.18, ease: STAGGER_EASE }}
+                            role="tooltip"
+                        >
+                            <div className="sales-trend-line-chart__tooltip-head">
+                                <strong>{xLabel(hoverPoint.xv)}</strong>
+                                <b title={fmtRsFull(hoverPoint.value)}>{fmtRs(hoverPoint.value)}</b>
+                            </div>
+                            <div className="sales-trend-line-chart__tooltip-meta">
+                                {fmtN(hoverPoint.bills)} bills · {fmtN(hoverPoint.pieces)} pcs · avg <span title={fmtRsFull(hoverPoint.avgTicket)}>{fmtRs(hoverPoint.avgTicket)}</span>
+                            </div>
+                            {/* Segmented colour ratio bar — Gold / Diamond / PJWS / Others. */}
+                            <div className="sales-trend-line-chart__tooltip-ratio" aria-hidden>
+                                {CAT_ORDER.map((slug) => {
+                                    const c = hoverPoint.byCategory.find((x) => x.slug === slug);
+                                    const pct = Number(c?.pct) || 0;
+                                    if (pct <= 0) return null;
+                                    return (
+                                        <span
+                                            key={slug}
+                                            style={{
+                                                width: `${pct}%`,
+                                                background: CAT_COLOR(slug),
+                                            }}
+                                            title={`${CAT_LABEL(slug)} ${pct.toFixed(1)}%`}
+                                        />
+                                    );
+                                })}
+                            </div>
+                            <div className="sales-trend-line-chart__tooltip-cats">
+                                {CAT_ORDER.map((slug) => {
+                                    const c = hoverPoint.byCategory.find((x) => x.slug === slug);
+                                    const value = Number(c?.value) || 0;
+                                    const pct = Number(c?.pct) || 0;
+                                    if (value <= 0 && pct <= 0) return null;
+                                    return (
+                                        <div className="sales-trend-line-chart__tooltip-cat-row" key={slug}>
+                                            <span
+                                                className="sales-trend-line-chart__tooltip-cat-dot"
+                                                style={{ background: CAT_COLOR(slug) }}
+                                                aria-hidden
+                                            />
+                                            <strong>{CAT_LABEL(slug)}</strong>
+                                            <span>{pct.toFixed(1)}%</span>
+                                            <b title={fmtRsFull(value)}>{fmtRs(value)}</b>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </motion.div>
+                    )}
+                </AnimatePresence>
+            </div>
+        </div>
+    );
+};
+
+/** Outer expandable row for the Date-wise Trend. Reuses the existing
+ *  SalesDailyShowroomRow for the inner per-showroom breakdown — same
+ *  glass-card aesthetic, same chevron pattern, two levels deep. */
+const SalesTrendDateRow = ({
+    row,
+    isOpen,
+    onToggle,
+    detail,
+    branchOpenMap,
+    onToggleBranch,
+    onOpenBranch,
+}) => {
+    const detailId = `sales-trend-date-${row.date}-detail`;
+    const value = Number(row.value) || 0;
+    const bills  = Number(row.bills) || 0;
+    const pieces = Number(row.pieces) || 0;
+    /* DD badge — short numeric day so the row reads at a glance even
+     * before the full date is parsed (e.g. "01" for 01-Mar-2026). */
+    const dayBadge = String(row.date || '').slice(8, 10) || '—';
+
+    return (
+        <motion.article
+            className={`sales-daily-row${isOpen ? ' is-open' : ''}`}
+            variants={STAGGER_ITEM_VARIANTS}
+            role="listitem"
+        >
+            <button
+                type="button"
+                className="sales-daily-row__head"
+                onClick={onToggle}
+                aria-expanded={isOpen}
+                aria-controls={detailId}
+            >
+                <span className="sales-daily-row__code">{dayBadge}</span>
+                <span className="sales-daily-row__main">
+                    <strong>{prettyDate(row.date)}</strong>
+                    <span>
+                        {fmtN(bills)} bills · {fmtN(pieces)} pcs · avg <span title={fmtRsFull(row.avgTicket)}>{fmtRs(row.avgTicket)}</span>
+                    </span>
+                </span>
+                <span className="sales-daily-row__value" title={fmtRsFull(value)}>
+                    <AnimatedRupee value={value} />
+                </span>
+                <span className="sales-daily-row__chev" aria-hidden>
+                    <IconChevD size={16} />
+                </span>
+            </button>
+
+            <AnimatePresence initial={false}>
+                {isOpen && (
+                    <motion.div
+                        key="body"
+                        id={detailId}
+                        className="sales-daily-row__body"
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.25, ease: STAGGER_EASE }}
+                    >
+                        <div className="sales-daily-row__body-inner">
+                            {detail?.busy ? (
+                                <div className="sales-drill-empty">Loading showroom breakdown…</div>
+                            ) : detail?.branches?.length ? (
+                                <motion.div
+                                    className="sales-daily-rows is-nested"
+                                    role="list"
+                                    initial="hidden"
+                                    animate="show"
+                                    variants={DAILY_LIST_VARIANTS}
+                                >
+                                    {detail.branches.map((b) => {
+                                        const branchKey = b.code || b.key || b.name || '—';
+                                        return (
+                                            <SalesDailyShowroomRow
+                                                key={branchKey}
+                                                row={b}
+                                                isOpen={!!branchOpenMap[`${row.date}::${branchKey}`]}
+                                                onToggle={() => onToggleBranch(row.date, branchKey)}
+                                                onOpenBranch={onOpenBranch}
+                                            />
+                                        );
+                                    })}
+                                </motion.div>
+                            ) : (
+                                <div className="sales-drill-empty">
+                                    {detail?.error ? 'Could not load breakdown.' : 'No showroom data for this date.'}
+                                </div>
+                            )}
+                        </div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+        </motion.article>
+    );
+};
+
+/** Expandable per-month row for Monthly Cadence. Same visual chrome
+ *  as a daily row (badge + name + value + chevron); expansion shows
+ *  the month's Gold / Diamond / PJWS / Others split via the shared
+ *  SalesCategoryGrid. */
+const MONTH_BADGES = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+const SalesMonthCadenceRow = ({ row, isOpen, onToggle }) => {
+    const detailId = `sales-month-row-${row.month}-detail`;
+    const value  = Number(row.value)  || 0;
+    const bills  = Number(row.bills)  || 0;
+    const pieces = Number(row.pieces) || 0;
+    const mm = parseInt(String(row.month || '').split('-')[1], 10);
+    const badge = Number.isFinite(mm) ? (MONTH_BADGES[mm - 1] || '—') : '—';
+    return (
+        <motion.article
+            className={`sales-daily-row${isOpen ? ' is-open' : ''}`}
+            variants={STAGGER_ITEM_VARIANTS}
+            role="listitem"
+        >
+            <button
+                type="button"
+                className="sales-daily-row__head"
+                onClick={onToggle}
+                aria-expanded={isOpen}
+                aria-controls={detailId}
+            >
+                <span className="sales-daily-row__code">{badge}</span>
+                <span className="sales-daily-row__main">
+                    <strong>{prettyMonth(row.month)}</strong>
+                    <span>
+                        {fmtN(bills)} bills · {fmtN(pieces)} pcs · avg <span title={fmtRsFull(row.avgTicket)}>{fmtRs(row.avgTicket)}</span>
+                    </span>
+                </span>
+                <span className="sales-daily-row__value" title={fmtRsFull(value)}>
+                    <AnimatedRupee value={value} />
+                </span>
+                <span className="sales-daily-row__chev" aria-hidden>
+                    <IconChevD size={16} />
+                </span>
+            </button>
+            <AnimatePresence initial={false}>
+                {isOpen && (
+                    <motion.div
+                        key="body"
+                        id={detailId}
+                        className="sales-daily-row__body"
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.25, ease: STAGGER_EASE }}
+                    >
+                        <div className="sales-daily-row__body-inner">
+                            <SalesCategoryGrid
+                                byCategory={row.byCategory || []}
+                                totalValue={value}
+                                totalPieces={pieces}
+                            />
+                        </div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+        </motion.article>
+    );
+};
+
+/** Expandable per-showroom row for Showroom Cadence — collapsed bar
+ *  shows code + name + 13-month total; expansion contains a mini line
+ *  chart (showroom's 13-month curve) + the shared category grid. */
+const SalesShowroomCadenceRow = ({ row, isOpen, onToggle, onOpenBranch }) => {
+    const detailId = `sales-showroom-row-${row.code || row.branchId || 'x'}-detail`;
+    const total  = Number(row?.total?.value)  || 0;
+    const bills  = Number(row?.total?.bills)  || 0;
+    const pieces = Number(row?.total?.pieces) || 0;
+    const codeShort = (String(row?.code || row?.name || '').split('—')[0].trim()) || '—';
+    const namePretty = String(row?.name || codeShort);
+    const clickable = codeShort && codeShort !== '—';
+    /* Build chart input from the showroom's monthly[] (each item has
+     * `month` + `value`; byCategory isn't on the per-month entries here
+     * so we omit it — the chart still renders fine, the tooltip just
+     * won't show a category split). */
+    const chartData = useMemo(
+        () => (row?.monthly || []).map((m) => ({
+            month: m.month,
+            value: Number(m.value) || 0,
+            bills: Number(m.bills) || 0,
+            pieces: Number(m.pieces) || 0,
+            avgTicket: 0,
+            byCategory: [],
+        })),
+        [row?.monthly],
+    );
+
+    return (
+        <motion.article
+            className={`sales-daily-row${isOpen ? ' is-open' : ''}`}
+            variants={STAGGER_ITEM_VARIANTS}
+            role="listitem"
+        >
+            <button
+                type="button"
+                className="sales-daily-row__head"
+                onClick={onToggle}
+                aria-expanded={isOpen}
+                aria-controls={detailId}
+            >
+                <span className="sales-daily-row__code">{codeShort}</span>
+                <span className="sales-daily-row__main">
+                    <strong title={namePretty}>{namePretty}</strong>
+                    <span>
+                        {fmtN(bills)} bills · {fmtN(pieces)} pcs
+                    </span>
+                </span>
+                <span className="sales-daily-row__value" title={fmtRsFull(total)}>
+                    <AnimatedRupee value={total} />
+                </span>
+                <span className="sales-daily-row__chev" aria-hidden>
+                    <IconChevD size={16} />
+                </span>
+            </button>
+            <AnimatePresence initial={false}>
+                {isOpen && (
+                    <motion.div
+                        key="body"
+                        id={detailId}
+                        className="sales-daily-row__body"
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.25, ease: STAGGER_EASE }}
+                    >
+                        <div className="sales-daily-row__body-inner">
+                            {chartData.length > 0 && (
+                                <SalesTrendLineChart
+                                    data={chartData}
+                                    xKey="month"
+                                    xLabel={prettyMonth}
+                                    headTitle={`${codeShort} · 13-month trend`}
+                                />
+                            )}
+                            <SalesCategoryGrid
+                                byCategory={row?.byCategory || []}
+                                totalValue={total}
+                                totalPieces={pieces}
+                            />
+                            {clickable && (
+                                <div className="sales-daily-row__actions">
+                                    <AppButton
+                                        variant="secondary"
+                                        size="sm"
+                                        onClick={() => onOpenBranch?.(codeShort)}
+                                    >
+                                        Open 13-month profile
+                                    </AppButton>
+                                </div>
+                            )}
+                        </div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+        </motion.article>
+    );
+};
+
+/** Expandable RSO row for RSO Pulse — same row chrome as showrooms,
+ *  expansion shows category mix + a CTA to the 13-month RSO profile. */
+const SalesRsoPulseRow = ({ row, isOpen, onToggle, onOpenRso }) => {
+    const name = row?.name || '(UNASSIGNED)';
+    const detailId = `sales-rso-row-${name.replace(/[^a-z0-9]+/gi, '_')}-detail`;
+    const value  = Number(row.value)  || 0;
+    const bills  = Number(row.bills)  || 0;
+    const pieces = Number(row.pieces) || 0;
+    const clickable = name && name !== '(UNASSIGNED)';
+    /* Initials badge — first two letters of the first word so two RSOs
+     * named "Ram K." and "Ram S." still read distinctly. */
+    const badge = String(name).trim().split(/\s+/)[0].slice(0, 3).toUpperCase() || 'RSO';
+
+    return (
+        <motion.article
+            className={`sales-daily-row${isOpen ? ' is-open' : ''}`}
+            variants={STAGGER_ITEM_VARIANTS}
+            role="listitem"
+        >
+            <button
+                type="button"
+                className="sales-daily-row__head"
+                onClick={onToggle}
+                aria-expanded={isOpen}
+                aria-controls={detailId}
+            >
+                <span className="sales-daily-row__code">{badge}</span>
+                <span className="sales-daily-row__main">
+                    <strong title={name}>{name}</strong>
+                    <span>
+                        {row.currentBranch?.code ? `${row.currentBranch.code} · ` : ''}
+                        {fmtN(bills)} bills · {fmtN(pieces)} pcs · avg <span title={fmtRsFull(row.avgTicket)}>{fmtRs(row.avgTicket)}</span>
+                    </span>
+                </span>
+                <span className="sales-daily-row__value" title={fmtRsFull(value)}>
+                    <AnimatedRupee value={value} />
+                </span>
+                <span className="sales-daily-row__chev" aria-hidden>
+                    <IconChevD size={16} />
+                </span>
+            </button>
+            <AnimatePresence initial={false}>
+                {isOpen && (
+                    <motion.div
+                        key="body"
+                        id={detailId}
+                        className="sales-daily-row__body"
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.25, ease: STAGGER_EASE }}
+                    >
+                        <div className="sales-daily-row__body-inner">
+                            <SalesCategoryGrid
+                                byCategory={row.byCategory || []}
+                                totalValue={value}
+                                totalPieces={pieces}
+                            />
+                            {clickable && (
+                                <div className="sales-daily-row__actions">
+                                    <AppButton
+                                        variant="secondary"
+                                        size="sm"
+                                        onClick={() => onOpenRso?.(name)}
+                                    >
+                                        Open 13-month RSO profile
+                                    </AppButton>
+                                </div>
+                            )}
+                        </div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+        </motion.article>
     );
 };
 
@@ -564,11 +1433,33 @@ export const SalesDashboard = () => {
     /* Showroom + Monthly-trend expansion state */
     const [openBranches, setOpenBranches] = useState({});
     const [openMonths, setOpenMonths]     = useState({});
+    /* RSO Pulse expansion state — keyed by RSO name. */
+    const [openRsos, setOpenRsos]         = useState({});
+
+    /* Daily-pulse per-showroom expansion. Resets whenever the picked
+     * date changes (a different day's row list invalidates old keys). */
+    const [openShowrooms, setOpenShowrooms] = useState({});
+
+    /* Date-wise Trend list is hidden by default — the line chart up top
+     * answers the headline "how is the range trending" question; the
+     * day-by-day rows are a drill-down the CEO opens only when needed. */
+    const [showDateBreakdown, setShowDateBreakdown] = useState(false);
+    /* Monthly Cadence + Showroom Cadence follow the same "chart first,
+     * drill-down on demand" pattern. Per-section toggles default to
+     * closed so the dashboard reads top-down at a glance. RSO Pulse
+     * deliberately skips the toggle — its leaderboard is the headline,
+     * pagination already keeps the on-screen list short. */
+    const [showMonthBreakdown, setShowMonthBreakdown] = useState(false);
+    const [showShowroomBreakdown, setShowShowroomBreakdown] = useState(false);
 
     /* Date-wise trend per-row expansion: open flag + lazy-loaded
      * per-branch breakdown cache keyed by YYYY-MM-DD. */
     const [openDates, setOpenDates]       = useState({});
     const [dateDetails, setDateDetails]   = useState({});
+    /* Per-branch open state *inside* an expanded date row, composite-
+     * keyed as `${date}::${branchCode}` so the same branch under two
+     * different dates tracks open/closed independently. */
+    const [openTrendBranches, setOpenTrendBranches] = useState({});
 
     const [busyExport, setBusyExport]   = useState(null);
     /* Tracks the wall-clock time of the last successful core load. Drives
@@ -728,7 +1619,29 @@ export const SalesDashboard = () => {
             { pieces: 0, bills: 0, value: 0 },
         );
         const avgTicket = tot.bills > 0 ? tot.value / tot.bills : 0;
-        return { list, total: { ...tot, avgTicket } };
+        /* Roll up byCategory across all 13 months so the Monthly Cadence
+         * summary card can show overall Gold / Diamond / PJWS / Others
+         * ratio without re-summing inside the component. */
+        const catTotals = {};
+        for (const r of list) {
+            for (const c of (r.byCategory || [])) {
+                if (!catTotals[c.slug]) catTotals[c.slug] = { value: 0, pieces: 0 };
+                catTotals[c.slug].value  += Number(c.value)  || 0;
+                catTotals[c.slug].pieces += Number(c.pieces) || 0;
+            }
+        }
+        const byCategory = CAT_ORDER.map((slug) => {
+            const v = catTotals[slug] || { value: 0, pieces: 0 };
+            return {
+                slug,
+                value:  v.value,
+                pieces: v.pieces,
+                pct:    tot.value > 0
+                    ? Number(((v.value / tot.value) * 100).toFixed(1))
+                    : 0,
+            };
+        });
+        return { list, total: { ...tot, avgTicket, byCategory } };
     }, [range?.trend]);
 
     /* ─── Date-wise (daily) trend + totals — scoped to picked from/to ──── */
@@ -743,7 +1656,29 @@ export const SalesDashboard = () => {
             { pieces: 0, bills: 0, value: 0 },
         );
         const avgTicket = tot.bills > 0 ? tot.value / tot.bills : 0;
-        return { list, total: { ...tot, avgTicket } };
+        /* Aggregate per-category sales across every day in the range so
+         * the section's top summary can show the Gold / Diamond / PJWS /
+         * Others ratio for the whole window without an extra query. */
+        const catTotals = {};
+        for (const r of list) {
+            for (const c of (r.byCategory || [])) {
+                if (!catTotals[c.slug]) catTotals[c.slug] = { value: 0, pieces: 0 };
+                catTotals[c.slug].value  += Number(c.value)  || 0;
+                catTotals[c.slug].pieces += Number(c.pieces) || 0;
+            }
+        }
+        const byCategory = CAT_ORDER.map((slug) => {
+            const v = catTotals[slug] || { value: 0, pieces: 0 };
+            return {
+                slug,
+                value:  v.value,
+                pieces: v.pieces,
+                pct:    tot.value > 0
+                    ? Number(((v.value / tot.value) * 100).toFixed(1))
+                    : 0,
+            };
+        });
+        return { list, total: { ...tot, avgTicket, byCategory } };
     }, [range?.dailyTrend]);
 
     const gridMonths = useMemo(
@@ -751,11 +1686,67 @@ export const SalesDashboard = () => {
         [grid?.months],
     );
 
+    /* Showroom Cadence aggregates — sum per-showroom byCategory rolls
+     * across the 13-month window so the section summary can show the
+     * Gold/Diamond/PJWS/Others split for the whole branch network. */
+    const gridSummary = useMemo(() => {
+        if (!grid) return null;
+        const grand = grid.grandTotal || { value: 0, bills: 0, pieces: 0 };
+        const value = Number(grand.value) || 0;
+        const bills = Number(grand.bills) || 0;
+        const pieces = Number(grand.pieces) || 0;
+        const avgTicket = bills > 0 ? value / bills : 0;
+        const catTotals = {};
+        for (const r of (grid.rows || [])) {
+            for (const c of (r.byCategory || [])) {
+                if (!catTotals[c.slug]) catTotals[c.slug] = { value: 0, pieces: 0 };
+                catTotals[c.slug].value  += Number(c.value)  || 0;
+                catTotals[c.slug].pieces += Number(c.pieces) || 0;
+            }
+        }
+        const byCategory = CAT_ORDER.map((slug) => {
+            const v = catTotals[slug] || { value: 0, pieces: 0 };
+            return {
+                slug,
+                value: v.value,
+                pieces: v.pieces,
+                pct: value > 0 ? Number(((v.value / value) * 100).toFixed(1)) : 0,
+            };
+        });
+        return { value, bills, pieces, avgTicket, byCategory };
+    }, [grid]);
+
+    /* Aggregate 13-month line chart input — one point per month using
+     * grid.monthlyTotals (total network sales by month). */
+    const showroomCadenceChart = useMemo(
+        () => (grid?.monthlyTotals || []).map((m) => ({
+            month:    m.month,
+            value:    Number(m.value) || 0,
+            bills:    Number(m.bills) || 0,
+            pieces:   Number(m.pieces) || 0,
+            avgTicket: 0,
+            byCategory: [],
+        })),
+        [grid?.monthlyTotals],
+    );
+
     /* ─── Toggles + navigation ─────────────────────────────────────────── */
     const toggleBranch = (key) =>
         setOpenBranches((s) => ({ ...s, [key]: !s[key] }));
     const toggleMonth = (m) =>
         setOpenMonths((s) => ({ ...s, [m]: !s[m] }));
+    const toggleShowroom = (key) =>
+        setOpenShowrooms((s) => ({ ...s, [key]: !s[key] }));
+    const toggleTrendBranch = (date, code) => {
+        const key = `${date}::${code}`;
+        setOpenTrendBranches((s) => ({ ...s, [key]: !s[key] }));
+    };
+    const toggleRso = (name) =>
+        setOpenRsos((s) => ({ ...s, [name]: !s[name] }));
+
+    /* New day's row list invalidates any open expansions — reset so we
+     * don't keep stale keys open across date changes. */
+    useEffect(() => { setOpenShowrooms({}); }, [dailyDate]);
 
     /* Toggle a date row in the Date-wise Trend table. First open per date
      * lazy-fetches per-branch totals for that single day (cached under
@@ -786,10 +1777,12 @@ export const SalesDashboard = () => {
     };
 
     /* When the range picker changes, the daily-trend list changes so old
-     * cached per-date branch data is no longer relevant; reset both. */
+     * cached per-date branch data is no longer relevant; reset all
+     * trend-related expansion state in one shot. */
     useEffect(() => {
         setOpenDates({});
         setDateDetails({});
+        setOpenTrendBranches({});
     }, [from, to]);
 
     /* Open RSO detail page; keep current from/to so Back returns here. */
@@ -848,12 +1841,17 @@ export const SalesDashboard = () => {
                     <>
                         <SectionHeader accent="var(--accent)">{headerTitle}</SectionHeader>
                         <section className="rise d2" style={{ marginBottom: 'var(--space-6)' }}>
-                            <div className="kpi-grid sales-pulse-grid">
+                            <motion.div
+                                className="kpi-grid sales-pulse-grid"
+                                initial="hidden"
+                                animate="show"
+                                variants={PULSE_PARENT_VARIANTS}
+                            >
                                 {/* THIS */}
-                                <article className="kpi-card" style={{ borderTop: '3px solid var(--accent)' }}>
+                                <motion.article className="kpi-card" variants={STAGGER_ITEM_VARIANTS} style={{ borderTop: '3px solid var(--accent)' }}>
                                     <div className="label">{thisLabel} ({prettyDate(pulse?.thisMtd?.window?.from)} to {prettyDate(pulse?.thisMtd?.window?.to)})</div>
                                     <div className="value" title={fmtRsFull(pulse?.thisMtd?.totals?.value)}>
-                                        {fmtRs(pulse?.thisMtd?.totals?.value)}
+                                        <AnimatedRupee value={pulse?.thisMtd?.totals?.value} />
                                     </div>
                                     <p className="hint">
                                         {fmtN(pulse?.thisMtd?.totals?.bills)} bills · {fmtN(pulse?.thisMtd?.totals?.pieces)} pieces
@@ -866,13 +1864,13 @@ export const SalesDashboard = () => {
                                         <CategoryMixBar cats={pulse?.thisMtd?.byCategory || []} height={6} />
                                     </div>
                                     <span className="sales-kpi-icon" aria-hidden><IconReports /></span>
-                                </article>
+                                </motion.article>
 
                                 {/* LAST MONTH */}
-                                <article className="kpi-card" style={growthKpiStyle(pulse?.growth?.mom?.value)}>
+                                <motion.article className="kpi-card" variants={STAGGER_ITEM_VARIANTS} style={growthKpiStyle(pulse?.growth?.mom?.value)}>
                                     <div className="label">{lmLabel} ({prettyDate(pulse?.lmMtd?.window?.from)} to {prettyDate(pulse?.lmMtd?.window?.to)})</div>
                                     <div className="value" title={fmtRsFull(pulse?.lmMtd?.totals?.value)}>
-                                        {fmtRs(pulse?.lmMtd?.totals?.value)}
+                                        <AnimatedRupee value={pulse?.lmMtd?.totals?.value} />
                                     </div>
                                     <p className="hint" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                         <span>{fmtN(pulse?.lmMtd?.totals?.bills)} bills · {fmtN(pulse?.lmMtd?.totals?.pieces)} pieces</span>
@@ -885,13 +1883,13 @@ export const SalesDashboard = () => {
                                         <CategoryMixBar cats={pulse?.lmMtd?.byCategory || []} height={6} />
                                     </div>
                                     <span className="sales-kpi-icon" aria-hidden><IconCalendar /></span>
-                                </article>
+                                </motion.article>
 
                                 {/* LAST YEAR */}
-                                <article className="kpi-card" style={growthKpiStyle(pulse?.growth?.yoy?.value)}>
+                                <motion.article className="kpi-card" variants={STAGGER_ITEM_VARIANTS} style={growthKpiStyle(pulse?.growth?.yoy?.value)}>
                                     <div className="label">{lyLabel} ({prettyDate(pulse?.lyMtd?.window?.from)} to {prettyDate(pulse?.lyMtd?.window?.to)})</div>
                                     <div className="value" title={fmtRsFull(pulse?.lyMtd?.totals?.value)}>
-                                        {fmtRs(pulse?.lyMtd?.totals?.value)}
+                                        <AnimatedRupee value={pulse?.lyMtd?.totals?.value} />
                                     </div>
                                     <p className="hint" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                         <span>{fmtN(pulse?.lyMtd?.totals?.bills)} bills · {fmtN(pulse?.lyMtd?.totals?.pieces)} pieces</span>
@@ -904,8 +1902,8 @@ export const SalesDashboard = () => {
                                         <CategoryMixBar cats={pulse?.lyMtd?.byCategory || []} height={6} />
                                     </div>
                                     <span className="sales-kpi-icon" aria-hidden><IconClock /></span>
-                                </article>
-                            </div>
+                                </motion.article>
+                            </motion.div>
 
                 {/* Per-category MoM + YoY growth strip */}
                 <div className="panel" style={{ marginTop: 'var(--space-3)', padding: 'var(--card-pad-sm)' }}>
@@ -913,17 +1911,22 @@ export const SalesDashboard = () => {
                                   letterSpacing: 'var(--ls-label)', marginBottom: 'var(--space-3)', fontWeight: 600 }}>
                         Category-level growth ({isRange ? 'range value' : 'MTD value'})
                     </div>
-                    <div style={{
-                        display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                        gap: 10,
-                    }}>
+                    <motion.div
+                        initial="hidden"
+                        animate="show"
+                        variants={CAT_PARENT_VARIANTS}
+                        style={{
+                            display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                            gap: 10,
+                        }}
+                    >
                         {CAT_ORDER.map((slug) => {
                             const t = pulse?.thisMtd?.byCategory?.find((c) => c.slug === slug);
                             const mom = pulse?.growth?.mom?.byCategory?.find((c) => c.slug === slug)?.pct;
                             const yoy = pulse?.growth?.yoy?.byCategory?.find((c) => c.slug === slug)?.pct;
                             const share = Number(t?.pct || 0);
                             return (
-                                <div key={slug} style={{
+                                <motion.div key={slug} variants={STAGGER_ITEM_VARIANTS} style={{
                                     padding: 'var(--card-pad-sm)', border: '1px solid var(--border)',
                                     borderRadius: 'var(--radius-md)', background: 'var(--bg-soft)',
                                 }}>
@@ -942,16 +1945,16 @@ export const SalesDashboard = () => {
                                     </div>
                                     <div style={{ fontSize: 'var(--fs-body)', fontWeight: 700, fontFamily: 'var(--font)', marginBottom: 4 }}
                                          title={fmtRsFull(t?.value)}>
-                                        {fmtRs(t?.value)}
+                                        <AnimatedRupee value={t?.value} />
                                     </div>
                                     <div style={{ display: 'flex', gap: 14, fontSize: 11 }}>
                                         <span style={{ color: 'var(--text-muted)' }}>MoM: <GrowthPill pct={mom} /></span>
                                         <span style={{ color: 'var(--text-muted)' }}>YoY: <GrowthPill pct={yoy} /></span>
                                     </div>
-                                </div>
+                                </motion.div>
                             );
                         })}
-                    </div>
+                    </motion.div>
                 </div>
 
                 {/* COMPARABLE-SET GROWTH — only showrooms present in BOTH periods.
@@ -1004,14 +2007,14 @@ export const SalesDashboard = () => {
             {/* ═══════════════════════════════════════════════════════════ */}
             {/* 2.  YESTERDAY + TODAY snapshot with main-cat ratio          */}
             {/* ═══════════════════════════════════════════════════════════ */}
-            <SectionHeader>Daily Showroom Mix ({prettyDate(daily?.date || dailyDate)} vs {prettyDate(daily?.compareDate || prevDateYMD(dailyDate))})</SectionHeader>
+            <SectionHeader>Showroom Pulse ({prettyDate(daily?.date || dailyDate)} vs {prettyDate(daily?.compareDate || prevDateYMD(dailyDate))})</SectionHeader>
             <section id="daily-showroom-mix" className="rise d2 panel sales-daily-mix-panel" style={{ marginBottom: 'var(--space-6)' }}>
                 <div className="panel-head sales-daily-head">
                     <div>
-                        <h3>Showroom Mix</h3>
-                        <p>Selected day vs previous day, with category split per showroom.</p>
+                        <h3>Showroom Pulse</h3>
+                        <p>Per-showroom performance for the picked day, expandable for category split.</p>
                     </div>
-                    <div className="sales-range-controls sales-inline-date-controls">
+                    <div className="sales-range-controls sales-inline-date-controls is-compact">
                         <SalesDateField label="Date" value={dailyDate} onChange={setDailyDate} />
                         <AppButton
                             variant="ghost"
@@ -1019,18 +2022,23 @@ export const SalesDashboard = () => {
                             onClick={() => loadDaily(dailyDate)}
                             loading={busyDaily}
                             icon={<IconRotate size={13}/>}
-                            aria-label="Refresh daily showroom mix"
+                            aria-label="Refresh showroom pulse"
                         >
                             {busyDaily ? 'Loading…' : 'Refresh'}
                         </AppButton>
                     </div>
                 </div>
 
-                <div className="sales-day-grid sales-daily-summary">
-                    <article className="kpi-card">
+                <motion.div
+                    className="sales-day-grid sales-daily-summary"
+                    initial="hidden"
+                    animate="show"
+                    variants={PULSE_PARENT_VARIANTS}
+                >
+                    <motion.article className="kpi-card" variants={STAGGER_ITEM_VARIANTS}>
                         <div className="label">{prettyDate(daily?.date || dailyDate)} total</div>
                         <div className="value" title={fmtRsFull(daily?.selectedDay?.totals?.value)}>
-                            {fmtRs(daily?.selectedDay?.totals?.value)}
+                            <AnimatedRupee value={daily?.selectedDay?.totals?.value} />
                         </div>
                         <p className="hint">{fmtN(daily?.selectedDay?.totals?.bills)} bills · {fmtN(daily?.selectedDay?.totals?.pieces)} pieces · avg <span title={fmtRsFull(daily?.selectedDay?.totals?.avgTicket)}>{fmtRs(daily?.selectedDay?.totals?.avgTicket)}</span></p>
                         <div style={{ marginTop: 'var(--space-3)' }}>
@@ -1038,11 +2046,11 @@ export const SalesDashboard = () => {
                             <CategoryMixLegend cats={daily?.selectedDay?.byCategory || []} />
                         </div>
                         <span className="sales-kpi-icon" aria-hidden><IconCalendar /></span>
-                    </article>
-                    <article className="kpi-card">
+                    </motion.article>
+                    <motion.article className="kpi-card" variants={STAGGER_ITEM_VARIANTS}>
                         <div className="label">{prettyDate(daily?.compareDate || prevDateYMD(dailyDate))} total</div>
                         <div className="value" title={fmtRsFull(daily?.previousDay?.totals?.value)}>
-                            {fmtRs(daily?.previousDay?.totals?.value)}
+                            <AnimatedRupee value={daily?.previousDay?.totals?.value} />
                         </div>
                         <p className="hint">{fmtN(daily?.previousDay?.totals?.bills)} bills · {fmtN(daily?.previousDay?.totals?.pieces)} pieces · avg <span title={fmtRsFull(daily?.previousDay?.totals?.avgTicket)}>{fmtRs(daily?.previousDay?.totals?.avgTicket)}</span></p>
                         <div style={{ marginTop: 'var(--space-3)' }}>
@@ -1050,8 +2058,8 @@ export const SalesDashboard = () => {
                             <CategoryMixLegend cats={daily?.previousDay?.byCategory || []} />
                         </div>
                         <span className="sales-kpi-icon" aria-hidden><IconClock /></span>
-                    </article>
-                </div>
+                    </motion.article>
+                </motion.div>
 
                 <AsyncContentRegion
                     busy={busyDaily}
@@ -1060,79 +2068,27 @@ export const SalesDashboard = () => {
                     skeleton={<CardGridSkeleton cards={5} />}
                 >
                 {daily && (
-                    <>
-                        <div className="sales-daily-cards">
-                            {(daily.rows || []).map((r) => (
-                                <article className="sales-daily-card" key={r.key || r.code || r.name || `row-${r.branchId ?? ''}`}>
-                                    <div className="sales-daily-card-top">
-                                        <button type="button" onClick={() => openBranchDetail(r.code)}>
-                                            {r.code || r.name}
-                                        </button>
-                                        <GrowthPill pct={r.growth} size={12} />
-                                    </div>
-                                    <div className="sales-daily-card-value">
-                                        <span title={fmtRsFull(r.value)}>{fmtRs(r.value)}</span>
-                                        <small>Prev {fmtRs(r.previous?.value)}</small>
-                                    </div>
-                                    <CategoryMixBar cats={r.byCategory || []} height={10} />
-                                    <div className="sales-daily-cat-grid">
-                                        {CAT_ORDER.map((slug) => {
-                                            const c = catMetric(r.byCategory || [], slug);
-                                            return (
-                                                <div key={slug}>
-                                                    <span style={{ color: CAT_COLOR(slug) }}>{CAT_LABEL(slug)}</span>
-                                                    <strong>{Number(c.pct || 0).toFixed(1)}%</strong>
-                                                    <small title={fmtRsFull(c.value)}>{fmtRs(c.value)}</small>
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
-                                </article>
-                            ))}
-                            {!daily.rows?.length && <div className="empty">No showroom sales for this date.</div>}
-                        </div>
-
-                        <div className="table-wrap sales-daily-table-wrap">
-                            <table className="data-table sales-daily-table">
-                                <thead>
-                                    <tr>
-                                        <th>Showroom</th>
-                                        <th className="num">{prettyDate(daily.date)}</th>
-                                        <th className="num">{prettyDate(daily.compareDate)}</th>
-                                        <th className="num">Growth</th>
-                                        {CAT_ORDER.map((slug) => <th key={slug} className="num">{CAT_LABEL(slug)}</th>)}
-                                        <th>Ratio</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {(daily.rows || []).map((r) => (
-                                        <tr key={r.key || r.code || r.name || `row-${r.branchId ?? ''}`}>
-                                            <td>
-                                                <button type="button" className="sales-link-cell" onClick={() => openBranchDetail(r.code)}>
-                                                    {r.name}
-                                                </button>
-                                            </td>
-                                            <td className="num" title={fmtRsFull(r.value)}>{fmtRs(r.value)}</td>
-                                            <td className="num" title={fmtRsFull(r.previous?.value)}>{fmtRs(r.previous?.value)}</td>
-                                            <td className="num"><GrowthPill pct={r.growth} /></td>
-                                            {CAT_ORDER.map((slug) => {
-                                                const c = catMetric(r.byCategory || [], slug);
-                                                return (
-                                                    <td key={slug} className="num" title={fmtRsFull(c.value)}>
-                                                        {Number(c.pct || 0).toFixed(1)}%
-                                                    </td>
-                                                );
-                                            })}
-                                            <td><CategoryMixBar cats={r.byCategory || []} height={8} /></td>
-                                        </tr>
-                                    ))}
-                                    {!daily.rows?.length && (
-                                        <tr><td colSpan={9} className="empty">No showroom sales for this date.</td></tr>
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
-                    </>
+                    <motion.div
+                        className="sales-daily-rows"
+                        role="list"
+                        initial="hidden"
+                        animate="show"
+                        variants={DAILY_LIST_VARIANTS}
+                    >
+                        {(daily.rows || []).map((r) => {
+                            const key = r.key || r.code || r.name || `row-${r.branchId ?? ''}`;
+                            return (
+                                <SalesDailyShowroomRow
+                                    key={key}
+                                    row={r}
+                                    isOpen={!!openShowrooms[key]}
+                                    onToggle={() => toggleShowroom(key)}
+                                    onOpenBranch={openBranchDetail}
+                                />
+                            );
+                        })}
+                        {!daily.rows?.length && <div className="empty">No showroom sales for this date.</div>}
+                    </motion.div>
                 )}
                 </AsyncContentRegion>
             </section>
@@ -1141,457 +2097,295 @@ export const SalesDashboard = () => {
             {/* 3.  DATE-WISE TREND — one row per date in picked from/to    */}
             {/* ═══════════════════════════════════════════════════════════ */}
             <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
-                <div className="panel-head">
-                    <h3>Date-wise Trend ({prettyDate(from)} to {prettyDate(to)})</h3>
-                    <p>One row per date in the picked range. Newest first. Re-runs when the From / To picker changes.</p>
-                </div>
-                {range && (
-                    <SalesTrendMatrix
-                        rows={dailyTrendWithTotal.list}
-                        getKey={(row) => row.date}
-                        titleFor={(row) => prettyDate(row.date)}
-                        valueFor={(row) => row.value}
-                        valueLabelFor={(row) => fmtRs(row.value)}
-                        scaleLabelFor={(value) => fmtRs(value)}
-                        metaFor={(row) => `${fmtN(row.pieces)} pcs · ${fmtN(row.bills)} bills`}
-                        noteFor={(row) => `avg ${fmtRs(row.avgTicket)}`}
-                        isActive={(row) => !!openDates[row.date]}
-                        onSelect={(row) => toggleDate(row.date)}
-                        emptyLabel="No sales in this range."
-                        limit={dailyTrendWithTotal.list.length}
-                    />
-                )}
-                {range && (
-                    <SalesDateBreakdownCards
-                        dates={dailyTrendWithTotal.list}
-                        openDates={openDates}
-                        dateDetails={dateDetails}
-                        onOpenBranch={openBranchDetail}
-                    />
-                )}
-                <div
-                    className={[
-                        'table-wrap',
-                        'sales-panel-table',
-                        'is-cardified',
-                        busy && !range ? 'is-loading-shell' : '',
-                        busy && range ? 'is-busy' : '',
-                    ].filter(Boolean).join(' ')}
-                    style={busy && !range ? { minHeight: 320 } : undefined}
-                    aria-busy={busy || undefined}
-                >
-                    {busy && !range && (
-                        <TableSkeleton
-                            columns={['Date', 'Pieces', 'Bills', 'Sale value', 'Avg ticket']}
-                            rows={8}
-                            className="data-table sales-trend-table"
-                        />
-                    )}
-                    {range && (
-                    <table className="data-table sales-trend-table">
-                        <thead>
-                            <tr>
-                                <th>Date</th>
-                                <th className="num">Pieces</th>
-                                <th className="num">Bills</th>
-                                <th className="num">Sale value</th>
-                                <th className="num">Avg ticket</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {dailyTrendWithTotal.list.map((d) => {
-                                const isOpen  = !!openDates[d.date];
-                                const detail  = dateDetails[d.date];
-                                const dayTot  = Number(d.value) || 0;
-                                return (
-                                    <Fragment key={d.date}>
-                                        <tr style={{ cursor: 'pointer' }}
-                                            onClick={() => toggleDate(d.date)}
-                                            title={isOpen ? 'Hide showroom breakdown' : 'Show showroom breakdown'}>
-                                            <td>
-                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--accent)' }}>
-                                                    <IconExpand open={isOpen} />
-                                                    <strong style={{ color: 'var(--text)' }}>{prettyDate(d.date)}</strong>
-                                                </span>
-                                            </td>
-                                            <td className="num">{fmtN(d.pieces)}</td>
-                                            <td className="num">{fmtN(d.bills)}</td>
-                                            <td className="num" title={fmtRsFull(d.value)}>{fmtRs(d.value)}</td>
-                                            <td className="num" title={fmtRsFull(d.avgTicket)}>{fmtRs(d.avgTicket)}</td>
-                                        </tr>
-                                        {isOpen && (
-                                            <tr style={{ background: 'var(--bg-soft)' }}>
-                                                <td colSpan={5}>
-                                                    <div style={{ padding: 'var(--space-2) var(--space-2) var(--space-3)' }}>
-                                                        <div style={{ fontSize: 'var(--fs-label)', color: 'var(--text-muted)',
-                                                                       textTransform: 'uppercase', letterSpacing: 'var(--ls-label)',
-                                                                       marginBottom: 8, fontWeight: 600 }}>
-                                                            {prettyDate(d.date)} — showroom breakdown
-                                                        </div>
-                                                        {detail?.busy ? (
-                                                            <div style={{ padding: 'var(--space-2) var(--space-1)', fontSize: 'var(--fs-label)', color: 'var(--text-muted)' }}>
-                                                                Loading showroom breakdown…
-                                                            </div>
-                                                        ) : detail?.branches?.length ? (
-                                                            <div className="table-wrap" style={{ overflowX: 'auto', maxWidth: '100%' }}>
-                                                                <table className="data-table" style={{ background: 'var(--bg-soft)' }}>
-                                                                <thead>
-                                                                    <tr>
-                                                                        <th>Showroom</th>
-                                                                        <th className="num">Bills</th>
-                                                                        <th className="num">Pieces</th>
-                                                                        <th className="num">Sale value</th>
-                                                                        <th className="num">Share</th>
-                                                                        <th className="num">Avg ticket</th>
-                                                                        <th style={{ minWidth: 220 }}>Master-cat mix</th>
-                                                                    </tr>
-                                                                </thead>
-                                                                <tbody>
-                                                                    {detail.branches.map((b) => {
-                                                                        const v   = Number(b.value) || 0;
-                                                                        const pct = dayTot > 0 ? (v / dayTot) * 100 : 0;
-                                                                        const code = b.key || b.code || b.name;
-                                                                        /* Build "GP 65.2% · Dia 28.4% · Oth 6.4%" — skip 0% cats. */
-                                                                        const SHORT = { 'gold-plain': 'GP', 'diamond-jewellery': 'Dia', 'pjws': 'PJWS', 'others': 'Oth' };
-                                                                        const chips = CAT_ORDER.map((slug) => {
-                                                                            const c = catMetric(b.byCategory || [], slug);
-                                                                            if (!(c.value > 0)) return null;
-                                                                            return { slug, label: SHORT[slug] || slug, pct: Number(c.pct || 0) };
-                                                                        }).filter(Boolean);
-                                                                        return (
-                                                                            <tr key={`${d.date}-${code}`}
-                                                                                onClick={(e) => { e.stopPropagation(); openBranchDetail(code); }}
-                                                                                style={{ cursor: code && code !== '—' ? 'pointer' : 'default' }}
-                                                                                title={code && code !== '—' ? 'Open showroom profile' : ''}>
-                                                                                <td>
-                                                                                    <strong style={{ color: code && code !== '—' ? 'var(--accent)' : 'inherit' }}>{code}</strong>
-                                                                                    {b.name && b.name !== code && (
-                                                                                        <span style={{ color: 'var(--text-muted)', marginLeft: 6 }}>— {b.name}</span>
-                                                                                    )}
-                                                                                </td>
-                                                                                <td className="num">{fmtN(b.bills)}</td>
-                                                                                <td className="num">{fmtN(b.pieces)}</td>
-                                                                                <td className="num" title={fmtRsFull(v)}>{fmtRs(v)}</td>
-                                                                                <td className="num">{pct.toFixed(1)}%</td>
-                                                                                <td className="num" title={fmtRsFull(b.avgTicket)}>{fmtRs(b.avgTicket)}</td>
-                                                                                <td>
-                                                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 200 }}>
-                                                                                        <CategoryMixBar cats={b.byCategory || []} height={8} />
-                                                                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', fontSize: 'var(--fs-label)', lineHeight: 1.3 }}>
-                                                                                            {chips.length === 0 && (
-                                                                                                <span style={{ color: 'var(--text-muted)' }}>—</span>
-                                                                                            )}
-                                                                                            {chips.map((c) => (
-                                                                                                <span key={c.slug} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                                                                                    <span style={{ width: 7, height: 7, borderRadius: 'var(--radius-dot)', background: CAT_COLOR(c.slug) }} />
-                                                                                                    <strong>{c.label}</strong>
-                                                                                                    <span style={{ color: 'var(--text-muted)' }}>{c.pct.toFixed(1)}%</span>
-                                                                                                </span>
-                                                                                            ))}
-                                                                                        </div>
-                                                                                    </div>
-                                                                                </td>
-                                                                            </tr>
-                                                                        );
-                                                                    })}
-                                                                </tbody>
-                                                                </table>
-                                                            </div>
-                                                        ) : (
-                                                            <div style={{ padding: 'var(--space-2) var(--space-1)', fontSize: 'var(--fs-label)', color: 'var(--text-muted)' }}>
-                                                                {detail?.error ? 'Could not load breakdown.' : 'No showroom data for this date.'}
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        )}
-                                    </Fragment>
-                                );
-                            })}
-                            {!dailyTrendWithTotal.list.length && (
-                                <tr><td colSpan={5} className="empty">No sales in this range.</td></tr>
-                            )}
-                        </tbody>
-                        {dailyTrendWithTotal.list.length > 0 && (
-                            <tfoot>
-                                <tr style={{ background: 'var(--bg-deep)', fontWeight: 700 }}>
-                                    <td><strong>TOTAL ({dailyTrendWithTotal.list.length} days)</strong></td>
-                                    <td className="num">{fmtN(dailyTrendWithTotal.total.pieces)}</td>
-                                    <td className="num">{fmtN(dailyTrendWithTotal.total.bills)}</td>
-                                    <td className="num" title={fmtRsFull(dailyTrendWithTotal.total.value)}>{fmtRs(dailyTrendWithTotal.total.value)}</td>
-                                    <td className="num" title={fmtRsFull(dailyTrendWithTotal.total.avgTicket)}>{fmtRs(dailyTrendWithTotal.total.avgTicket)}</td>
-                                </tr>
-                            </tfoot>
-                        )}
-                    </table>
+                <div className="panel-head sales-trend-head">
+                    <h3>Daily Cadence ({prettyDate(from)} to {prettyDate(to)})</h3>
+                    {range && dailyTrendWithTotal.list.length > 0 && (
+                        <article className="sales-trend-summary" aria-label="Date range total">
+                            <div className="sales-trend-summary__top">
+                                <div>
+                                    <div className="sales-trend-summary__label">
+                                        TOTAL ({dailyTrendWithTotal.list.length} {dailyTrendWithTotal.list.length === 1 ? 'DAY' : 'DAYS'})
+                                    </div>
+                                    <div className="sales-trend-summary__value" title={fmtRsFull(dailyTrendWithTotal.total.value)}>
+                                        <AnimatedRupee value={dailyTrendWithTotal.total.value} />
+                                    </div>
+                                </div>
+                                <div className="sales-trend-summary__stats">
+                                    <span><strong>{fmtN(dailyTrendWithTotal.total.bills)}</strong> bills</span>
+                                    <span><strong>{fmtN(dailyTrendWithTotal.total.pieces)}</strong> pcs</span>
+                                    <span>avg <strong title={fmtRsFull(dailyTrendWithTotal.total.avgTicket)}>{fmtRs(dailyTrendWithTotal.total.avgTicket)}</strong></span>
+                                </div>
+                            </div>
+                            <CategoryMixBar cats={dailyTrendWithTotal.total.byCategory || []} height={10} />
+                            <CategoryMixLegend cats={dailyTrendWithTotal.total.byCategory || []} />
+                        </article>
                     )}
                 </div>
+
+                {range && dailyTrendWithTotal.list.length > 0 && (
+                    <SalesTrendLineChart data={dailyTrendWithTotal.list} />
+                )}
+
+                {range && dailyTrendWithTotal.list.length > 0 && (
+                    <button
+                        type="button"
+                        className="sales-trend-toggle"
+                        onClick={() => setShowDateBreakdown((s) => !s)}
+                        aria-expanded={showDateBreakdown}
+                        aria-controls="sales-trend-date-list"
+                    >
+                        <span className="sales-trend-toggle__label">
+                            {showDateBreakdown ? 'Hide' : 'Show'} day-by-day breakdown
+                            <em>{dailyTrendWithTotal.list.length} {dailyTrendWithTotal.list.length === 1 ? 'day' : 'days'}</em>
+                        </span>
+                        <span className="sales-trend-toggle__chev" aria-hidden>
+                            <IconChevD size={14} />
+                        </span>
+                    </button>
+                )}
+
+                <AnimatePresence initial={false}>
+                    {showDateBreakdown && range && dailyTrendWithTotal.list.length > 0 && (
+                        <motion.div
+                            id="sales-trend-date-list"
+                            key="trend-date-list"
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: 'auto', opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            transition={{ duration: 0.3, ease: STAGGER_EASE }}
+                            style={{ overflow: 'hidden' }}
+                        >
+                            <motion.div
+                                className="sales-daily-rows"
+                                role="list"
+                                initial="hidden"
+                                animate="show"
+                                variants={DAILY_LIST_VARIANTS}
+                            >
+                                {dailyTrendWithTotal.list.map((dayRow) => (
+                                    <SalesTrendDateRow
+                                        key={dayRow.date}
+                                        row={dayRow}
+                                        isOpen={!!openDates[dayRow.date]}
+                                        onToggle={() => toggleDate(dayRow.date)}
+                                        detail={dateDetails[dayRow.date]}
+                                        branchOpenMap={openTrendBranches}
+                                        onToggleBranch={toggleTrendBranch}
+                                        onOpenBranch={openBranchDetail}
+                                    />
+                                ))}
+                            </motion.div>
+                        </motion.div>
+                    )}
+                </AnimatePresence>
+
+                {range && dailyTrendWithTotal.list.length === 0 && (
+                    <div className="empty">No sales in this range.</div>
+                )}
             </section>
 
             {/* ═══════════════════════════════════════════════════════════ */}
             {/* 4.  13-MONTH TREND — expandable per month + TOTAL footer    */}
             {/* ═══════════════════════════════════════════════════════════ */}
             <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
-                <div className="panel-head">
-                    <h3>Monthly Trend (13 months)</h3>
-                    <p>Click a month for main-category mix + showroom breakdown. Rolled-up total at the bottom.</p>
-                </div>
-                {range && (
-                    <SalesTrendMatrix
-                        rows={trendWithTotal.list}
-                        getKey={(row) => row.month}
-                        titleFor={(row) => prettyMonth(row.month)}
-                        valueFor={(row) => row.value}
-                        valueLabelFor={(row) => fmtRs(row.value)}
-                        scaleLabelFor={(value) => fmtRs(value)}
-                        metaFor={(row) => `${fmtN(row.pieces)} pcs · ${fmtN(row.bills)} bills`}
-                        noteFor={(row) => `avg ${fmtRs(row.avgTicket)}`}
-                        isActive={(row) => !!openMonths[row.month]}
-                        onSelect={(row) => toggleMonth(row.month)}
-                        emptyLabel="No monthly trend data."
-                    />
-                )}
-                {range && (
-                    <SalesMonthBreakdownPanels
-                        rows={trendWithTotal.list}
-                        openMonths={openMonths}
-                        grid={grid}
-                        onOpenBranch={openBranchDetail}
-                    />
-                )}
-                <div
-                    className={[
-                        'table-wrap',
-                        'sales-panel-table',
-                        'is-cardified',
-                        busy && !range ? 'is-loading-shell' : '',
-                        busy && range ? 'is-busy' : '',
-                    ].filter(Boolean).join(' ')}
-                    style={busy && !range ? { minHeight: 360 } : undefined}
-                    aria-busy={busy || undefined}
-                >
-                    {busy && !range && (
-                        <TableSkeleton
-                            columns={['Month', 'Pieces', 'Bills', 'Sale value', 'Avg ticket']}
-                            rows={10}
-                            className="data-table sales-trend-table"
-                        />
-                    )}
-                    {range && (
-                    <table className="data-table sales-trend-table">
-                        <thead>
-                            <tr>
-                                <th>Month</th>
-                                <th className="num">Pieces</th>
-                                <th className="num">Bills</th>
-                                <th className="num">Sale value</th>
-                                <th className="num">Avg ticket</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {trendWithTotal.list.map((t) => {
-                                const open = !!openMonths[t.month];
-                                return (
-                                    <Fragment key={t.month}>
-                                        <tr style={{ cursor: 'pointer' }} onClick={() => toggleMonth(t.month)}>
-                                            <td>
-                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--accent)' }}>
-                                                    <IconExpand open={open} />
-                                                    <strong style={{ color: 'var(--text)' }}>{prettyMonth(t.month)}</strong>
-                                                </span>
-                                            </td>
-                                            <td className="num">{fmtN(t.pieces)}</td>
-                                            <td className="num">{fmtN(t.bills)}</td>
-                                            <td className="num" title={fmtRsFull(t.value)}>{fmtRs(t.value)}</td>
-                                            <td className="num" title={fmtRsFull(t.avgTicket)}>{fmtRs(t.avgTicket)}</td>
-                                        </tr>
-                                        {open && (
-                                            <tr style={{ background: 'var(--bg-soft)' }}>
-                                                <td colSpan={5}>
-                                                    <div style={{ padding: 'var(--space-2) var(--space-2) var(--space-3)' }}>
-                                                        <div style={{ fontSize: 'var(--fs-label)', color: 'var(--text-muted)',
-                                                                       textTransform: 'uppercase', letterSpacing: 'var(--ls-label)',
-                                                                       marginBottom: 8, fontWeight: 600 }}>
-                                                            {prettyMonth(t.month)} — breakdown
-                                                        </div>
-                                                        <SalesMonthTrendExpand
-                                                            month={t.month}
-                                                            grid={grid}
-                                                            monthTotal={t.value}
-                                                            onOpenBranch={openBranchDetail}
-                                                            categoryMixBar={<CategoryMixBar cats={t.byCategory || []} height={8} />}
-                                                            categoryMixLegend={<CategoryMixLegend cats={t.byCategory || []} />}
-                                                        />
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        )}
-                                    </Fragment>
-                                );
-                            })}
-                            {!trendWithTotal.list.length && (
-                                <tr><td colSpan={5} className="empty">No data.</td></tr>
-                            )}
-                        </tbody>
-                        {trendWithTotal.list.length > 0 && (
-                            <tfoot>
-                                <tr style={{ background: 'var(--bg-deep)', fontWeight: 700 }}>
-                                    <td><strong>TOTAL (13 months)</strong></td>
-                                    <td className="num">{fmtN(trendWithTotal.total.pieces)}</td>
-                                    <td className="num">{fmtN(trendWithTotal.total.bills)}</td>
-                                    <td className="num" title={fmtRsFull(trendWithTotal.total.value)}>{fmtRs(trendWithTotal.total.value)}</td>
-                                    <td className="num" title={fmtRsFull(trendWithTotal.total.avgTicket)}>{fmtRs(trendWithTotal.total.avgTicket)}</td>
-                                </tr>
-                            </tfoot>
-                        )}
-                    </table>
+                <div className="panel-head sales-trend-head">
+                    <h3>Monthly Cadence (13 months)</h3>
+                    {range && trendWithTotal.list.length > 0 && (
+                        <article className="sales-trend-summary" aria-label="13-month total">
+                            <div className="sales-trend-summary__top">
+                                <div>
+                                    <div className="sales-trend-summary__label">
+                                        TOTAL ({trendWithTotal.list.length} {trendWithTotal.list.length === 1 ? 'MONTH' : 'MONTHS'})
+                                    </div>
+                                    <div className="sales-trend-summary__value" title={fmtRsFull(trendWithTotal.total.value)}>
+                                        <AnimatedRupee value={trendWithTotal.total.value} />
+                                    </div>
+                                </div>
+                                <div className="sales-trend-summary__stats">
+                                    <span><strong>{fmtN(trendWithTotal.total.bills)}</strong> bills</span>
+                                    <span><strong>{fmtN(trendWithTotal.total.pieces)}</strong> pcs</span>
+                                    <span>avg <strong title={fmtRsFull(trendWithTotal.total.avgTicket)}>{fmtRs(trendWithTotal.total.avgTicket)}</strong></span>
+                                </div>
+                            </div>
+                            <CategoryMixBar cats={trendWithTotal.total.byCategory || []} height={10} />
+                            <CategoryMixLegend cats={trendWithTotal.total.byCategory || []} />
+                        </article>
                     )}
                 </div>
+
+                {range && trendWithTotal.list.length > 0 && (
+                    <SalesTrendLineChart
+                        data={trendWithTotal.list}
+                        xKey="month"
+                        xLabel={prettyMonth}
+                        headTitle="Monthly trend"
+                    />
+                )}
+
+                {range && trendWithTotal.list.length > 0 && (
+                    <button
+                        type="button"
+                        className="sales-trend-toggle"
+                        onClick={() => setShowMonthBreakdown((s) => !s)}
+                        aria-expanded={showMonthBreakdown}
+                        aria-controls="sales-trend-month-list"
+                    >
+                        <span className="sales-trend-toggle__label">
+                            {showMonthBreakdown ? 'Hide' : 'Show'} month-by-month breakdown
+                            <em>{trendWithTotal.list.length} {trendWithTotal.list.length === 1 ? 'month' : 'months'}</em>
+                        </span>
+                        <span className="sales-trend-toggle__chev" aria-hidden>
+                            <IconChevD size={14} />
+                        </span>
+                    </button>
+                )}
+
+                <AnimatePresence initial={false}>
+                    {showMonthBreakdown && range && trendWithTotal.list.length > 0 && (
+                        <motion.div
+                            id="sales-trend-month-list"
+                            key="trend-month-list"
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: 'auto', opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            transition={{ duration: 0.3, ease: STAGGER_EASE }}
+                            style={{ overflow: 'hidden' }}
+                        >
+                            <motion.div
+                                className="sales-daily-rows"
+                                role="list"
+                                initial="hidden"
+                                animate="show"
+                                variants={DAILY_LIST_VARIANTS}
+                            >
+                                {trendWithTotal.list.map((m) => (
+                                    <SalesMonthCadenceRow
+                                        key={m.month}
+                                        row={m}
+                                        isOpen={!!openMonths[m.month]}
+                                        onToggle={() => toggleMonth(m.month)}
+                                    />
+                                ))}
+                            </motion.div>
+                        </motion.div>
+                    )}
+                </AnimatePresence>
+
+                {range && trendWithTotal.list.length === 0 && (
+                    <div className="empty">No monthly trend data.</div>
+                )}
             </section>
 
             {/* ═══════════════════════════════════════════════════════════ */}
             {/* 5.  SHOWROOM × 13-month GRID (expandable with cat ratio)    */}
             {/* ═══════════════════════════════════════════════════════════ */}
             <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
-                <div className="panel-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                    <div>
-                        <h3>Showroom Trend (last 13 months)</h3>
-                        <p>Newest month first. Click any showroom card to open the 13-month detail.</p>
-                    </div>
-                    {allowExport && (
-                        <AppButton
-                            variant="secondary"
-                            size="sm"
-                            onClick={exportBranchesGrid}
-                            icon={<IconDownload size={13}/>}
-                        >
-                            Download CSV
-                        </AppButton>
-                    )}
-                </div>
-                <SalesShowroomTrendCards
-                    grid={grid}
-                    months={gridMonths}
-                    openBranches={openBranches}
-                    onToggle={toggleBranch}
-                />
-                <div
-                    className={[
-                        'table-wrap',
-                        'sales-panel-table',
-                        'is-cardified',
-                        busy && !grid ? 'is-loading-shell' : '',
-                        busy && grid ? 'is-busy' : '',
-                    ].filter(Boolean).join(' ')}
-                    style={busy && !grid ? { minHeight: 320 } : undefined}
-                    aria-busy={busy || undefined}
-                >
-                    {busy && !grid && (
-                        <TableSkeleton
-                            columns={['Showroom', ...gridMonths.map((m) => prettyMonth(m)), '13-mo total']}
-                            rows={6}
-                            className="data-table sales-trend-table sales-wide-table sales-grid-table"
-                        />
-                    )}
-                    {grid && (
-                    <table className="data-table sales-trend-table sales-wide-table sales-grid-table">
-                        <SalesGridColGroup months={gridMonths} />
-                        <thead>
-                            <tr>
-                                <th>Showroom</th>
-                                {gridMonths.map((m) => (
-                                    <th key={m} className="num" title={m}>{prettyMonth(m)}</th>
-                                ))}
-                                <th className="num sales-grid-total-col">13-mo total</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {(grid?.rows || []).map((r, i) => {
-                                const key  = `${r.branchId ?? 0}::${r.code}`;
-                                const open = !!openBranches[key];
-                                const clickable = r.code && r.code !== '—';
-                                return (
-                                    <Fragment key={key}>
-                                        <tr>
-                                            <td>
-                                                <span className="sales-grid-showroom-cell">
-                                                    <span
-                                                        className="sales-grid-chev"
-                                                        role="button"
-                                                        tabIndex={0}
-                                                        onClick={(e) => { e.stopPropagation(); toggleBranch(key); }}
-                                                        onKeyDown={(e) => {
-                                                            if (e.key === 'Enter' || e.key === ' ') {
-                                                                e.preventDefault();
-                                                                toggleBranch(key);
-                                                            }
-                                                        }}
-                                                        title="Toggle category mix"
-                                                        aria-expanded={open}
-                                                        style={{ color: 'var(--accent)' }}
-                                                    >
-                                                        <IconExpand open={open} />
-                                                    </span>
-                                                    <span
-                                                        className="sales-grid-label"
-                                                        onClick={() => clickable && openBranchDetail(r.code)}
-                                                        style={{ cursor: clickable ? 'pointer' : 'default' }}
-                                                        title={clickable ? 'Open showroom profile' : ''}
-                                                    >
-                                                        <strong style={{ color: clickable ? 'var(--accent)' : 'inherit' }}>{r.code}</strong>
-                                                        {r.name && <span style={{ color: 'var(--text-muted)', marginLeft: 6 }}>— {r.name}</span>}
-                                                    </span>
-                                                </span>
-                                            </td>
-                                            {r.monthly.map((m) => (
-                                                <td key={m.month} className="num"
-                                                    title={`${m.month} · ${fmtRsFull(m.value)}`}>
-                                                    {m.value > 0 ? fmtRs(m.value) : '—'}
-                                                </td>
-                                            ))}
-                                            <td className="num sales-grid-total-col"
-                                                title={fmtRsFull(r.total.value)}>
-                                                {fmtRs(r.total.value)}
-                                            </td>
-                                        </tr>
-                                        {open && (
-                                            <tr className="sales-grid-expand" style={{ background: 'var(--bg-soft)' }}>
-                                                <td colSpan={gridMonths.length + 2}>
-                                                    <div style={{ padding: 'var(--space-2) var(--space-2) var(--space-3)' }}>
-                                                        <SalesShowroomTrendExpand
-                                                            from={from}
-                                                            to={to}
-                                                            categoryMixBar={<CategoryMixBar cats={r.byCategory || []} height={12} />}
-                                                            categoryMixLegend={<CategoryMixLegend cats={r.byCategory || []} />}
-                                                        />
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        )}
-                                    </Fragment>
-                                );
-                            })}
-                            {!grid?.rows?.length && (
-                                <tr className="sales-grid-empty">
-                                    <td colSpan={gridMonths.length + 2} className="empty">No showroom data.</td>
-                                </tr>
-                            )}
-                        </tbody>
-                        {grid?.monthlyTotals?.length > 0 && (
-                            <tfoot>
-                                <tr style={{ background: 'var(--bg-deep)', fontWeight: 700 }}>
-                                    <td><strong>TOTAL</strong></td>
-                                    {grid.monthlyTotals.map((m) => (
-                                        <td key={m.month} className="num" title={fmtRsFull(m.value)}>{fmtRs(m.value)}</td>
-                                    ))}
-                                    <td className="num sales-grid-total-col" title={fmtRsFull(grid.grandTotal.value)}>{fmtRs(grid.grandTotal.value)}</td>
-                                </tr>
-                            </tfoot>
+                <div className="panel-head sales-trend-head">
+                    <div className="sales-trend-head__row">
+                        <h3>Showroom Cadence (last 13 months)</h3>
+                        {allowExport && (
+                            <AppButton
+                                variant="secondary"
+                                size="sm"
+                                onClick={exportBranchesGrid}
+                                icon={<IconDownload size={13}/>}
+                            >
+                                Download CSV
+                            </AppButton>
                         )}
-                    </table>
+                    </div>
+                    {grid && gridSummary && grid.rows?.length > 0 && (
+                        <article className="sales-trend-summary" aria-label="Showroom 13-month total">
+                            <div className="sales-trend-summary__top">
+                                <div>
+                                    <div className="sales-trend-summary__label">
+                                        TOTAL · {grid.rows.length} {grid.rows.length === 1 ? 'SHOWROOM' : 'SHOWROOMS'} · 13 MONTHS
+                                    </div>
+                                    <div className="sales-trend-summary__value" title={fmtRsFull(gridSummary.value)}>
+                                        <AnimatedRupee value={gridSummary.value} />
+                                    </div>
+                                </div>
+                                <div className="sales-trend-summary__stats">
+                                    <span><strong>{fmtN(gridSummary.bills)}</strong> bills</span>
+                                    <span><strong>{fmtN(gridSummary.pieces)}</strong> pcs</span>
+                                    <span>avg <strong title={fmtRsFull(gridSummary.avgTicket)}>{fmtRs(gridSummary.avgTicket)}</strong></span>
+                                </div>
+                            </div>
+                            <CategoryMixBar cats={gridSummary.byCategory || []} height={10} />
+                            <CategoryMixLegend cats={gridSummary.byCategory || []} />
+                        </article>
                     )}
                 </div>
+
+                {busy && !grid && (
+                    <CardGridSkeleton cards={6} />
+                )}
+
+                {grid && showroomCadenceChart.length > 0 && (
+                    <SalesTrendLineChart
+                        data={showroomCadenceChart}
+                        xKey="month"
+                        xLabel={prettyMonth}
+                        headTitle="Network 13-month trend"
+                    />
+                )}
+
+                {grid && grid.rows?.length > 0 && (
+                    <button
+                        type="button"
+                        className="sales-trend-toggle"
+                        onClick={() => setShowShowroomBreakdown((s) => !s)}
+                        aria-expanded={showShowroomBreakdown}
+                        aria-controls="sales-trend-showroom-list"
+                    >
+                        <span className="sales-trend-toggle__label">
+                            {showShowroomBreakdown ? 'Hide' : 'Show'} showroom-by-showroom breakdown
+                            <em>{grid.rows.length} {grid.rows.length === 1 ? 'showroom' : 'showrooms'}</em>
+                        </span>
+                        <span className="sales-trend-toggle__chev" aria-hidden>
+                            <IconChevD size={14} />
+                        </span>
+                    </button>
+                )}
+
+                <AnimatePresence initial={false}>
+                    {showShowroomBreakdown && grid && grid.rows?.length > 0 && (
+                        <motion.div
+                            id="sales-trend-showroom-list"
+                            key="trend-showroom-list"
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: 'auto', opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            transition={{ duration: 0.3, ease: STAGGER_EASE }}
+                            style={{ overflow: 'hidden' }}
+                        >
+                            <motion.div
+                                className="sales-daily-rows"
+                                role="list"
+                                initial="hidden"
+                                animate="show"
+                                variants={DAILY_LIST_VARIANTS}
+                            >
+                                {grid.rows.map((r) => {
+                                    const key = `${r.branchId ?? 0}::${r.code}`;
+                                    return (
+                                        <SalesShowroomCadenceRow
+                                            key={key}
+                                            row={r}
+                                            isOpen={!!openBranches[key]}
+                                            onToggle={() => toggleBranch(key)}
+                                            onOpenBranch={openBranchDetail}
+                                        />
+                                    );
+                                })}
+                            </motion.div>
+                        </motion.div>
+                    )}
+                </AnimatePresence>
+
+                {grid && !grid.rows?.length && (
+                    <div className="empty">No showroom data.</div>
+                )}
             </section>
 
             {/* ═══════════════════════════════════════════════════════════ */}
@@ -1599,9 +2393,9 @@ export const SalesDashboard = () => {
             {/* ═══════════════════════════════════════════════════════════ */}
             <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
                 <div className="panel-head">
-                    <h3>RSO Performance — with category mix</h3>
-                    <p>Who sold how much in the selected range. Each row shows their gold / diamond / pjws / others split.</p>
+                    <h3>RSO Pulse</h3>
                 </div>
+
                 <div className="report-controls" style={{ marginBottom: 'var(--space-3)', alignItems: 'flex-end' }}>
                     <SalesSortControl value={rsSortBy} onChange={setRsSortBy} />
                     <div className="sales-toolbar-search">
@@ -1634,89 +2428,58 @@ export const SalesDashboard = () => {
                         </AppButton>
                     )}
                 </div>
-<AsyncTableRegion
+
+                {rs && (
+                    <div className="result-meta" style={{ marginBottom: 'var(--space-2)' }}>
+                        <span><strong>{fmtN(rs.total)}</strong> RSOs</span>
+                        {rsDQ && <span>matching "{rsDQ}"</span>}
+                        <span>Showing {rs.rows?.length || 0} on this page</span>
+                    </div>
+                )}
+
+                <AsyncContentRegion
                     busy={busyRs}
                     ready={!!rs}
-                    skeletonColumns={['RSO', 'Showroom (now)', 'Pieces', 'Bills', 'Sale value', 'Share', 'Avg ticket', 'Category mix']}
-                    skeletonRows={10}
-                    tableClassName="data-table sales-rso-table"
-                    meta={rs ? (
-                        <div className="result-meta" style={{ marginBottom: 8 }}>
-                            <span><strong>{fmtN(rs.total)}</strong> RSOs</span>
-                            {rsDQ && <span>matching "{rsDQ}"</span>}
-                            <span>Showing {rs.rows.length} on this page</span>
-                        </div>
-                    ) : null}
-                    footer={rs && rs.total > 0 ? (
-                        <AppPagination
-                            currentPage={rs.page}
-                            totalPages={rs.pages}
-                            totalItems={rs.total}
-                            pageSize={rs.perPage}
-                            onPageChange={handleRsPage}
-                            onPageSizeChange={(v) => { setRsPage(1); setRsPerPage(v); }}
-                        />
-                    ) : null}
-                    renderTable={() => (
-                        <>
-                            <SalesRsoCardList
-                                rows={rs.rows || []}
-                                onOpenRso={openRsoDetail}
-                            />
-                            <div className="sales-legacy-table-hidden" aria-hidden="true">
-                        <table className="data-table sales-rso-table">
-                            <thead>
-                                <tr>
-                                    <th>RSO</th>
-                                    <th>Showroom (now)</th>
-                                    <th className="num">Pieces</th>
-                                    <th className="num">Bills</th>
-                                    <th className="num">Sale value</th>
-                                    <th className="num">Share</th>
-                                    <th className="num">Avg ticket</th>
-                                    <th style={{ minWidth: 220 }}>Category mix</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {(rs.rows || []).map((r, i) => {
-                                    const clickable = r.name && r.name !== '(UNASSIGNED)';
-                                    return (
-                                        <tr key={`${r.name || '_'}-${i}`}
-                                            onClick={() => clickable && openRsoDetail(r.name)}
-                                            style={{ cursor: clickable ? 'pointer' : 'default' }}
-                                            title={clickable ? 'Click for 13-month profile' : ''}>
-                                            <td><strong style={{ color: clickable ? 'var(--accent)' : 'inherit' }}>{r.name}</strong></td>
-                                            <td>
-                                                {r.currentBranch ? (
-                                                    <span title={r.currentBranch.name || r.currentBranch.code}
-                                                          style={{
-                                                              display: 'inline-block', padding: 'var(--space-1) var(--space-2)',
-                                                              background: 'var(--bg-deep)', borderRadius: 'var(--radius-xs)',
-                                                              fontSize: 'var(--fs-label)', fontWeight: 600,
-                                                          }}>{r.currentBranch.code}</span>
-                                                ) : <span style={{ color: 'var(--text-muted)' }}>—</span>}
-                                            </td>
-                                            <td className="num">{fmtN(r.pieces)}</td>
-                                            <td className="num">{fmtN(r.bills)}</td>
-                                            <td className="num" title={fmtRsFull(r.value)}>{fmtRs(r.value)}</td>
-                                            <td className="num">{Number(r.pct || 0).toFixed(1)}%</td>
-                                            <td className="num" title={fmtRsFull(r.avgTicket)}>{fmtRs(r.avgTicket)}</td>
-                                            <td>
-                                                <CategoryMixBar cats={r.byCategory || []} height={8} />
-                                                <CategoryMixLegend cats={r.byCategory || []} compact />
-                                            </td>
-                                        </tr>
-                                    );
-                                })}
-                                {(!rs.rows || rs.rows.length === 0) && (
-                                    <tr><td colSpan={8} className="empty">No RSOs found.</td></tr>
-                                )}
-                            </tbody>
-                        </table>
-                            </div>
-                        </>
+                    minHeight={400}
+                    skeleton={<CardGridSkeleton cards={10} />}
+                >
+                    {rs && (rs.rows || []).length > 0 && (
+                        <motion.div
+                            className="sales-daily-rows"
+                            role="list"
+                            initial="hidden"
+                            animate="show"
+                            variants={DAILY_LIST_VARIANTS}
+                        >
+                            {(rs.rows || []).map((r, i) => (
+                                <SalesRsoPulseRow
+                                    key={`${r.name || '_'}-${i}`}
+                                    row={r}
+                                    isOpen={!!openRsos[r.name || `__${i}`]}
+                                    onToggle={() => toggleRso(r.name || `__${i}`)}
+                                    onOpenRso={openRsoDetail}
+                                />
+                            ))}
+                        </motion.div>
                     )}
-                />
+
+                    {rs && (!rs.rows || rs.rows.length === 0) && (
+                        <div className="empty">No RSOs found.</div>
+                    )}
+
+                    {rs && rs.total > 0 && (
+                        <div style={{ marginTop: 'var(--space-3)' }}>
+                            <AppPagination
+                                currentPage={rs.page}
+                                totalPages={rs.pages}
+                                totalItems={rs.total}
+                                pageSize={rs.perPage}
+                                onPageChange={handleRsPage}
+                                onPageSizeChange={(v) => { setRsPage(1); setRsPerPage(v); }}
+                            />
+                        </div>
+                    )}
+                </AsyncContentRegion>
             </section>
 
         </div>

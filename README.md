@@ -242,4 +242,7 @@ Shared UI primitives:
 - Deploye (clean — discards local edits + installs any new web deps before building):
 
   cd /opt/sunaar-erp && git checkout -- web/package-lock.json && git pull && cd web && npm install && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
+
+  cd /opt/sunaar-erp && git checkout -- web/package-lock.json && git pull && cd web && npm install&& npm install motion && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
+
 `

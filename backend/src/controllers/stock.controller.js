@@ -185,16 +185,6 @@ export const summary = async (req, res) => {
             [date, ...scope.params],
         );
 
-        const byCategory = await pool.query(
-            `SELECT COALESCE(_category, '— uncategorized —') AS category,
-                    COUNT(*) AS count
-               FROM stock_snapshots
-              WHERE snapshot_date = $1 ${scope.sql}
-              GROUP BY COALESCE(_category, '— uncategorized —')
-              ORDER BY count DESC`,
-            [date, ...scope.params],
-        );
-
         // Always resolve current branch info via _branch_id FK so renames
         // in the Branches page reflect immediately.  Fall back to the
         // stored _branch_code only if no FK link exists.
@@ -248,7 +238,6 @@ export const summary = async (req, res) => {
             date,
             overall: overall.rows[0],
             buckets,
-            byCategory: byCategory.rows,
             byBranch:   byBranch.rows,
             lastRun:    lastRun.rows[0] || null,
             recentDays: recentDays.rows,

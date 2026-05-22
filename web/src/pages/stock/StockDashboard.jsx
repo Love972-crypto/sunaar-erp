@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { stockApi } from '../../api/stock.js';
 import {
-    IconBox, IconLayers, IconCircle, IconClock,
+    IconClock,
     IconRotate, IconSearch, IconDownload,
 } from '../../components/ui/Icons.jsx';
 import { DateDisplayField } from '../../components/ui/DateDisplayField.jsx';
@@ -49,20 +48,6 @@ const SORT_OPTIONS = [
     { value: 'age', label: 'Showroom age' },
     { value: 'age_ho', label: 'HO age' },
 ];
-
-const CAT_ICON = {
-    'gold-plain': IconCircle,
-    diamond: IconLayers,
-    pjws: IconLayers,
-    other: IconBox,
-};
-
-const CAT_ROUTE = {
-    'gold-plain': '/stock/gold-plain',
-    diamond: '/stock/diamond',
-    pjws: '/stock/pjws',
-    other: '/stock/other',
-};
 
 const MetricSvg = ({ children, size = 15 }) => (
     <svg width={size} height={size} viewBox="0 0 24 24"
@@ -837,72 +822,6 @@ export const StockDashboard = () => {
                                             isOpen={!!openCards[key]}
                                             onToggle={() => toggleCard(key)}
                                         />
-                                    );
-                                })}
-                            </div>
-                        )}
-                    </section>
-
-                    <section className="stock-category-panel">
-                        <div className="stock-section-head">
-                            <div>
-                                <h2>By category</h2>
-                                <p>Pieces, weight and ageing distribution by main stock bucket.</p>
-                            </div>
-                        </div>
-                        {(data?.categories || []).length === 0 ? (
-                            <EntityEmptyState title="No category stock found" hint="Try another snapshot date." />
-                        ) : (
-                            <div className="stock-category-card-grid">
-                                {(data?.categories || []).map((category) => {
-                                    const Icon = CAT_ICON[category.key] || IconBox;
-                                    const categoryStats = [
-                                        {
-                                            className: 'is-pieces',
-                                            value: fmtCompact(category.pieces, 1),
-                                            label: 'pieces',
-                                            title: `${fmtN(category.pieces)} pieces`,
-                                        },
-                                        {
-                                            className: 'is-weight',
-                                            value: fmtCompact(category.weight, 1),
-                                            label: category.unit,
-                                            title: `${fmtN(category.weight, 2)} ${category.unit}`,
-                                        },
-                                        {
-                                            className: 'is-value',
-                                            value: `Rs ${fmtCompact(category.value)}`,
-                                            label: 'stock value',
-                                            title: `Rs ${fmtN(category.value, 2)}`,
-                                        },
-                                        {
-                                            className: 'is-age',
-                                            value: fmtN(category.avgAge),
-                                            label: 'avg days',
-                                            title: `${fmtN(category.avgAge)} average days`,
-                                        },
-                                    ];
-                                    return (
-                                        <Link key={category.key} to={CAT_ROUTE[category.key]} className="stock-category-card" data-tone={category.key}>
-                                            <span className="stock-category-card__head">
-                                                <span className="stock-category-card__icon"><Icon size={15} /></span>
-                                                <span className="stock-category-card__title">{category.label}</span>
-                                                <span className="stock-category-card__cta">Open</span>
-                                            </span>
-                                            <span className="stock-category-card__stats">
-                                                {categoryStats.map((stat) => (
-                                                    <span key={stat.className} className={`stock-category-card__stat ${stat.className}`} title={stat.title}>
-                                                        <strong>{stat.value}</strong>
-                                                        <em>{stat.label}</em>
-                                                    </span>
-                                                ))}
-                                            </span>
-                                            {category.pieces > 0 ? (
-                                                <AgeMeter buckets={category.buckets} />
-                                            ) : (
-                                                <span className="stock-category-empty">No stock on this date.</span>
-                                            )}
-                                        </Link>
                                     );
                                 })}
                             </div>
