@@ -192,17 +192,12 @@ export const SalesTrendLineChart = ({
 
     const dataKey = `${sorted[0][xKey]}::${sorted[sorted.length - 1][xKey]}::${sorted.length}`;
 
-    /* Tooltip — single placement strategy that is bullet-proof at any
-     * viewport size: float above (or below if the dot is high) the
-     * hovered dot, horizontally centered on the dot's x, then clamp
-     * the left edge into [PAD, W − tooltipW − PAD]. By skipping the
-     * left/right strategy entirely we side-step every "tooltip wider
-     * than chart" edge case that produced negative offsets earlier. */
+    /* Tooltip: center over the point, clamp horizontally, and use
+     * above/below placement so narrow screens never get negative side
+     * offsets or clipped cards. */
     const PAD = 8;
-    /* Width clamp keeps the tooltip strictly narrower than the
-     * viewport so the position clamp always has room. */
-    const tooltipW = Math.max(160, Math.min(280, W - PAD * 2 - 16));
-    const tooltipH = 220;
+    const tooltipW = Math.min(280, Math.max(200, W - PAD * 2));
+    const tooltipH = 200;
     const tipGap = 12;
     const hoverPoint = hoverIdx != null ? points[hoverIdx] : null;
 
@@ -211,14 +206,14 @@ export const SalesTrendLineChart = ({
     let tipTop  = 0;
 
     if (hoverPoint) {
-        const above = hoverPoint.y > H * 0.4;
+        const above = hoverPoint.y > H * 0.48;
         tipPlacement = above ? 'top' : 'bottom';
         const maxLeft = Math.max(PAD, W - tooltipW - PAD);
         const wantLeft = hoverPoint.x - tooltipW / 2;
         tipLeft = Math.min(maxLeft, Math.max(PAD, wantLeft));
         tipTop  = above
             ? Math.max(PAD, hoverPoint.y - tooltipH - tipGap)
-            : Math.min(H - tooltipH - PAD, hoverPoint.y + tipGap);
+            : Math.max(PAD, hoverPoint.y + tipGap);
     }
 
     return (

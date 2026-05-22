@@ -98,16 +98,15 @@ const DAILY_LIST_VARIANTS = {
 
 /* ─── Tiny presentational components ───────────────────────────────── */
 
-/** Coloured growth pill — ▲ green / ▼ red / ▬ flat / — when no base.
- * `size` defaults to the label token (12.16px) so this never renders below
- * the WCAG body-text minimum. Callers can override with a different token
- * string or an explicit px number; mixing is intentional. */
+/** Coloured growth pill — ▲ green / ▼ red / ▬ flat.
+ * Returns null (renders nothing) when there's no comparison base, so
+ * rows for showrooms without a previous-day value stay clean instead
+ * of being littered with "— no base" placeholders. */
 const GrowthPill = ({ pct, size = 'var(--fs-label)' }) => {
-    if (pct === null || pct === undefined) {
-        return <span style={{ color: 'var(--text-muted)', fontSize: size }}>— no base</span>;
-    }
+    if (pct === null || pct === undefined) return null;
     const n = Number(pct);
-    if (!Number.isFinite(n) || n === 0) {
+    if (!Number.isFinite(n)) return null;
+    if (n === 0) {
         return <span style={{ color: 'var(--text-muted)', fontSize: size }}>▬ flat</span>;
     }
     const up = n > 0;
@@ -641,7 +640,11 @@ const SalesDailyShowroomRow = ({ row, isOpen, onToggle, onOpenBranch }) => {
                                 </div>
                                 <div>
                                     <span>Day-over-day</span>
-                                    <strong><GrowthPill pct={row.growth} size={13} /></strong>
+                                    <strong>
+                                        {row.growth != null && Number.isFinite(Number(row.growth))
+                                            ? <GrowthPill pct={row.growth} size={13} />
+                                            : <span style={{ color: 'var(--text-muted)' }}>—</span>}
+                                    </strong>
                                 </div>
                                 <div>
                                     <span>Bills</span>
@@ -784,9 +787,14 @@ const SalesTrendLineChart = ({
         y: padT + innerH - t * innerH,
     }));
 
-    const xLabelIndices = sorted.length <= 5
-        ? sorted.map((_, i) => i)
-        : [0, Math.floor(sorted.length * 0.25), Math.floor(sorted.length * 0.5), Math.floor(sorted.length * 0.75), sorted.length - 1];
+    const xLabelIndices = (() => {
+        const n = sorted.length;
+        if (n <= 1) return [0];
+        if (n === 2 || W < 420) return [0, n - 1];
+        if (W < 720 || n <= 3) return [0, Math.floor(n / 2), n - 1];
+        if (n <= 5) return sorted.map((_, i) => i);
+        return [0, Math.floor(n * 0.25), Math.floor(n * 0.5), Math.floor(n * 0.75), n - 1];
+    })();
 
     /* First label anchors to start, last to end — keeps both inside the
      * chart's drawable area even at tight container widths. */
@@ -797,26 +805,30 @@ const SalesTrendLineChart = ({
      * row count). Same fingerprint → motion morphs instead of redraws. */
     const dataKey = `${sorted[0][xKey]}::${sorted[sorted.length - 1][xKey]}::${sorted.length}`;
 
-    /* Tooltip positioning — place it horizontally ADJACENT to the dot
-     * (right by default, flips to left if there isn't room on the
-     * right). Adjacent placement avoids the above/below clipping that
-     * happens at the chart's vertical edges, and the tooltip never
-     * overlaps the dot itself. Vertical position is clamped so the
-     * card always sits fully inside the chart viewport. */
-    const tooltipW = 264;
+    /* Tooltip positioning: center over the point, clamp horizontally,
+     * and prefer above/below instead of fixed side placement. This keeps
+     * the card visible on narrow screens without clipping at the edges. */
+    const tipPad = 8;
+    const tooltipW = Math.min(280, Math.max(200, W - tipPad * 2));
     const tooltipH = 200;
-    const tipGap = 14;
+    const tipGap = 12;
     const hoverPoint = hoverIdx != null ? points[hoverIdx] : null;
 
-    const wantRightX = hoverPoint ? hoverPoint.x + tipGap : 0;
-    const fitsRight  = hoverPoint ? wantRightX + tooltipW <= W - 4 : true;
-    const tipOnLeft  = hoverPoint ? !fitsRight : false;
-    const tipLeft    = hoverPoint
-        ? (tipOnLeft ? hoverPoint.x - tipGap - tooltipW : wantRightX)
-        : 0;
-    const tipTop     = hoverPoint
-        ? Math.min(H - tooltipH - 8, Math.max(8, hoverPoint.y - tooltipH / 2))
-        : 0;
+    let tipPlacement = 'top';
+    let tipLeft = 0;
+    let tipTop = 0;
+
+    if (hoverPoint) {
+        const maxLeft = Math.max(tipPad, W - tooltipW - tipPad);
+        const wantLeft = hoverPoint.x - tooltipW / 2;
+        const placeAbove = hoverPoint.y > H * 0.48;
+
+        tipPlacement = placeAbove ? 'top' : 'bottom';
+        tipLeft = Math.min(maxLeft, Math.max(tipPad, wantLeft));
+        tipTop = placeAbove
+            ? Math.max(tipPad, hoverPoint.y - tooltipH - tipGap)
+            : Math.max(tipPad, hoverPoint.y + tipGap);
+    }
 
     return (
         <div ref={containerRef} className="sales-trend-line-chart">
@@ -945,7 +957,7 @@ const SalesTrendLineChart = ({
                     {hoverPoint && (
                         <motion.div
                             key={hoverPoint.xv}
-                            className={`sales-trend-line-chart__tooltip is-${tipOnLeft ? 'left' : 'right'}`}
+                            className={`sales-trend-line-chart__tooltip is-${tipPlacement}`}
                             style={{
                                 left: `${tipLeft}px`,
                                 top: `${tipTop}px`,

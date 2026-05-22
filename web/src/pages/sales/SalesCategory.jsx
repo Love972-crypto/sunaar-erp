@@ -82,14 +82,14 @@ const CAT_ORDER = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
 const CAT_LABEL = (slug) => CAT_META[slug]?.label || slug;
 const CAT_COLOR = (slug) => CAT_META[slug]?.color || 'var(--text-muted)';
 
-/* Growth pill (same palette as dashboard). Token-locked sizes so it
- * never renders below the WCAG accessibility floor (12px). */
+/* Growth pill (same palette as dashboard). Renders nothing when there
+ * is no comparison base, so rows stay clean for showrooms / RSOs
+ * without a previous-period reference value. */
 const GrowthPill = ({ pct, size = 'var(--fs-label)' }) => {
-    if (pct === null || pct === undefined) {
-        return <span style={{ color: 'var(--text-muted)', fontSize: size }}>— no base</span>;
-    }
+    if (pct === null || pct === undefined) return null;
     const n = Number(pct);
-    if (!Number.isFinite(n) || n === 0) {
+    if (!Number.isFinite(n)) return null;
+    if (n === 0) {
         return <span style={{ color: 'var(--text-muted)', fontSize: size }}>▬ flat</span>;
     }
     const up = n > 0;

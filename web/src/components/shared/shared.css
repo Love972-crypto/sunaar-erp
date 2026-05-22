@@ -6134,11 +6134,10 @@
 .sales-page .sales-trend-line-chart__viewport {
     position: relative;
     width: 100%;
-    /* Hard-clip any tooltip overflow inside the chart box. The
-     * placement logic already tries to fit the tooltip; this is a
-     * defensive guard for very narrow viewports where the tooltip
-     * would otherwise bleed past the chart card's rounded edge. */
-    overflow: hidden;
+    /* Tooltips are clamped horizontally in JS and may need to float
+     * above/below the SVG on compact screens. Keep overflow visible so
+     * the point detail never gets clipped by the chart viewport. */
+    overflow: visible;
     border-radius: var(--r-md);
 }
 
@@ -6454,10 +6453,7 @@
     font-family: var(--font);
     color: var(--text);
     pointer-events: none;
-    /* Final guard — tooltip width can never exceed the viewport
-     * (`overflow: hidden` clips the rest, but capping max-width here
-     * ensures the content reflows instead of being chopped). */
-    max-width: calc(100% - 8px);
+    max-width: calc(100% - var(--space-4));
     box-sizing: border-box;
 }
 
@@ -6486,12 +6482,17 @@
     align-items: baseline;
     gap: var(--space-3);
     margin-bottom: var(--space-1);
+    min-width: 0;
 }
 
 .sales-page .sales-trend-line-chart__tooltip-head strong {
     font-size: var(--fs-body-sm);
     font-weight: 700;
     color: var(--text);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .sales-page .sales-trend-line-chart__tooltip-head b {
@@ -6499,6 +6500,8 @@
     font-weight: 700;
     color: var(--accent);
     font-variant-numeric: tabular-nums;
+    flex: 0 0 auto;
+    white-space: nowrap;
 }
 
 .sales-page .sales-trend-line-chart__tooltip-meta {
@@ -6534,25 +6537,32 @@
 
 .sales-page .sales-trend-line-chart__tooltip-cat-row {
     display: grid;
-    grid-template-columns: auto 1fr auto auto;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
     align-items: center;
     gap: var(--space-2);
     color: var(--text);
     font-variant-numeric: tabular-nums;
+    min-width: 0;
 }
 
 .sales-page .sales-trend-line-chart__tooltip-cat-row strong {
     font-weight: 600;
     color: var(--text);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .sales-page .sales-trend-line-chart__tooltip-cat-row span {
     color: var(--text-muted);
+    white-space: nowrap;
 }
 
 .sales-page .sales-trend-line-chart__tooltip-cat-row b {
     font-weight: 700;
     color: var(--text);
+    white-space: nowrap;
 }
 
 .sales-page .sales-trend-line-chart__tooltip-cat-dot {
