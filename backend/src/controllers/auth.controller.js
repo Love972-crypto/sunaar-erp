@@ -34,7 +34,8 @@ const auditLogin = (req, identifier, success, account = null) =>
 // ─── POST /api/auth/login ─────────────────────────────────────────────
 //   Body: { email, password }
 //   Email-only login.  Looks up admins first, then employees.
-export const login = async (req, res) => {
+export const login = async (req, res, next) => {
+    try {
     const errors = validationResult(req);
     if (!errors.isEmpty()) return badRequest(res, errors.array());
 
@@ -79,11 +80,13 @@ export const login = async (req, res) => {
         token,
         user: serializeAccount(account),
     });
+    } catch (err) { return next(err); }
 };
 
 // ─── POST /api/auth/forgot-password ───────────────────────────────────
 //   Always responds 200 to avoid disclosing whether email exists.
-export const forgotPassword = async (req, res) => {
+export const forgotPassword = async (req, res, next) => {
+    try {
     const errors = validationResult(req);
     if (!errors.isEmpty()) return badRequest(res, errors.array());
 
@@ -124,11 +127,13 @@ export const forgotPassword = async (req, res) => {
     }
 
     return res.json(genericResponse);
+    } catch (err) { return next(err); }
 };
 
 // ─── POST /api/auth/verify-otp ────────────────────────────────────────
 //   Body: { email, otp }   → returns short-lived reset_token
-export const verifyOtp = async (req, res) => {
+export const verifyOtp = async (req, res, next) => {
+    try {
     const errors = validationResult(req);
     if (!errors.isEmpty()) return badRequest(res, errors.array());
 
@@ -166,10 +171,12 @@ export const verifyOtp = async (req, res) => {
         rid:          reset.id,
     });
     return res.json({ message: 'OTP verified.', reset_token: resetToken });
+    } catch (err) { return next(err); }
 };
 
 // ─── POST /api/auth/reset-password ────────────────────────────────────
-export const resetPassword = async (req, res) => {
+export const resetPassword = async (req, res, next) => {
+    try {
     const errors = validationResult(req);
     if (!errors.isEmpty()) return badRequest(res, errors.array());
 
@@ -196,11 +203,21 @@ export const resetPassword = async (req, res) => {
     await pool.query('UPDATE password_resets SET consumed_at = NOW() WHERE id = $1', [payload.rid]);
 
     return res.json({ message: 'Password reset successful. Please login.' });
+    } catch (err) { return next(err); }
 };
 
 // ─── GET /api/auth/me ─────────────────────────────────────────────────
-export const me = async (req, res) => {
-    const account = await findAccountById(req.user.account_type, req.user.sub);
-    if (!account) return res.status(404).json({ message: 'Account not found.' });
-    return res.json({ user: serializeAccount(account) });
+// Wrapped with try/catch — `me` is called on EVERY authenticated page
+// load via the useAuth hook. Pre-2026-05-23 a transient DB error here
+// (Hostinger blip) became an unhandled rejection → uncaughtException
+// → process.exit(1) → nodemon restart loop. Now it surfaces a clean
+// 503 and keeps the server alive.
+export const me = async (req, res, next) => {
+    try {
+        const account = await findAccountById(req.user.account_type, req.user.sub);
+        if (!account) return res.status(404).json({ message: 'Account not found.' });
+        return res.json({ user: serializeAccount(account) });
+    } catch (err) {
+        return next(err);   // let the global error handler classify (503 for ENETUNREACH etc.)
+    }
 };

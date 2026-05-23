@@ -75,8 +75,23 @@ app.use('/api/crm',     crmRoutes);
 // 404
 app.use((req, res) => res.status(404).json({ message: 'Route not found.' }));
 
-// Error handler
+// Error handler — also catches transient DB network errors and returns
+// 503 (Service Unavailable) so the client can retry instead of a
+// generic 500 / opaque crash. Without this any async route handler
+// without try/catch would bubble up to uncaughtException → process exit.
+const TRANSIENT_DB_CODES = new Set([
+    'ENETUNREACH', 'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED',
+    'EAI_AGAIN', 'EHOSTUNREACH', 'ENOTFOUND',
+]);
 app.use((err, _req, res, _next) => {
+    const code = err?.code;
+    if (code && TRANSIENT_DB_CODES.has(code)) {
+        console.warn(`[server] DB transient ${code}: ${err.message}`);
+        return res.status(503).json({
+            message: 'Database temporarily unreachable — please retry in a moment.',
+            code,
+        });
+    }
     console.error(err);
     res.status(err.status || 500).json({ message: err.message || 'Internal server error.' });
 });

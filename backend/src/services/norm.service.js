@@ -781,6 +781,7 @@ export const getProductGrid = async (productId, requestedDate) => {
                    AND (
                          ${bucketExpr} < s.max_weight
                          OR (s.is_top = 1 AND ${bucketExpr} = s.max_weight)
+                         OR (s.min_weight = s.max_weight AND ${bucketExpr} = s.max_weight)
                        )
                    AND ($3::date IS NULL OR ss.snapshot_date = $3::date)
               GROUP BY s.id, ss._branch_id
@@ -880,6 +881,7 @@ export const getProductGrid = async (productId, requestedDate) => {
                    AND (
                          ${salesBucketAbs} < s.max_weight
                          OR (s.is_top = 1 AND ${salesBucketAbs} = s.max_weight)
+                         OR (s.min_weight = s.max_weight AND ${salesBucketAbs} = s.max_weight)
                        )
                  WHERE s.product_id = $2
               GROUP BY s.id, t._branch_id
@@ -1542,6 +1544,7 @@ export const getMfgTypeGrid = async (productId, requestedDate) => {
                    AND (
                          (ss."${weightColumn}"::text)::numeric < s.max_weight
                          OR (s.is_top = 1 AND (ss."${weightColumn}"::text)::numeric = s.max_weight)
+                         OR (s.min_weight = s.max_weight AND (ss."${weightColumn}"::text)::numeric = s.max_weight)
                        )
                    AND ($3::date IS NULL OR ss.snapshot_date = $3::date)
                  WHERE s.product_id = $1
@@ -1629,6 +1632,7 @@ export const getMfgTypeGrid = async (productId, requestedDate) => {
                    AND (
                          ${salesBucketAbs} < s.max_weight
                          OR (s.is_top = 1 AND ${salesBucketAbs} = s.max_weight)
+                         OR (s.min_weight = s.max_weight AND ${salesBucketAbs} = s.max_weight)
                        )
                  WHERE s.product_id = $1
               GROUP BY s.id, m.id, t._branch_id

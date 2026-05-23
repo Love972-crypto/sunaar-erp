@@ -47,10 +47,39 @@ const drainPool = async () => {
 process.on('SIGTERM', drainPool);
 process.on('SIGINT',  drainPool);
 process.on('beforeExit', drainPool);
-process.on('uncaughtException', async (err) => {
+
+/* Transient network errors connecting to the DB (Hostinger sometimes
+   blips for a few seconds) should NOT crash the entire backend. Pre-
+   2026-05-23 this handler called process.exit(1) on any uncaught
+   exception, so a single ENETUNREACH / ETIMEDOUT / ECONNRESET bubbling
+   up from an un-try/catched async route would kill the process →
+   nodemon restart loop until the network came back. Now we log and keep
+   the process alive — the next request will retry via the pool's
+   built-in reconnect. Only truly fatal errors (assertion failures,
+   syntax errors, etc.) get the exit treatment. */
+const TRANSIENT_NETWORK_CODES = new Set([
+    'ENETUNREACH', 'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED',
+    'EAI_AGAIN', 'EHOSTUNREACH', 'ENOTFOUND',
+]);
+process.on('uncaughtException', (err) => {
+    if (err && TRANSIENT_NETWORK_CODES.has(err.code)) {
+        console.warn(`[db] transient network error (${err.code}) — keeping process alive. Detail: ${err.message}`);
+        return;
+    }
     console.error('Uncaught exception — draining pool before exit:', err);
-    await drainPool();
-    process.exit(1);
+    drainPool().finally(() => process.exit(1));
+});
+/* Same policy for unhandledRejection — Express 4 doesn't auto-await
+   async route handlers, so a thrown error inside a handler that lacks
+   try/catch becomes an unhandled rejection. Node converts those to
+   uncaughtException by default, but be explicit anyway. */
+process.on('unhandledRejection', (reason) => {
+    const code = reason?.code;
+    if (code && TRANSIENT_NETWORK_CODES.has(code)) {
+        console.warn(`[db] unhandled rejection (${code}) — keeping process alive. Detail: ${reason?.message || reason}`);
+        return;
+    }
+    console.error('Unhandled rejection:', reason);
 });
 
 export const query = (text, params) => pool.query(text, params);
