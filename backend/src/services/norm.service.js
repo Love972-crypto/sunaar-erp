@@ -1293,445 +1293,66 @@ export const getCategoryGrid = async (main_category, requestedDate, norm_type) =
 
     /* ─── autoNorms per (product, branch) ──────────────────────────────
        For each product, sum across its slabs of (norm_pcs × avg_weight).
-       Uses the SAME 4-tier hybrid as getProductGrid so the matrix value
-       matches the per-slab Product Norms exactly:
-         T1: sales avg (FY) if |qty| >= 5
-         T2: stock avg if pcs >= 5
-         T3: thin data (sales OR stock with < 5 pcs)
-         T4: prev_slab_avg × 1.5 (top slab) OR slab midpoint (others)
-       Hard cap = slab.max_weight. */
+
+       avg_weight is the USER-DRIVEN stored value on stock_norm_slabs.
+       This mirrors getProductGrid (Product Norms page line 944) which
+       reads only the stored slab.avg_weight — no auto formula, no
+       sales/stock lookup, no 4-tier hybrid. Prior to 2026-05-23 this
+       function diverged: Product Norms used stored avg, Category Matrix
+       computed its own 4-tier value, so the two pages showed different
+       AUTO NORM totals. Fixed by aligning to the single source of truth
+       (stock_norm_slabs.avg_weight). When a slab has no stored avg the
+       cell contributes 0 — same as Product Norms shows "—" / 0.
+
+       Net effect: edit a norm_pcs in Product Norms → Save → reload
+       Category Matrix → AUTO NORM updates with the same formula. */
     const autoNorms = {};
     try {
-        if (type === 'product' && productColumn && weightColumn && products.length) {
-            /* === PRODUCT MATRIX === computed below */
-            const isDmd = String(main).toLowerCase().includes('diamond');
-            const numStock = numericStockExpr('ss', weightColumn);
-            const stockAggSql = `
-                WITH slabs AS (
-                    SELECT id, product_id, min_weight, max_weight,
-                           ROW_NUMBER() OVER (
-                               PARTITION BY product_id
-                               ORDER BY max_weight DESC, id DESC
-                           ) AS is_top
-                      FROM stock_norm_slabs
-                )
-                SELECT s.product_id, s.id AS slab_id, ss._branch_id AS branch_id,
-                       COUNT(*)::int AS pcs,
-                       COALESCE(SUM(${numStock}), 0)::float AS total
-                  FROM slabs s
-                  JOIN stock_norm_products p ON p.id = s.product_id
-                  JOIN stock_snapshots ss
-                    ON UPPER(COALESCE(NULLIF(TRIM(ss."${productColumn}"::text), ''), '(BLANK)'))
-                     = UPPER(TRIM(p.name))
-                   AND ss._branch_id IS NOT NULL
-                   AND ss."${weightColumn}" IS NOT NULL
-                   AND TRIM(ss."${weightColumn}"::text) <> ''
-                   AND TRIM(ss."${weightColumn}"::text) ~ '^-?[0-9]+(\\.[0-9]+)?$'
-             LEFT JOIN categories c ON UPPER(c.category_name) = UPPER(ss._category)
-                 WHERE p.main_category = $1
-                   AND COALESCE(p.norm_type, 'product') = 'product'
-                   AND (
-                         UPPER(REGEXP_REPLACE(COALESCE(ss._main_category, ''), '[-_ ]+', ' ', 'g'))
-                       = UPPER(REGEXP_REPLACE($1::text, '[-_ ]+', ' ', 'g'))
-                      OR UPPER(REGEXP_REPLACE(COALESCE(c.main_category, ''), '[-_ ]+', ' ', 'g'))
-                       = UPPER(REGEXP_REPLACE($1::text, '[-_ ]+', ' ', 'g'))
-                       )
-                   AND ${numStock} >= s.min_weight
-                   AND (
-                         ${numStock} < s.max_weight
-                         OR (s.is_top = 1 AND ${numStock} = s.max_weight)
-                       )
-                   AND ($2::date IS NULL OR ss.snapshot_date = $2::date)
-              GROUP BY s.product_id, s.id, ss._branch_id
-            `;
-            const normValsSql = `
-                SELECT s.product_id, v.slab_id, v.branch_id, v.norm_pcs,
-                       s.min_weight, s.max_weight,
-                       ROW_NUMBER() OVER (
-                           PARTITION BY s.product_id
-                           ORDER BY s.max_weight DESC, s.id DESC
-                       ) AS is_top
+        if (type === 'product' && products.length) {
+            const { rows: nvRows } = await pool.query(`
+                SELECT s.product_id, v.branch_id, v.norm_pcs,
+                       s.avg_weight
                   FROM stock_norm_values v
-                  JOIN stock_norm_slabs s ON s.id = v.slab_id
+                  JOIN stock_norm_slabs   s ON s.id = v.slab_id
                   JOIN stock_norm_products p ON p.id = s.product_id
                  WHERE p.main_category = $1
                    AND COALESCE(p.norm_type, 'product') = 'product'
-            `;
-            const slabsBoundsSql = `
-                SELECT s.id, s.product_id, s.min_weight, s.max_weight,
-                       ROW_NUMBER() OVER (
-                           PARTITION BY s.product_id
-                           ORDER BY s.max_weight, s.id
-                       ) AS rn
-                  FROM stock_norm_slabs s
-                  JOIN stock_norm_products p ON p.id = s.product_id
-                 WHERE p.main_category = $1
-                   AND COALESCE(p.norm_type, 'product') = 'product'
-                 ORDER BY s.product_id, s.max_weight, s.id
-            `;
-            /* Sales aggregate per (product, slab, branch) — same window as
-               getProductGrid (previous FY). Uses ABS(weight) for slab
-               bucketing so returns net out properly. */
-            const salesPerPSB = {};
-            try {
-                const salesRef = requestedDate
-                    ? new Date(requestedDate).toISOString().slice(0, 10)
-                    : (snapshotDate || await resolveSnapshotDate(null));
-                const prevFy = prevFiscalYearRange(salesRef);
-                if (prevFy.start && prevFy.end) {
-                    const bucketExpr = isDmd
-                        ? 'COALESCE(t.dmdwt, 0)::numeric'
-                        : 'COALESCE(t.nw, 0)::numeric';
-                    const bucketAbs = `ABS(${bucketExpr})`;
-                    const valueExpr = isDmd ? 'COALESCE(SUM(t.dmdwt), 0)' : 'COALESCE(SUM(t.nw), 0)';
-                    const salesPSBSql = `
-                        WITH slabs AS (
-                            SELECT id, product_id, min_weight, max_weight,
-                                   ROW_NUMBER() OVER (
-                                       PARTITION BY product_id
-                                       ORDER BY max_weight DESC, id DESC
-                                   ) AS is_top
-                              FROM stock_norm_slabs
-                        )
-                        SELECT s.product_id, s.id AS slab_id, t._branch_id AS branch_id,
-                               COALESCE(SUM(t.qty), 0)::int AS qty,
-                               ${valueExpr}::float AS total
-                          FROM slabs s
-                          JOIN stock_norm_products p ON p.id = s.product_id
-                          JOIN sales.transactions t
-                            ON t._branch_id IS NOT NULL
-                           AND (
-                                 UPPER(COALESCE(NULLIF(TRIM(t.cat), ''), '(BLANK)')) = UPPER(TRIM(p.name))
-                              OR UPPER(COALESCE(NULLIF(TRIM(t.productcat), ''), '(BLANK)')) = UPPER(TRIM(p.name))
-                               )
-                           AND t.sale_date >= $2::date
-                           AND t.sale_date <= $3::date
-                           AND t._main_category = $1
-                           AND ${bucketAbs} >= s.min_weight
-                           AND (
-                                 ${bucketAbs} < s.max_weight
-                                 OR (s.is_top = 1 AND ${bucketAbs} = s.max_weight)
-                               )
-                         WHERE p.main_category = $1
-                           AND COALESCE(p.norm_type, 'product') = 'product'
-                      GROUP BY s.product_id, s.id, t._branch_id
-                    `;
-                    const { rows: salesRows } = await pool.query(salesPSBSql, [main, prevFy.start, prevFy.end]);
-                    for (const r of salesRows) {
-                        (((salesPerPSB[r.product_id] ??= {})[r.slab_id] ??= {})[r.branch_id]) = {
-                            qty: Number(r.qty) || 0,
-                            total: Number(r.total) || 0,
-                        };
-                    }
-                }
-            } catch (e) {
-                console.warn('[cat-norms] sales-per-PSB skipped:', e.message);
-            }
+            `, [main]);
 
-            const [{ rows: stockRows }, { rows: nvRows }, { rows: slabsRows }] = await Promise.all([
-                pool.query(stockAggSql, [main, snapshotDate]),
-                pool.query(normValsSql, [main]),
-                pool.query(slabsBoundsSql, [main]),
-            ]);
-
-            /* Build stock lookup */
-            const stockByPSB = {};
-            for (const r of stockRows) {
-                const pcs = Number(r.pcs) || 0;
-                const total = Number(r.total) || 0;
-                (((stockByPSB[r.product_id] ??= {})[r.slab_id] ??= {})[r.branch_id]) = { pcs, total };
-            }
-            /* Group slabs per product, ordered ascending for prev-slab lookup */
-            const slabsByProd = {};
-            for (const r of slabsRows) {
-                (slabsByProd[r.product_id] ??= []).push({
-                    id: r.id,
-                    min: Number(r.min_weight),
-                    max: Number(r.max_weight),
-                });
-            }
-            /* Build avg-weight per (product, slab, branch) using the SAME
-               4-tier hybrid as getProductGrid — guarantees matrix and
-               Product Norms agree to the gram. */
-            const avgWtPSB = {};
-            const branchIds = branches.map((b) => b.id);
-            const TIER1_MIN = 5;
-            for (const [pid, slabsList] of Object.entries(slabsByProd)) {
-                const sorted = [...slabsList].sort((a, b) => a.max - b.max);
-                /* First pass: tiers 1-3 from real data */
-                for (const s of sorted) {
-                    for (const bid of branchIds) {
-                        const sales = salesPerPSB[pid]?.[s.id]?.[bid];
-                        const stock = stockByPSB [pid]?.[s.id]?.[bid];
-                        const salesPcs = sales ? Math.abs(sales.qty)   : 0;
-                        const salesVal = sales ? Math.abs(sales.total) : 0;
-                        const stockPcs = stock ? Math.abs(stock.pcs)   : 0;
-                        const stockVal = stock ? Math.abs(stock.total) : 0;
-                        let avg = null;
-                        if (salesPcs >= TIER1_MIN && salesVal > 0) avg = salesVal / salesPcs;
-                        else if (stockPcs >= TIER1_MIN && stockVal > 0) avg = stockVal / stockPcs;
-                        else if (salesPcs > 0 && salesVal > 0)     avg = salesVal / salesPcs;
-                        else if (stockPcs > 0 && stockVal > 0)     avg = stockVal / stockPcs;
-                        if (avg != null) {
-                            const cap = s.max || Infinity;
-                            (((avgWtPSB[pid] ??= {})[s.id] ??= {})[bid]) = Math.min(avg, cap);
-                        }
-                    }
-                }
-                /* Second pass: Tier 4 fallback for empty cells */
-                for (let i = 0; i < sorted.length; i += 1) {
-                    const s = sorted[i];
-                    const isTop = i === sorted.length - 1;
-                    const prev = i > 0 ? sorted[i - 1] : null;
-                    for (const bid of branchIds) {
-                        if (avgWtPSB[pid]?.[s.id]?.[bid] != null) continue;
-                        let fb;
-                        if (isTop && prev) {
-                            /* Prefer same-branch prev-slab avg; else any avg in prev */
-                            const prevForBr = avgWtPSB[pid]?.[prev.id]?.[bid];
-                            const prevAny   = avgWtPSB[pid]?.[prev.id]
-                                ? Object.values(avgWtPSB[pid][prev.id])[0]
-                                : null;
-                            const prevAvg = prevForBr || prevAny;
-                            if (prevAvg != null) fb = prevAvg * 1.5;
-                        }
-                        if (fb == null) fb = (s.min + s.max) / 2;
-                        const cap = s.max || Infinity;
-                        (((avgWtPSB[pid] ??= {})[s.id] ??= {})[bid]) = Math.min(fb, cap);
-                    }
-                }
-            }
-            /* Multiply norm_pcs × avg_weight per (product, slab, branch),
-               sum across slabs to get autoNorms[product][branch]. */
             for (const r of nvRows) {
-                const pid = r.product_id;
-                const avg = avgWtPSB[pid]?.[r.slab_id]?.[r.branch_id];
-                if (avg == null) continue;
-                const wt = (Number(r.norm_pcs) || 0) * avg;
-                ((autoNorms[pid] ??= {})[r.branch_id] = (autoNorms[pid][r.branch_id] || 0) + wt);
+                const avg = r.avg_weight === null || r.avg_weight === undefined
+                    ? 0 : Number(r.avg_weight);
+                const pcs = Number(r.norm_pcs) || 0;
+                if (!avg || !pcs) continue;
+                ((autoNorms[r.product_id] ??= {})[r.branch_id] =
+                    (autoNorms[r.product_id][r.branch_id] || 0) + (pcs * avg));
             }
         }
 
-        /* === MFG TYPE MATRIX ============================================
-           Matrix rows are MFG types (ANTIQUE, BOMBAY, ...). For each
-           (mfg_type, branch) we compute autoNorm = sum across slabs of
-           (mfg_norm_pcs × avg_weight), where:
-             • mfg_norm_pcs comes from stock_norm_mfg_values
-             • avg_weight is computed per (mfg_type, slab, branch) using
-               sales data (matched by t.mfg_type) — same 4-tier as the
-               Product Norms MFG tab. */
-        if (type === 'mfg_type' && weightColumn && products.length) {
-            const isDmd = String(main).toLowerCase().includes('diamond');
-            const mfgCol = await detectMfgTypeColumn();
-            const numStock = numericStockExpr('ss', weightColumn);
-
-            /* MFG norm values: (mfg_type_id, slab_id, branch_id, norm_pcs,
-               parent_product_id of the slab) */
-            const mfgValsSql = `
-                SELECT v.mfg_type_id, v.slab_id, v.branch_id, v.norm_pcs,
-                       s.product_id AS parent_product_id,
-                       s.min_weight, s.max_weight,
-                       ROW_NUMBER() OVER (
-                           PARTITION BY s.product_id
-                           ORDER BY s.max_weight DESC, s.id DESC
-                       ) AS is_top
+        /* === MFG TYPE MATRIX =============================================
+           Same alignment as the product branch above (post 2026-05-23):
+           autoNorm = SUM(mfg_norm_pcs × stored slab.avg_weight). Mirrors
+           getMfgTypeGrid line 2051 — single source of truth, no
+           hybrid/sales/stock computation. */
+        if (type === 'mfg_type' && products.length) {
+            const { rows: mfgVals } = await pool.query(`
+                SELECT v.mfg_type_id, v.branch_id, v.norm_pcs,
+                       s.avg_weight
                   FROM stock_norm_mfg_values v
-                  JOIN stock_norm_slabs s ON s.id = v.slab_id
+                  JOIN stock_norm_slabs   s     ON s.id = v.slab_id
                   JOIN stock_norm_products parent ON parent.id = s.product_id
-                  JOIN stock_norm_products m ON m.id = v.mfg_type_id
+                  JOIN stock_norm_products m      ON m.id = v.mfg_type_id
                  WHERE parent.main_category = $1
                    AND COALESCE(m.norm_type, 'product') = 'mfg_type'
-            `;
-            const { rows: mfgVals } = await pool.query(mfgValsSql, [main]);
+            `, [main]);
 
-            if (mfgVals.length) {
-                /* Sales aggregated per (mfg_type_id, slab_id, branch_id) —
-                   match by t.mfg_type. ABS bucketing + half-open + top
-                   inclusive (same convention as elsewhere). */
-                const salesPerMSB = {};
-                try {
-                    const salesRef = requestedDate
-                        ? new Date(requestedDate).toISOString().slice(0, 10)
-                        : (snapshotDate || await resolveSnapshotDate(null));
-                    const prevFy = prevFiscalYearRange(salesRef);
-                    if (prevFy.start && prevFy.end) {
-                        const bucketExpr = isDmd
-                            ? 'COALESCE(t.dmdwt, 0)::numeric'
-                            : 'COALESCE(t.nw, 0)::numeric';
-                        const bucketAbs = `ABS(${bucketExpr})`;
-                        const valueExpr = isDmd ? 'COALESCE(SUM(t.dmdwt), 0)' : 'COALESCE(SUM(t.nw), 0)';
-                        const salesMSBSql = `
-                            WITH slabs AS (
-                                SELECT id, product_id, min_weight, max_weight,
-                                       ROW_NUMBER() OVER (
-                                           PARTITION BY product_id
-                                           ORDER BY max_weight DESC, id DESC
-                                       ) AS is_top
-                                  FROM stock_norm_slabs
-                            )
-                            SELECT s.id AS slab_id,
-                                   m.id AS mfg_type_id,
-                                   t._branch_id AS branch_id,
-                                   COALESCE(SUM(t.qty), 0)::int AS qty,
-                                   ${valueExpr}::float AS total
-                              FROM slabs s
-                              JOIN stock_norm_products parent ON parent.id = s.product_id
-                              JOIN stock_norm_products m
-                                ON m.main_category = parent.main_category
-                               AND COALESCE(m.norm_type, 'product') = 'mfg_type'
-                               AND m.parent_product_id IS NULL
-                              JOIN sales.transactions t
-                                ON t._branch_id IS NOT NULL
-                               AND UPPER(COALESCE(NULLIF(TRIM(t.mfg_type::text), ''), '(BLANK)'))
-                                 = UPPER(TRIM(m.name))
-                               AND t.sale_date >= $2::date
-                               AND t.sale_date <= $3::date
-                               AND t._main_category = $1
-                               AND ${bucketAbs} >= s.min_weight
-                               AND (
-                                     ${bucketAbs} < s.max_weight
-                                     OR (s.is_top = 1 AND ${bucketAbs} = s.max_weight)
-                                   )
-                             WHERE parent.main_category = $1
-                          GROUP BY s.id, m.id, t._branch_id
-                        `;
-                        const { rows: sRows } = await pool.query(salesMSBSql, [main, prevFy.start, prevFy.end]);
-                        for (const r of sRows) {
-                            (((salesPerMSB[r.mfg_type_id] ??= {})[r.slab_id] ??= {})[r.branch_id]) = {
-                                qty: Number(r.qty) || 0,
-                                total: Number(r.total) || 0,
-                            };
-                        }
-                    }
-                } catch (e) {
-                    console.warn('[cat-norms mfg] sales-per-MSB skipped:', e.message);
-                }
-
-                /* Stock aggregated per (mfg_type_id, slab_id, branch_id) —
-                   match by stock_snapshots's mfg column. */
-                const stockPerMSB = {};
-                if (mfgCol && productColumn) {
-                    try {
-                        const stockMSBSql = `
-                            WITH slabs AS (
-                                SELECT id, product_id, min_weight, max_weight,
-                                       ROW_NUMBER() OVER (
-                                           PARTITION BY product_id
-                                           ORDER BY max_weight DESC, id DESC
-                                       ) AS is_top
-                                  FROM stock_norm_slabs
-                            )
-                            SELECT s.id AS slab_id,
-                                   m.id AS mfg_type_id,
-                                   ss._branch_id AS branch_id,
-                                   COUNT(*)::int AS pcs,
-                                   COALESCE(SUM(${numStock}), 0)::float AS total
-                              FROM slabs s
-                              JOIN stock_norm_products parent ON parent.id = s.product_id
-                              JOIN stock_norm_products m
-                                ON m.main_category = parent.main_category
-                               AND COALESCE(m.norm_type, 'product') = 'mfg_type'
-                               AND m.parent_product_id IS NULL
-                              JOIN stock_snapshots ss
-                                ON UPPER(COALESCE(NULLIF(TRIM(ss."${mfgCol}"::text), ''), '(BLANK)'))
-                                 = UPPER(TRIM(m.name))
-                               AND ss._branch_id IS NOT NULL
-                               AND ss."${weightColumn}" IS NOT NULL
-                               AND TRIM(ss."${weightColumn}"::text) <> ''
-                               AND TRIM(ss."${weightColumn}"::text) ~ '^-?[0-9]+(\\.[0-9]+)?$'
-                               AND ${numStock} >= s.min_weight
-                               AND (
-                                     ${numStock} < s.max_weight
-                                     OR (s.is_top = 1 AND ${numStock} = s.max_weight)
-                                   )
-                               AND ($2::date IS NULL OR ss.snapshot_date = $2::date)
-                             WHERE parent.main_category = $1
-                          GROUP BY s.id, m.id, ss._branch_id
-                        `;
-                        const { rows: stRows } = await pool.query(stockMSBSql, [main, snapshotDate]);
-                        for (const r of stRows) {
-                            (((stockPerMSB[r.mfg_type_id] ??= {})[r.slab_id] ??= {})[r.branch_id]) = {
-                                pcs: Number(r.pcs) || 0,
-                                total: Number(r.total) || 0,
-                            };
-                        }
-                    } catch (e) {
-                        console.warn('[cat-norms mfg] stock-per-MSB skipped:', e.message);
-                    }
-                }
-
-                /* Compute avg per (mfg_type, slab, branch) using same 4-tier hybrid. */
-                const branchIds2 = branches.map((b) => b.id);
-                const TIER1_MIN2 = 5;
-                /* Group mfgVals by mfg_type → array of (slab info + norm_pcs) for prev-slab fallback. */
-                const slabsByMfg = {};
-                const mfgNormBySlabBranch = {}; // mfg → slab → branch → norm_pcs
-                for (const r of mfgVals) {
-                    (slabsByMfg[r.mfg_type_id] ??= new Map()).set(r.slab_id, {
-                        id: r.slab_id,
-                        min: Number(r.min_weight),
-                        max: Number(r.max_weight),
-                    });
-                    (((mfgNormBySlabBranch[r.mfg_type_id] ??= {})[r.slab_id] ??= {})[r.branch_id]) = Number(r.norm_pcs) || 0;
-                }
-
-                for (const [mfgIdStr, slabMap] of Object.entries(slabsByMfg)) {
-                    const mfgId = Number(mfgIdStr);
-                    const sorted = [...slabMap.values()].sort((a, b) => a.max - b.max);
-                    const avgPerSB = {};  // slab → branch → avg
-
-                    /* First pass: tiers 1-3 */
-                    for (const s of sorted) {
-                        for (const bid of branchIds2) {
-                            const sales = salesPerMSB[mfgId]?.[s.id]?.[bid];
-                            const stock = stockPerMSB[mfgId]?.[s.id]?.[bid];
-                            const sPcs = sales ? Math.abs(sales.qty) : 0;
-                            const sVal = sales ? Math.abs(sales.total) : 0;
-                            const stPcs = stock ? Math.abs(stock.pcs) : 0;
-                            const stVal = stock ? Math.abs(stock.total) : 0;
-                            let avg = null;
-                            if (sPcs >= TIER1_MIN2 && sVal > 0) avg = sVal / sPcs;
-                            else if (stPcs >= TIER1_MIN2 && stVal > 0) avg = stVal / stPcs;
-                            else if (sPcs > 0 && sVal > 0) avg = sVal / sPcs;
-                            else if (stPcs > 0 && stVal > 0) avg = stVal / stPcs;
-                            if (avg != null) {
-                                const cap = s.max || Infinity;
-                                ((avgPerSB[s.id] ??= {})[bid]) = Math.min(avg, cap);
-                            }
-                        }
-                    }
-                    /* Second pass: Tier 4 fallback */
-                    for (let i = 0; i < sorted.length; i += 1) {
-                        const s = sorted[i];
-                        const isTop = i === sorted.length - 1;
-                        const prev = i > 0 ? sorted[i - 1] : null;
-                        for (const bid of branchIds2) {
-                            if (avgPerSB[s.id]?.[bid] != null) continue;
-                            let fb;
-                            if (isTop && prev) {
-                                const prevForBr = avgPerSB[prev.id]?.[bid];
-                                const prevAny = avgPerSB[prev.id]
-                                    ? Object.values(avgPerSB[prev.id])[0]
-                                    : null;
-                                const prevAvg = prevForBr || prevAny;
-                                if (prevAvg != null) fb = prevAvg * 1.5;
-                            }
-                            if (fb == null) fb = (s.min + s.max) / 2;
-                            const cap = s.max || Infinity;
-                            ((avgPerSB[s.id] ??= {})[bid]) = Math.min(fb, cap);
-                        }
-                    }
-
-                    /* Roll up: sum across slabs of (norm_pcs × avg) per branch. */
-                    for (const s of sorted) {
-                        for (const bid of branchIds2) {
-                            const np = mfgNormBySlabBranch[mfgId]?.[s.id]?.[bid] || 0;
-                            const avg = avgPerSB[s.id]?.[bid];
-                            if (!np || avg == null) continue;
-                            ((autoNorms[mfgId] ??= {})[bid] = (autoNorms[mfgId][bid] || 0) + np * avg);
-                        }
-                    }
-                }
+            for (const r of mfgVals) {
+                const avg = r.avg_weight === null || r.avg_weight === undefined
+                    ? 0 : Number(r.avg_weight);
+                const pcs = Number(r.norm_pcs) || 0;
+                if (!avg || !pcs) continue;
+                ((autoNorms[r.mfg_type_id] ??= {})[r.branch_id] =
+                    (autoNorms[r.mfg_type_id][r.branch_id] || 0) + (pcs * avg));
             }
         }
     } catch (err) {
