@@ -31,9 +31,10 @@ export const paymentsApi = {
     showrooms: () =>
         api.get('/payments/showrooms').then((r) => r.data),
 
-    /* Sales ↔ Payments cross-check — match/diff/missing per bill */
-    billHealth: ({ from, to, status, page, perPage, q } = {}) =>
-        api.get(`/payments/bill-health${buildQS({ from, to, status, page, perPage, q })}`,
+    /* Sales ↔ Payments cross-check — match/diff/missing per bill.
+       Pass branchCode to drilldown into one showroom's offending bills. */
+    billHealth: ({ from, to, status, page, perPage, q, branchCode } = {}) =>
+        api.get(`/payments/bill-health${buildQS({ from, to, status, page, perPage, q, branchCode })}`,
                 { timeout: 90_000 }).then((r) => r.data),
 
     /* Admin */

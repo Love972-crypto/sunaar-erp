@@ -60,6 +60,29 @@ BEGIN
 END
 $migrate_matviews_v2$;
 
+/* v3 migration (2026-05-23): add fy_year to v_bill_origin key.
+   Pre-v3 the matview merged (_branch_id, invoice_no) across FY years.
+   Since SP resets invoice numbers each April 1st, 63.8% of pairs were
+   wrongly collapsed (different customers, same invno across years). All
+   dependent views inherited wrong unique_bill_id, wrong bill_first_date,
+   inflated sale_net_value. The fix groups by (fy_year, _branch_id,
+   invoice_no) so each FY's bill is distinct.
+   Edge case accepted: a sale on 31-Mar with a return on 5-Apr crosses
+   FY → 2 separate unique_bill_ids. Statistically rare; revisit later. */
+DO $migrate_matviews_v3$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM payments.system_flags WHERE flag = 'unique_keys_v3_fy_in_origin_key') THEN
+        DROP MATERIALIZED VIEW IF EXISTS payments.v_bill_origin CASCADE;
+        DROP MATERIALIZED VIEW IF EXISTS payments.v_bill_net    CASCADE;
+        DROP MATERIALIZED VIEW IF EXISTS sales.v_bill_net       CASCADE;
+        INSERT INTO payments.system_flags (flag, note)
+        VALUES ('unique_keys_v3_fy_in_origin_key',
+                'Re-keyed v_bill_origin on (fy_year, _branch_id, invoice_no) — fixes invno-reuse collisions across FYs.');
+        RAISE NOTICE 'Dropped payments/sales matviews for v3 rebuild on fy-year-aware keys.';
+    END IF;
+END
+$migrate_matviews_v3$;
+
 /* Legacy transition (kept from v1): if a prior deploy left these as
    REGULAR views (when they should now be MATERIALIZED), drop them. */
 DO $$
@@ -78,47 +101,63 @@ $$;
 
 
 /* ═══════════════════════════════════════════════════════════════════════
-   1a) BILL-ORIGIN HELPER — earliest occurrence of each (branch, invno).
+   1a) BILL-ORIGIN HELPER — earliest occurrence of each (fy, branch, invno).
 
-   Re-keyed on `_branch_id` (numeric, stable). Rows without a resolved
-   _branch_id are excluded — they can't participate in a stable key
-   space.
+   v3 key: includes `fy_year` because SP resets invoice numbers every
+   April 1st at each branch. CHK invno "1949" in FY 2022 is a different
+   customer than CHK invno "1949" in FY 2026 — pre-v3 they were
+   merged, inflating bill values and breaking match logic for 63.8% of
+   bills.
 
-   A return entry may appear in a LATER FY than the original sale (e.g.
-   sale on 31-Mar-2026 = FY 2025, return on 19-May-2026 = FY 2026).
-   This matview anchors the canonical FY year on the bill's earliest
-   occurrence across BOTH payments and sales, so the sale + return rows
-   share one `unique_bill_id`.
+   Each row's fy_year is computed from its own date (invoice_date for
+   payment rows, sale_date for sales rows). Then we GROUP BY
+   (fy_year, _branch_id, invoice_no) so each FY's bill is a distinct
+   row.
+
+   Edge case accepted: a sale on 31-Mar with a return on 5-Apr crosses
+   FY → 2 separate unique_bill_ids. Statistically rare (data analysis
+   showed only 1 same-customer multi-FY pair out of 19,118).
    ═══════════════════════════════════════════════════════════════════════ */
 CREATE MATERIALIZED VIEW IF NOT EXISTS payments.v_bill_origin AS
 WITH combined AS (
     SELECT p._branch_id,
            p.invoice_no   AS invoice_no,
-           p.invoice_date AS d
+           p.invoice_date AS d,
+           CASE WHEN EXTRACT(MONTH FROM p.invoice_date) >= 4
+                THEN EXTRACT(YEAR  FROM p.invoice_date)::int
+                ELSE EXTRACT(YEAR  FROM p.invoice_date)::int - 1
+           END            AS fy_year
       FROM payments.collections p
      WHERE p._branch_id IS NOT NULL
        AND p.invoice_no IS NOT NULL AND TRIM(p.invoice_no) <> ''
     UNION ALL
     SELECT s._branch_id,
            s.invno     AS invoice_no,
-           s.sale_date AS d
+           s.sale_date AS d,
+           CASE WHEN EXTRACT(MONTH FROM s.sale_date) >= 4
+                THEN EXTRACT(YEAR  FROM s.sale_date)::int
+                ELSE EXTRACT(YEAR  FROM s.sale_date)::int - 1
+           END         AS fy_year
       FROM sales.transactions s
      WHERE s._branch_id IS NOT NULL
        AND s.invno IS NOT NULL AND TRIM(s.invno) <> ''
 )
-SELECT _branch_id,
+SELECT fy_year                 AS bill_fy_year,
+       _branch_id,
        invoice_no,
-       MIN(d)  AS first_bill_date,
-       MAX(d)  AS last_seen_date,
-       CASE WHEN EXTRACT(MONTH FROM MIN(d)) >= 4
-            THEN EXTRACT(YEAR  FROM MIN(d))::int
-            ELSE EXTRACT(YEAR  FROM MIN(d))::int - 1
-       END     AS bill_fy_year
+       MIN(d)                  AS first_bill_date,
+       MAX(d)                  AS last_seen_date
   FROM combined
- GROUP BY _branch_id, invoice_no;
+ GROUP BY fy_year, _branch_id, invoice_no;
 
-/* UNIQUE index — required for REFRESH MATERIALIZED VIEW CONCURRENTLY. */
+/* UNIQUE index — required for REFRESH MATERIALIZED VIEW CONCURRENTLY.
+   Includes fy_year now so each FY's bill is a separate row. */
 CREATE UNIQUE INDEX IF NOT EXISTS ix_v_bill_origin_pk
+    ON payments.v_bill_origin (bill_fy_year, _branch_id, invoice_no);
+
+/* Secondary index used by JOIN clauses that filter on (_branch_id, invoice_no)
+   then narrow by fy_year. */
+CREATE INDEX IF NOT EXISTS ix_v_bill_origin_branch_invno
     ON payments.v_bill_origin (_branch_id, invoice_no);
 
 
@@ -182,9 +221,17 @@ SELECT
     p.raw_row
   FROM payments.collections p
   LEFT JOIN core.branches b ON b.id = p._branch_id
+  /* JOIN includes fy_year so the row attaches to ITS OWN FY's origin row
+     (not the earliest FY that ever used this invno at this branch). */
   LEFT JOIN payments.v_bill_origin o
-         ON o._branch_id = p._branch_id
-        AND o.invoice_no = p.invoice_no;
+         ON o._branch_id   = p._branch_id
+        AND o.invoice_no   = p.invoice_no
+        AND o.bill_fy_year = (
+            CASE WHEN EXTRACT(MONTH FROM p.invoice_date) >= 4
+                 THEN EXTRACT(YEAR  FROM p.invoice_date)::int
+                 ELSE EXTRACT(YEAR  FROM p.invoice_date)::int - 1
+            END
+        );
 
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -222,9 +269,17 @@ WITH sales_returns AS (
         MIN(s.sale_date)                                 AS sale_first_date,
         MAX(s.sale_date)                                 AS sale_last_date
       FROM sales.transactions s
+      /* fy_year-aware JOIN (v3) — match each sale line to ITS OWN FY's
+         origin record. */
       LEFT JOIN payments.v_bill_origin o
-             ON o._branch_id = s._branch_id
-            AND o.invoice_no = s.invno
+             ON o._branch_id   = s._branch_id
+            AND o.invoice_no   = s.invno
+            AND o.bill_fy_year = (
+                CASE WHEN EXTRACT(MONTH FROM s.sale_date) >= 4
+                     THEN EXTRACT(YEAR  FROM s.sale_date)::int
+                     ELSE EXTRACT(YEAR  FROM s.sale_date)::int - 1
+                END
+            )
      WHERE s._branch_id IS NOT NULL
        AND s.invno IS NOT NULL AND TRIM(s.invno) <> ''
      GROUP BY 1
@@ -381,9 +436,17 @@ SELECT
     s.grndate
   FROM sales.transactions s
   LEFT JOIN core.branches b ON b.id = s._branch_id
+  /* fy_year-aware JOIN (v3) — see v_collections above for the same
+     pattern in the payments-side view. */
   LEFT JOIN payments.v_bill_origin o
-         ON o._branch_id = s._branch_id
-        AND o.invoice_no = s.invno;
+         ON o._branch_id   = s._branch_id
+        AND o.invoice_no   = s.invno
+        AND o.bill_fy_year = (
+            CASE WHEN EXTRACT(MONTH FROM s.sale_date) >= 4
+                 THEN EXTRACT(YEAR  FROM s.sale_date)::int
+                 ELSE EXTRACT(YEAR  FROM s.sale_date)::int - 1
+            END
+        );
 
 
 /* ═══════════════════════════════════════════════════════════════════════

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { useParams, Navigate, Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
@@ -116,6 +116,135 @@ const MODE_COLORS = [
     '#8b5cf6', '#ea580c', '#10b981', '#64748b',
 ];
 
+/* ─── Showroom Health drilldown — shown when a row is expanded ──────────
+ *  Two compact tables: DIFF bills (sales vs payments value mismatch) and
+ *  MISSING bills (sale recorded but no payment record). Customer + RSO +
+ *  date so the CEO can call the right person. */
+const ShowroomHealthDrilldown = ({ code, name, detail, from, to }) => {
+    if (!detail || detail.busy) {
+        return (
+            <div style={{ padding: '12px 16px', color: 'var(--text-muted)', fontSize: 13 }}>
+                Loading bill details for {name} ({code})…
+            </div>
+        );
+    }
+    const diff = detail.diffBills || [];
+    const miss = detail.missingBills || [];
+    if (!diff.length && !miss.length) {
+        return (
+            <div style={{ padding: '12px 16px', color: '#15803d', fontSize: 13 }}>
+                ✓ All {code} bills match between sales and payments for {from} → {to}.
+            </div>
+        );
+    }
+    return (
+        <div className="payments-health-drilldown" style={{
+            padding: '12px 16px 16px',
+            background: 'color-mix(in srgb, var(--gold-soft) 30%, transparent)',
+            borderTop: '1px dashed var(--glass-border)',
+            borderBottom: '1px dashed var(--glass-border)',
+        }}>
+            {!!miss.length && (
+                <div style={{ marginBottom: diff.length ? 14 : 0 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#dc2626', textTransform: 'uppercase',
+                                  letterSpacing: '0.06em', marginBottom: 6 }}>
+                        Missing in payments — {miss.length} bill{miss.length === 1 ? '' : 's'} (sale recorded, no payment voucher synced)
+                    </div>
+                    <div className="payments-table-wrap">
+                        <table className="payments-table" style={{ fontSize: 13 }}>
+                            <thead>
+                                <tr>
+                                    <th>Bill #</th>
+                                    <th>Date</th>
+                                    <th>Customer</th>
+                                    <th>RSO</th>
+                                    <th style={{ textAlign: 'right' }}>Sale ₹</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {miss.map((b) => (
+                                    <tr key={b.unique_bill_id}>
+                                        <td style={{ fontFamily: 'monospace' }}>{b.invoice_no}</td>
+                                        <td>{prettyDate(b.sale_date)}</td>
+                                        <td>
+                                            <strong>{b.customer_name || '—'}</strong>
+                                            {b.customer_id && (
+                                                <span style={{ color: 'var(--text-muted)', marginLeft: 6 }}>
+                                                    #{b.customer_id}
+                                                </span>
+                                            )}
+                                        </td>
+                                        <td style={{ color: 'var(--text-muted)' }}>{b.rso_name || '—'}</td>
+                                        <td style={{ textAlign: 'right', fontWeight: 600 }} title={fullRs(b.sale_net_value)}>
+                                            {compactRs(b.sale_net_value)}
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
+            {!!diff.length && (
+                <div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#b45309', textTransform: 'uppercase',
+                                  letterSpacing: '0.06em', marginBottom: 6 }}>
+                        Diff — {diff.length} bill{diff.length === 1 ? '' : 's'} (sale value ≠ payment value)
+                    </div>
+                    <div className="payments-table-wrap">
+                        <table className="payments-table" style={{ fontSize: 13 }}>
+                            <thead>
+                                <tr>
+                                    <th>Bill #</th>
+                                    <th>Date</th>
+                                    <th>Customer</th>
+                                    <th>RSO</th>
+                                    <th style={{ textAlign: 'right' }}>Sales ₹</th>
+                                    <th style={{ textAlign: 'right' }}>Pay ₹</th>
+                                    <th style={{ textAlign: 'right' }}>Diff</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {diff.map((b) => {
+                                    const big = Math.abs(b.net_value_diff || 0) > 100;
+                                    return (
+                                        <tr key={b.unique_bill_id}>
+                                            <td style={{ fontFamily: 'monospace' }}>{b.invoice_no}</td>
+                                            <td>{prettyDate(b.sale_date)}</td>
+                                            <td>
+                                                <strong>{b.customer_name || '—'}</strong>
+                                                {b.customer_id && (
+                                                    <span style={{ color: 'var(--text-muted)', marginLeft: 6 }}>
+                                                        #{b.customer_id}
+                                                    </span>
+                                                )}
+                                            </td>
+                                            <td style={{ color: 'var(--text-muted)' }}>{b.rso_name || '—'}</td>
+                                            <td style={{ textAlign: 'right' }} title={fullRs(b.sale_net_value)}>
+                                                {compactRs(b.sale_net_value)}
+                                            </td>
+                                            <td style={{ textAlign: 'right' }} title={fullRs(b.pay_net_value)}>
+                                                {compactRs(b.pay_net_value)}
+                                            </td>
+                                            <td style={{
+                                                textAlign: 'right',
+                                                color: big ? '#dc2626' : 'var(--text-muted)',
+                                                fontWeight: big ? 700 : 500,
+                                            }} title={fullRs(b.net_value_diff)}>
+                                                {b.net_value_diff > 0 ? '+' : ''}{compactRs(b.net_value_diff)}
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+};
+
 /* ─── Main page ──────────────────────────────────────────────────────── */
 
 export const PaymentMethodPage = () => {
@@ -177,6 +306,33 @@ export const PaymentMethodPage = () => {
     const returns = data?.returns || {};
     const showroomHealth = data?.showroomHealth || [];
     const recon = data?.reconciliation || null;
+
+    /* Drilldown state — when a Showroom Health row is clicked, fetch the
+       actual DIFF + MISSING bills for that branch. Cached per (branch,
+       from, to) so reopening is instant. */
+    const [openHealthCode, setOpenHealthCode] = useState(null);
+    const [healthDetails,  setHealthDetails]  = useState({}); // { 'CHK:from:to': { diffBills:[], missingBills:[], busy } }
+    const cacheKey = (code) => `${code}:${from}:${to}`;
+    const toggleHealthRow = async (code) => {
+        if (openHealthCode === code) { setOpenHealthCode(null); return; }
+        setOpenHealthCode(code);
+        const key = cacheKey(code);
+        if (healthDetails[key]?.loaded) return;
+        setHealthDetails((s) => ({ ...s, [key]: { ...(s[key] || {}), busy: true } }));
+        try {
+            const [diff, miss] = await Promise.all([
+                paymentsApi.billHealth({ from, to, branchCode: code, status: 'DIFF',    perPage: 200 }),
+                paymentsApi.billHealth({ from, to, branchCode: code, status: 'MISSING', perPage: 200 }),
+            ]);
+            setHealthDetails((s) => ({
+                ...s,
+                [key]: { diffBills: diff.rows || [], missingBills: miss.rows || [], loaded: true, busy: false },
+            }));
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Could not load bill details.'));
+            setHealthDetails((s) => ({ ...s, [key]: { ...(s[key] || {}), busy: false } }));
+        }
+    };
 
     /* For the "dashboard" view (all collections) the headline number is the
        SALES-MATCHED net: payment gross + sales returns. The user's payment
@@ -355,7 +511,7 @@ export const PaymentMethodPage = () => {
                                 <span className="sub">
                                     {fullN(recon.sales_bills)} bills · gross {compactRs(recon.sales_gross)} · return {compactRs(recon.sales_return)}
                                 </span>
-                                <span className="meta">Source: SUM(qty × finalsalepricewithtax)</span>
+                                <span className="meta">Sale lines on this date: gross (qty&gt;0 × price) − returns (|price| where qty&lt;0)</span>
                             </div>
                             <div className="payments-recon-cell pay">
                                 <span className="head">PAYMENTS SIDE</span>
@@ -363,7 +519,7 @@ export const PaymentMethodPage = () => {
                                 <span className="sub">
                                     {fullN(recon.pay_bills)} bills · gross {compactRs(recon.pay_gross)} − returns {compactRs(Math.abs(recon.pay_return || 0))}
                                 </span>
-                                <span className="meta">Source: payment gross + sales returns (SP gives no return rows)</span>
+                                <span className="meta">Payment vouchers in this date window: SUM(invoice_amt)</span>
                             </div>
                             <div className={`payments-recon-cell diff ${Math.abs(recon.diff_net || 0) < 1 ? 'good' : 'bad'}`}>
                                 <span className="head">DIFF</span>
@@ -593,42 +749,64 @@ export const PaymentMethodPage = () => {
                                 {showroomHealth.map((s, i) => {
                                     const matchPct = s.bills_total > 0
                                         ? (s.bills_match / s.bills_total) * 100 : 0;
+                                    const isOpen = openHealthCode === s.code;
+                                    const detail = healthDetails[cacheKey(s.code)];
+                                    const hasIssues = (s.bills_diff || 0) + (s.bills_missing || 0) > 0;
                                     return (
-                                        <tr key={s.code}
-                                            className="payments-row-clickable"
-                                            onClick={() => setBranchCode(s.code === branchCode ? '' : s.code)}
-                                            title={s.code === branchCode ? 'Click to clear filter' : `Filter dashboard to ${s.code}`}>
-                                            <td className="dim">{i + 1}</td>
-                                            <td>
-                                                <div className="payments-cell-primary">{s.name}</div>
-                                                <div className="payments-cell-sub">
-                                                    {s.code} · {matchPct.toFixed(1)}% match
-                                                </div>
-                                            </td>
-                                            <td style={{ textAlign: 'right' }}>{fullN(s.bills_total)}</td>
-                                            <td style={{ textAlign: 'right', color: '#15803d' }}>
-                                                {fullN(s.bills_match)}
-                                            </td>
-                                            <td style={{ textAlign: 'right', color: s.bills_diff > 0 ? '#b45309' : 'inherit' }}>
-                                                {fullN(s.bills_diff)}
-                                            </td>
-                                            <td style={{ textAlign: 'right', color: s.bills_missing > 0 ? '#dc2626' : 'inherit' }}>
-                                                {fullN(s.bills_missing)}
-                                            </td>
-                                            <td style={{ textAlign: 'right' }} title={fullRs(s.sale_net_value)}>
-                                                {compactRs(s.sale_net_value)}
-                                            </td>
-                                            <td style={{ textAlign: 'right' }} title={fullRs(s.pay_net_value)}>
-                                                {compactRs(s.pay_net_value)}
-                                            </td>
-                                            <td style={{
-                                                textAlign: 'right',
-                                                color: Math.abs(s.value_diff) > 1 ? '#dc2626' : 'inherit',
-                                                fontWeight: Math.abs(s.value_diff) > 1 ? 600 : 400,
-                                            }} title={fullRs(s.value_diff)}>
-                                                {compactRs(s.value_diff)}
-                                            </td>
-                                        </tr>
+                                        <Fragment key={s.code}>
+                                            <tr className={`payments-row-clickable${isOpen ? ' is-open' : ''}`}
+                                                onClick={() => toggleHealthRow(s.code)}
+                                                title={hasIssues
+                                                    ? (isOpen ? 'Click to collapse' : 'Click to see the offending bills')
+                                                    : '100% match — no diff or missing bills'}>
+                                                <td className="dim">{i + 1}</td>
+                                                <td>
+                                                    <div className="payments-cell-primary">
+                                                        {hasIssues && <span style={{ marginRight: 6 }}>{isOpen ? '▾' : '▸'}</span>}
+                                                        {s.name}
+                                                    </div>
+                                                    <div className="payments-cell-sub">
+                                                        {s.code} · {matchPct.toFixed(1)}% match
+                                                    </div>
+                                                </td>
+                                                <td style={{ textAlign: 'right' }}>{fullN(s.bills_total)}</td>
+                                                <td style={{ textAlign: 'right', color: '#15803d' }}>
+                                                    {fullN(s.bills_match)}
+                                                </td>
+                                                <td style={{ textAlign: 'right', color: s.bills_diff > 0 ? '#b45309' : 'inherit' }}>
+                                                    {fullN(s.bills_diff)}
+                                                </td>
+                                                <td style={{ textAlign: 'right', color: s.bills_missing > 0 ? '#dc2626' : 'inherit' }}>
+                                                    {fullN(s.bills_missing)}
+                                                </td>
+                                                <td style={{ textAlign: 'right' }} title={fullRs(s.sale_net_value)}>
+                                                    {compactRs(s.sale_net_value)}
+                                                </td>
+                                                <td style={{ textAlign: 'right' }} title={fullRs(s.pay_net_value)}>
+                                                    {compactRs(s.pay_net_value)}
+                                                </td>
+                                                <td style={{
+                                                    textAlign: 'right',
+                                                    color: Math.abs(s.value_diff) > 1 ? '#dc2626' : 'inherit',
+                                                    fontWeight: Math.abs(s.value_diff) > 1 ? 600 : 400,
+                                                }} title={fullRs(s.value_diff)}>
+                                                    {compactRs(s.value_diff)}
+                                                </td>
+                                            </tr>
+                                            {isOpen && (
+                                                <tr className="payments-health-drilldown-row">
+                                                    <td colSpan={9} style={{ padding: 0 }}>
+                                                        <ShowroomHealthDrilldown
+                                                            code={s.code}
+                                                            name={s.name}
+                                                            detail={detail}
+                                                            from={from}
+                                                            to={to}
+                                                        />
+                                                    </td>
+                                                </tr>
+                                            )}
+                                        </Fragment>
                                     );
                                 })}
                             </tbody>

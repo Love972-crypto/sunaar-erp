@@ -59,7 +59,7 @@ export const getShowrooms = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
-/* ── GET /api/payments/bill-health?from=&to=&status=&q=&page= ────────── */
+/* ── GET /api/payments/bill-health?from=&to=&status=&q=&page=&branchCode= */
 export const getBillHealth = async (req, res) => {
     try {
         const cap = isAdminRole(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER;
@@ -71,6 +71,7 @@ export const getBillHealth = async (req, res) => {
             page:    Math.max(1, Number(req.query.page) || 1),
             perPage: Math.min(Math.max(1, Number(req.query.perPage) || 100), cap),
             q:       (req.query.q || '').trim(),
+            branchCode: String(req.query.branchCode || '').trim() || null,
         });
         ok(res, data);
     } catch (err) { fail(res, err); }

@@ -11,6 +11,7 @@ import stockRoutes   from './src/routes/stock.routes.js';
 import orgRoutes     from './src/routes/org.routes.js';
 import salesRoutes   from './src/routes/sales.routes.js';
 import paymentsRoutes from './src/routes/payments.routes.js';
+import crmRoutes     from './src/routes/crm.routes.js';
 import { startStockCron }        from './src/cron/stockDaily.js';
 import { startSalesCron }        from './src/cron/salesDaily.js';
 import { startSalesHealingCron } from './src/cron/salesHealing.js';
@@ -69,6 +70,7 @@ app.use('/api/stock',   stockRoutes);
 app.use('/api/org',     orgRoutes);
 app.use('/api/sales',   salesRoutes);
 app.use('/api/payments', paymentsRoutes);
+app.use('/api/crm',     crmRoutes);
 
 // 404
 app.use((req, res) => res.status(404).json({ message: 'Route not found.' }));

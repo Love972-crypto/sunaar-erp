@@ -23,6 +23,12 @@ import BranchesList    from './pages/org/BranchesList.jsx';
 import UsersList       from './pages/org/UsersList.jsx';
 import CategoriesList  from './pages/org/CategoriesList.jsx';
 
+import CrmDashboard     from './pages/crm/CrmDashboard.jsx';
+import CrmConversion    from './pages/crm/CrmConversion.jsx';
+import CrmNonConversion from './pages/crm/CrmNonConversion.jsx';
+import CrmReturns       from './pages/crm/CrmReturns.jsx';
+import Customer360      from './pages/crm/Customer360.jsx';
+
 import { AppShell }       from './components/AppShell.jsx';
 import { ProtectedRoute } from './components/ProtectedRoute.jsx';
 
@@ -99,6 +105,25 @@ export default function App() {
 
                 <Route path="/reports"          element={
                     <ProtectedRoute roles={PRIV_ROLES}><Reports /></ProtectedRoute>
+                }/>
+
+                {/* CRM — customer-level analytics. Branch-scoped server-side. */}
+                <Route path="/crm"                  element={<Navigate to="/crm/dashboard" replace />} />
+                <Route path="/crm/dashboard"        element={
+                    <ProtectedRoute roles={ALL_ROLES}><CrmDashboard /></ProtectedRoute>
+                }/>
+                <Route path="/crm/conversion"       element={
+                    <ProtectedRoute roles={ALL_ROLES}><CrmConversion /></ProtectedRoute>
+                }/>
+                <Route path="/crm/non-conversion"   element={
+                    <ProtectedRoute roles={ALL_ROLES}><CrmNonConversion /></ProtectedRoute>
+                }/>
+                <Route path="/crm/returns"          element={
+                    <ProtectedRoute roles={ALL_ROLES}><CrmReturns /></ProtectedRoute>
+                }/>
+                {/* Splat (`/*`) because uniqueCustomerId contains a slash, e.g. "25/2215". */}
+                <Route path="/crm/customer/*" element={
+                    <ProtectedRoute roles={ALL_ROLES}><Customer360 /></ProtectedRoute>
                 }/>
 
                 {/* Payment Method — placeholder pages; data pipeline TBD. */}

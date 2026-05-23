@@ -96,6 +96,18 @@ const NAV = [
     },
     {
         type: 'group',
+        label: 'CRM',
+        icon: IconRing,
+        match: '/crm',
+        children: [
+            { type: 'item', to: '/crm/dashboard',      label: 'CRM Dashboard',     icon: IconLayers },
+            { type: 'item', to: '/crm/conversion',     label: 'Conversion Funnel', icon: IconCircle },
+            { type: 'item', to: '/crm/non-conversion', label: 'Non-Conversion',    icon: IconGem    },
+            { type: 'item', to: '/crm/returns',        label: 'Returns Analysis',  icon: IconBox    },
+        ],
+    },
+    {
+        type: 'group',
         label: 'Payment Method',
         icon: IconLayers,
         match: '/payments',
