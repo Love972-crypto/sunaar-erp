@@ -1,56 +1,121 @@
 import { transporter, fromAddress } from '../config/mailer.js';
 
-const otpTemplate = ({ name, otp, minutes }) => `
-<!doctype html>
-<html><body style="margin:0;background:#0b0908;font-family:'Helvetica Neue',Arial,sans-serif;color:#f5e6d3;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0b0908;padding:48px 16px;">
-    <tr><td align="center">
-      <table role="presentation" width="560" cellpadding="0" cellspacing="0"
-             style="background:linear-gradient(180deg,#14100c 0%,#0b0908 100%);
-                    border:1px solid #3a2d1e;border-radius:14px;overflow:hidden;">
+/* Defensive scrub at send time — even if mailer.js's startup
+ * sanitisation gets bypassed somehow (cached module, hot reload
+ * skipped), force every outbound email through here so Gmail never
+ * sees "Sunaar â€" The Jeweller" again. */
+const cleanFrom = (from) => String(from || '')
+    .replace(/[—–]/g, '-')
+    .replace(/ /g, ' ')
+    .replace(/[​-‍﻿]/g, '');
 
-        <tr><td style="padding:36px 40px 8px 40px;text-align:center;border-bottom:1px solid #2a2014;">
-          <div style="font-family:Georgia,'Times New Roman',serif;font-size:11px;letter-spacing:6px;color:#c9a961;text-transform:uppercase;">Sunaar</div>
-          <div style="font-family:Georgia,'Times New Roman',serif;font-size:26px;letter-spacing:8px;color:#f5e6d3;margin-top:6px;">THE&nbsp;JEWELLER</div>
-          <div style="height:1px;width:60px;background:#c9a961;margin:14px auto 0;"></div>
-        </td></tr>
+/* Modern, light, English OTP email — designed to render predictably
+ * across Gmail / Outlook / Apple Mail (no CSS animations, no SVG
+ * filters, no backdrop-filter — all stripped by mail clients).
+ *
+ * Layout:
+ *   - White card with subtle gold rim
+ *   - Plain sans-serif (system stack — Apple/Segoe/Roboto)
+ *   - Big spaced OTP digits in a bordered box
+ *   - One-line CTA hint + one-line security disclaimer
+ *   - Tiny brand footer */
+const otpTemplate = ({ name, otp, minutes }) => `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Your Sunaar verification code</title>
+</head>
+<body style="margin:0;padding:0;background:#f4f4f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1a1a1f;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f4f4f7;padding:40px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="520" cellpadding="0" cellspacing="0" border="0"
+               style="max-width:520px;width:100%;background:#ffffff;border-radius:16px;
+                      box-shadow:0 4px 24px rgba(15,15,20,0.06),0 1px 3px rgba(15,15,20,0.04);
+                      overflow:hidden;">
 
-        <tr><td style="padding:36px 40px 8px;">
-          <p style="margin:0 0 12px;font-size:14px;color:#cdb88e;letter-spacing:1px;text-transform:uppercase;">Password Reset</p>
-          <p style="margin:0 0 24px;font-size:16px;line-height:1.6;color:#e9d9bf;">
-            Namaste ${name || 'there'},<br/>
-            Aapne password reset request kiya hai. Neeche diya gaya code aapka OTP hai —
-            kripya isse <b>${minutes} minute</b> ke andar use karein.
-          </p>
+          <!-- Brand band -->
+          <tr>
+            <td style="padding:32px 40px 24px;background:linear-gradient(180deg,#fdfbf6 0%,#ffffff 100%);border-bottom:1px solid #efeae0;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="font-size:18px;font-weight:700;letter-spacing:0.12em;color:#1a1a1f;text-transform:uppercase;">
+                    Sunaar
+                    <span style="font-weight:400;color:#8a7a55;">The Jeweller</span>
+                  </td>
+                  <td align="right" style="font-size:12px;color:#8a8a92;letter-spacing:0.08em;text-transform:uppercase;">
+                    Security
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
 
-          <div style="margin:24px 0 8px;text-align:center;">
-            <div style="display:inline-block;padding:18px 28px;border:1px solid #c9a961;
-                        border-radius:10px;background:#1a1410;">
-              <span style="font-family:'Courier New',monospace;font-size:34px;letter-spacing:14px;color:#f1d99a;">${otp}</span>
-            </div>
-          </div>
+          <!-- Body -->
+          <tr>
+            <td style="padding:36px 40px 8px;">
+              <h1 style="margin:0 0 12px;font-size:22px;font-weight:600;color:#1a1a1f;letter-spacing:-0.01em;line-height:1.3;">
+                Your verification code
+              </h1>
+              <p style="margin:0 0 28px;font-size:15px;line-height:1.6;color:#52525b;">
+                Hi ${name || 'there'}, you requested a password reset for your Sunaar account.
+                Use the code below to continue &mdash; it is valid for <strong style="color:#1a1a1f;">${minutes} minutes</strong>.
+              </p>
 
-          <p style="margin:24px 0 0;font-size:13px;color:#9a8870;line-height:1.6;">
-            Agar yeh aapne request nahi kiya, toh is email ko ignore karein —
-            aapka account safe hai.
-          </p>
-        </td></tr>
+              <!-- OTP box -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 28px;">
+                <tr>
+                  <td align="center" style="padding:20px;background:#fafaf6;border:1px solid #e8e2d3;border-radius:12px;">
+                    <div style="font-family:'SF Mono','Consolas','Roboto Mono',monospace;font-size:32px;font-weight:700;letter-spacing:14px;color:#1a1a1f;line-height:1;">
+                      ${otp}
+                    </div>
+                    <div style="margin-top:8px;font-size:11px;color:#8a8a92;letter-spacing:0.18em;text-transform:uppercase;">
+                      One-time code
+                    </div>
+                  </td>
+                </tr>
+              </table>
 
-        <tr><td style="padding:28px 40px 36px;border-top:1px solid #2a2014;">
-          <p style="margin:0;font-size:11px;color:#7a6a52;letter-spacing:1.5px;text-transform:uppercase;text-align:center;">
-            Sunaar — The Jeweller &nbsp;•&nbsp; Heritage of Heirlooms
-          </p>
-        </td></tr>
-      </table>
-    </td></tr>
+              <!-- Security note -->
+              <p style="margin:0 0 8px;font-size:13px;line-height:1.6;color:#71717a;">
+                If you did not request this, you can safely ignore this email. Your account remains secure.
+              </p>
+              <p style="margin:0;font-size:13px;line-height:1.6;color:#71717a;">
+                Never share this code with anyone &mdash; Sunaar staff will never ask for it.
+              </p>
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="padding:24px 40px 32px;border-top:1px solid #efeae0;background:#fdfbf6;">
+              <p style="margin:0;font-size:11px;color:#8a8a92;letter-spacing:0.1em;text-transform:uppercase;text-align:center;line-height:1.6;">
+                Sunaar &middot; The Jeweller
+                <br>
+                <span style="text-transform:none;letter-spacing:0;font-size:11px;color:#a3a3aa;">
+                  This is an automated message &mdash; please do not reply.
+                </span>
+              </p>
+            </td>
+          </tr>
+        </table>
+
+        <!-- Off-card legal -->
+        <p style="margin:16px 0 0;font-size:11px;color:#9a9aa1;text-align:center;">
+          &copy; ${new Date().getFullYear()} Sunaar The Jeweller. All rights reserved.
+        </p>
+      </td>
+    </tr>
   </table>
-</body></html>`;
+</body>
+</html>`;
 
 export const sendOtpEmail = ({ to, name, otp, minutes }) =>
     transporter.sendMail({
-        from: fromAddress,
+        from: cleanFrom(fromAddress),
         to,
-        subject: 'Sunaar — Your Password Reset OTP',
-        text: `Your OTP is ${otp}. It will expire in ${minutes} minutes.`,
+        subject: `Sunaar - Your verification code (${otp})`,
+        text: `Hi ${name || 'there'},\n\nYour Sunaar verification code is: ${otp}\nIt is valid for ${minutes} minutes.\n\nIf you did not request this, you can ignore this email.\n\n- Sunaar The Jeweller`,
         html: otpTemplate({ name, otp, minutes }),
     });

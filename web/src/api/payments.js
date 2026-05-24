@@ -37,6 +37,14 @@ export const paymentsApi = {
         api.get(`/payments/bill-health${buildQS({ from, to, status, page, perPage, q, branchCode })}`,
                 { timeout: 90_000 }).then((r) => r.data),
 
+    /* GEP Issued — live from legacy ERP temp_sp (Revenue Report source).
+       Each call is a sequence of 1-5 stored-proc calls on SQL Server →
+       can take 5-15s on a cold pool. Pass rows=1 to also get the
+       per-receipt ledger (heavier; default summary-only). */
+    gepIssued: ({ from, to, branchCode, rows } = {}) =>
+        api.get(`/payments/gep-issued${buildQS({ from, to, branchCode, rows: rows ? 1 : undefined })}`,
+                { timeout: 120_000 }).then((r) => r.data),
+
     /* Admin */
     status:       ()       => api.get('/payments/status').then((r) => r.data),
     syncMonth:    (month)  => api.post('/payments/sync-month',   { month }).then((r) => r.data),

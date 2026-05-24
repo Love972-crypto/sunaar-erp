@@ -10,9 +10,9 @@ import * as ctrl from '../controllers/crm.controller.js';
 const router = Router();
 router.use(requireAuth);
 
-const allowRead = requireRole(
-    'super_admin', 'admin', 'branch_manager', 'manager', 'user',
-);
+/* CRM analytics locked to super_admin only (2026-05-23 policy).
+   Customer-level data is CEO-only — no admin / branch manager access. */
+const allowRead = requireRole('super_admin');
 
 router.get('/dashboard',                 allowRead, ctrl.getDashboard);
 router.get('/non-conversion',            allowRead, ctrl.getNonConversion);

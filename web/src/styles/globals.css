@@ -14377,17 +14377,31 @@ table td.empty {
 
 .stage.auth-split .auth-center {
     min-height: 100dvh !important;
+    min-width: 0 !important;
     padding: var(--space-5) var(--page-pad-x) !important;
 }
 
 .stage.auth-split .auth-card {
     width: min(100%, calc(var(--drawer-w-responsive) - var(--space-8))) !important;
+    box-sizing: border-box !important;
     padding: var(--space-6) var(--space-8) !important;
     border-radius: var(--r-modal) !important;
     border-color: var(--glass-border) !important;
     background: linear-gradient(180deg, var(--glass-fill-strong), var(--glass-fill)) !important;
     box-shadow: var(--shadow-glass) !important;
     overflow: hidden !important;
+}
+
+.stage.auth-split form,
+.stage.auth-split .login-form-grid,
+.stage.auth-split .auth-head,
+.stage.auth-split .app-field,
+.stage.auth-split .app-input-shell,
+.stage.auth-split .app-input,
+.stage.auth-split .app-button {
+    box-sizing: border-box !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
 }
 
 .stage.auth-split > .orb-aux {
@@ -14483,6 +14497,10 @@ table td.empty {
     opacity: 1;
 }
 
+.globe-canvas.is-dragging {
+    cursor: grabbing;
+}
+
 /* ─── Responsive — collapse to card-only at narrow widths ──────────── */
 
 @media (max-width: 980px) {
@@ -14517,219 +14535,5 @@ table td.empty {
     /* Globe auto-spin stops in JS; CSS only removes the fade-in. */
     .globe-canvas {
         transition: none;
-    }
-}
-
-/* ─── Sidebar footer / user card — compact ────────────────────────── */
-
-.sb-foot {
-    padding: 8px 10px;
-    border-top: 1px solid var(--glass-border);
-}
-
-.sb-user {
-    padding: 8px 10px;
-    border-radius: var(--r-sm);
-    background: rgba(255, 250, 240, 0.55);
-    border: 1px solid var(--glass-border);
-}
-
-.sb-user-name {
-    font-family: var(--font);
-    font-size: 11px;
-    font-weight: 800;
-    letter-spacing: 0.06em;
-    line-height: 1.15;
-    color: var(--ink);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.sb-user-role {
-    margin-top: 1px;
-    font-family: var(--font);
-    font-size: 9px;
-    font-weight: 600;
-    letter-spacing: 0.10em;
-    line-height: 1.2;
-    color: var(--gold-deep);
-    text-transform: uppercase;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-/* ═══════════════════════════════════════════════════════════════════════
-   Product Norms cell — two-column layout
-   ───────────────────────────────────────────────────────────────────────
-   Left column  (Stock side):  Norms · Actual Pcs · Actual Weight · Diff · Norm Weight
-   Right column (Sales side):  Actual Sale (FY) · Actual Weight · Turn Sales · Turn Weight
-
-   Visual goal: each side reads as its own mini-table inside the cell,
-   with a tight label-value alignment. Stays compact for grids that
-   already have many showroom columns.
-   ═══════════════════════════════════════════════════════════════════════ */
-.ng-stack-2col {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 6px;
-    min-width: 220px;
-}
-.ng-stack-2col .ng-col {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    padding: 4px 5px 5px;
-    border-radius: 7px;
-    background: rgba(54, 69, 79, 0.03);
-    border: 1px solid rgba(54, 69, 79, 0.06);
-}
-.ng-stack-2col .ng-col-stock {
-    background: rgba(39, 90, 130, 0.045);
-    border-color: rgba(39, 90, 130, 0.12);
-}
-.ng-stack-2col .ng-col-sales {
-    background: rgba(46, 139, 87, 0.045);
-    border-color: rgba(46, 139, 87, 0.13);
-}
-.ng-stack-2col .ng-col-sales.is-zero {
-    background: rgba(192, 57, 43, 0.05);
-    border-color: rgba(192, 57, 43, 0.18);
-}
-.ng-stack-2col .ng-col-sales.is-zero .ng-row-value {
-    color: #a4302a;
-}
-
-.ng-stack-2col .ng-row {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    align-items: stretch;
-    min-width: 0;
-}
-.ng-stack-2col .ng-row-label {
-    font-family: var(--font);
-    font-size: 8.5px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--text-muted);
-    line-height: 1.1;
-    /* Center every label inside the 2-col cards (Product / MFG / Cat
-       Norms). Some labels are long enough to fill the row width so they
-       look centered already; this rule makes shorter ones (NORMS,
-       DIFFERENCE, etc.) align the same way for visual consistency
-       across every page that uses this layout. */
-    text-align: center;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-.ng-stack-2col .ng-row-value {
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
-    font-size: 12px;
-    line-height: 1.15;
-    color: var(--text);
-    font-weight: 700;
-    text-align: center;
-    padding: 3px 4px;
-    border-radius: 4px;
-}
-
-/* The norm input keeps its existing editable styling (gold dirty border)
-   but the new layout wraps it inside .ng-row. Override widths so input
-   fills the row value slot. */
-.ng-stack-2col .ng-row-value.ng-stack-norm {
-    width: 100%;
-    font-weight: 600;
-}
-.ng-stack-2col .ng-row-value.ng-stack-norm-ro {
-    background: rgba(54, 69, 79, 0.05);
-}
-
-/* Actual-pcs button (drill link) retains the original blue tint. */
-.ng-stack-2col .ng-row-value.ng-stack-act {
-    color: #234f73;
-    background: linear-gradient(180deg, rgba(39, 90, 130, 0.13), rgba(39, 90, 130, 0.06));
-    border: 1px solid rgba(39, 90, 130, 0.14);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.62);
-    font-weight: 800;
-    cursor: pointer;
-    appearance: none;
-}
-.ng-stack-2col .ng-row-value.ng-stack-act:hover {
-    background: linear-gradient(180deg, rgba(39, 90, 130, 0.20), rgba(39, 90, 130, 0.10));
-}
-
-/* Diff cell colour scheme (matches single-column variant). */
-.ng-stack-2col .ng-row-value.ng-stack-diff.is-pos {
-    color: #2e6f3f;
-    background: rgba(46, 139, 87, 0.13);
-}
-.ng-stack-2col .ng-row-value.ng-stack-diff.is-neg {
-    color: #a4302a;
-    background: rgba(192, 57, 43, 0.12);
-}
-.ng-stack-2col .ng-row-value.ng-stack-diff.is-zero {
-    color: var(--text-muted);
-    background: rgba(54, 69, 79, 0.05);
-}
-
-/* Stock-side weight + sales-side values get a subtle background so the
-   eye can scan column-wise. */
-.ng-stack-2col .ng-row-value.ng-stack-actwt {
-    color: #234f73;
-    background: rgba(39, 90, 130, 0.06);
-    font-size: 11px;
-}
-.ng-stack-2col .ng-row-value.ng-sale-pcs,
-.ng-stack-2col .ng-row-value.ng-sale-wt {
-    color: #2e6f3f;
-    background: rgba(46, 139, 87, 0.07);
-    font-size: 11px;
-}
-.ng-stack-2col .ng-row-value.ng-turn-pcs,
-.ng-stack-2col .ng-row-value.ng-turn-wt {
-    color: #6b4e0c;
-    background: rgba(200, 161, 90, 0.13);
-    border: 1px solid rgba(200, 161, 90, 0.22);
-    font-size: 11px;
-}
-
-/* Norm weight (calculated) — gold chip styling. */
-.ng-stack-2col .ng-row-value.ng-norm-weight {
-    color: var(--gold-deep);
-    background: rgba(200, 161, 90, 0.12);
-    border: 1px solid rgba(200, 161, 90, 0.22);
-    font-size: 11px;
-    font-weight: 700;
-}
-/* DIFFERENCE row sits at the BOTTOM of the stock side with a separator
-   so it reads as the final "result" line below Norm/Actual/Norm Weight. */
-.ng-stack-2col .ng-row-diff-last {
-    margin-top: 3px;
-    padding-top: 4px;
-    border-top: 1px dashed rgba(39, 90, 130, 0.20);
-}
-
-/* Tighter spacing for grids that already have many showroom columns. */
-@media (max-width: 1280px) {
-    .ng-stack-2col {
-        grid-template-columns: 1fr 1fr;
-        gap: 4px;
-        min-width: 200px;
-    }
-    .ng-stack-2col .ng-col { padding: 3px 4px; gap: 2px; }
-    .ng-stack-2col .ng-row-label { font-size: 8px; letter-spacing: 0.04em; }
-    .ng-stack-2col .ng-row-value { font-size: 11px; padding: 2px 3px; }
-}
-
-/* On very narrow viewports drop to a stacked single-column layout so
-   columns don't compress below readability. */
-@media (max-width: 768px) {
-    .ng-stack-2col {
-        grid-template-columns: 1fr;
-        min-width: 0;
     }
 }

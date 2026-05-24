@@ -99,6 +99,7 @@ const NAV = [
         label: 'CRM',
         icon: IconRing,
         match: '/crm',
+        rolesOnly: ['super_admin'],
         children: [
             { type: 'item', to: '/crm/dashboard',      label: 'CRM Dashboard',     icon: IconLayers },
             { type: 'item', to: '/crm/conversion',     label: 'Conversion Funnel', icon: IconCircle },
@@ -111,6 +112,7 @@ const NAV = [
         label: 'Payment Method',
         icon: IconLayers,
         match: '/payments',
+        rolesOnly: ['super_admin'],
         children: [
             { type: 'item', to: '/payments/dashboard',       label: 'Dashboard',       icon: IconLayers },
             { type: 'item', to: '/payments/gep',             label: 'GEP',             icon: IconLayers },
@@ -126,7 +128,7 @@ const NAV = [
         to: '/reports',
         label: 'Reports',
         icon: IconReports,
-        rolesOnly: ['super_admin', 'admin'],
+        rolesOnly: ['super_admin'],
     },
 ];
 

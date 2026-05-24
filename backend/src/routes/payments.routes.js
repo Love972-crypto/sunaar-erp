@@ -6,13 +6,16 @@ const router = Router();
 router.use(requireAuth);
 
 const allowAdmin = requireRole('super_admin', 'admin');
-const allowRead  = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
+/* Payments analytics access locked to super_admin only (2026-05-23 policy).
+   Even branch_managers/admins now get 403 — Payments is a CEO-only view. */
+const allowRead  = requireRole('super_admin');
 
 /* Analytics */
 router.get('/insights',     allowRead, ctrl.getInsights);
 router.get('/transactions', allowRead, ctrl.getTransactions);
 router.get('/bill-health',  allowRead, ctrl.getBillHealth);
 router.get('/showrooms',    allowRead, ctrl.getShowrooms);
+router.get('/gep-issued',   allowRead, ctrl.getGepIssued);
 
 /* Admin / ops */
 router.get ('/status',       allowAdmin, ctrl.getStatus);

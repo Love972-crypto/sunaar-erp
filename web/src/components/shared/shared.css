@@ -7493,3 +7493,374 @@
         grid-template-columns: minmax(0, 1fr) !important;
     }
 }
+
+/* Payments dashboard: Sales Overview parity with payment-specific analysis rows. */
+.sales-page.payments-page {
+    overflow-x: hidden;
+}
+
+/* Compact toolbar: From, To, Refresh sit on one tight row with the
+ * Refresh button hugging its content. Earlier the columns were
+ * `auto-fit minmax(180px,1fr)` so every cell stretched and the row
+ * looked half-empty when only 3 controls were inside. */
+.sales-page.payments-page .payments-range-controls {
+    grid-template-columns: minmax(160px, 220px) minmax(160px, 220px) max-content;
+    justify-content: start;
+    gap: var(--space-2);
+    max-width: 720px;
+}
+
+.payment-sync-inline {
+    display: inline-flex;
+    margin-left: var(--space-3);
+    vertical-align: middle;
+}
+
+.sales-page.payments-page .payment-section-label {
+    margin: 0 0 var(--space-2);
+    color: var(--payment-section-accent, var(--text-muted));
+    font-family: var(--font);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
+    line-height: var(--lh-ui);
+    text-transform: uppercase;
+}
+
+.sales-page.payments-page .payment-kpi-shell,
+.sales-page.payments-page .payment-integrity-panel,
+.sales-page.payments-page .payment-method-panel,
+.sales-page.payments-page .payment-leaderboard-panel,
+.sales-page.payments-page .payment-health-panel {
+    margin-bottom: var(--section-gap);
+}
+
+.sales-page.payments-page .payment-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cols-kpi-min)), 1fr));
+    gap: var(--grid-gap);
+}
+
+.sales-page.payments-page .payment-kpi-card {
+    min-height: calc(var(--control-height-lg) * 3.35);
+}
+
+/* ─── Payment Integrity (v3 design 2026-05-23) ─────────────────────
+ *  Desktop: 3 statement cards side-by-side (Net hero, Gross, GRN).
+ *  Tablet: 3 cards still side-by-side at smaller scale.
+ *  Mobile: cards stack to 1 column; recon chip wraps. */
+@media (max-width: 900px) {
+    .sales-page.payments-page .payment-integrity-cards {
+        grid-template-columns: 1fr 1fr !important;
+    }
+    .sales-page.payments-page .payment-integrity-cards > article:first-child {
+        grid-column: 1 / -1;
+    }
+}
+@media (max-width: 560px) {
+    .sales-page.payments-page .payment-integrity-cards {
+        grid-template-columns: 1fr !important;
+    }
+    .sales-page.payments-page .payment-integrity-cards > article:first-child {
+        grid-column: auto;
+    }
+    .sales-page.payments-page .payment-integrity-recon {
+        flex-direction: column;
+        align-items: flex-start !important;
+    }
+    .sales-page.payments-page .payment-integrity-recon > span:last-child {
+        text-align: left !important;
+    }
+}
+
+/* ─── Payment Rank Rows (Method Mix / Showroom / RSO / Customer / Health) ─── */
+.sales-page.payments-page .payment-rank-row.is-clickable:hover {
+    border-color: color-mix(in srgb, var(--gold-deep) 40%, var(--glass-border));
+    transform: translateY(-1px);
+}
+.sales-page.payments-page .payment-rank-row.is-open {
+    border-color: color-mix(in srgb, var(--gold-deep) 55%, var(--glass-border));
+}
+.sales-page.payments-page .payment-rank-row.is-clickable:focus-visible {
+    outline: 2px solid var(--gold-deep);
+    outline-offset: 2px;
+}
+@media (max-width: 720px) {
+    /* On tablet/mobile, collapse value column under the title and let bar
+       span full width. Top-method chips wrap naturally. */
+    .sales-page.payments-page .payment-rank-row .payment-rank-row__head {
+        grid-template-columns: auto minmax(0, 1fr) auto !important;
+        gap: var(--space-2) !important;
+    }
+    .sales-page.payments-page .payment-rank-row .payment-rank-row__head > div:nth-child(4) {
+        grid-column: 1 / -1;
+    }
+    .sales-page.payments-page .payment-rank-row .payment-rank-row__head > div:nth-child(3) {
+        text-align: right;
+    }
+}
+
+.sales-page.payments-page .payment-health-bill-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cols-card-min)), 1fr));
+    gap: var(--grid-gap);
+}
+
+.sales-page.payments-page .payment-health-bill-grid article {
+    min-width: 0;
+    padding: var(--card-pad-sm);
+    background: color-mix(in srgb, var(--surface) 82%, transparent);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-card);
+    box-shadow: inset 0 1px 0 var(--glass-rim-top);
+}
+
+.sales-page.payments-page .payment-health-bill-grid article span,
+.sales-page.payments-page .payment-health-bill-grid article em {
+    color: var(--text-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
+    line-height: var(--lh-ui);
+    text-transform: uppercase;
+}
+
+.sales-page.payments-page .payment-health-bill-grid article b {
+    color: var(--text);
+    font-family: var(--font);
+    font-size: var(--fs-card-title);
+    font-weight: var(--font-weight-heading);
+    font-variant-numeric: tabular-nums;
+    line-height: var(--lh-title);
+}
+
+.sales-page.payments-page .payment-method-mixbar {
+    display: flex;
+    width: 100%;
+    min-height: var(--space-3);
+    overflow: hidden;
+    background: var(--bg-deep);
+    border-radius: var(--r-pill);
+    box-shadow: inset 0 0 0 var(--app-border-width) var(--glass-border);
+}
+
+.sales-page.payments-page .payment-method-mixbar span {
+    display: block;
+    min-width: var(--space-1);
+    background: var(--payment-method-color, var(--gold));
+}
+
+.sales-page.payments-page .payment-method-mixbar.is-empty {
+    background: color-mix(in srgb, var(--bg-deep) 72%, var(--surface));
+}
+
+.sales-page.payments-page .payment-method-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+}
+
+/* Single flat pill per method — colored dot · label · value · share %.
+ *   No nested grid, no nested bubble, no fallback em-dash leak. */
+.sales-page.payments-page .payment-method-chips > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    max-width: 100%;
+    padding: 0 10px;
+    background: color-mix(in srgb, var(--payment-method-color, var(--gold)) 8%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--payment-method-color, var(--gold)) 26%, var(--glass-border));
+    border-radius: 999px;
+    color: var(--text);
+    font-size: var(--fs-body-sm);
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.sales-page.payments-page .payment-method-chips__dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--payment-method-color, var(--gold));
+    flex-shrink: 0;
+}
+
+.sales-page.payments-page .payment-method-chips > span b {
+    font-weight: 600;
+    font-style: normal;
+    color: var(--text);
+    letter-spacing: 0.02em;
+}
+
+.sales-page.payments-page .payment-method-chips__val {
+    font-weight: 600;
+    color: color-mix(in srgb, var(--payment-method-color, var(--gold)) 70%, var(--text));
+    font-variant-numeric: tabular-nums;
+}
+
+.sales-page.payments-page .payment-method-chips > span em {
+    font-style: normal;
+    color: var(--text-muted);
+    font-size: 0.78em;
+    padding-left: 2px;
+}
+
+.sales-page.payments-page .payment-method-chips.is-empty {
+    color: var(--text-muted);
+    font-size: var(--fs-caption);
+}
+
+.sales-page.payments-page .payment-analysis-list,
+.sales-page.payments-page .payment-health-list {
+    margin-top: var(--space-3);
+}
+
+.sales-page.payments-page .payment-method-rows,
+.sales-page.payments-page .payment-integrity-rows {
+    margin-top: var(--space-3);
+}
+
+.sales-page.payments-page .payment-detail-stack {
+    display: grid;
+    gap: var(--space-3);
+}
+
+.sales-page.payments-page .payment-detail-metrics {
+    margin: 0;
+}
+
+.sales-page.payments-page .payment-method-entity-row {
+    border-color: color-mix(in srgb, var(--payment-method-color, var(--gold)) 22%, var(--glass-border));
+}
+
+.sales-page.payments-page .payment-method-entity-row .sales-daily-row__code {
+    color: var(--payment-method-color, var(--gold-deep));
+}
+
+.sales-page.payments-page .payment-integrity-entity-row.is-good {
+    border-color: color-mix(in srgb, var(--emerald) 28%, var(--glass-border));
+}
+
+.sales-page.payments-page .payment-integrity-entity-row.is-risk {
+    border-color: color-mix(in srgb, var(--ruby) 28%, var(--glass-border));
+}
+
+.sales-page.payments-page .payment-health-entity-row.is-good {
+    border-color: color-mix(in srgb, var(--emerald) 28%, var(--glass-border));
+}
+
+.sales-page.payments-page .payment-health-entity-row.is-risk {
+    border-color: color-mix(in srgb, var(--ruby) 28%, var(--glass-border));
+}
+
+.sales-page.payments-page .payment-health-entity-row.is-good .sales-daily-row__code {
+    color: var(--emerald);
+}
+
+.sales-page.payments-page .payment-health-entity-row.is-risk .sales-daily-row__code {
+    color: var(--ruby);
+}
+
+.sales-page.payments-page .payment-report-controls {
+    grid-template-columns: minmax(min(100%, calc(var(--control-height-lg) * 8)), 1fr);
+    margin-bottom: var(--space-3);
+}
+
+.sales-page.payments-page .payment-health-drilldown {
+    display: grid;
+    gap: var(--grid-gap);
+    margin: 0;
+    padding: var(--card-pad-sm);
+    background: color-mix(in srgb, var(--gold-soft) 16%, var(--surface));
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-card);
+}
+
+.sales-page.payments-page .payment-health-note {
+    margin: 0;
+    padding: var(--card-pad-sm);
+    color: var(--text-soft);
+    background: color-mix(in srgb, var(--surface-2) 72%, var(--surface));
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-card);
+    font-size: var(--fs-body-sm);
+}
+
+.sales-page.payments-page .payment-health-note.is-good {
+    color: var(--emerald);
+    background: color-mix(in srgb, var(--emerald-soft) 44%, var(--surface));
+    border-color: color-mix(in srgb, var(--emerald) 28%, var(--glass-border));
+}
+
+.sales-page.payments-page .payment-health-bills h4 {
+    margin: 0 0 var(--space-2);
+    color: var(--text);
+    font-size: var(--fs-card-title);
+    font-weight: var(--font-weight-heading);
+    line-height: var(--lh-title);
+}
+
+.sales-page.payments-page .payment-health-bill-grid article {
+    display: grid;
+    gap: var(--space-2);
+}
+
+.sales-page.payments-page .payment-health-bill-grid article div {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.sales-page.payments-page .payment-health-bill-grid article p {
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    color: var(--text);
+    font-size: var(--fs-body-sm);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sales-page.payments-page .payment-error-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--grid-gap);
+    margin-bottom: var(--section-gap);
+    padding: var(--card-pad-sm);
+    background: color-mix(in srgb, var(--ruby) 8%, var(--surface));
+    border: var(--app-border-width) solid color-mix(in srgb, var(--ruby) 28%, var(--glass-border));
+    border-radius: var(--r-card);
+}
+
+.sales-page.payments-page .payment-error-banner div {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.sales-page.payments-page .payment-error-banner strong {
+    color: var(--text);
+}
+
+.sales-page.payments-page .payment-error-banner span {
+    color: var(--text-soft);
+    font-size: var(--fs-body-sm);
+}
+
+@media (max-width: 767px) {
+    .sales-page.payments-page .payments-range-controls {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
+
+    .sales-page.payments-page .payment-health-bill-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .sales-page.payments-page .payment-error-banner {
+        display: grid;
+    }
+}

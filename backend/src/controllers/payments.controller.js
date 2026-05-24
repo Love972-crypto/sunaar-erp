@@ -66,7 +66,12 @@ export const getBillHealth = async (req, res) => {
         const data = await insights.billHealth({
             user:    req.user,
             ...parseRange(req),
-            status:  ['all', 'MATCH', 'DIFF', 'MISSING'].includes(req.query.status)
+            /* Fine-grained statuses for the drilldown:
+             *   DIFF_OTHER — diff bills without return component (actionable)
+             *   DIFF_GRN   — diff bills with return component
+             *   DIFF       — both (legacy / aggregate) */
+            status:  ['all', 'MATCH', 'DIFF', 'DIFF_OTHER', 'DIFF_GRN', 'MISSING']
+                        .includes(req.query.status)
                         ? req.query.status : 'all',
             page:    Math.max(1, Number(req.query.page) || 1),
             perPage: Math.min(Math.max(1, Number(req.query.perPage) || 100), cap),
@@ -164,6 +169,22 @@ export const startBackfill = async (req, res) => {
             message: `Payments backfill started for ${fromMonth} → ${toMonth}.`,
             note:    'Running in background. Poll /api/payments/status for progress.',
         });
+    } catch (err) { fail(res, err); }
+};
+
+/* ── GET /api/payments/gep-issued?from=&to=&branchCode=&rows=1 ─────
+ *  Live SP-call to the legacy ERP's temp_sp; returns the GEP voucher
+ *  ledger that backs the Revenue Report's "GEP Exempted Purchase" line.
+ *  Pass rows=1 to include per-row receipts (useful for downloading
+ *  CSV); omit for summary-only response. */
+export const getGepIssued = async (req, res) => {
+    try {
+        const branchCode = String(req.query.branchCode || '').trim() || null;
+        const withRows   = String(req.query.rows || '') === '1';
+        const data = await insights.gepIssuedReport({
+            user: req.user, ...parseRange(req), branchCode, withRows,
+        });
+        ok(res, data);
     } catch (err) { fail(res, err); }
 };
 

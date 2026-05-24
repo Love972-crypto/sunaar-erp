@@ -493,7 +493,12 @@ export const SalesEntityRow = ({
     badge,
     title,
     subtitle,
+    meta,
+    valueNode,
+    valueTitle,
     extras,
+    className = '',
+    style,
     /* Some consumers (e.g. RSO detail's master-category drill) want
      * to render their own breakdown in `extras` instead of the
      * canonical 4-category grid. Pass false to suppress the grid. */
@@ -512,10 +517,12 @@ export const SalesEntityRow = ({
     const expandable = !navigates && hasBody;
     const interactive = navigates || expandable;
     const headOnClick = navigates ? onClick : (expandable ? onToggle : undefined);
+    const rowClass = `sales-daily-row${expandable && isOpen ? ' is-open' : ''}${interactive ? '' : ' is-static'}${className ? ` ${className}` : ''}`;
 
     return (
         <motion.article
-            className={`sales-daily-row${expandable && isOpen ? ' is-open' : ''}${interactive ? '' : ' is-static'}`}
+            className={rowClass}
+            style={style}
             variants={STAGGER_ITEM_VARIANTS}
             role="listitem"
         >
@@ -531,15 +538,19 @@ export const SalesEntityRow = ({
                 <span className="sales-daily-row__main">
                     <strong title={typeof title === 'string' ? title : undefined}>{title || '—'}</strong>
                     <span>
-                        {subtitle ? `${subtitle} · ` : ''}
-                        {fmtN(bills)} bills · {fmtN(pieces)} pcs
-                        {Number.isFinite(Number(row?.avgTicket)) && Number(row.avgTicket) > 0 && (
-                            <> · avg <span title={fmtRsFull(row.avgTicket)}>{fmtRs(row.avgTicket)}</span></>
+                        {meta ?? (
+                            <>
+                                {subtitle ? `${subtitle} · ` : ''}
+                                {fmtN(bills)} bills · {fmtN(pieces)} pcs
+                                {Number.isFinite(Number(row?.avgTicket)) && Number(row.avgTicket) > 0 && (
+                                    <> · avg <span title={fmtRsFull(row.avgTicket)}>{fmtRs(row.avgTicket)}</span></>
+                                )}
+                            </>
                         )}
                     </span>
                 </span>
-                <span className="sales-daily-row__value" title={fmtRsFull(value)}>
-                    <AnimatedRupee value={value} />
+                <span className="sales-daily-row__value" title={valueTitle ?? fmtRsFull(value)}>
+                    {valueNode ?? <AnimatedRupee value={value} />}
                 </span>
                 {expandable && (
                     <span className="sales-daily-row__chev" aria-hidden>

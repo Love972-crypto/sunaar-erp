@@ -1,5 +1,5 @@
-/* Split auth layout — animated globe on the left, glass card on the right.
- * On mobile the globe collapses to a soft halo behind the card so the form
+/* Split auth layout — globe visual on the left, glass card on the right.
+ * On mobile the globe visual hides so the form
  * always gets full priority. */
 
 import { BrandMark } from './Brand.jsx';
@@ -9,7 +9,7 @@ export const AuthLayout = ({ eyebrow, title, sub, children, footer }) => (
     <div className="stage auth-split">
         <span className="orb-aux" aria-hidden />
 
-        {/* LEFT — Globe + welcome copy. Decorative on mobile, primary on desktop. */}
+        {/* LEFT — globe visual + welcome copy. Decorative on mobile, primary on desktop. */}
         <aside className="auth-hero" aria-hidden>
             <div className="auth-hero-inner">
                 <Globe size={520} />

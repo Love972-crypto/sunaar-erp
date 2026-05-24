@@ -245,4 +245,7 @@ Shared UI primitives:
 
   cd /opt/sunaar-erp && git checkout -- web/package-lock.json && git pull && cd web && npm install&& npm install motion && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
 
+  FOR ENV: cd /opt/sunaar-erp/backend nano .env
+
+
 `

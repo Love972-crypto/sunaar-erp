@@ -37,6 +37,31 @@ export const fullN = (value, digits = 0) =>
 
 export const fullRs = (value) => `₹${fullN(value, 0)}`;
 
+/* compactRsLoss — always render the magnitude with a leading "−" so
+ * losses / returns / refunds read unambiguously (e.g. "−₹1.10 Cr").
+ * If the input is 0, returns "₹0" (no sign).
+ * Use this anywhere a value SEMANTICALLY represents a loss / return,
+ * regardless of whether the underlying number happens to be positive
+ * (magnitude) or already-negative. */
+export const compactRsLoss = (value, precision = 2) => {
+    const num = Number(value || 0);
+    if (!Number.isFinite(num) || num === 0) return '₹0';
+    return `−${compactRs(Math.abs(num), precision)}`;
+};
+
+/* formatPct — apply the dashboard's tiered percentage display:
+ *   pct == 0               → "—"
+ *   0 < pct < 0.1          → "<0.1%"
+ *   0.1 <= pct              → "X.X%"  (one decimal by default)
+ * Never displays a misleading "0.0%" for a non-zero value. */
+export const formatPct = (value, precision = 1) => {
+    const num = Number(value || 0);
+    if (!Number.isFinite(num) || num === 0) return '—';
+    if (num > 0 && num < 0.1) return '<0.1%';
+    if (num < 0 && num > -0.1) return '>−0.1%';
+    return `${num.toFixed(precision)}%`;
+};
+
 export const prettyMonth = (yyyyMM) => {
     if (!yyyyMM || typeof yyyyMM !== 'string') return '-';
     const m = /^(\d{4})-(\d{2})$/.exec(yyyyMM);

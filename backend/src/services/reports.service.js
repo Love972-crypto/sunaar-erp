@@ -208,6 +208,27 @@ export const newCustomerCreateDateWise = async ({ fromDate, toDate, autoStore = 
     return result;
 };
 
+// ─── 7) temp_sp — old-gold purchase ledger (GEP issued vouchers) ──
+/* This is the source the legacy Revenue Report uses for its
+ * "GEP Exempted Purchase through C/N" deduction line. Each row =
+ * one old-gold receipt (showroom bought old gold from a customer
+ * and issued a GEP voucher for that value).
+ *
+ * Signature on SQL Server: @fromdate VARCHAR, @todate VARCHAR,
+ *                          @boid INT, @coid INT, @year INT.
+ *
+ * Boid is the branch-office ID in the legacy ERP. coid=1 is the
+ * default company; year is FY year (2026 = FY 2026-27, which
+ * spans Apr 2026 - Mar 2027). */
+export const gepIssuedLedger = ({ fromDate, toDate, boid, coid = 1, year = 2026 }) =>
+    exec('temp_sp', {
+        fromdate: { type: sql.VarChar(20), value: fromDate },
+        todate:   { type: sql.VarChar(20), value: toDate   },
+        boid:     { type: sql.Int,         value: boid     },
+        coid:     { type: sql.Int,         value: coid     },
+        year:     { type: sql.Int,         value: year     },
+    });
+
 // Convert DD/MM/YYYY → JS Date (for sql.DateTime parameters)
 const parseSqlDateToJs = (ddmmyyyy) => {
     if (!ddmmyyyy) return null;

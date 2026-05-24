@@ -11,8 +11,8 @@ router.use(requireAuth);
 router.get('/catalog', ctrl.catalog);
 
 // ─── The 5 SP-backed reports ──────────────────────────────────────────
-// Gated to super_admin + admin — anyone else gets 403.
-const allowReports = requireRole('super_admin', 'admin');
+// Locked to super_admin only (2026-05-23 policy) — even admin gets 403.
+const allowReports = requireRole('super_admin');
 
 router.get ('/stock-all-branches',          allowReports, ctrl.stockAllBranches);
 router.post('/payment-wise-collection',     allowReports, ctrl.paymentWiseCollection);
