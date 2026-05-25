@@ -70,6 +70,16 @@ app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'Sunaar ERP API' }));
 
+const uploadStaticOptions = {
+    fallthrough: false,
+    maxAge: '7d',
+    etag: true,
+};
+
+/* Serve uploads under /api too, so production deployments that already
+   proxy /api to Node do not need a separate nginx /uploads rule. */
+app.use('/api/uploads', express.static(UPLOAD_ROOT, uploadStaticOptions));
+
 app.use('/api/auth',    authRoutes);
 app.use('/api/reports', reportsRoutes);
 app.use('/api/stock',   stockRoutes);
@@ -90,9 +100,7 @@ app.use('/api/vendor/orders',    vendorOrdersRouter);
    handles this directly at /uploads/ — but Express also serves it so
    local dev (and the APK pointing to localhost) works without nginx. */
 app.use('/uploads', express.static(UPLOAD_ROOT, {
-    fallthrough: false,
-    maxAge: '7d',
-    etag: true,
+    ...uploadStaticOptions,
 }));
 
 // 404

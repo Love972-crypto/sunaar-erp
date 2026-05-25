@@ -21,6 +21,9 @@ export const PhotoLightbox = ({
     const total   = gallery ? photos.length : (src ? 1 : 0);
     const safeIdx = Math.max(0, Math.min(index, total - 1));
     const current = gallery ? photos[safeIdx] : { url: src, alt };
+    const currentUrl = typeof current?.url === 'string' && current.url.startsWith('/uploads/')
+        ? `/api${current.url}`
+        : current?.url;
 
     const goPrev = useCallback(() => {
         if (!gallery || total <= 1) return;
@@ -49,7 +52,7 @@ export const PhotoLightbox = ({
         };
     }, [open, onClose, goPrev, goNext]);
 
-    if (!open || !current?.url) return null;
+    if (!open || !currentUrl) return null;
 
     return createPortal(
         <div
@@ -111,7 +114,7 @@ export const PhotoLightbox = ({
                 }}
             >
                 <img
-                    src={current.url}
+                    src={currentUrl}
                     alt={current.alt || alt || 'Photo'}
                     style={{
                         maxWidth: '92vw', maxHeight: gallery ? '78vh' : '84vh',

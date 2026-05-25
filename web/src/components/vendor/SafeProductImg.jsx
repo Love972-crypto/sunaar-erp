@@ -13,8 +13,11 @@ export const SafeProductImg = ({
     placeholderText = 'No photo', ...rest
 }) => {
     const [failed, setFailed] = useState(false);
+    const resolvedSrc = typeof src === 'string' && src.startsWith('/uploads/')
+        ? `/api${src}`
+        : src;
 
-    if (!src || failed) {
+    if (!resolvedSrc || failed) {
         return (
             <div className={`safe-img safe-img--empty ${className}`} onClick={onClick}>
                 <span>{placeholderText}</span>
@@ -24,7 +27,7 @@ export const SafeProductImg = ({
 
     return (
         <img
-            src={src}
+            src={resolvedSrc}
             alt={alt || ''}
             loading={loading}
             onClick={onClick}

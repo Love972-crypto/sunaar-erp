@@ -13,7 +13,11 @@
 
 import { pool } from '../config/db.js';
 import {
-    saveVendorProductPhoto, deleteVendorProductPhoto, deleteVendorProductDir,
+    saveVendorProductPhoto,
+    deleteVendorProductPhoto,
+    deleteVendorProductDir,
+    uploadFileExistsSync,
+    uploadUrlFor,
 } from '../utils/imagePipeline.js';
 
 const MASTER_CATEGORIES = new Set(['gold-plain', 'diamond', 'antique']);
@@ -55,6 +59,10 @@ const STATUS_DISPLAY = {
 };
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
+
+const photoUrlFor = (filePath) => (
+    filePath && uploadFileExistsSync(filePath) ? uploadUrlFor(filePath) : null
+);
 
 const validateProductInput = (data) => {
     const errors = [];
@@ -107,14 +115,17 @@ const validateProductInput = (data) => {
 /** Augment a product row with computed display fields + photo URLs. */
 const decorate = (row, photos = []) => {
     if (!row) return null;
+    const visiblePhotos = photos
+        .map((p) => ({ ...p, url: photoUrlFor(p.file_path) }))
+        .filter((p) => p.url);
     return {
         ...row,
         status_display:   STATUS_DISPLAY[row.status] || row.status,
         category_display: CATEGORY_DISPLAY[row.master_category] || row.master_category,
         is_editable:      EDITABLE_STATUSES.has(row.status),
-        photos: photos.map((p) => ({
+        photos: visiblePhotos.map((p) => ({
             id:        p.id,
-            url:       `/uploads/${p.file_path}`,
+            url:       p.url,
             file_path: p.file_path,
             mime_type: p.mime_type,
             file_size: p.file_size,
@@ -185,7 +196,7 @@ export const listVendorProducts = async ({
         status_display:   STATUS_DISPLAY[row.status] || row.status,
         category_display: CATEGORY_DISPLAY[row.master_category] || row.master_category,
         is_editable:      EDITABLE_STATUSES.has(row.status),
-        primary_photo_url: row.primary_photo ? `/uploads/${row.primary_photo}` : null,
+        primary_photo_url: photoUrlFor(row.primary_photo),
     }));
 
     return { rows, total: c.rows[0].total };
@@ -249,7 +260,7 @@ export const listAllVendorProducts = async ({
         status_display:   STATUS_DISPLAY[row.status] || row.status,
         category_display: CATEGORY_DISPLAY[row.master_category] || row.master_category,
         is_editable:      EDITABLE_STATUSES.has(row.status),
-        primary_photo_url: row.primary_photo ? `/uploads/${row.primary_photo}` : null,
+        primary_photo_url: photoUrlFor(row.primary_photo),
     }));
     return { rows, total: c.rows[0].total };
 };
@@ -506,7 +517,7 @@ export const addVendorProductPhotos = async (productId, files, { vendorId }) => 
           RETURNING id, file_path, mime_type, file_size, sort_order`,
             [productId, saved.file_path, saved.mime_type, saved.file_size, already + i],
         );
-        out.push({ ...rows[0], url: `/uploads/${rows[0].file_path}` });
+        out.push({ ...rows[0], url: uploadUrlFor(rows[0].file_path) });
     }
     return out;
 };

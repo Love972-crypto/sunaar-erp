@@ -12,21 +12,13 @@
    for the timeline view (Phase 7).
    ─────────────────────────────────────────────────────────────────── */
 
-import fsp from 'node:fs/promises';
-import path from 'node:path';
 import { pool } from '../config/db.js';
-import { UPLOAD_ROOT } from '../utils/imagePipeline.js';
+import { uploadFileExists, uploadUrlFor } from '../utils/imagePipeline.js';
 
 /* Cheap async existsSync alternative — checks if a relative upload path
    actually has a file behind it. Used to heal stale snapshot photos
    when the underlying file got deleted but the DB row still references
    it. */
-const uploadFileExists = async (relPath) => {
-    if (!relPath) return false;
-    try { await fsp.access(path.join(UPLOAD_ROOT, relPath)); return true; }
-    catch { return false; }
-};
-
 const STATUS_DISPLAY = {
     draft_cart:           'Draft Cart',
     sent_to_vendor:       'Sent to Vendor',
@@ -411,8 +403,7 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
                 snapshot_name, snapshot_vendor_tag_id, snapshot_master_category,
                 snapshot_gross_weight, snapshot_net_weight, snapshot_diamond_carat,
                 snapshot_primary_photo, added_at,
-                CASE WHEN snapshot_primary_photo IS NOT NULL
-                     THEN '/uploads/' || snapshot_primary_photo END AS primary_photo_url
+                NULL::text AS primary_photo_url
            FROM vendors.order_items
           WHERE order_id = $1
           ORDER BY id`,
@@ -425,8 +416,10 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
        relevant. If even THAT is missing we null it out so the frontend
        can render a "No photo" placeholder instead of a broken icon. */
     for (const it of items.rows) {
-        if (!it.snapshot_primary_photo) continue;
-        if (await uploadFileExists(it.snapshot_primary_photo)) continue;
+        if (it.snapshot_primary_photo && await uploadFileExists(it.snapshot_primary_photo)) {
+            it.primary_photo_url = uploadUrlFor(it.snapshot_primary_photo);
+            continue;
+        }
         const cur = await pool.query(
             `SELECT file_path FROM vendors.product_photos
               WHERE product_id = $1 ORDER BY sort_order, id LIMIT 1`,
@@ -434,7 +427,7 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
         );
         const curPath = cur.rows[0]?.file_path || null;
         if (curPath && await uploadFileExists(curPath)) {
-            it.primary_photo_url = '/uploads/' + curPath;
+            it.primary_photo_url = uploadUrlFor(curPath);
         } else {
             it.primary_photo_url = null;
         }

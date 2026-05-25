@@ -28,6 +28,51 @@ export const UPLOAD_ROOT = (() => {
     return path.resolve(__dirname, '..', '..', '..', 'uploads');
 })();
 
+export const normalizeUploadPath = (relPath) => {
+    const raw = String(relPath || '')
+        .replace(/\\/g, '/')
+        .replace(/^\/+/, '')
+        .replace(/^api\/uploads\//i, '')
+        .replace(/^uploads\//i, '');
+    const normalized = path.posix.normalize(raw);
+    if (!normalized || normalized === '.' || normalized.startsWith('../') || normalized.includes('/../')) {
+        return null;
+    }
+    return normalized;
+};
+
+export const uploadAbsPath = (relPath) => {
+    const normalized = normalizeUploadPath(relPath);
+    if (!normalized) return null;
+    const abs = path.resolve(UPLOAD_ROOT, ...normalized.split('/'));
+    const root = path.resolve(UPLOAD_ROOT);
+    const rootWithSep = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+    if (abs !== root && !abs.startsWith(rootWithSep)) return null;
+    return abs;
+};
+
+export const uploadUrlFor = (relPath) => {
+    const normalized = normalizeUploadPath(relPath);
+    if (!normalized) return null;
+    return `/api/uploads/${normalized.split('/').map(encodeURIComponent).join('/')}`;
+};
+
+export const uploadFileExistsSync = (relPath) => {
+    const abs = uploadAbsPath(relPath);
+    return !!abs && fs.existsSync(abs);
+};
+
+export const uploadFileExists = async (relPath) => {
+    const abs = uploadAbsPath(relPath);
+    if (!abs) return false;
+    try {
+        await fs.promises.access(abs);
+        return true;
+    } catch {
+        return false;
+    }
+};
+
 const ACCEPTED_MIME = new Set([
     'image/jpeg', 'image/jpg', 'image/png', 'image/webp',
 ]);
@@ -86,7 +131,8 @@ export const saveVendorProductPhoto = async ({ buffer, vendorId, productId, inde
 /** Delete one photo from disk. Tolerant — missing file is not an error. */
 export const deleteVendorProductPhoto = async (relPath) => {
     if (!relPath) return;
-    const abs = path.join(UPLOAD_ROOT, relPath);
+    const abs = uploadAbsPath(relPath);
+    if (!abs) return;
     try { await fs.promises.unlink(abs); }
     catch (err) { if (err?.code !== 'ENOENT') throw err; }
 };
