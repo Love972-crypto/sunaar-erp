@@ -351,11 +351,6 @@ const ProductCard = ({ row, busy, onEdit, onPublish, onUnpublish, onZoom }) => {
                     <span className="pill pill-mid" style={{ fontSize: 11 }}>
                         {row.stock_pcs ?? 1} pcs in stock
                     </span>
-                    {row.active_order_count > 0 && (
-                        <span className="pill pill-deep" style={{ fontSize: 11 }}>
-                            {row.active_order_count} {row.active_order_count === 1 ? 'order' : 'orders'} received
-                        </span>
-                    )}
                 </div>
                 {row.status === 'rejected' && row.status_reason && (
                     <div className="vp-card__reason" title={row.status_reason}>
