@@ -240,11 +240,13 @@ Shared UI primitives:
 - Two-factor auth (Email OTP at sign-in, optional)
 - iOS build via Capacitor (`npx cap add ios`)
 
-- Deploye (clean — discards local edits + installs any new web deps before building):
+- Deploy (clean — discards local edits in BOTH backend and web, then installs any new deps before building):
+
+  cd /opt/sunaar-erp && git checkout -- web/package-lock.json backend/package.json backend/package-lock.json && git pull && cd backend && npm install && cd .. && cd web && npm install && npm install motion && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
+
+  Older form (web only — use if backend package.json hasn't been touched on this server):
 
   cd /opt/sunaar-erp && git checkout -- web/package-lock.json && git pull && cd web && npm install && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
-
-  cd /opt/sunaar-erp && git checkout -- web/package-lock.json && git pull && cd web && npm install&& npm install motion && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
 
   FOR ENV: cd /opt/sunaar-erp/backend
 nano .env
