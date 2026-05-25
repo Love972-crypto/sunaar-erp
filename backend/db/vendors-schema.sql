@@ -86,15 +86,17 @@ BEGIN
 END $$;
 
 /* Diamond extras: color grade (D-M), clarity grade (FL..I3),
-   and total diamond piece count in the design.
+   total diamond piece count, and combined coloured-stone carat
+   weight (rubies / emeralds / sapphires set alongside diamonds).
    Antique extras: stone weight in grams (gemstones embedded in
    the piece — separate from gold net weight). All nullable for
    back-compat with rows uploaded before these columns existed. */
 ALTER TABLE vendors.products
-    ADD COLUMN IF NOT EXISTS diamond_color   VARCHAR(8),
-    ADD COLUMN IF NOT EXISTS diamond_clarity VARCHAR(8),
-    ADD COLUMN IF NOT EXISTS diamond_pcs     INTEGER,
-    ADD COLUMN IF NOT EXISTS stone_weight    NUMERIC(12,3);
+    ADD COLUMN IF NOT EXISTS diamond_color       VARCHAR(8),
+    ADD COLUMN IF NOT EXISTS diamond_clarity     VARCHAR(8),
+    ADD COLUMN IF NOT EXISTS diamond_pcs         INTEGER,
+    ADD COLUMN IF NOT EXISTS stone_weight        NUMERIC(12,3),
+    ADD COLUMN IF NOT EXISTS color_stones_carat  NUMERIC(12,3);
 DO $$
 BEGIN
     IF NOT EXISTS (
@@ -114,6 +116,15 @@ BEGIN
         ALTER TABLE vendors.products
             ADD CONSTRAINT vp_stone_weight_positive
             CHECK (stone_weight IS NULL OR stone_weight > 0);
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.check_constraints
+         WHERE constraint_schema = 'vendors'
+           AND constraint_name   = 'vp_color_stones_carat_positive'
+    ) THEN
+        ALTER TABLE vendors.products
+            ADD CONSTRAINT vp_color_stones_carat_positive
+            CHECK (color_stones_carat IS NULL OR color_stones_carat > 0);
     END IF;
 END $$;
 

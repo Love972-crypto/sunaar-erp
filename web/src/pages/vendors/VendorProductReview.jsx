@@ -139,7 +139,7 @@ export const VendorProductReview = () => {
             <EntityToolbar
                 search={(
                     <AppInput
-                        placeholder="Search product name, vendor tag id or vendor name..."
+                        placeholder="Search product name, design code or vendor name..."
                         value={q}
                         onChange={(value) => { setPage(1); setQ(value); }}
                         prefix={<IconSearch size={14} />}
@@ -486,7 +486,7 @@ const ProductDetailDrawer = ({
                     {/* Specs */}
                     <DetailGrid items={[
                         ['Product name',  detail.name],
-                        ['Vendor Tag ID', detail.vendor_tag_id],
+                        ['Design Code',   detail.vendor_tag_id],
                         ['Category',      catLabel(detail.master_category)],
                         ['Gross weight',  `${Number(detail.gross_weight).toFixed(3)} g`],
                         ['Net weight',    `${Number(detail.net_weight).toFixed(3)} g`],
@@ -498,6 +498,8 @@ const ProductDetailDrawer = ({
                             ? [['Diamond clarity', detail.diamond_clarity]] : []),
                         ...(detail.master_category === 'diamond' && detail.diamond_pcs != null
                             ? [['Diamond pieces', `${detail.diamond_pcs}`]] : []),
+                        ...(detail.master_category === 'diamond' && detail.color_stones_carat != null
+                            ? [['Color stones (ct)', `${Number(detail.color_stones_carat).toFixed(3)} ct`]] : []),
                         ...(detail.master_category === 'antique' && detail.stone_weight != null
                             ? [['Stone weight', `${Number(detail.stone_weight).toFixed(3)} g`]] : []),
                         ['Stock pieces',  `${detail.stock_pcs ?? 1}`],

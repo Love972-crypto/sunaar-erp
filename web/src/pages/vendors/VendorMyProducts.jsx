@@ -145,7 +145,7 @@ export const VendorMyProducts = () => {
             <EntityToolbar
                 search={(
                     <AppInput
-                        placeholder="Search product name or vendor tag id..."
+                        placeholder="Search product name or design code..."
                         value={q}
                         onChange={(value) => { setPage(1); setQ(value); }}
                         prefix={<IconSearch size={14} />}
@@ -171,7 +171,7 @@ export const VendorMyProducts = () => {
                             size="sm"
                             icon={<IconUpload size={13} />}
                             onClick={() => setBulkPhotosOpen(true)}
-                            title="Upload many photos at once — filename should match Vendor Tag ID"
+                            title="Upload many photos at once — filename should match Design Code"
                         >
                             Bulk Photos
                         </AppButton>
@@ -430,10 +430,11 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
                 net_weight:      data.net_weight   != null ? String(data.net_weight)   : '',
                 diamond_carat:   data.diamond_carat!= null ? String(data.diamond_carat): '',
                 stock_pcs:       data.stock_pcs   != null ? String(data.stock_pcs)   : '1',
-                diamond_color:   data.diamond_color   || '',
-                diamond_clarity: data.diamond_clarity || '',
-                diamond_pcs:     data.diamond_pcs  != null ? String(data.diamond_pcs)  : '',
-                stone_weight:    data.stone_weight != null ? String(data.stone_weight) : '',
+                diamond_color:      data.diamond_color   || '',
+                diamond_clarity:    data.diamond_clarity || '',
+                diamond_pcs:        data.diamond_pcs  != null ? String(data.diamond_pcs)  : '',
+                color_stones_carat: data.color_stones_carat != null ? String(data.color_stones_carat) : '',
+                stone_weight:       data.stone_weight != null ? String(data.stone_weight) : '',
             });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not load product.'));
@@ -490,10 +491,11 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
                     net_weight: Number(form.net_weight),
                     diamond_carat: isDiamond ? Number(form.diamond_carat) : null,
                     stock_pcs: Number(form.stock_pcs),
-                    diamond_color:   isDiamond && form.diamond_color   ? form.diamond_color   : null,
-                    diamond_clarity: isDiamond && form.diamond_clarity ? form.diamond_clarity : null,
-                    diamond_pcs:     isDiamond && form.diamond_pcs     ? Number(form.diamond_pcs) : null,
-                    stone_weight:    isAntique && form.stone_weight    ? Number(form.stone_weight): null,
+                    diamond_color:      isDiamond && form.diamond_color      ? form.diamond_color   : null,
+                    diamond_clarity:    isDiamond && form.diamond_clarity    ? form.diamond_clarity : null,
+                    diamond_pcs:        isDiamond && form.diamond_pcs        ? Number(form.diamond_pcs) : null,
+                    color_stones_carat: isDiamond && form.color_stones_carat ? Number(form.color_stones_carat) : null,
+                    stone_weight:       isAntique && form.stone_weight       ? Number(form.stone_weight): null,
                 };
                 await vendorProductApi.update(row.id, payload);
                 toast.success('Saved.');
@@ -735,7 +737,7 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
                     {!editing ? (
                         <DetailGrid title="Specifications" items={[
                             ['Product name',  detail.name],
-                            ['Vendor Tag ID', detail.vendor_tag_id],
+                            ['Design Code',   detail.vendor_tag_id],
                             ['Category',      catLabel(detail.master_category)],
                             ['Gross weight',  `${Number(detail.gross_weight).toFixed(3)} g`],
                             ['Net weight',    `${Number(detail.net_weight).toFixed(3)} g`],
@@ -747,6 +749,8 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
                                 ? [['Diamond clarity', detail.diamond_clarity]] : []),
                             ...(detail.master_category === 'diamond' && detail.diamond_pcs != null
                                 ? [['Diamond pieces', `${detail.diamond_pcs}`]] : []),
+                            ...(detail.master_category === 'diamond' && detail.color_stones_carat != null
+                                ? [['Color stones (ct)', `${Number(detail.color_stones_carat).toFixed(3)} ct`]] : []),
                             ...(detail.master_category === 'antique' && detail.stone_weight != null
                                 ? [['Stone weight', `${Number(detail.stone_weight).toFixed(3)} g`]] : []),
                             ['Stock pieces',  `${detail.stock_pcs ?? 1}`],
@@ -768,7 +772,7 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
                                       onChange={setField('name')} onBlur={touchField('name')}
                                       error={showErr('name')} placeholder="e.g. 22K Gold Bangle 8g" autoComplete="off"
                                       disabled={!canFullyEdit} />
-                            <AppInput label="Vendor Tag ID" required value={form.vendor_tag_id}
+                            <AppInput label="Design Code" required value={form.vendor_tag_id}
                                       onChange={setField('vendor_tag_id')} onBlur={touchField('vendor_tag_id')}
                                       error={showErr('vendor_tag_id')} placeholder="AG-1234" autoComplete="off"
                                       disabled={!canFullyEdit} />
@@ -786,7 +790,7 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
                                           error={showErr('net_weight')} placeholder="0.000"
                                           disabled={!canFullyEdit} />
                                 {form.master_category === 'diamond' && (
-                                    <AppInput label="Carat (ct)" required type="number" step="0.001" min="0"
+                                    <AppInput label="Diamond Carat" required type="number" step="0.001" min="0"
                                               value={form.diamond_carat} onChange={setField('diamond_carat')} onBlur={touchField('diamond_carat')}
                                               error={showErr('diamond_carat')} placeholder="0.000"
                                               disabled={!canFullyEdit} />
@@ -808,6 +812,10 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
                                     <AppInput label="Diamond Pcs" type="number" step="1" min="1"
                                               value={form.diamond_pcs} onChange={setField('diamond_pcs')} onBlur={touchField('diamond_pcs')}
                                               error={showErr('diamond_pcs')} placeholder="e.g. 12"
+                                              disabled={!canFullyEdit} />
+                                    <AppInput label="Color Stones (ct)" type="number" step="0.001" min="0"
+                                              value={form.color_stones_carat} onChange={setField('color_stones_carat')} onBlur={touchField('color_stones_carat')}
+                                              error={showErr('color_stones_carat')} placeholder="0.000"
                                               disabled={!canFullyEdit} />
                                 </div>
                             )}
@@ -866,7 +874,8 @@ const DetailGrid = ({ title, items }) => (
 const EMPTY_FORM = {
     name: '', vendor_tag_id: '', master_category: 'gold-plain',
     gross_weight: '', net_weight: '', diamond_carat: '', stock_pcs: '1',
-    diamond_color: '', diamond_clarity: '', diamond_pcs: '', stone_weight: '',
+    diamond_color: '', diamond_clarity: '', diamond_pcs: '',
+    color_stones_carat: '', stone_weight: '',
 };
 
 const ACCEPTED_PHOTO_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
@@ -874,7 +883,7 @@ const ACCEPTED_PHOTO_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/web
 const validateForm = (form, photos) => {
     const errors = {};
     if (!form.name?.trim())          errors.name = 'Product name is required.';
-    if (!form.vendor_tag_id?.trim()) errors.vendor_tag_id = 'Vendor Tag ID is required.';
+    if (!form.vendor_tag_id?.trim()) errors.vendor_tag_id = 'Design Code is required.';
     if (!form.master_category)       errors.master_category = 'Category is required.';
     const gw = Number(form.gross_weight);
     const nw = Number(form.net_weight);
@@ -887,6 +896,10 @@ const validateForm = (form, photos) => {
             errors.diamond_carat = 'Required for diamond.';
         if (form.diamond_pcs && (!Number.isInteger(Number(form.diamond_pcs)) || Number(form.diamond_pcs) <= 0))
             errors.diamond_pcs = 'Whole number > 0.';
+        if (form.color_stones_carat) {
+            const csc = Number(form.color_stones_carat);
+            if (!Number.isFinite(csc) || csc <= 0) errors.color_stones_carat = 'Positive number.';
+        }
     }
     if (form.master_category === 'antique' && form.stone_weight) {
         const sw = Number(form.stone_weight);
@@ -958,10 +971,11 @@ const AddProductDrawer = ({ open, onClose, onCreated }) => {
             net_weight: Number(form.net_weight),
             diamond_carat: isDiamond ? Number(form.diamond_carat) : null,
             stock_pcs: Number(form.stock_pcs),
-            diamond_color:   isDiamond && form.diamond_color   ? form.diamond_color   : null,
-            diamond_clarity: isDiamond && form.diamond_clarity ? form.diamond_clarity : null,
-            diamond_pcs:     isDiamond && form.diamond_pcs     ? Number(form.diamond_pcs) : null,
-            stone_weight:    isAntique && form.stone_weight    ? Number(form.stone_weight): null,
+            diamond_color:      isDiamond && form.diamond_color      ? form.diamond_color   : null,
+            diamond_clarity:    isDiamond && form.diamond_clarity    ? form.diamond_clarity : null,
+            diamond_pcs:        isDiamond && form.diamond_pcs        ? Number(form.diamond_pcs) : null,
+            color_stones_carat: isDiamond && form.color_stones_carat ? Number(form.color_stones_carat) : null,
+            stone_weight:       isAntique && form.stone_weight       ? Number(form.stone_weight): null,
         };
         setSaving(true);
         try {
@@ -1008,7 +1022,7 @@ const AddProductDrawer = ({ open, onClose, onCreated }) => {
                 <AppInput label="Product name" required value={form.name}
                           onChange={setField('name')} onBlur={touchField('name')}
                           error={showErr('name')} placeholder="e.g. 22K Gold Bangle 8g" autoComplete="off" />
-                <AppInput label="Vendor Tag ID" required value={form.vendor_tag_id}
+                <AppInput label="Design Code" required value={form.vendor_tag_id}
                           onChange={setField('vendor_tag_id')} onBlur={touchField('vendor_tag_id')}
                           error={showErr('vendor_tag_id')} hint="Unique within your account" placeholder="e.g. AG-1234" autoComplete="off" />
                 <AppDropdown label="Master Category" required value={form.master_category}
@@ -1022,7 +1036,7 @@ const AddProductDrawer = ({ open, onClose, onCreated }) => {
                               value={form.net_weight} onChange={setField('net_weight')} onBlur={touchField('net_weight')}
                               error={showErr('net_weight')} placeholder="0.000" />
                     {form.master_category === 'diamond' && (
-                        <AppInput label="Carat (ct)" required type="number" step="0.001" min="0"
+                        <AppInput label="Diamond Carat" required type="number" step="0.001" min="0"
                                   value={form.diamond_carat} onChange={setField('diamond_carat')} onBlur={touchField('diamond_carat')}
                                   error={showErr('diamond_carat')} placeholder="0.000" />
                     )}
@@ -1031,8 +1045,9 @@ const AddProductDrawer = ({ open, onClose, onCreated }) => {
                               error={showErr('stock_pcs')} placeholder="1" />
                 </div>
 
-                {/* Diamond-only: color / clarity / total diamond piece count.
-                    All optional — vendors who don't know exact grade can skip. */}
+                {/* Diamond-only: color / clarity / total diamond piece count
+                    + combined coloured-stone carat. All optional — vendor
+                    can skip what they don't know. */}
                 {form.master_category === 'diamond' && (
                     <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))' }}>
                         <AppDropdown label="Diamond Color" value={form.diamond_color}
@@ -1044,6 +1059,9 @@ const AddProductDrawer = ({ open, onClose, onCreated }) => {
                         <AppInput label="Diamond Pcs" type="number" step="1" min="1"
                                   value={form.diamond_pcs} onChange={setField('diamond_pcs')} onBlur={touchField('diamond_pcs')}
                                   error={showErr('diamond_pcs')} placeholder="e.g. 12" />
+                        <AppInput label="Color Stones (ct)" type="number" step="0.001" min="0"
+                                  value={form.color_stones_carat} onChange={setField('color_stones_carat')} onBlur={touchField('color_stones_carat')}
+                                  error={showErr('color_stones_carat')} placeholder="0.000" />
                     </div>
                 )}
 
@@ -1189,8 +1207,8 @@ const BulkUploadDialog = ({ open, onClose, onImported }) => {
                 <div className="ent-card" style={{ padding: 14 }}>
                     <h4 style={{ margin: 0, fontSize: 14 }}>1. Download the template</h4>
                     <p style={{ margin: '4px 0 10px', fontSize: 12, color: 'var(--text-muted)' }}>
-                        Required: Vendor Tag ID, Product Name, Master Category, Gross Weight, Net Weight.
-                        Diamond rows: Carat (req) + optional Color (D–M), Clarity (FL–I3), Diamond Pcs.
+                        Required: Design Code, Product Name, Master Category, Gross Weight, Net Weight.
+                        Diamond rows: Diamond Carat (req) + optional Color (D–M), Clarity (FL–I3), Diamond Pcs, Color Stones Carat.
                         PJWS Jewellery rows: optional Stone Weight.
                     </p>
                     <AppButton variant="secondary" size="sm" icon={<IconDownload size={13} />}
@@ -1326,7 +1344,7 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
             open={open}
             onClose={() => !busy && onClose?.()}
             title="Bulk upload photos"
-            sub="Name each image file after its Vendor Tag ID. We'll match them to your products automatically."
+            sub="Name each image file after its Design Code. We'll match them to your products automatically."
             width={620}
             footer={(
                 <div className="entity-form-foot">
@@ -1348,11 +1366,11 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
                 <div className="ent-card" style={{ padding: 14 }}>
                     <h4 style={{ margin: 0, fontSize: 14 }}>How matching works</h4>
                     <ul style={{ margin: '6px 0 0', paddingLeft: 20, fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.55 }}>
-                        <li>Filename (without extension) must equal — or start with — the product's Vendor Tag ID.</li>
-                        <li>Case doesn't matter: <code>ag-001.jpg</code> matches Tag ID <code>AG-001</code>.</li>
+                        <li>Filename (without extension) must equal — or start with — the product's Design Code.</li>
+                        <li>Case doesn't matter: <code>ag-001.jpg</code> matches Design Code <code>AG-001</code>.</li>
                         <li>For multiple photos per product, suffix with separator + number: <code>AG-001-2.jpg</code>, <code>AG-001_alt.png</code>, or <code>AG-001 (2).webp</code>.</li>
                         <li>No cap on photos per product — every match attaches.</li>
-                        <li>Same Tag ID across different vendors is fine — matching only looks at YOUR products.</li>
+                        <li>Same Design Code across different vendors is fine — matching only looks at YOUR products.</li>
                     </ul>
                 </div>
 

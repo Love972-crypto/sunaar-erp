@@ -370,7 +370,7 @@ const TopProductsList = ({ rows }) => {
     return (
         <table className="vod-table">
             <thead>
-                <tr><th>Product</th><th>Vendor Tag</th><th>Pcs</th><th>Orders</th></tr>
+                <tr><th>Product</th><th>Design Code</th><th>Pcs</th><th>Orders</th></tr>
             </thead>
             <tbody>
                 {rows.map((r, i) => (

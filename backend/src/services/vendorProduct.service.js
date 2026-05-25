@@ -61,7 +61,7 @@ const validateProductInput = (data) => {
     if (!data.name || !String(data.name).trim())
         errors.push('Product name is required.');
     if (!data.vendor_tag_id || !String(data.vendor_tag_id).trim())
-        errors.push('Vendor Tag ID is required.');
+        errors.push('Design Code is required.');
     if (!data.master_category || !MASTER_CATEGORIES.has(data.master_category))
         errors.push('Master Category must be Gold Plain, Diamond or Antique.');
     const gw = Number(data.gross_weight);
@@ -82,6 +82,11 @@ const validateProductInput = (data) => {
             const dp = Number(data.diamond_pcs);
             if (!Number.isInteger(dp) || dp <= 0)
                 errors.push('Diamond pieces must be a positive whole number.');
+        }
+        if (data.color_stones_carat !== undefined && data.color_stones_carat !== null && data.color_stones_carat !== '') {
+            const csc = Number(data.color_stones_carat);
+            if (!Number.isFinite(csc) || csc <= 0)
+                errors.push('Color Stones Carat must be a positive number.');
         }
     }
     if (data.master_category === 'antique') {
@@ -154,7 +159,7 @@ export const listVendorProducts = async ({
     const dataSql = `
         SELECT p.id, p.vendor_id, p.vendor_tag_id, p.name, p.master_category,
                p.gross_weight, p.net_weight, p.diamond_carat, p.stock_pcs,
-               p.diamond_color, p.diamond_clarity, p.diamond_pcs, p.stone_weight,
+               p.diamond_color, p.diamond_clarity, p.diamond_pcs, p.stone_weight, p.color_stones_carat,
                p.status, p.status_reason, p.submitted_at, p.reviewed_at,
                p.created_at, p.updated_at,
                (SELECT file_path FROM vendors.product_photos
@@ -219,7 +224,7 @@ export const listAllVendorProducts = async ({
     const dataSql = `
         SELECT p.id, p.vendor_id, p.vendor_tag_id, p.name, p.master_category,
                p.gross_weight, p.net_weight, p.diamond_carat, p.stock_pcs,
-               p.diamond_color, p.diamond_clarity, p.diamond_pcs, p.stone_weight,
+               p.diamond_color, p.diamond_clarity, p.diamond_pcs, p.stone_weight, p.color_stones_carat,
                p.status, p.status_reason, p.submitted_at, p.reviewed_at,
                p.created_at, p.updated_at,
                v.vendor_name, v.contact_person,
@@ -285,15 +290,17 @@ export const createVendorProduct = async (data, { vendorId }) => {
         ? Number(data.diamond_pcs) : null;
     const sWeight = isAntique && data.stone_weight !== '' && data.stone_weight != null
         ? Number(data.stone_weight) : null;
+    const csCarat = isDiamond && data.color_stones_carat !== '' && data.color_stones_carat != null
+        ? Number(data.color_stones_carat) : null;
 
     try {
         const { rows } = await pool.query(
             `INSERT INTO vendors.products
                  (vendor_id, vendor_tag_id, name, master_category,
                   gross_weight, net_weight, diamond_carat, stock_pcs,
-                  diamond_color, diamond_clarity, diamond_pcs, stone_weight,
+                  diamond_color, diamond_clarity, diamond_pcs, stone_weight, color_stones_carat,
                   status)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'draft')
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'draft')
              RETURNING *`,
             [
                 vendorId,
@@ -308,12 +315,13 @@ export const createVendorProduct = async (data, { vendorId }) => {
                 isDiamond && data.diamond_clarity ? String(data.diamond_clarity).toUpperCase() : null,
                 dPcs,
                 sWeight,
+                csCarat,
             ],
         );
         return decorate(rows[0], []);
     } catch (err) {
         if (err?.code === '23505') {
-            throw fail(409, 'This Vendor Tag ID is already in use for your account.');
+            throw fail(409, 'This Design Code is already in use for your account.');
         }
         throw err;
     }
@@ -335,25 +343,28 @@ export const updateVendorProduct = async (id, data, { vendorId }) => {
     const dClarity = isDiamond ? (data.diamond_clarity ?? existing.diamond_clarity) : null;
     const dPcsRaw  = isDiamond ? (data.diamond_pcs     ?? existing.diamond_pcs)     : null;
     const sWtRaw   = isAntique ? (data.stone_weight    ?? existing.stone_weight)    : null;
+    const csRaw    = isDiamond ? (data.color_stones_carat ?? existing.color_stones_carat) : null;
     const dPcs = dPcsRaw === '' || dPcsRaw == null ? null : Number(dPcsRaw);
     const sWt  = sWtRaw  === '' || sWtRaw  == null ? null : Number(sWtRaw);
+    const csCt = csRaw   === '' || csRaw   == null ? null : Number(csRaw);
 
     try {
         const { rows } = await pool.query(
             `UPDATE vendors.products SET
-                 vendor_tag_id   = $1,
-                 name            = $2,
-                 master_category = $3,
-                 gross_weight    = $4,
-                 net_weight      = $5,
-                 diamond_carat   = $6,
-                 stock_pcs       = $7,
-                 diamond_color   = $8,
-                 diamond_clarity = $9,
-                 diamond_pcs     = $10,
-                 stone_weight    = $11,
-                 updated_at      = NOW()
-              WHERE id = $12
+                 vendor_tag_id      = $1,
+                 name               = $2,
+                 master_category    = $3,
+                 gross_weight       = $4,
+                 net_weight         = $5,
+                 diamond_carat      = $6,
+                 stock_pcs          = $7,
+                 diamond_color      = $8,
+                 diamond_clarity    = $9,
+                 diamond_pcs        = $10,
+                 stone_weight       = $11,
+                 color_stones_carat = $12,
+                 updated_at         = NOW()
+              WHERE id = $13
           RETURNING *`,
             [
                 String(data.vendor_tag_id ?? existing.vendor_tag_id).trim(),
@@ -367,13 +378,14 @@ export const updateVendorProduct = async (id, data, { vendorId }) => {
                 dClarity ? String(dClarity).toUpperCase() : null,
                 dPcs,
                 sWt,
+                csCt,
                 id,
             ],
         );
         return decorate(rows[0], existing.photos);
     } catch (err) {
         if (err?.code === '23505')
-            throw fail(409, 'This Vendor Tag ID is already in use for your account.');
+            throw fail(409, 'This Design Code is already in use for your account.');
         throw err;
     }
 };
@@ -646,8 +658,8 @@ const validateBulkRow = (row) => {
     const name = String(row.product_name || row.name || '').trim();
     if (!name) errors.push('Product Name is required.');
 
-    const tag = String(row.vendor_tag_id || row.tag_id || '').trim();
-    if (!tag) errors.push('Vendor Tag ID is required.');
+    const tag = String(row.design_code || row.vendor_tag_id || row.tag_id || '').trim();
+    if (!tag) errors.push('Design Code is required.');
 
     const gw = Number(row.gross_weight ?? row.gross ?? '');
     const nw = Number(row.net_weight   ?? row.net   ?? '');
@@ -664,7 +676,7 @@ const validateBulkRow = (row) => {
         if (!Number.isInteger(sp) || sp <= 0) errors.push('Stock Pieces must be a positive whole number.');
     }
 
-    let dc = null, dColor = null, dClarity = null, dPcs = null;
+    let dc = null, dColor = null, dClarity = null, dPcs = null, csCt = null;
     if (catNorm === 'diamond') {
         dc = Number(row.diamond_carat ?? row.carat ?? '');
         if (!Number.isFinite(dc) || dc <= 0) errors.push('Diamond Carat is required for Diamond products.');
@@ -686,6 +698,12 @@ const validateBulkRow = (row) => {
             if (!Number.isInteger(n) || n <= 0) errors.push('Diamond Pieces must be a positive whole number.');
             else dPcs = n;
         }
+        const csCtRaw = row.color_stones_carat ?? row.color_stones ?? row.colour_stones_carat ?? '';
+        if (String(csCtRaw).trim() !== '') {
+            const n = Number(csCtRaw);
+            if (!Number.isFinite(n) || n <= 0) errors.push('Color Stones Carat must be a positive number.');
+            else csCt = n;
+        }
     }
 
     let stoneWt = null;
@@ -704,11 +722,12 @@ const validateBulkRow = (row) => {
         data: {
             name, vendor_tag_id: tag, master_category: catNorm,
             gross_weight: gw, net_weight: nw, stock_pcs: sp,
-            diamond_carat:   catNorm === 'diamond' ? dc : null,
-            diamond_color:   catNorm === 'diamond' ? dColor   : null,
-            diamond_clarity: catNorm === 'diamond' ? dClarity : null,
-            diamond_pcs:     catNorm === 'diamond' ? dPcs     : null,
-            stone_weight:    catNorm === 'antique' ? stoneWt  : null,
+            diamond_carat:      catNorm === 'diamond' ? dc : null,
+            diamond_color:      catNorm === 'diamond' ? dColor   : null,
+            diamond_clarity:    catNorm === 'diamond' ? dClarity : null,
+            diamond_pcs:        catNorm === 'diamond' ? dPcs     : null,
+            color_stones_carat: catNorm === 'diamond' ? csCt     : null,
+            stone_weight:       catNorm === 'antique' ? stoneWt  : null,
         },
     };
 };
@@ -753,12 +772,12 @@ export const bulkInsertVendorProducts = async (rows, { vendorId, fileName, dryRu
         }
         const tagLc = check.data.vendor_tag_id.toLowerCase();
         if (existingTags.has(tagLc)) {
-            result.errors.push({ row: rowNum, message: `Vendor Tag ID "${check.data.vendor_tag_id}" already exists in your account.` });
+            result.errors.push({ row: rowNum, message: `Design Code "${check.data.vendor_tag_id}" already exists in your account.` });
             result.failedRows += 1;
             return;
         }
         if (inFileTags.has(tagLc)) {
-            result.errors.push({ row: rowNum, message: `Duplicate Vendor Tag ID "${check.data.vendor_tag_id}" appears earlier in this file.` });
+            result.errors.push({ row: rowNum, message: `Duplicate Design Code "${check.data.vendor_tag_id}" appears earlier in this file.` });
             result.failedRows += 1;
             return;
         }
@@ -783,15 +802,16 @@ export const bulkInsertVendorProducts = async (rows, { vendorId, fileName, dryRu
                     `INSERT INTO vendors.products
                          (vendor_id, vendor_tag_id, name, master_category,
                           gross_weight, net_weight, diamond_carat, stock_pcs,
-                          diamond_color, diamond_clarity, diamond_pcs, stone_weight,
+                          diamond_color, diamond_clarity, diamond_pcs, stone_weight, color_stones_carat,
                           status)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'draft')`,
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'draft')`,
                     [
                         vendorId, data.vendor_tag_id, data.name, data.master_category,
                         data.gross_weight, data.net_weight, data.diamond_carat,
                         Math.max(1, Number(data.stock_pcs) || 1),
                         data.diamond_color, data.diamond_clarity,
                         data.diamond_pcs, data.stone_weight,
+                        data.color_stones_carat,
                     ],
                 );
                 result.successRows += 1;
@@ -825,18 +845,19 @@ export const bulkInsertVendorProducts = async (rows, { vendorId, fileName, dryRu
 /** Generate the downloadable Excel template as a Buffer. */
 export const buildBulkTemplate = () => {
     const headers = [
-        'Vendor Tag ID', 'Product Name', 'Master Category',
+        'Design Code', 'Product Name', 'Master Category',
         'Gross Weight', 'Net Weight', 'Stock Pieces',
         'Diamond Carat', 'Diamond Color', 'Diamond Clarity', 'Diamond Pieces',
+        'Color Stones Carat',
         'Stone Weight',
     ];
     const samples = [
         // Gold Plain: only base + stock fields
-        ['AG-001', 'Sample Gold Bangle 8g',   'Gold Plain',      8.250, 8.100, 5, '',    '',  '',    '', ''],
-        // Diamond: carat + color + clarity + pcs
-        ['AG-002', 'Sample Diamond Pendant',  'Diamond',         3.500, 3.400, 2, 0.580, 'G', 'VS1', 12, ''],
+        ['AG-001', 'Sample Gold Bangle 8g',   'Gold Plain',      8.250,  8.100, 5, '',    '',  '',    '',  '',    ''],
+        // Diamond: carat + color + clarity + pcs + color stones
+        ['AG-002', 'Sample Diamond Pendant',  'Diamond',         3.500,  3.400, 2, 0.580, 'G', 'VS1', 12,  0.250, ''],
         // PJWS (Antique): includes stone weight
-        ['AG-003', 'Sample PJWS Kundan Set',  'PJWS Jewellery',  18.000, 14.500, 1, '',    '',  '',    '', 4.200],
+        ['AG-003', 'Sample PJWS Kundan Set',  'PJWS Jewellery',  18.000, 14.500, 1, '',    '',  '',    '',  '',    4.200],
     ];
     /* Build CSV with header row + samples. Easy on both sides — Excel
      * imports CSV directly, and we avoid pulling in an Excel writer. */
