@@ -1,0 +1,199 @@
+/* ───────────────────────────────────────────────────────────────────────
+   Vendor service — CRUD for vendors.accounts.
+
+   Modelled on user.service.js: bcrypt password hashing, schema-qualified
+   inserts, schema-aware DML via search_path. Password hashes are NEVER
+   returned to clients — controllers use serializeVendor() to strip.
+   ─────────────────────────────────────────────────────────────────── */
+
+import bcrypt from 'bcryptjs';
+import { pool } from '../config/db.js';
+
+const EMAIL_RE  = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MOBILE_RE = /^\+?[0-9\s\-()]{8,20}$/;  // permissive: spaces, hyphens, +country allowed
+
+/** Strip password_hash before sending vendor row to client. */
+export const serializeVendor = (v) => {
+    if (!v) return null;
+    const { password_hash: _pwd, ...rest } = v;
+    return rest;
+};
+
+const validateVendorInput = (data, { isUpdate = false } = {}) => {
+    const errors = [];
+    if (!data.vendor_name || !String(data.vendor_name).trim())
+        errors.push('Vendor Name is required.');
+    if (!data.contact_person || !String(data.contact_person).trim())
+        errors.push('Contact Person is required.');
+    if (!data.email || !EMAIL_RE.test(String(data.email).trim()))
+        errors.push('Valid Email is required.');
+    if (!data.mobile || !MOBILE_RE.test(String(data.mobile).trim()))
+        errors.push('Valid Mobile Number is required.');
+
+    // Password is required on create; on update only if provided
+    if (!isUpdate) {
+        if (!data.password || String(data.password).length < 8)
+            errors.push('Password must be at least 8 characters.');
+    } else if (data.password) {
+        if (String(data.password).length < 8)
+            errors.push('Password must be at least 8 characters.');
+    }
+    if (data.password) {
+        if (!/[A-Z]/.test(data.password)) errors.push('Password must include an uppercase letter.');
+        if (!/[a-z]/.test(data.password)) errors.push('Password must include a lowercase letter.');
+        if (!/[0-9]/.test(data.password)) errors.push('Password must include a number.');
+    }
+    return errors;
+};
+
+/** PG unique-violation (23505) → 409 with friendly message. */
+const handleUniqueViolation = (err) => {
+    if (err?.code !== '23505') return err;
+    const detail = String(err.detail || '');
+    if (detail.includes('(email)'))  return Object.assign(new Error('A vendor with this email already exists.'),  { status: 409 });
+    if (detail.includes('(mobile)')) return Object.assign(new Error('A vendor with this mobile number already exists.'), { status: 409 });
+    return Object.assign(new Error('Duplicate value not allowed.'), { status: 409 });
+};
+
+/**
+ * Paginated vendor list.
+ * Filters (all optional):
+ *   q          — free text on vendor_name / contact_person / email / mobile
+ *   is_active  — 'true' | 'false' | both/neither = no filter
+ */
+export const listVendors = async ({
+    q = '', is_active = '',
+    limit = 20, offset = 0,
+} = {}) => {
+    const params = [];
+    const where  = [];
+
+    if (q) {
+        params.push(`%${q}%`);
+        const p = `$${params.length}`;
+        where.push(`(vendor_name ILIKE ${p} OR contact_person ILIKE ${p} OR email ILIKE ${p} OR mobile ILIKE ${p})`);
+    }
+    const actives = String(is_active || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (actives.length === 1) {
+        params.push(actives[0] === 'true');
+        where.push(`is_active = $${params.length}`);
+    }
+    const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+
+    const countSql = `SELECT COUNT(*)::int AS total FROM vendors.accounts ${w}`;
+    const dataSql  = `
+        SELECT id, vendor_name, contact_person, email, mobile, is_active,
+               last_login_at, created_at, updated_at
+          FROM vendors.accounts
+          ${w}
+         ORDER BY created_at DESC, id DESC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+
+    const [c, r] = await Promise.all([
+        pool.query(countSql, params),
+        pool.query(dataSql,  [...params, limit, offset]),
+    ]);
+
+    return { rows: r.rows, total: c.rows[0].total };
+};
+
+/** Single vendor by id (admin-side detail view). */
+export const findVendorById = async (id) => {
+    const r = await pool.query(
+        `SELECT id, vendor_name, contact_person, email, mobile, is_active,
+                last_login_at, created_at, updated_at
+           FROM vendors.accounts
+          WHERE id = $1
+          LIMIT 1`,
+        [id],
+    );
+    return r.rows[0] || null;
+};
+
+/** Create a vendor. `actor` = { account_type, sub } from req.user. */
+export const createVendor = async (data, actor) => {
+    const errs = validateVendorInput(data);
+    if (errs.length) throw Object.assign(new Error(errs.join(' ')), { status: 422, errors: errs });
+
+    const hash = await bcrypt.hash(data.password, 12);
+    try {
+        const { rows } = await pool.query(
+            `INSERT INTO vendors.accounts
+                 (vendor_name, contact_person, email, mobile, password_hash,
+                  is_active, created_by_type, created_by_id,
+                  updated_by_type, updated_by_id)
+             VALUES ($1, $2, LOWER($3), $4, $5, $6, $7, $8, $7, $8)
+             RETURNING id, vendor_name, contact_person, email, mobile, is_active,
+                       last_login_at, created_at, updated_at`,
+            [
+                String(data.vendor_name).trim(),
+                String(data.contact_person).trim(),
+                String(data.email).trim(),
+                String(data.mobile).trim(),
+                hash,
+                data.is_active !== false,
+                actor?.account_type || null,
+                actor?.sub || null,
+            ],
+        );
+        return rows[0];
+    } catch (err) {
+        throw handleUniqueViolation(err);
+    }
+};
+
+/** Update vendor fields. Password change is optional (only if provided). */
+export const updateVendor = async (id, data, actor) => {
+    const errs = validateVendorInput(data, { isUpdate: true });
+    if (errs.length) throw Object.assign(new Error(errs.join(' ')), { status: 422, errors: errs });
+
+    const passwordHash = data.password ? await bcrypt.hash(data.password, 12) : null;
+
+    try {
+        const { rows } = await pool.query(
+            `UPDATE vendors.accounts SET
+                 vendor_name     = $1,
+                 contact_person  = $2,
+                 email           = LOWER($3),
+                 mobile          = $4,
+                 is_active       = COALESCE($5, is_active),
+                 password_hash   = COALESCE($6, password_hash),
+                 updated_by_type = $7,
+                 updated_by_id   = $8,
+                 updated_at      = NOW()
+              WHERE id = $9
+          RETURNING id, vendor_name, contact_person, email, mobile, is_active,
+                    last_login_at, created_at, updated_at`,
+            [
+                String(data.vendor_name).trim(),
+                String(data.contact_person).trim(),
+                String(data.email).trim(),
+                String(data.mobile).trim(),
+                data.is_active,
+                passwordHash,
+                actor?.account_type || null,
+                actor?.sub || null,
+                id,
+            ],
+        );
+        return rows[0] || null;
+    } catch (err) {
+        throw handleUniqueViolation(err);
+    }
+};
+
+/** Soft-deactivate (preserves history). Hard-delete is not exposed. */
+export const setVendorActive = async (id, isActive, actor) => {
+    const { rows } = await pool.query(
+        `UPDATE vendors.accounts SET
+             is_active       = $1,
+             updated_by_type = $2,
+             updated_by_id   = $3,
+             updated_at      = NOW()
+          WHERE id = $4
+      RETURNING id, vendor_name, contact_person, email, mobile, is_active,
+                last_login_at, created_at, updated_at`,
+        [!!isActive, actor?.account_type || null, actor?.sub || null, id],
+    );
+    return rows[0] || null;
+};

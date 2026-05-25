@@ -1,7 +1,8 @@
 /* ───────────────────────────────────────────────────────────────────────
    Account service — the single source of truth for "who is this person?".
-   It queries the admins table first, then employees.  No hardcoded
-   fallbacks live anywhere in this file.
+   It queries the admins table first, then employees, then vendors.
+   Vendors are external suppliers — same JWT, but role='vendor' so the
+   ProtectedRoute / Sidebar can route them to a vendor-only shell.
    ─────────────────────────────────────────────────────────────────── */
 
 import { pool } from '../config/db.js';
@@ -12,6 +13,7 @@ const ROLE_DISPLAY = {
     branch_manager: 'Branch Manager',
     manager:        'Manager',
     user:           'User',
+    vendor:         'Vendor',
 };
 
 const ADMIN_SELECT = `
@@ -45,6 +47,26 @@ const EMPLOYEE_SELECT = `
       FROM employees em
  LEFT JOIN branches  b ON b.id = em.branch_id`;
 
+/* Vendor table has its own shape. Map to the same shared shape so the
+   rest of the auth pipeline (markLastLogin, audit, JWT signing, /me)
+   works without if-vendor branching everywhere. */
+const VENDOR_SELECT = `
+    SELECT v.id,
+           v.vendor_name      AS full_name,
+           v.email,
+           v.password_hash,
+           'vendor'::text     AS role,
+           v.is_active,
+           NULL::int          AS branch_id,
+           NULL::int[]        AS branch_ids,
+           NULL::text         AS branch_code,
+           NULL::text         AS branch_name,
+           NULL::text         AS emp_code,
+           v.contact_person,
+           v.mobile,
+           'vendor'::text     AS account_type
+      FROM vendors.accounts v`;
+
 /** Strip password_hash + decorate with role_display before sending to clients. */
 export const serializeAccount = (acc) => {
     if (!acc) return null;
@@ -52,7 +74,7 @@ export const serializeAccount = (acc) => {
     return { ...rest, role_display: ROLE_DISPLAY[acc.role] || acc.role };
 };
 
-/** Find by login identifier — email (admins or employees) OR emp_code (employees only). */
+/** Find by login identifier — email (admins/employees/vendors) OR emp_code (employees only). */
 export const findAccountByIdentifier = async (identifier) => {
     const id = String(identifier || '').trim();
     if (!id) return null;
@@ -66,6 +88,9 @@ export const findAccountByIdentifier = async (identifier) => {
 
         const e = await pool.query(`${EMPLOYEE_SELECT} WHERE LOWER(em.email) = $1 LIMIT 1`, [lc]);
         if (e.rowCount) return e.rows[0];
+
+        const v = await pool.query(`${VENDOR_SELECT} WHERE LOWER(v.email) = $1 LIMIT 1`, [lc]);
+        if (v.rowCount) return v.rows[0];
         return null;
     }
 
@@ -75,7 +100,7 @@ export const findAccountByIdentifier = async (identifier) => {
     return e.rowCount ? e.rows[0] : null;
 };
 
-/** Find by email only (for forgot-password — admins or employees). */
+/** Find by email only (for login + forgot-password — admins/employees/vendors). */
 export const findAccountByEmail = async (email) => {
     const lc = String(email || '').toLowerCase().trim();
     if (!lc) return null;
@@ -84,7 +109,10 @@ export const findAccountByEmail = async (email) => {
     if (a.rowCount) return a.rows[0];
 
     const e = await pool.query(`${EMPLOYEE_SELECT} WHERE LOWER(em.email) = $1 LIMIT 1`, [lc]);
-    return e.rowCount ? e.rows[0] : null;
+    if (e.rowCount) return e.rows[0];
+
+    const v = await pool.query(`${VENDOR_SELECT} WHERE LOWER(v.email) = $1 LIMIT 1`, [lc]);
+    return v.rowCount ? v.rows[0] : null;
 };
 
 /** Fetch a known account by (account_type, id) — used for /me + reset-password. */
@@ -97,11 +125,22 @@ export const findAccountById = async (accountType, id) => {
         const r = await pool.query(`${EMPLOYEE_SELECT} WHERE em.id = $1 LIMIT 1`, [id]);
         return r.rowCount ? r.rows[0] : null;
     }
+    if (accountType === 'vendor') {
+        const r = await pool.query(`${VENDOR_SELECT} WHERE v.id = $1 LIMIT 1`, [id]);
+        return r.rowCount ? r.rows[0] : null;
+    }
     return null;
 };
 
 /** Update password_hash for the right table. */
 export const updatePassword = async (accountType, id, passwordHash) => {
+    if (accountType === 'vendor') {
+        await pool.query(
+            `UPDATE vendors.accounts SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
+            [passwordHash, id],
+        );
+        return;
+    }
     const table = accountType === 'admin' ? 'admins' : 'employees';
     await pool.query(
         `UPDATE ${table} SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
@@ -111,6 +150,10 @@ export const updatePassword = async (accountType, id, passwordHash) => {
 
 /** Record a successful login timestamp. */
 export const markLastLogin = async (accountType, id) => {
+    if (accountType === 'vendor') {
+        await pool.query(`UPDATE vendors.accounts SET last_login_at = NOW() WHERE id = $1`, [id]);
+        return;
+    }
     const table = accountType === 'admin' ? 'admins' : 'employees';
     await pool.query(`UPDATE ${table} SET last_login_at = NOW() WHERE id = $1`, [id]);
 };

@@ -14,6 +14,7 @@ const run = async () => {
         'payments-schema.sql',
         'payments-views.sql',
         'crm-schema.sql',
+        'vendors-schema.sql',       // vendor module: accounts, products, orders, audit
     ];
     for (const f of files) {
         const fullPath = path.join(__dirname, f);

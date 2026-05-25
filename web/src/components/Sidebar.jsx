@@ -130,6 +130,28 @@ const NAV = [
         icon: IconReports,
         rolesOnly: ['super_admin'],
     },
+    {
+        type: 'group',
+        label: 'Vendors',
+        icon: IconBox,
+        match: '/vendors',
+        rolesOnly: ['super_admin', 'admin', 'branch_manager'],
+        children: [
+            { type: 'item', to: '/vendors/list', label: 'Vendor List', icon: IconLayers },
+        ],
+    },
+];
+
+/* Vendor-only NAV — replaces the staff NAV entirely when user.role === 'vendor'.
+   They never see admin/sales/stock/etc. screens. Add-product, bulk upload,
+   orders-received and order-history items land here in Phase 3-6. */
+const VENDOR_NAV = [
+    {
+        type: 'item',
+        to: '/vendor/dashboard',
+        label: 'Dashboard',
+        icon: IconGrid,
+    },
 ];
 
 // Does the current path match a group's `match` (string OR array of strings)?
@@ -160,9 +182,10 @@ const FLYOUT_GRACE_MS = 180;
 
 export const Sidebar = ({ open, onClose, onToggle, user }) => {
     const loc = useLocation();
+    const activeNav = user?.role === 'vendor' ? VENDOR_NAV : NAV;
     const routeGroups = useMemo(
-        () => computeRouteOpen(NAV, loc.pathname),
-        [loc.pathname],
+        () => computeRouteOpen(activeNav, loc.pathname),
+        [activeNav, loc.pathname],
     );
 
     const [openGroups, setOpenGroups] = useState(routeGroups);
@@ -328,7 +351,7 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
                 </div>
 
                 <nav className="sb-nav">
-                    {NAV.map((n) => renderNode(n, 0))}
+                    {activeNav.map((n) => renderNode(n, 0))}
                 </nav>
 
                 <div className="sb-foot">

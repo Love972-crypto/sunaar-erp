@@ -29,11 +29,17 @@ import CrmNonConversion from './pages/crm/CrmNonConversion.jsx';
 import CrmReturns       from './pages/crm/CrmReturns.jsx';
 import Customer360      from './pages/crm/Customer360.jsx';
 
+import VendorsList      from './pages/vendors/VendorsList.jsx';
+import VendorDashboard  from './pages/vendors/VendorDashboard.jsx';
+
 import { AppShell }       from './components/AppShell.jsx';
 import { ProtectedRoute } from './components/ProtectedRoute.jsx';
 
 const ALL_ROLES    = ['super_admin', 'admin', 'branch_manager', 'manager', 'user'];
+const STAFF_ROLES  = ALL_ROLES;            // alias — vendors are explicitly OUT
 const PRIV_ROLES   = ['super_admin', 'admin'];
+const VENDOR_MANAGE_ROLES = ['super_admin', 'admin', 'branch_manager'];
+const VENDOR_ONLY  = ['vendor'];
 
 export default function App() {
     return (
@@ -44,9 +50,11 @@ export default function App() {
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="/unauthorized"    element={<Unauthorized />} />
 
-            {/* Everything below requires auth — sidebar shell wraps them */}
+            {/* Everything below requires auth — sidebar shell wraps them.
+               Vendors are explicitly excluded from STAFF_ROLES; their own
+               shell lives under /vendor/* below. */}
             <Route element={
-                <ProtectedRoute roles={ALL_ROLES}>
+                <ProtectedRoute roles={STAFF_ROLES}>
                     <AppShell />
                 </ProtectedRoute>
             }>
@@ -130,6 +138,26 @@ export default function App() {
                 <Route path="/payments"            element={<Navigate to="/payments/dashboard" replace />}/>
                 <Route path="/payments/:view"      element={
                     <ProtectedRoute><PaymentMethodPage /></ProtectedRoute>
+                }/>
+
+                {/* Vendors — Super Admin / Admin / Branch Manager only. */}
+                <Route path="/vendors"           element={<Navigate to="/vendors/list" replace />} />
+                <Route path="/vendors/list"      element={
+                    <ProtectedRoute roles={VENDOR_MANAGE_ROLES}><VendorsList /></ProtectedRoute>
+                }/>
+            </Route>
+
+            {/* Vendor-only shell — completely separate routes from staff.
+               Phase 2: dashboard only. Phase 3+ adds /vendor/products,
+               /vendor/products/new, /vendor/orders, etc. */}
+            <Route element={
+                <ProtectedRoute roles={VENDOR_ONLY}>
+                    <AppShell />
+                </ProtectedRoute>
+            }>
+                <Route path="/vendor"            element={<Navigate to="/vendor/dashboard" replace />} />
+                <Route path="/vendor/dashboard"  element={
+                    <ProtectedRoute roles={VENDOR_ONLY}><VendorDashboard /></ProtectedRoute>
                 }/>
             </Route>
 

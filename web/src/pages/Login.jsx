@@ -17,17 +17,19 @@ const validate = ({ email, password }) => {
     return errors;
 };
 
+const homeForRole = (role) => (role === 'vendor' ? '/vendor/dashboard' : '/dashboard');
+
 export const Login = () => {
     const { user, login } = useAuth();
     const navigate = useNavigate();
     const loc = useLocation();
-    const from = loc.state?.from?.pathname || '/dashboard';
+    const fromState = loc.state?.from?.pathname;
 
     const [form, setForm]     = useState({ email: '', password: '' });
     const [errors, setErrors] = useState({});
     const [busy, setBusy]     = useState(false);
 
-    if (user) return <Navigate to="/dashboard" replace />;
+    if (user) return <Navigate to={homeForRole(user.role)} replace />;
 
     const onChange = (k) => (value) => {
         setForm((f) => ({ ...f, [k]: value }));
@@ -44,7 +46,8 @@ export const Login = () => {
         try {
             const u = await login(form);
             toast.success(`Welcome, ${u.full_name.split(' ')[0]}`);
-            navigate(from, { replace: true });
+            const dest = fromState || homeForRole(u.role);
+            navigate(dest, { replace: true });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Sign-in failed. Try again.'));
         } finally {

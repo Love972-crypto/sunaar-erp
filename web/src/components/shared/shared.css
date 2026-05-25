@@ -3857,6 +3857,11 @@
 }
 
 .stock-matrix-page .ng-stack-2col {
+    /* display:grid is REQUIRED here — parent `.ng-stack` sets flex column,
+       which would otherwise stack Stock (left) and Sales (right) cols
+       top-to-bottom. Without this explicit override grid-template-columns
+       is silently ignored. */
+    display: grid;
     grid-template-columns: repeat(2, minmax(var(--norm-matrix-side), 1fr));
     gap: var(--space-2);
     min-width: var(--norm-matrix-cell);
@@ -3890,9 +3895,11 @@
 }
 
 .stock-matrix-page .ng-stack-2col .ng-row-label {
+    display: block;             /* span → block so text-align takes full row width */
     font-size: var(--fs-label);
     letter-spacing: 0;
     color: var(--text-muted);
+    text-align: center;
 }
 
 .stock-matrix-page .ng-stack-2col .ng-row-value {
@@ -3921,11 +3928,148 @@
     background: color-mix(in srgb, var(--text-muted) 7%, var(--surface));
 }
 
+/* Compact icon-only action button (Hidden toggle / Save / Reload / Edit /
+   Add Slab / Add MFG Type) used in norm-matrix toolbars. Always icon-only
+   on every viewport — the text label is hidden visually but kept in the
+   DOM for screen readers + tooltip fallback. A green count pill anchors
+   to the top-right corner inside the button bounds (not floating
+   outside) so it stays close to the icon no matter how the parent grid
+   resizes the button. */
+/* Force a true 38×38 square. The selectors include `body` and the page
+   wrapper so we win the specificity fight against the 4 conflicting
+   rules in globals.css that try to size icon-actions at 42px / 44px /
+   88px depending on breakpoint. Once those legacy rules are removed
+   this whole block can drop back to a plain `.norm-icon-action {…}`. */
+body .stock-norms-page .norms-main-actions .norm-icon-action,
+body .stock-matrix-page .norms-main-actions .norm-icon-action,
+.norm-icon-action {
+    position: relative;
+    flex: 0 0 38px !important;
+    width: 38px !important;
+    min-width: 38px !important;
+    max-width: 38px !important;
+    height: 38px !important;
+    min-height: 38px !important;
+    max-height: 38px !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 0 !important;
+    white-space: nowrap !important;
+    border-radius: 10px !important;
+}
+
+body .stock-norms-page .norms-main-actions .norm-icon-action svg,
+body .stock-matrix-page .norms-main-actions .norm-icon-action svg,
+.norm-icon-action svg {
+    width: 14px !important;
+    height: 14px !important;
+    flex: 0 0 14px !important;
+}
+
+/* The norm toolbar in responsive-system.css becomes a 2-column grid at
+   tablet (768–1024px) and a 1-column grid at small mobile widths. With
+   icon buttons that's wasteful — each button sits at the left of a
+   huge column, leaving 100+px of empty space between Hidden and Reload.
+   Override to a tight flex layout so action buttons live shoulder-to-
+   shoulder regardless of viewport. */
+body .stock-norms-page .norms-main-actions,
+body .stock-matrix-page .norms-main-actions {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+    align-items: center !important;
+    grid-template-columns: none !important;
+}
+
+body .stock-norms-page .norms-main-actions > .norm-type-tabs,
+body .stock-matrix-page .norms-main-actions > .norm-type-tabs {
+    flex: 1 1 100% !important;
+    grid-column: auto !important;
+}
+
+body .stock-norms-page .norms-main-actions > .norms-date-picker,
+body .stock-matrix-page .norms-main-actions > .norms-date-picker {
+    flex: 0 1 200px !important;
+    width: auto !important;
+    max-width: 260px !important;
+    grid-column: auto !important;
+}
+
+/* Hide only the TEXT inside the label — not its absolute-positioned
+   children. clip-path on the label would also clip the count badge
+   inside it; we use font-size + text-indent collapse instead so the
+   badge remains fully visible at its absolute position. */
+.norm-icon-action .app-button__label {
+    font-size: 0;
+    line-height: 0;
+    text-indent: -9999px;
+    overflow: visible;
+}
+
+/* Standalone .norm-action-text wrapper (sr-only text for screen readers
+   only — visual hide via clip, no absolute descendants here). */
+.norm-icon-action .norm-action-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.norm-action-badge {
+    position: absolute;
+    /* Anchor to the button's top-right corner, then nudge half of the
+       badge OUT and half IN via translate. This is the classic
+       notification-pill pattern — the badge looks attached to the
+       corner instead of floating in space. */
+    top: 0;
+    right: 0;
+    transform: translate(35%, -35%);
+    transform-origin: top right;
+
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--emerald, #1f7a4a);
+    color: #fff;
+    border: 2px solid var(--surface, #fff);
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 10px;
+    font-weight: 900;
+    line-height: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    /* Reset parent label's text-indent + font-size which we use to hide
+       the button label text — without these the digit would either be
+       pushed off-screen or rendered at 0px. */
+    text-indent: 0;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+    z-index: 2;
+}
+
 .stock-matrix-page .ng-stack-2col .ng-row-value.ng-stack-act {
     color: var(--color-info);
     background: color-mix(in srgb, var(--color-blue-500) 11%, var(--surface));
     border-color: var(--norm-blue-border);
     box-shadow: inset 0 1px 0 var(--glass-rim-top);
+}
+
+/* Drill-down trigger inside the matrix uses .stock-metric-link globally,
+   which adds an underline. Inside this matrix cell we want a tile-style
+   button — no underline, full-width so the flex centering takes effect. */
+.stock-matrix-page .ng-stack-2col .ng-row-value.stock-metric-link,
+.stock-matrix-page .ng-stack-2col .ng-row-value.stock-metric-link:hover,
+.stock-matrix-page .ng-stack-2col .ng-row-value.stock-metric-link:focus-visible {
+    text-decoration: none;
+    width: 100%;
 }
 
 .stock-matrix-page .ng-stack-2col .ng-row-value.ng-stack-act:hover,
@@ -4037,7 +4181,9 @@
     }
 
     .stock-matrix-page .ng-stack-2col {
-        grid-template-columns: minmax(0, 1fr);
+        /* User explicitly wants Norm (left) and Sales (right) side-by-side
+           on every screen size — do not collapse to a single column. */
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         min-width: 13rem;
     }
 

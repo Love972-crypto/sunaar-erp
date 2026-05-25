@@ -448,7 +448,6 @@ export const StockCategoryNorms = () => {
                                 aria-label={showHidden ? 'Hide hidden products panel' : `Show hidden products (${hiddenProducts.length})`}
                                 title={showHidden ? 'Hide hidden products panel' : `Hidden (${hiddenProducts.length})`}
                             >
-                                {showHidden ? 'Hide panel' : `Hidden (${hiddenProducts.length})`}
                                 {!!hiddenProducts.length && <span className="norm-action-badge">{hiddenProducts.length}</span>}
                             </AppButton>
                             <AppButton
@@ -460,9 +459,8 @@ export const StockCategoryNorms = () => {
                                 loading={busy}
                                 aria-label="Reload norms"
                                 title="Reload"
-                            >
-                                Reload
-                            </AppButton>
+                            />
+
                             {/* Edit / Cancel / Save removed — matrix Norm is now AUTO
                                 (computed from Product Norms), no manual entry needed.
                                 To edit norms, use the Product Norms page. */}

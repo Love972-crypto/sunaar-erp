@@ -1480,7 +1480,6 @@ export const StockNorms = () => {
                                                         aria-label={activeSaving ? 'Saving norms' : `Save norms${activeDirty ? ` (${activeDirty})` : ''}`}
                                                         title={activeSaving ? 'Saving...' : `Save${activeDirty ? ` (${activeDirty})` : ''}`}
                                                     >
-                                                        {activeSaving ? 'Saving...' : `Save${activeDirty ? ` (${activeDirty})` : ''}`}
                                                         {!!activeDirty && <span className="norm-action-badge">{activeDirty}</span>}
                                                     </AppButton>
                                                 )}
