@@ -51,6 +51,156 @@ const fail = (res, err) => {
     res.status(status).json({ message, ...(errors ? { errors } : {}) });
 };
 
+const ADMIN_BRANCH_SCOPE_ROLES = new Set(['super_admin', 'admin']);
+
+const branchScopeSet = (user) => {
+    if (ADMIN_BRANCH_SCOPE_ROLES.has(user?.role)) return null;
+    return new Set([
+        ...(Array.isArray(user?.branch_ids) ? user.branch_ids : []),
+        ...(user?.branch_id ? [user.branch_id] : []),
+    ].map(Number).filter(Boolean));
+};
+
+const forbidden = (message) => Object.assign(new Error(message), { status: 403 });
+
+const assertNormBranchScope = (user, items = []) => {
+    const allowed = branchScopeSet(user);
+    if (allowed === null) return;
+    if (!allowed.size && items.length) {
+        throw forbidden('No branch access is assigned to this user.');
+    }
+    const invalid = items.find((it) => !allowed.has(Number(it?.branch_id)));
+    if (invalid) {
+        throw forbidden('You can edit norms only for assigned branches.');
+    }
+};
+
+const pruneBranchMap = (map, allowed) => {
+    if (!map || allowed === null) return map;
+    const out = {};
+    for (const [branchId, value] of Object.entries(map)) {
+        if (allowed.has(Number(branchId))) out[branchId] = value;
+    }
+    return out;
+};
+
+const pruneNestedBranchMap = (map, allowed) => {
+    if (!map || allowed === null) return map;
+    const out = {};
+    for (const [outerId, byBranch] of Object.entries(map)) {
+        out[outerId] = pruneBranchMap(byBranch, allowed);
+    }
+    return out;
+};
+
+const pruneTripleBranchMap = (map, allowed) => {
+    if (!map || allowed === null) return map;
+    const out = {};
+    for (const [outerId, midMap] of Object.entries(map)) {
+        out[outerId] = {};
+        for (const [midId, byBranch] of Object.entries(midMap || {})) {
+            out[outerId][midId] = pruneBranchMap(byBranch, allowed);
+        }
+    }
+    return out;
+};
+
+const addTotals = (target, source = {}, keys) => {
+    for (const key of keys) target[key] = (target[key] || 0) + (Number(source?.[key]) || 0);
+};
+
+const sumNestedNumbers = (map = {}) => {
+    const byOuter = {};
+    const byBranch = {};
+    let grand = 0;
+    for (const [outerId, branchMap] of Object.entries(map || {})) {
+        for (const [branchId, value] of Object.entries(branchMap || {})) {
+            const n = Number(value) || 0;
+            byOuter[outerId] = (byOuter[outerId] || 0) + n;
+            byBranch[branchId] = (byBranch[branchId] || 0) + n;
+            grand += n;
+        }
+    }
+    return { byBranch, bySlab: byOuter, grand };
+};
+
+const sumNestedMetrics = (map = {}, keys) => {
+    const byOuter = {};
+    const byBranch = {};
+    const grand = Object.fromEntries(keys.map((key) => [key, 0]));
+    for (const [outerId, branchMap] of Object.entries(map || {})) {
+        for (const [branchId, metric] of Object.entries(branchMap || {})) {
+            byOuter[outerId] ??= Object.fromEntries(keys.map((key) => [key, 0]));
+            byBranch[branchId] ??= Object.fromEntries(keys.map((key) => [key, 0]));
+            addTotals(byOuter[outerId], metric, keys);
+            addTotals(byBranch[branchId], metric, keys);
+            addTotals(grand, metric, keys);
+        }
+    }
+    return { byBranch, bySlab: byOuter, grand };
+};
+
+const sumMfgSales = (map = {}) => {
+    const keys = ['count', 'qty', 'netWeight', 'carat'];
+    const byMfg = {};
+    const byMfgSlab = {};
+    const byMfgBranch = {};
+    const grand = Object.fromEntries(keys.map((key) => [key, 0]));
+    for (const [mfgId, slabMap] of Object.entries(map || {})) {
+        for (const [slabId, branchMap] of Object.entries(slabMap || {})) {
+            for (const [branchId, metric] of Object.entries(branchMap || {})) {
+                byMfg[mfgId] ??= Object.fromEntries(keys.map((key) => [key, 0]));
+                (byMfgSlab[mfgId] ??= {})[slabId] ??= Object.fromEntries(keys.map((key) => [key, 0]));
+                (byMfgBranch[mfgId] ??= {})[branchId] ??= Object.fromEntries(keys.map((key) => [key, 0]));
+                addTotals(byMfg[mfgId], metric, keys);
+                addTotals(byMfgSlab[mfgId][slabId], metric, keys);
+                addTotals(byMfgBranch[mfgId][branchId], metric, keys);
+                addTotals(grand, metric, keys);
+            }
+        }
+    }
+    return { byMfg, byMfgSlab, byMfgBranch, grand };
+};
+
+const filterNormGridToBranchScope = (user, grid) => {
+    const allowed = branchScopeSet(user);
+    if (!grid || allowed === null) return grid;
+
+    const out = {
+        ...grid,
+        branches: Array.isArray(grid.branches)
+            ? grid.branches.filter((branch) => allowed.has(Number(branch.id)))
+            : grid.branches,
+    };
+    const isMfgGrid = Array.isArray(grid.mfgTypes);
+
+    if (grid.values) out.values = isMfgGrid
+        ? pruneTripleBranchMap(grid.values, allowed)
+        : pruneNestedBranchMap(grid.values, allowed);
+    if (grid.productVals) out.productVals = pruneNestedBranchMap(grid.productVals, allowed);
+    if (grid.norms) out.norms = pruneNestedBranchMap(grid.norms, allowed);
+    if (grid.autoNorms) out.autoNorms = pruneNestedBranchMap(grid.autoNorms, allowed);
+    if (grid.actuals) out.actuals = isMfgGrid
+        ? pruneTripleBranchMap(grid.actuals, allowed)
+        : pruneNestedBranchMap(grid.actuals, allowed);
+    if (grid.actualsWeight) out.actualsWeight = pruneTripleBranchMap(grid.actualsWeight, allowed);
+    if (grid.actualMetrics) out.actualMetrics = pruneNestedBranchMap(grid.actualMetrics, allowed);
+    if (grid.sales3m) out.sales3m = pruneNestedBranchMap(grid.sales3m, allowed);
+    if (grid.sales) out.sales = isMfgGrid
+        ? pruneTripleBranchMap(grid.sales, allowed)
+        : pruneNestedBranchMap(grid.sales, allowed);
+    if (grid.avgWeight) out.avgWeight = isMfgGrid
+        ? pruneTripleBranchMap(grid.avgWeight, allowed)
+        : pruneNestedBranchMap(grid.avgWeight, allowed);
+
+    if (out.actualsTotals && out.actuals) out.actualsTotals = sumNestedNumbers(out.actuals);
+    if (out.actualMetricTotals && out.actualMetrics) out.actualMetricTotals = sumNestedMetrics(out.actualMetrics, ['pcs', 'netWeight', 'carat']);
+    if (out.sales3mTotals && out.sales3m) out.sales3mTotals = sumNestedMetrics(out.sales3m, ['count', 'qty', 'netWeight', 'carat']);
+    if (out.salesTotals && out.sales && isMfgGrid) out.salesTotals = sumMfgSales(out.sales);
+
+    return out;
+};
+
 // ═══════════════════════════════════════════════════════════════════════
 //   Dashboard
 // ═══════════════════════════════════════════════════════════════════════
@@ -111,8 +261,13 @@ export const listBranches = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
-export const lookupBranches = async (_req, res) => {
-    try { ok(res, { branches: await branchSvc.listAllBranches() }); }
+export const lookupBranches = async (req, res) => {
+    try {
+        const branchIds = ['super_admin', 'admin'].includes(req.user?.role)
+            ? null
+            : (Array.isArray(req.user?.branch_ids) ? req.user.branch_ids : []);
+        ok(res, { branches: await branchSvc.listAllBranches({ ids: branchIds }) });
+    }
     catch (err) { fail(res, err); }
 };
 
@@ -446,7 +601,7 @@ export const getNormGrid = async (req, res) => {
     try {
         const grid = await normSvc.getProductGrid(req.params.id, req.query.date);
         if (!grid) return res.status(404).json({ message: 'Product not found.' });
-        ok(res, grid);
+        ok(res, filterNormGridToBranchScope(req.user, grid));
     } catch (err) { fail(res, err); }
 };
 
@@ -478,6 +633,7 @@ export const deleteNormSlab = async (req, res) => {
 export const saveNormValues = async (req, res) => {
     try {
         const items = Array.isArray(req.body) ? req.body : req.body?.values;
+        assertNormBranchScope(req.user, items || []);
         const r = await normSvc.upsertValues(items || []);
         ok(res, r);
     } catch (err) { fail(res, err); }
@@ -487,7 +643,7 @@ export const saveNormValues = async (req, res) => {
 export const getCategoryNormGrid = async (req, res) => {
     try {
         const grid = await normSvc.getCategoryGrid(req.params.main, req.query.date, req.query.norm_type);
-        ok(res, grid);
+        ok(res, filterNormGridToBranchScope(req.user, grid));
     } catch (err) { fail(res, err); }
 };
 
@@ -496,7 +652,7 @@ export const getMfgTypeGrid = async (req, res) => {
     try {
         const grid = await normSvc.getMfgTypeGrid(req.params.productId, req.query.date);
         if (!grid) return res.status(404).json({ message: 'Product not found.' });
-        ok(res, grid);
+        ok(res, filterNormGridToBranchScope(req.user, grid));
     } catch (err) { fail(res, err); }
 };
 
@@ -508,6 +664,7 @@ export const listMfgTypeSuggestions = async (req, res) => {
 export const saveMfgValues = async (req, res) => {
     try {
         const items = Array.isArray(req.body) ? req.body : req.body?.values;
+        assertNormBranchScope(req.user, items || []);
         ok(res, await normSvc.saveMfgValues(items || []));
     } catch (err) { fail(res, err); }
 };
@@ -515,6 +672,7 @@ export const saveMfgValues = async (req, res) => {
 export const saveCategoryNormValues = async (req, res) => {
     try {
         const items = Array.isArray(req.body) ? req.body : req.body?.values;
+        assertNormBranchScope(req.user, items || []);
         const r = await normSvc.saveCategoryValues(items || []);
         ok(res, r);
     } catch (err) { fail(res, err); }

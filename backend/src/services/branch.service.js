@@ -51,9 +51,21 @@ export const branchFacets = async () => {
     };
 };
 
-export const listAllBranches = async () => {
+export const listAllBranches = async ({ ids = null } = {}) => {
+    const branchIds = Array.isArray(ids) ? ids.map(Number).filter(Boolean) : [];
+    const params = [];
+    let scope = '';
+    if (ids !== null && !branchIds.length) {
+        scope = 'AND 1=0';
+    } else if (branchIds.length) {
+        params.push(branchIds);
+        scope = `AND id = ANY($1::int[])`;
+    }
     const { rows } = await pool.query(
-        `SELECT id, code, name, city FROM branches WHERE is_active = true ORDER BY name ASC`,
+        `SELECT id, code, name, city FROM branches
+          WHERE is_active = true ${scope}
+          ORDER BY name ASC`,
+        params,
     );
     return rows;
 };

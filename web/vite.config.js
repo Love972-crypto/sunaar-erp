@@ -11,6 +11,12 @@ export default defineConfig({
                 target: 'http://localhost:5000',
                 changeOrigin: true,
             },
+            /* Vendor product photos live under <backend>/uploads/...
+               Proxy this so img src works on the vite dev origin. */
+            '/uploads': {
+                target: 'http://localhost:5000',
+                changeOrigin: true,
+            },
         },
     },
     build: {

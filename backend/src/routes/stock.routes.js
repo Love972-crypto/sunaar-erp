@@ -6,9 +6,9 @@ const router = Router();
 
 // All stock endpoints require login.  Any authenticated role can view —
 // controllers scope the data to req.user.branch_ids for non-admin roles
-// so a branch_manager / manager / user sees only their branches.
+// so branch-scoped roles see only their assigned branches.
 router.use(requireAuth);
-const allow = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
+const allow = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'inventory', 'user');
 
 router.get('/summary',            allow, ctrl.summary);
 router.get('/overview-insights',  allow, ctrl.overview);

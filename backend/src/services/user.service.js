@@ -11,12 +11,13 @@ import bcrypt from 'bcryptjs';
 import { pool } from '../config/db.js';
 
 const ADMIN_ROLES = new Set(['super_admin', 'admin']);
-const EMP_ROLES   = new Set(['branch_manager', 'manager', 'user']);
+const EMP_ROLES   = new Set(['branch_manager', 'manager', 'user', 'inventory']);
 const ROLE_DISPLAY = {
     super_admin:    'Super Admin',
     admin:          'Admin',
     branch_manager: 'Branch Manager',
     manager:        'Manager',
+    inventory:      'Inventory',
     user:           'User',
 };
 

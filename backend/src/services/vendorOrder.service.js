@@ -1,0 +1,658 @@
+/* ───────────────────────────────────────────────────────────────────────
+   Vendor order service — cart creation, send to vendor, vendor
+   confirm/reject, manager cancel/complete.
+
+   Status flow (single source of truth in DB CHECK constraint):
+     draft_cart → sent_to_vendor → confirmed_by_vendor → completed
+                                ↘ rejected_by_vendor
+     draft_cart → cancelled_by_manager
+     sent_to_vendor → cancelled_by_manager
+
+   Every status transition writes a row to vendors.order_status_history
+   for the timeline view (Phase 7).
+   ─────────────────────────────────────────────────────────────────── */
+
+import { pool } from '../config/db.js';
+
+const STATUS_DISPLAY = {
+    draft_cart:           'Draft Cart',
+    sent_to_vendor:       'Sent to Vendor',
+    confirmed_by_vendor:  'Confirmed',
+    rejected_by_vendor:   'Rejected by Vendor',
+    cancelled_by_manager: 'Cancelled',
+    completed:            'Completed',
+};
+
+const fail = (status, message) => Object.assign(new Error(message), { status });
+
+const ADMIN_ROLES = new Set(['super_admin', 'admin']);
+
+const branchIdsForActor = (actor) => (
+    Array.isArray(actor?.branch_ids)
+        ? actor.branch_ids.map(Number).filter(Boolean)
+        : []
+);
+
+const isAdminActor = (actor) => ADMIN_ROLES.has(actor?.role);
+
+const resolveOrderBranchId = ({ requestedBranchId, actor }) => {
+    const requested = Number(requestedBranchId);
+    const hasRequested = Number.isFinite(requested) && requested > 0;
+
+    if (isAdminActor(actor)) return hasRequested ? requested : null;
+
+    const allowed = branchIdsForActor(actor);
+    if (!allowed.length) throw fail(403, 'No branch access is assigned to this account.');
+
+    if (hasRequested) {
+        if (allowed.includes(requested)) return requested;
+        throw fail(403, 'You do not have access to this branch.');
+    }
+
+    if (allowed.length === 1) return allowed[0];
+    throw fail(422, 'Select a branch for this order.');
+};
+
+const appendBranchScope = ({ actor, alias = 'o', params }) => {
+    if (isAdminActor(actor)) return '';
+
+    const allowed = branchIdsForActor(actor);
+    if (!allowed.length) return 'AND 1=0';
+
+    params.push(allowed);
+    return `AND ${alias}.branch_id = ANY($${params.length}::int[])`;
+};
+
+const assertOrderBranchAccess = (order, actor) => {
+    if (isAdminActor(actor)) return;
+    const allowed = branchIdsForActor(actor);
+    if (!allowed.includes(Number(order?.branch_id))) {
+        throw fail(404, 'Order not found.');
+    }
+};
+
+/** Generate a human-friendly order number: VO-YYYYMM-#### */
+const nextOrderNo = async () => {
+    const ym = new Date().toISOString().slice(0, 7).replace('-', '');
+    const seq = await pool.query(
+        `SELECT COUNT(*)::int AS c FROM vendors.orders WHERE order_no LIKE $1`,
+        [`VO-${ym}-%`],
+    );
+    return `VO-${ym}-${String(seq.rows[0].c + 1).padStart(4, '0')}`;
+};
+
+const insertHistory = async (client, { orderId, fromStatus, toStatus, actor, remarks }) => {
+    await client.query(
+        `INSERT INTO vendors.order_status_history
+             (order_id, from_status, to_status, actor_type, actor_id, actor_name, remarks)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+            orderId,
+            fromStatus || null,
+            toStatus,
+            actor?.account_type || 'system',
+            actor?.sub || null,
+            actor?.full_name || null,
+            remarks || null,
+        ],
+    );
+};
+
+const decorate = (row, items = []) => row && ({
+    ...row,
+    status_display: STATUS_DISPLAY[row.status] || row.status,
+    items,
+});
+
+/* ─── MANAGER SIDE ──────────────────────────────────────────────────── */
+
+/**
+ * Create a draft cart for a vendor. Accepts either:
+ *   { productIds: [1,2,3] }                        — legacy, qty defaults to 1
+ *   { items: [{ product_id, quantity }, ...] }     — explicit quantities
+ *
+ * Same product CAN be ordered repeatedly (no status lock). Each line
+ * item's `quantity` is validated against the product's `stock_pcs`.
+ */
+export const createCartForVendor = async ({ vendorId, productIds, items, branchId, actor, remarks }) => {
+    if (!vendorId) throw fail(422, 'vendor_id is required.');
+    const orderBranchId = resolveOrderBranchId({ requestedBranchId: branchId, actor });
+
+    /* Normalise to a single list of { product_id, quantity }. */
+    let lines = [];
+    if (Array.isArray(items) && items.length) {
+        lines = items
+            .map((it) => ({ product_id: Number(it.product_id), quantity: Math.max(1, Number(it.quantity || 1)) }))
+            .filter((it) => Number.isFinite(it.product_id) && it.product_id > 0);
+    } else if (Array.isArray(productIds) && productIds.length) {
+        lines = productIds.map(Number).filter(Boolean).map((id) => ({ product_id: id, quantity: 1 }));
+    }
+    if (!lines.length) throw fail(422, 'At least one product is required.');
+
+    const ids = [...new Set(lines.map((l) => l.product_id))];
+    const products = await pool.query(
+        `SELECT p.*, (SELECT file_path FROM vendors.product_photos
+                       WHERE product_id = p.id ORDER BY sort_order, id LIMIT 1) AS primary_photo
+           FROM vendors.products p
+          WHERE p.id = ANY($1::int[])`,
+        [ids],
+    );
+    if (products.rows.length !== ids.length)
+        throw fail(404, 'One or more products were not found.');
+    const productById = new Map(products.rows.map((p) => [p.id, p]));
+
+    for (const line of lines) {
+        const p = productById.get(line.product_id);
+        if (p.vendor_id !== Number(vendorId))
+            throw fail(422, `Product "${p.name}" does not belong to this vendor.`);
+        if (p.status !== 'approved')
+            throw fail(409, `Product "${p.name}" is "${p.status}" — only available products can be ordered.`);
+        const stock = Number(p.stock_pcs || 0);
+        if (line.quantity > stock)
+            throw fail(409, `Product "${p.name}" has only ${stock} pcs in stock — you asked for ${line.quantity}.`);
+    }
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const orderNo = await nextOrderNo();
+        const orderInsert = await client.query(
+            `INSERT INTO vendors.orders
+                 (order_no, vendor_id, branch_id, status, manager_remarks,
+                  created_by_type, created_by_id)
+             VALUES ($1, $2, $3, 'draft_cart', $4, $5, $6)
+          RETURNING *`,
+            [
+                orderNo, vendorId, orderBranchId,
+                remarks || null, actor?.account_type || null, actor?.sub || null,
+            ],
+        );
+        const order = orderInsert.rows[0];
+
+        for (const line of lines) {
+            const p = productById.get(line.product_id);
+            await client.query(
+                `INSERT INTO vendors.order_items
+                     (order_id, product_id, quantity,
+                      snapshot_name, snapshot_vendor_tag_id, snapshot_master_category,
+                      snapshot_gross_weight, snapshot_net_weight, snapshot_diamond_carat,
+                      snapshot_primary_photo)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+                [
+                    order.id, p.id, line.quantity,
+                    p.name, p.vendor_tag_id, p.master_category,
+                    p.gross_weight, p.net_weight, p.diamond_carat,
+                    p.primary_photo || null,
+                ],
+            );
+        }
+
+        const totalPcs = lines.reduce((sum, l) => sum + l.quantity, 0);
+        await insertHistory(client, {
+            orderId: order.id,
+            fromStatus: null,
+            toStatus: 'draft_cart',
+            actor,
+            remarks: `Cart created — ${lines.length} item(s), ${totalPcs} pcs.`,
+        });
+
+        await client.query('COMMIT');
+        return await getOrder(order.id, { actor });
+    } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+    } finally {
+        client.release();
+    }
+};
+
+export const sendOrderToVendor = async (id, { actor, remarks }) => {
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const cur = await client.query(`SELECT * FROM vendors.orders WHERE id = $1 FOR UPDATE`, [id]);
+        if (!cur.rowCount) throw fail(404, 'Order not found.');
+        const row = cur.rows[0];
+        assertOrderBranchAccess(row, actor);
+        if (row.status !== 'draft_cart')
+            throw fail(409, `Cannot send: order is "${STATUS_DISPLAY[row.status]}".`);
+
+        const upd = await client.query(
+            `UPDATE vendors.orders SET
+                 status = 'sent_to_vendor',
+                 sent_at = NOW(),
+                 manager_remarks = COALESCE($1, manager_remarks),
+                 updated_at = NOW()
+              WHERE id = $2
+          RETURNING *`,
+            [remarks || null, id],
+        );
+
+        /* Products stay 'approved' even when in active orders — same
+         * jewellery design can be ordered multiple times. Order tracking
+         * happens at the order_items level, not on product status. */
+
+        await insertHistory(client, {
+            orderId: id, fromStatus: row.status, toStatus: 'sent_to_vendor', actor, remarks,
+        });
+        await client.query('COMMIT');
+        return await getOrder(id, { actor });
+    } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+    } finally { client.release(); }
+};
+
+export const cancelOrder = async (id, { actor, remarks }) => {
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const cur = await client.query(`SELECT * FROM vendors.orders WHERE id = $1 FOR UPDATE`, [id]);
+        if (!cur.rowCount) throw fail(404, 'Order not found.');
+        const row = cur.rows[0];
+        assertOrderBranchAccess(row, actor);
+        if (!['draft_cart', 'sent_to_vendor'].includes(row.status))
+            throw fail(409, `Cannot cancel: order is "${STATUS_DISPLAY[row.status]}".`);
+
+        await client.query(
+            `UPDATE vendors.orders SET
+                 status = 'cancelled_by_manager',
+                 cancelled_at = NOW(),
+                 manager_remarks = COALESCE($1, manager_remarks),
+                 updated_at = NOW()
+              WHERE id = $2`,
+            [remarks || null, id],
+        );
+        /* No product status flip needed — products stay 'approved'. */
+
+        await insertHistory(client, {
+            orderId: id, fromStatus: row.status, toStatus: 'cancelled_by_manager', actor, remarks,
+        });
+        await client.query('COMMIT');
+        return await getOrder(id, { actor });
+    } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+    } finally { client.release(); }
+};
+
+export const completeOrder = async (id, { actor, remarks }) => {
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const cur = await client.query(`SELECT * FROM vendors.orders WHERE id = $1 FOR UPDATE`, [id]);
+        if (!cur.rowCount) throw fail(404, 'Order not found.');
+        const row = cur.rows[0];
+        assertOrderBranchAccess(row, actor);
+        if (row.status !== 'confirmed_by_vendor')
+            throw fail(409, `Cannot complete: order is "${STATUS_DISPLAY[row.status]}".`);
+
+        await client.query(
+            `UPDATE vendors.orders SET
+                 status = 'completed', completed_at = NOW(), updated_at = NOW()
+              WHERE id = $1`,
+            [id],
+        );
+        await insertHistory(client, {
+            orderId: id, fromStatus: row.status, toStatus: 'completed', actor, remarks,
+        });
+        await client.query('COMMIT');
+        return await getOrder(id, { actor });
+    } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+    } finally { client.release(); }
+};
+
+/* ─── VENDOR SIDE ───────────────────────────────────────────────────── */
+
+export const vendorConfirmOrder = async (id, { actor, remarks }) => {
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const cur = await client.query(`SELECT * FROM vendors.orders WHERE id = $1 FOR UPDATE`, [id]);
+        if (!cur.rowCount) throw fail(404, 'Order not found.');
+        const row = cur.rows[0];
+        if (row.vendor_id !== Number(actor?.sub))
+            throw fail(403, 'You can only confirm your own orders.');
+        if (row.status !== 'sent_to_vendor')
+            throw fail(409, `Cannot confirm: order is "${STATUS_DISPLAY[row.status]}".`);
+
+        await client.query(
+            `UPDATE vendors.orders SET
+                 status = 'confirmed_by_vendor',
+                 confirmed_at = NOW(),
+                 vendor_remarks = COALESCE($1, vendor_remarks),
+                 updated_at = NOW()
+              WHERE id = $2`,
+            [remarks || null, id],
+        );
+        await insertHistory(client, {
+            orderId: id, fromStatus: row.status, toStatus: 'confirmed_by_vendor', actor, remarks,
+        });
+        await client.query('COMMIT');
+        return await getOrder(id, { vendorId: actor?.sub });
+    } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+    } finally { client.release(); }
+};
+
+export const vendorRejectOrder = async (id, { actor, remarks }) => {
+    if (!remarks || !String(remarks).trim())
+        throw fail(422, 'A reject reason is required.');
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const cur = await client.query(`SELECT * FROM vendors.orders WHERE id = $1 FOR UPDATE`, [id]);
+        if (!cur.rowCount) throw fail(404, 'Order not found.');
+        const row = cur.rows[0];
+        if (row.vendor_id !== Number(actor?.sub))
+            throw fail(403, 'You can only reject your own orders.');
+        if (row.status !== 'sent_to_vendor')
+            throw fail(409, `Cannot reject: order is "${STATUS_DISPLAY[row.status]}".`);
+
+        await client.query(
+            `UPDATE vendors.orders SET
+                 status = 'rejected_by_vendor',
+                 rejected_at = NOW(),
+                 vendor_remarks = $1,
+                 updated_at = NOW()
+              WHERE id = $2`,
+            [String(remarks).trim(), id],
+        );
+        /* No product status flip — products stay 'approved' for re-order. */
+        await insertHistory(client, {
+            orderId: id, fromStatus: row.status, toStatus: 'rejected_by_vendor', actor, remarks,
+        });
+        await client.query('COMMIT');
+        return await getOrder(id, { vendorId: actor?.sub });
+    } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+    } finally { client.release(); }
+};
+
+/* ─── READ ──────────────────────────────────────────────────────────── */
+
+export const getOrder = async (id, { vendorId, actor } = {}) => {
+    const params = [id];
+    let where = 'o.id = $1';
+    if (vendorId) {
+        params.push(vendorId);
+        where += ' AND o.vendor_id = $2';
+    }
+    const branchScope = actor ? appendBranchScope({ actor, params }) : '';
+    const o = await pool.query(`
+        SELECT o.*, b.code AS branch_code, b.name AS branch_name,
+               v.vendor_name, v.contact_person, v.email AS vendor_email, v.mobile AS vendor_mobile
+          FROM vendors.orders o
+          JOIN vendors.accounts v ON v.id = o.vendor_id
+     LEFT JOIN core.branches b ON b.id = o.branch_id
+         WHERE ${where} ${branchScope}
+         LIMIT 1`, params);
+    if (!o.rowCount) return null;
+    const items = await pool.query(
+        `SELECT id, product_id, quantity,
+                snapshot_name, snapshot_vendor_tag_id, snapshot_master_category,
+                snapshot_gross_weight, snapshot_net_weight, snapshot_diamond_carat,
+                snapshot_primary_photo, added_at,
+                CASE WHEN snapshot_primary_photo IS NOT NULL
+                     THEN '/uploads/' || snapshot_primary_photo END AS primary_photo_url
+           FROM vendors.order_items
+          WHERE order_id = $1
+          ORDER BY id`,
+        [id],
+    );
+    return decorate(o.rows[0], items.rows);
+};
+
+export const listOrders = async ({
+    vendorId = null, q = '', status = '', date_from = '', date_to = '',
+    actor = null,
+    limit = 20, offset = 0,
+}) => {
+    const params = [];
+    const where = [];
+    if (vendorId) {
+        params.push(vendorId);
+        where.push(`o.vendor_id = $${params.length}`);
+    }
+    if (q) {
+        params.push(`%${q}%`);
+        const i = params.length;
+        where.push(`(o.order_no ILIKE $${i} OR v.vendor_name ILIKE $${i})`);
+    }
+    const statuses = String(status || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (statuses.length) {
+        params.push(statuses);
+        where.push(`o.status = ANY($${params.length})`);
+    }
+    if (date_from) {
+        params.push(date_from);
+        where.push(`o.created_at >= $${params.length}::date`);
+    }
+    if (date_to) {
+        params.push(date_to);
+        where.push(`o.created_at <  $${params.length}::date + interval '1 day'`);
+    }
+    const branchScope = actor ? appendBranchScope({ actor, params }).replace(/^AND\s+/, '') : '';
+    if (branchScope) where.push(branchScope);
+    const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+
+    const dataSql = `
+        SELECT o.id, o.order_no, o.vendor_id, v.vendor_name, v.contact_person,
+               o.branch_id, b.code AS branch_code, b.name AS branch_name,
+               o.status, o.manager_remarks, o.vendor_remarks,
+               o.created_at, o.sent_at, o.confirmed_at, o.rejected_at, o.cancelled_at, o.completed_at,
+               (SELECT COUNT(*)::int FROM vendors.order_items WHERE order_id = o.id) AS item_count
+          FROM vendors.orders o
+          JOIN vendors.accounts v ON v.id = o.vendor_id
+     LEFT JOIN core.branches b ON b.id = o.branch_id
+          ${w}
+         ORDER BY o.created_at DESC, o.id DESC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+    const countSql = `SELECT COUNT(*)::int AS total
+                        FROM vendors.orders o
+                        JOIN vendors.accounts v ON v.id = o.vendor_id
+                   LEFT JOIN core.branches b ON b.id = o.branch_id
+                        ${w}`;
+
+    const [c, r] = await Promise.all([
+        pool.query(countSql, params),
+        pool.query(dataSql, [...params, limit, offset]),
+    ]);
+
+    return {
+        rows: r.rows.map((row) => ({ ...row, status_display: STATUS_DISPLAY[row.status] || row.status })),
+        total: c.rows[0].total,
+    };
+};
+
+/**
+ * Order analytics for the Vendor Orders dashboard.
+ * Returns: status counts, top vendors, top categories, top branches,
+ * daily trend (created/sent/confirmed/completed), top products.
+ *
+ * Date filtering:
+ *   - If date_from / date_to provided → o.created_at filter is applied
+ *     to ALL queries (including the daily series).
+ *   - Else falls back to `days` rolling window.
+ *
+ * Scope: branch-bounded for non-admin actors. Optional `vendorId` filter
+ * is honoured for both admin and branch-scoped views.
+ */
+export const ordersAnalytics = async ({
+    actor = null, vendorId = null,
+    days = 30, dateFrom = '', dateTo = '',
+} = {}) => {
+    const params = [];
+    const where = [];
+    if (vendorId) {
+        params.push(vendorId);
+        where.push(`o.vendor_id = $${params.length}`);
+    }
+    const branchScope = actor ? appendBranchScope({ actor, params }).replace(/^AND\s+/, '') : '';
+    if (branchScope) where.push(branchScope);
+
+    /* Date window: explicit range wins, else last N days. */
+    const explicitRange = (dateFrom && String(dateFrom).trim()) || (dateTo && String(dateTo).trim());
+    if (explicitRange) {
+        if (dateFrom) {
+            params.push(dateFrom);
+            where.push(`o.created_at >= $${params.length}::date`);
+        }
+        if (dateTo) {
+            params.push(dateTo);
+            where.push(`o.created_at < ($${params.length}::date + interval '1 day')`);
+        }
+    } else {
+        const dayWindow = Math.min(365, Math.max(1, Number(days) || 30));
+        params.push(dayWindow);
+        where.push(`o.created_at >= NOW() - ($${params.length} || ' days')::interval`);
+    }
+    const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+
+    const [byStatus, byVendor, byCategory, byBranch, daily, topProducts] = await Promise.all([
+        pool.query(
+            `SELECT o.status, COUNT(*)::int AS c
+               FROM vendors.orders o ${w}
+              GROUP BY o.status`, params),
+        pool.query(
+            `SELECT o.vendor_id, v.vendor_name,
+                    COUNT(*)::int AS orders,
+                    SUM((SELECT COUNT(*) FROM vendors.order_items oi WHERE oi.order_id = o.id))::int AS items
+               FROM vendors.orders o
+               JOIN vendors.accounts v ON v.id = o.vendor_id ${w}
+              GROUP BY o.vendor_id, v.vendor_name
+              ORDER BY orders DESC
+              LIMIT 8`, params),
+        pool.query(
+            `SELECT oi.snapshot_master_category AS category,
+                    COUNT(*)::int             AS line_items,
+                    SUM(oi.quantity)::int     AS pieces
+               FROM vendors.order_items oi
+               JOIN vendors.orders o ON o.id = oi.order_id
+               ${w}
+              GROUP BY oi.snapshot_master_category
+              ORDER BY pieces DESC NULLS LAST`, params),
+        pool.query(
+            `SELECT o.branch_id, b.code AS branch_code, b.name AS branch_name,
+                    COUNT(*)::int AS orders
+               FROM vendors.orders o
+          LEFT JOIN core.branches b ON b.id = o.branch_id ${w}
+              GROUP BY o.branch_id, b.code, b.name
+              ORDER BY orders DESC
+              LIMIT 8`, params),
+        pool.query(
+            `SELECT (o.created_at AT TIME ZONE 'UTC')::date AS day,
+                    COUNT(*)::int AS orders,
+                    COUNT(*) FILTER (WHERE o.status = 'sent_to_vendor')::int                                          AS sent,
+                    COUNT(*) FILTER (WHERE o.status = 'confirmed_by_vendor')::int                                     AS confirmed,
+                    COUNT(*) FILTER (WHERE o.status = 'completed')::int                                               AS completed,
+                    COUNT(*) FILTER (WHERE o.status IN ('rejected_by_vendor','cancelled_by_manager'))::int            AS dropped
+               FROM vendors.orders o
+               ${w}
+              GROUP BY day
+              ORDER BY day`, params),
+        pool.query(
+            `SELECT oi.product_id, oi.snapshot_name AS name, oi.snapshot_vendor_tag_id AS tag,
+                    SUM(oi.quantity)::int AS pcs, COUNT(*)::int AS times
+               FROM vendors.order_items oi
+               JOIN vendors.orders o ON o.id = oi.order_id ${w}
+              GROUP BY oi.product_id, oi.snapshot_name, oi.snapshot_vendor_tag_id
+              ORDER BY pcs DESC NULLS LAST
+              LIMIT 8`, params),
+    ]);
+
+    const counts = {
+        draft_cart: 0, sent_to_vendor: 0, confirmed_by_vendor: 0,
+        rejected_by_vendor: 0, cancelled_by_manager: 0, completed: 0,
+    };
+    let total = 0;
+    for (const row of byStatus.rows) {
+        counts[row.status] = row.c;
+        total += row.c;
+    }
+
+    return {
+        counts,
+        total,
+        by_vendor:   byVendor.rows,
+        by_category: byCategory.rows.map((r) => ({
+            ...r,
+            category_display:
+                r.category === 'gold-plain' ? 'Gold Plain'
+                : r.category === 'diamond'  ? 'Diamond'
+                : r.category === 'antique'  ? 'PJWS Jewellery'
+                : r.category,
+        })),
+        by_branch:    byBranch.rows,
+        daily:        daily.rows,
+        top_products: topProducts.rows,
+        range: {
+            from: dateFrom || null,
+            to:   dateTo   || null,
+            days: explicitRange ? null : Math.min(365, Math.max(1, Number(days) || 30)),
+        },
+    };
+};
+
+export const statsOrders = async ({ vendorId = null, actor = null } = {}) => {
+    const params = [];
+    const where = [];
+    if (vendorId) {
+        params.push(vendorId);
+        where.push(`o.vendor_id = $${params.length}`);
+    }
+    const branchScope = actor ? appendBranchScope({ actor, params }).replace(/^AND\s+/, '') : '';
+    if (branchScope) where.push(branchScope);
+    const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+
+    const sql = `
+        SELECT o.status, COUNT(*)::int AS c
+          FROM vendors.orders o
+          ${w}
+         GROUP BY o.status`;
+    const r = await pool.query(sql, params);
+    const counts = {
+        draft_cart: 0, sent_to_vendor: 0, confirmed_by_vendor: 0,
+        rejected_by_vendor: 0, cancelled_by_manager: 0, completed: 0,
+    };
+    let total = 0;
+    for (const row of r.rows) {
+        counts[row.status] = row.c;
+        total += row.c;
+    }
+    return { counts, total };
+};
+
+export const getOrderTimeline = async (id, { vendorId, actor } = {}) => {
+    /* Scope check first — vendor sees only their orders. */
+    if (vendorId) {
+        const own = await pool.query(`SELECT 1 FROM vendors.orders WHERE id = $1 AND vendor_id = $2`,
+            [id, vendorId]);
+        if (!own.rowCount) return null;
+    }
+    if (actor) {
+        const params = [id];
+        const branchScope = appendBranchScope({ actor, params });
+        const own = await pool.query(`SELECT 1 FROM vendors.orders o WHERE o.id = $1 ${branchScope}`, params);
+        if (!own.rowCount) return null;
+    }
+    const r = await pool.query(
+        `SELECT id, from_status, to_status, actor_type, actor_id, actor_name, remarks, created_at
+           FROM vendors.order_status_history
+          WHERE order_id = $1
+          ORDER BY created_at ASC, id ASC`,
+        [id],
+    );
+    return r.rows.map((row) => ({
+        ...row,
+        from_status_display: row.from_status ? (STATUS_DISPLAY[row.from_status] || row.from_status) : null,
+        to_status_display:   STATUS_DISPLAY[row.to_status] || row.to_status,
+    }));
+};
+
+export { STATUS_DISPLAY };

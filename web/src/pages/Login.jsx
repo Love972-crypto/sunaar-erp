@@ -17,7 +17,11 @@ const validate = ({ email, password }) => {
     return errors;
 };
 
-const homeForRole = (role) => (role === 'vendor' ? '/vendor/dashboard' : '/dashboard');
+const homeForRole = (role) => {
+    if (role === 'vendor') return '/vendor/dashboard';
+    if (role === 'inventory') return '/stock/dashboard';
+    return '/dashboard';
+};
 
 export const Login = () => {
     const { user, login } = useAuth();
@@ -46,7 +50,7 @@ export const Login = () => {
         try {
             const u = await login(form);
             toast.success(`Welcome, ${u.full_name.split(' ')[0]}`);
-            const dest = fromState || homeForRole(u.role);
+            const dest = u.role === 'inventory' ? homeForRole(u.role) : (fromState || homeForRole(u.role));
             navigate(dest, { replace: true });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Sign-in failed. Try again.'));

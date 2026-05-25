@@ -80,9 +80,9 @@ const ShellLayout = () => {
                             {header.title && (
                                 <h1 className="topbar-page-title">{header.title}</h1>
                             )}
-                            {header.tag && (
-                                <p className="topbar-page-tag">{header.tag}</p>
-                            )}
+                            {/* `header.tag` (descriptive subtitle) is intentionally
+                                NOT rendered — too noisy in the topbar. Pages still
+                                pass it for future reuse / accessibility. */}
                         </div>
                     ) : (
                         <div className="topbar-fallback hide-sm">

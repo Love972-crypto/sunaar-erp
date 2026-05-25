@@ -1,4 +1,5 @@
 export const PageContainer = ({
+    as: Component = 'main',
     title,
     subtitle,
     actions,
@@ -6,7 +7,7 @@ export const PageContainer = ({
     children,
     className = '',
 }) => (
-    <main className={['app-page-container', className].filter(Boolean).join(' ')}>
+    <Component className={['app-page-container', className].filter(Boolean).join(' ')}>
         {(breadcrumbs || title || subtitle || actions) && (
             <header className="app-page-header">
                 <div>
@@ -18,7 +19,7 @@ export const PageContainer = ({
             </header>
         )}
         {children}
-    </main>
+    </Component>
 );
 
 export default PageContainer;

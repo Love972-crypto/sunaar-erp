@@ -6,15 +6,16 @@ const router = Router();
 
 router.use(requireAuth);
 const allow         = requireRole('super_admin', 'admin');                       // Org-wide gating (Branches, Users, Categories)
-const allowNormsView = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user'); // anyone authenticated can VIEW norms
-const allowNormsEdit = requireRole('super_admin', 'admin', 'branch_manager');    // edit norms
+const allowNormsView = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'inventory', 'user'); // view norms
+const allowNormsEdit = requireRole('super_admin', 'admin', 'branch_manager', 'inventory');    // edit norms
+const allowBranchLookup = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'inventory', 'user');
 
 // Dashboard
 router.get('/dashboard', allow, c.dashboard);
 
 // Branches
 router.get   ('/branches',            allow, c.listBranches);
-router.get   ('/branches/lookup',     allow, c.lookupBranches);
+router.get   ('/branches/lookup',     allowBranchLookup, c.lookupBranches);
 router.get   ('/branches/facets',     allow, c.branchFacets);
 router.get   ('/branches/export',     allow, c.exportBranches);
 router.get   ('/branches/template',   allow, c.branchTemplate);

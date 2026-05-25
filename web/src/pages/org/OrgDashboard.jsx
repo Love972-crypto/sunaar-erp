@@ -66,6 +66,7 @@ const ROLE_PILL = {
     admin: { label: 'Admin', cls: 'pill-mid' },
     branch_manager: { label: 'Branch Manager', cls: 'pill-soft' },
     manager: { label: 'Manager', cls: 'pill-soft' },
+    inventory: { label: 'Inventory', cls: 'pill-soft' },
     user: { label: 'User', cls: 'pill-light' },
 };
 

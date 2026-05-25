@@ -68,6 +68,55 @@ CREATE INDEX IF NOT EXISTS idx_vp_vendor_status  ON vendors.products (vendor_id,
 CREATE INDEX IF NOT EXISTS idx_vp_status_created ON vendors.products (status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_vp_category       ON vendors.products (master_category, status, created_at DESC);
 
+/* Stock pieces — how many of this design the vendor has available.
+   Manager can order any quantity up to this number. Older rows
+   default to 1 so behaviour stays sane after the column lands. */
+ALTER TABLE vendors.products
+    ADD COLUMN IF NOT EXISTS stock_pcs INTEGER NOT NULL DEFAULT 1;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.check_constraints
+         WHERE constraint_schema = 'vendors'
+           AND constraint_name   = 'vp_stock_pcs_positive'
+    ) THEN
+        ALTER TABLE vendors.products
+            ADD CONSTRAINT vp_stock_pcs_positive CHECK (stock_pcs > 0);
+    END IF;
+END $$;
+
+/* Diamond extras: color grade (D-M), clarity grade (FL..I3),
+   and total diamond piece count in the design.
+   Antique extras: stone weight in grams (gemstones embedded in
+   the piece — separate from gold net weight). All nullable for
+   back-compat with rows uploaded before these columns existed. */
+ALTER TABLE vendors.products
+    ADD COLUMN IF NOT EXISTS diamond_color   VARCHAR(8),
+    ADD COLUMN IF NOT EXISTS diamond_clarity VARCHAR(8),
+    ADD COLUMN IF NOT EXISTS diamond_pcs     INTEGER,
+    ADD COLUMN IF NOT EXISTS stone_weight    NUMERIC(12,3);
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.check_constraints
+         WHERE constraint_schema = 'vendors'
+           AND constraint_name   = 'vp_diamond_pcs_positive'
+    ) THEN
+        ALTER TABLE vendors.products
+            ADD CONSTRAINT vp_diamond_pcs_positive
+            CHECK (diamond_pcs IS NULL OR diamond_pcs > 0);
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.check_constraints
+         WHERE constraint_schema = 'vendors'
+           AND constraint_name   = 'vp_stone_weight_positive'
+    ) THEN
+        ALTER TABLE vendors.products
+            ADD CONSTRAINT vp_stone_weight_positive
+            CHECK (stone_weight IS NULL OR stone_weight > 0);
+    END IF;
+END $$;
+
 -- ─── PRODUCT PHOTOS  (multiple photos per product) ──────────────────────
 -- Files stored at <UPLOAD_ROOT>/vendor-products/<vendor_id>/<product_id>/<file>.
 -- `file_path` is RELATIVE so the upload root can move without DB updates.
@@ -105,6 +154,33 @@ CREATE TABLE IF NOT EXISTS vendors.orders (
 CREATE INDEX IF NOT EXISTS idx_vo_vendor_status  ON vendors.orders (vendor_id, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_vo_status_created ON vendors.orders (status, created_at DESC);
 
+-- Branch that requested the vendor order. Existing rows may be NULL from
+-- pre-branch-scoped orders; all branch-scoped staff orders set this.
+ALTER TABLE vendors.orders
+    ADD COLUMN IF NOT EXISTS branch_id INTEGER;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+          FROM pg_constraint
+         WHERE conname = 'vendors_orders_branch_id_fkey'
+           AND conrelid = 'vendors.orders'::regclass
+    ) THEN
+        ALTER TABLE vendors.orders
+            ADD CONSTRAINT vendors_orders_branch_id_fkey
+            FOREIGN KEY (branch_id) REFERENCES core.branches(id) ON DELETE RESTRICT;
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS idx_vo_branch_created ON vendors.orders (branch_id, created_at DESC);
+
+UPDATE vendors.orders o
+   SET branch_id = e.branch_id
+  FROM hr.employees e
+ WHERE o.branch_id IS NULL
+   AND o.created_by_type = 'employee'
+   AND o.created_by_id = e.id
+   AND e.branch_id IS NOT NULL;
+
 -- ─── ORDER ITEMS  (with snapshot for historical integrity) ─────────────
 -- Snapshot fields freeze the product data at the moment it was added to
 -- the cart. Even if the vendor later edits the product, the order shows
@@ -125,6 +201,22 @@ CREATE TABLE IF NOT EXISTS vendors.order_items (
 );
 CREATE INDEX IF NOT EXISTS idx_voi_order   ON vendors.order_items (order_id);
 CREATE INDEX IF NOT EXISTS idx_voi_product ON vendors.order_items (product_id);
+
+/* Manager-specified order quantity per line item. Defaults to 1 so
+   pre-quantity rows behave the same way they used to. */
+ALTER TABLE vendors.order_items
+    ADD COLUMN IF NOT EXISTS quantity INTEGER NOT NULL DEFAULT 1;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.check_constraints
+         WHERE constraint_schema = 'vendors'
+           AND constraint_name   = 'voi_quantity_positive'
+    ) THEN
+        ALTER TABLE vendors.order_items
+            ADD CONSTRAINT voi_quantity_positive CHECK (quantity > 0);
+    END IF;
+END $$;
 
 -- ─── ORDER STATUS HISTORY  (full audit trail) ──────────────────────────
 -- Every status transition is recorded with actor + remarks so the order

@@ -299,11 +299,14 @@ export const EntityCard = ({
     actions,
     tone,
     className = '',
+    media,           // optional ReactNode (typically a thumbnail <img>)
 }) => {
     const detailId = `entity-${id}-detail`;
+    const cls = ['entity-card', isOpen ? 'is-open' : '', media ? 'entity-card--with-media' : '', className]
+        .filter(Boolean).join(' ');
     return (
         <article
-            className={['entity-card', isOpen ? 'is-open' : '', className].filter(Boolean).join(' ')}
+            className={cls}
             data-tone={tone || undefined}
             role="listitem"
         >
@@ -314,6 +317,7 @@ export const EntityCard = ({
                 aria-expanded={isOpen}
                 aria-controls={detailId}
             >
+                {media && <span className="entity-card__media" aria-hidden>{media}</span>}
                 {eyebrow && <span className="entity-card__eyebrow">{eyebrow}</span>}
                 <span className="entity-card__main">
                     <strong title={title}>{title || '-'}</strong>

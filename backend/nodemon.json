@@ -14,6 +14,5 @@
   "delay": 400,
   "legacyWatch": true,
   "verbose": false,
-  "signal": "SIGTERM",
-  "exec": "node server.js"
+  "signal": "SIGTERM"
 }

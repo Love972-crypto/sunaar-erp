@@ -25,7 +25,7 @@ export const FormDrawer = ({ open, title, sub, onClose, children, footer, width 
                         <h3>{title}</h3>
                         {sub && <p>{sub}</p>}
                     </div>
-                    <button className="drawer-x" onClick={onClose} aria-label="Close"><IconX size={16}/></button>
+                    <button className="drawer-x" onClick={onClose} aria-label="Close"><IconX size={14}/></button>
                 </header>
                 <div className="drawer-body">{children}</div>
                 {footer && <footer className="drawer-foot">{footer}</footer>}

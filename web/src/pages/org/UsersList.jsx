@@ -30,6 +30,7 @@ const PER_PAGE = 20;
 const ROLE_OPTIONS = [
     { value: 'super_admin',    label: 'Super Admin'    },
     { value: 'admin',          label: 'Admin'          },
+    { value: 'inventory',      label: 'Inventory'      },
     { value: 'branch_manager', label: 'Branch Manager' },
     { value: 'manager',        label: 'Manager'        },
     { value: 'user',           label: 'User'           },
@@ -45,6 +46,7 @@ const ROLE_SHORT = {
     admin: 'Admin',
     branch_manager: 'BM',
     manager: 'Mgr',
+    inventory: 'Inv',
     user: 'User',
 };
 
@@ -53,11 +55,12 @@ const ROLE_CLS = {
     admin: 'pill-mid',
     branch_manager: 'pill-soft',
     manager: 'pill-soft',
+    inventory: 'pill-soft',
     user: 'pill-light',
 };
 
-const isEmployeeRole = (role) => ['branch_manager', 'manager', 'user'].includes(role);
-const allowsMultiBranch = (role) => role === 'branch_manager';
+const isEmployeeRole = (role) => ['branch_manager', 'manager', 'inventory', 'user'].includes(role);
+const allowsMultiBranch = (role) => ['branch_manager', 'inventory'].includes(role);
 
 const EMPTY = {
     emp_code: '',

@@ -1729,6 +1729,10 @@ a:hover { color: var(--gold); }
 .drawer-scrim.is-open { opacity: 1; pointer-events: auto; }
 .drawer {
     position: fixed; top: 0; right: 0; bottom: 0;
+    /* Dynamic viewport height for mobile — `100dvh` follows the visible
+       viewport even when the address bar / keyboard pops in. Stops the
+       footer from disappearing behind browser chrome on phones. */
+    height: 100dvh;
     width: var(--drawer-w, 460px);
     max-width: 100vw;
     background: linear-gradient(180deg, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.82) 100%);
@@ -1767,17 +1771,27 @@ a:hover { color: var(--gold); }
 }
 .drawer-x, .modal-x {
     appearance: none; background: transparent; border: 1px solid rgba(54,69,79,0.12);
-    padding: 8px; cursor: pointer; color: var(--text-muted);
-    border-radius: 10px;
+    width: 30px; height: 30px; padding: 0; cursor: pointer; color: var(--text-muted);
+    border-radius: 8px;
+    display: inline-flex; align-items: center; justify-content: center;
+    flex: 0 0 auto;
+    line-height: 0;
     transition: all .2s var(--ease-ios);
 }
+.drawer-x > svg, .modal-x > svg { display: block; }
 .drawer-x:hover, .modal-x:hover { color: var(--text); border-color: var(--text); }
-.drawer-body { flex: 1; padding: 20px 22px; overflow-y: auto; }
+.drawer-body { flex: 1 1 auto; min-height: 0; padding: 20px 22px; overflow-y: auto; }
 .drawer-foot {
+    /* Never shrink — footer must always be visible. On mobile, also
+       respect the home-indicator safe area so buttons aren't behind
+       the bottom chrome / gesture bar. */
+    flex: 0 0 auto;
     padding: 16px 22px;
+    padding-bottom: max(16px, env(safe-area-inset-bottom, 16px));
     border-top: 1px solid rgba(54, 69, 79, 0.10);
     display: flex; gap: 10px; justify-content: flex-end;
-    background: rgba(255, 251, 244, 0.50);
+    background: rgba(255, 251, 244, 0.85);
+    backdrop-filter: blur(8px);
 }
 
 /* Drawer form */
@@ -3394,6 +3408,14 @@ a:hover { color: var(--gold); }
     color: var(--text);
     font-family: var(--font); font-size: 13px;
 }
+/* Override the global :focus-visible blue outline — search lives inside
+   a dropdown popover that already has its own visible frame, so the
+   browser default outline duplicates the focal point. */
+.ss-search input:focus,
+.ss-search input:focus-visible {
+    outline: 0;
+    box-shadow: none;
+}
 .ss-search input::placeholder { color: var(--text-faint); }
 .ss-search-clear {
     appearance: none; background: transparent; border: 0;
@@ -3995,8 +4017,6 @@ textarea {
 
 .topbar-menu,
 .sb-close,
-.drawer-x,
-.modal-x,
 .pwd-eye,
 .pg-btn,
 .dt-search-clear,

@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import http from 'node:http';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -13,6 +14,9 @@ import salesRoutes   from './src/routes/sales.routes.js';
 import paymentsRoutes from './src/routes/payments.routes.js';
 import crmRoutes     from './src/routes/crm.routes.js';
 import vendorRoutes  from './src/routes/vendor.routes.js';
+import { vendorSelfRouter, vendorProductReviewRouter } from './src/routes/vendorProduct.routes.js';
+import { managerOrdersRouter, vendorOrdersRouter }     from './src/routes/vendorOrder.routes.js';
+import { UPLOAD_ROOT } from './src/utils/imagePipeline.js';
 import { startStockCron }        from './src/cron/stockDaily.js';
 import { startSalesCron }        from './src/cron/salesDaily.js';
 import { startSalesHealingCron } from './src/cron/salesHealing.js';
@@ -20,6 +24,7 @@ import { startPaymentsCron }        from './src/cron/paymentsDaily.js';
 import { startPaymentsHealingCron } from './src/cron/paymentsHealing.js';
 import { startCrmCron }              from './src/cron/crmDaily.js';
 import { startCrmHealingCron }       from './src/cron/crmHealing.js';
+import { startVendorDraftCleanupCron } from './src/cron/vendorDraftCleanup.js';
 
 /* ─── Boot-time secret validation ──────────────────────────────────────
  * Refuse to start if JWT_SECRET is missing, too short, or still the
@@ -72,7 +77,23 @@ app.use('/api/org',     orgRoutes);
 app.use('/api/sales',   salesRoutes);
 app.use('/api/payments', paymentsRoutes);
 app.use('/api/crm',     crmRoutes);
-app.use('/api/vendors', vendorRoutes);
+/* More-specific paths must be mounted BEFORE the catch-all /api/vendors
+   router — Express resolves in mount order. Otherwise `/api/vendors/products`
+   would be swallowed by the `/api/vendors/:id` GET route in vendorRoutes. */
+app.use('/api/vendors/products', vendorProductReviewRouter);
+app.use('/api/vendors/orders',   managerOrdersRouter);
+app.use('/api/vendors',          vendorRoutes);
+app.use('/api/vendor/products',  vendorSelfRouter);
+app.use('/api/vendor/orders',    vendorOrdersRouter);
+
+/* Static serve for uploaded vendor product photos. In production nginx
+   handles this directly at /uploads/ — but Express also serves it so
+   local dev (and the APK pointing to localhost) works without nginx. */
+app.use('/uploads', express.static(UPLOAD_ROOT, {
+    fallthrough: false,
+    maxAge: '7d',
+    etag: true,
+}));
 
 // 404
 app.use((req, res) => res.status(404).json({ message: 'Route not found.' }));
@@ -99,20 +120,49 @@ app.use((err, _req, res, _next) => {
 });
 
 const PORT = Number(process.env.PORT || 5000);
-const server = app.listen(PORT, () => {
-    console.log(`\n  ⟡ Sunaar — The Jeweller  •  API on http://localhost:${PORT}\n`);
-});
+let devDuplicateKeepAlive = null;
 
 /* Allow long-running SP reports (up to 10 minutes) but cap per-request
  * time to prevent slow-loris exhaustion of the small PG/MSSQL pools. */
+const server = http.createServer(app);
 server.requestTimeout   = 11 * 60 * 1000;   // 11 min — covers the 10-min report cap with headroom
 server.headersTimeout   = 605 * 1000;
 server.keepAliveTimeout = 600 * 1000;
 server.setTimeout(11 * 60 * 1000);
 
-if (process.env.DISABLE_CRONS === '1') {
-    console.log('Crons disabled for this process (DISABLE_CRONS=1).');
-} else {
+const existingApiIsHealthy = (port) => new Promise((resolve) => {
+    const req = http.get({
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/health',
+        timeout: 1000,
+    }, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+            body += chunk;
+            if (body.length > 4096) req.destroy();
+        });
+        res.on('end', () => {
+            if (res.statusCode !== 200) return resolve(false);
+            try {
+                const payload = JSON.parse(body);
+                return resolve(payload?.status === 'ok' && payload?.service === 'Sunaar ERP API');
+            } catch {
+                return resolve(false);
+            }
+        });
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(false));
+});
+
+const startBackgroundJobs = () => {
+    if (process.env.DISABLE_CRONS === '1') {
+        console.log('Crons disabled for this process (DISABLE_CRONS=1).');
+        return;
+    }
+
     // Start the daily stock snapshot cron (00:00 Asia/Kolkata).
     startStockCron();
     // Start sales sync: midnight month refresh + 10-minute intraday refresh.
@@ -127,13 +177,53 @@ if (process.env.DISABLE_CRONS === '1') {
     startCrmCron();
     // CRM auto-heal — every 15 min, detect missing (month, branch) cells + retry.
     if (process.env.DISABLE_CRM_HEAL_CRON !== '1') startCrmHealingCron();
-}
+    // Vendor draft cleanup — hourly purge of unpublished drafts > 24h old.
+    startVendorDraftCleanupCron();
+};
+
+const handleListenError = async (err) => {
+    if (err?.code !== 'EADDRINUSE') {
+        console.error(err);
+        process.exit(1);
+        return;
+    }
+
+    if (isDev && await existingApiIsHealthy(PORT)) {
+        console.warn(`\n  Port ${PORT} already has a healthy Sunaar API running.`);
+        console.warn('  This duplicate dev process will stay idle instead of crashing nodemon.\n');
+        devDuplicateKeepAlive = setInterval(() => {}, 1 << 30);
+        return;
+    }
+
+    console.error(`\n  Port ${PORT} is already in use, and it is not a healthy Sunaar API.`);
+    console.error('  Stop the process using that port, or start this backend with a different PORT.\n');
+    process.exit(1);
+    return;
+};
+
+server.on('error', (err) => {
+    void handleListenError(err);
+});
+
+server.listen(PORT, () => {
+    console.log(`\n  ⟡ Sunaar — The Jeweller  •  API on http://localhost:${PORT}\n`);
+    startBackgroundJobs();
+});
 
 // Graceful shutdown — so nodemon restarts (or Ctrl+C) release the port
 // immediately instead of leaving it in TIME_WAIT, which causes the next
 // boot to fail with EADDRINUSE.
 const shutdown = (signal) => () => {
     console.log(`\n  ⟡ ${signal} received — closing server...`);
+    if (devDuplicateKeepAlive) {
+        clearInterval(devDuplicateKeepAlive);
+        process.exit(0);
+        return;
+    }
+    if (!server.listening) {
+        process.exit(0);
+        return;
+    }
     server.close(() => process.exit(0));
     // Hard exit if close hangs
     setTimeout(() => process.exit(1), 4000).unref();

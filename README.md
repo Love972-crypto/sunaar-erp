@@ -52,7 +52,7 @@ is the single lookup: it queries `admins` first, then `employees`.
   delivered).
 
 Roles are enforced on the frontend (`ProtectedRoute roles={…}`) and on
-the backend (`requireRole(...)`). Five roles total:
+the backend (`requireRole(...)`). Six staff roles total:
 
 | Tier      | role             | display          |
 |-----------|------------------|------------------|
@@ -60,6 +60,7 @@ the backend (`requireRole(...)`). Five roles total:
 | admins    | `admin`          | Admin            |
 | employees | `branch_manager` | Branch Manager   |
 | employees | `manager`        | Manager          |
+| employees | `inventory`      | Inventory        |
 | employees | `user`           | User             |
 
 ---

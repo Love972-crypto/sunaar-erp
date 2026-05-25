@@ -3,7 +3,7 @@
 
    Permission model:
      - Vendor management endpoints are open to super_admin / admin /
-       branch_manager. (`manager` and `user` do NOT manage vendors.)
+       branch_manager / inventory. (`manager` and `user` do NOT manage vendors.)
      - Vendor login / vendor-side endpoints will land in Phase 2 with
        requireRole('vendor') and a separate vendor JWT path.
    ─────────────────────────────────────────────────────────────────── */
@@ -15,7 +15,7 @@ import * as c from '../controllers/vendor.controller.js';
 const router = Router();
 
 router.use(requireAuth);
-const allowManage = requireRole('super_admin', 'admin', 'branch_manager');
+const allowManage = requireRole('super_admin', 'admin', 'branch_manager', 'inventory');
 
 router.get  ('/',            allowManage, c.listVendors);
 router.get  ('/:id',         allowManage, c.getVendor);

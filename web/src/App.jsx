@@ -29,16 +29,24 @@ import CrmNonConversion from './pages/crm/CrmNonConversion.jsx';
 import CrmReturns       from './pages/crm/CrmReturns.jsx';
 import Customer360      from './pages/crm/Customer360.jsx';
 
-import VendorsList      from './pages/vendors/VendorsList.jsx';
-import VendorDashboard  from './pages/vendors/VendorDashboard.jsx';
+import VendorsList       from './pages/vendors/VendorsList.jsx';
+import VendorDashboard   from './pages/vendors/VendorDashboard.jsx';
+import VendorMyProducts  from './pages/vendors/VendorMyProducts.jsx';
+import VendorProductReview  from './pages/vendors/VendorProductReview.jsx';
+import VendorOrdersList     from './pages/vendors/VendorOrdersList.jsx';
+import VendorOrderDetail    from './pages/vendors/VendorOrderDetail.jsx';
+import VendorOrdersDashboard from './pages/vendors/VendorOrdersDashboard.jsx';
 
 import { AppShell }       from './components/AppShell.jsx';
 import { ProtectedRoute } from './components/ProtectedRoute.jsx';
 
-const ALL_ROLES    = ['super_admin', 'admin', 'branch_manager', 'manager', 'user'];
-const STAFF_ROLES  = ALL_ROLES;            // alias — vendors are explicitly OUT
+const CORE_STAFF_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', 'user'];
+const INVENTORY_ROLE = 'inventory';
+const STAFF_ROLES  = [...CORE_STAFF_ROLES, INVENTORY_ROLE]; // vendors are explicitly OUT
+const STOCK_VIEW_ROLES = [...CORE_STAFF_ROLES, INVENTORY_ROLE];
 const PRIV_ROLES   = ['super_admin', 'admin'];
-const VENDOR_MANAGE_ROLES = ['super_admin', 'admin', 'branch_manager'];
+const VENDOR_MANAGE_ROLES = ['super_admin', 'admin', 'branch_manager', INVENTORY_ROLE];
+const VENDOR_ORDER_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', INVENTORY_ROLE];
 const VENDOR_ONLY  = ['vendor'];
 
 export default function App() {
@@ -58,42 +66,44 @@ export default function App() {
                     <AppShell />
                 </ProtectedRoute>
             }>
-                <Route path="/dashboard"        element={<Dashboard />} />
+                <Route path="/dashboard"        element={
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><Dashboard /></ProtectedRoute>
+                } />
 
                 {/* Stock — everyone authenticated; data is filtered by user.branch_ids
                    (super_admin/admin see ALL, others only their assigned branches). */}
                 <Route path="/stock"            element={<Navigate to="/stock/dashboard" replace />} />
                 <Route path="/stock/dashboard"  element={
-                    <ProtectedRoute roles={ALL_ROLES}><StockDashboard /></ProtectedRoute>
+                    <ProtectedRoute roles={STOCK_VIEW_ROLES}><StockDashboard /></ProtectedRoute>
                 }/>
                 <Route path="/stock/norms"            element={<Navigate to="/stock/norms/gold-plain" replace />} />
                 <Route path="/stock/norms/:main"      element={
-                    <ProtectedRoute roles={ALL_ROLES}><StockNorms /></ProtectedRoute>
+                    <ProtectedRoute roles={STOCK_VIEW_ROLES}><StockNorms /></ProtectedRoute>
                 }/>
                 <Route path="/stock/cat-norms"        element={<Navigate to="/stock/cat-norms/gold-plain" replace />} />
                 <Route path="/stock/cat-norms/:main"  element={
-                    <ProtectedRoute roles={ALL_ROLES}><StockCategoryNorms /></ProtectedRoute>
+                    <ProtectedRoute roles={STOCK_VIEW_ROLES}><StockCategoryNorms /></ProtectedRoute>
                 }/>
                 <Route path="/stock/:cat"       element={
-                    <ProtectedRoute roles={ALL_ROLES}><StockCategory /></ProtectedRoute>
+                    <ProtectedRoute roles={STOCK_VIEW_ROLES}><StockCategory /></ProtectedRoute>
                 }/>
 
                 {/* Sales — same role-scoping as Stock; branch_ids filter applied server-side. */}
                 <Route path="/sales"           element={<Navigate to="/sales/dashboard" replace />} />
                 <Route path="/sales/dashboard" element={
-                    <ProtectedRoute roles={ALL_ROLES}><SalesDashboard /></ProtectedRoute>
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><SalesDashboard /></ProtectedRoute>
                 }/>
                 <Route path="/sales/audit"     element={
                     <ProtectedRoute roles={PRIV_ROLES}><SalesAudit /></ProtectedRoute>
                 }/>
                 <Route path="/sales/rso/:name" element={
-                    <ProtectedRoute roles={ALL_ROLES}><SalesRsoDetail /></ProtectedRoute>
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><SalesRsoDetail /></ProtectedRoute>
                 }/>
                 <Route path="/sales/branch/:code" element={
-                    <ProtectedRoute roles={ALL_ROLES}><SalesBranchDetail /></ProtectedRoute>
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><SalesBranchDetail /></ProtectedRoute>
                 }/>
                 <Route path="/sales/:cat"      element={
-                    <ProtectedRoute roles={ALL_ROLES}><SalesCategory /></ProtectedRoute>
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><SalesCategory /></ProtectedRoute>
                 }/>
 
                 {/* Organisation — Super Admin + Admin only */}
@@ -118,32 +128,44 @@ export default function App() {
                 {/* CRM — customer-level analytics. Branch-scoped server-side. */}
                 <Route path="/crm"                  element={<Navigate to="/crm/dashboard" replace />} />
                 <Route path="/crm/dashboard"        element={
-                    <ProtectedRoute roles={ALL_ROLES}><CrmDashboard /></ProtectedRoute>
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><CrmDashboard /></ProtectedRoute>
                 }/>
                 <Route path="/crm/conversion"       element={
-                    <ProtectedRoute roles={ALL_ROLES}><CrmConversion /></ProtectedRoute>
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><CrmConversion /></ProtectedRoute>
                 }/>
                 <Route path="/crm/non-conversion"   element={
-                    <ProtectedRoute roles={ALL_ROLES}><CrmNonConversion /></ProtectedRoute>
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><CrmNonConversion /></ProtectedRoute>
                 }/>
                 <Route path="/crm/returns"          element={
-                    <ProtectedRoute roles={ALL_ROLES}><CrmReturns /></ProtectedRoute>
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><CrmReturns /></ProtectedRoute>
                 }/>
                 {/* Splat (`/*`) because uniqueCustomerId contains a slash, e.g. "25/2215". */}
                 <Route path="/crm/customer/*" element={
-                    <ProtectedRoute roles={ALL_ROLES}><Customer360 /></ProtectedRoute>
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><Customer360 /></ProtectedRoute>
                 }/>
 
                 {/* Payment Method — placeholder pages; data pipeline TBD. */}
                 <Route path="/payments"            element={<Navigate to="/payments/dashboard" replace />}/>
                 <Route path="/payments/:view"      element={
-                    <ProtectedRoute><PaymentMethodPage /></ProtectedRoute>
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><PaymentMethodPage /></ProtectedRoute>
                 }/>
 
                 {/* Vendors — Super Admin / Admin / Branch Manager only. */}
-                <Route path="/vendors"           element={<Navigate to="/vendors/list" replace />} />
-                <Route path="/vendors/list"      element={
+                <Route path="/vendors"            element={<Navigate to="/vendors/list" replace />} />
+                <Route path="/vendors/list"       element={
                     <ProtectedRoute roles={VENDOR_MANAGE_ROLES}><VendorsList /></ProtectedRoute>
+                }/>
+                <Route path="/vendors/products"   element={
+                    <ProtectedRoute roles={VENDOR_ORDER_ROLES}><VendorProductReview /></ProtectedRoute>
+                }/>
+                <Route path="/vendors/dashboard"  element={
+                    <ProtectedRoute roles={VENDOR_ORDER_ROLES}><VendorOrdersDashboard /></ProtectedRoute>
+                }/>
+                <Route path="/vendors/orders"     element={
+                    <ProtectedRoute roles={VENDOR_ORDER_ROLES}><VendorOrdersList /></ProtectedRoute>
+                }/>
+                <Route path="/vendors/orders/:id" element={
+                    <ProtectedRoute roles={VENDOR_ORDER_ROLES}><VendorOrderDetail /></ProtectedRoute>
                 }/>
             </Route>
 
@@ -155,9 +177,27 @@ export default function App() {
                     <AppShell />
                 </ProtectedRoute>
             }>
-                <Route path="/vendor"            element={<Navigate to="/vendor/dashboard" replace />} />
-                <Route path="/vendor/dashboard"  element={
+                <Route path="/vendor"             element={<Navigate to="/vendor/dashboard" replace />} />
+                <Route path="/vendor/dashboard"   element={
                     <ProtectedRoute roles={VENDOR_ONLY}><VendorDashboard /></ProtectedRoute>
+                }/>
+                <Route path="/vendor/products"            element={
+                    <ProtectedRoute roles={VENDOR_ONLY}><VendorMyProducts /></ProtectedRoute>
+                }/>
+                {/* Legacy standalone form / bulk pages were removed —
+                   Add/Edit/Bulk are now drawers on /vendor/products.
+                   Redirect old links rather than 404. */}
+                <Route path="/vendor/products/new"        element={<Navigate to="/vendor/products" replace />}/>
+                <Route path="/vendor/products/bulk"       element={<Navigate to="/vendor/products" replace />}/>
+                <Route path="/vendor/products/:id/edit"   element={<Navigate to="/vendor/products" replace />}/>
+                <Route path="/vendor/orders-dashboard"    element={
+                    <ProtectedRoute roles={VENDOR_ONLY}><VendorOrdersDashboard /></ProtectedRoute>
+                }/>
+                <Route path="/vendor/orders"              element={
+                    <ProtectedRoute roles={VENDOR_ONLY}><VendorOrdersList /></ProtectedRoute>
+                }/>
+                <Route path="/vendor/orders/:id"          element={
+                    <ProtectedRoute roles={VENDOR_ONLY}><VendorOrderDetail /></ProtectedRoute>
                 }/>
             </Route>
 

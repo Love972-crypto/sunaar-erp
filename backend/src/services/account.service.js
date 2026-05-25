@@ -12,6 +12,7 @@ const ROLE_DISPLAY = {
     admin:          'Admin',
     branch_manager: 'Branch Manager',
     manager:        'Manager',
+    inventory:      'Inventory',
     user:           'User',
     vendor:         'Vendor',
 };

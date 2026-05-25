@@ -5,6 +5,7 @@ import { Toaster } from 'react-hot-toast';
 
 import App from './App.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
+import { CartProvider } from './context/CartContext.jsx';
 import './styles/globals.css';
 import './styles/responsive-system.css';
 import './components/shared/shared.css';
@@ -13,11 +14,13 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     <React.StrictMode>
         <BrowserRouter>
             <AuthProvider>
-                <App />
-                <Toaster
-                    position="top-center"
-                    toastOptions={{ className: 't-toast', duration: 4000 }}
-                />
+                <CartProvider>
+                    <App />
+                    <Toaster
+                        position="top-center"
+                        toastOptions={{ className: 't-toast', duration: 4000 }}
+                    />
+                </CartProvider>
             </AuthProvider>
         </BrowserRouter>
     </React.StrictMode>

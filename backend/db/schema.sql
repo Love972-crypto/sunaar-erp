@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS hr.employees (
     email         VARCHAR(180) UNIQUE NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
     role          VARCHAR(20)  NOT NULL
-                  CHECK (role IN ('branch_manager', 'manager', 'user')),
+                  CHECK (role IN ('branch_manager', 'manager', 'user', 'inventory')),
     branch_id     INTEGER      NOT NULL REFERENCES core.branches(id),
     is_active     BOOLEAN      NOT NULL DEFAULT TRUE,
     last_login_at TIMESTAMPTZ,
@@ -96,6 +96,12 @@ CREATE TABLE IF NOT EXISTS hr.employees (
 CREATE INDEX IF NOT EXISTS idx_employees_email_lc    ON hr.employees (LOWER(email));
 CREATE INDEX IF NOT EXISTS idx_employees_emp_code_uc ON hr.employees (UPPER(emp_code));
 CREATE INDEX IF NOT EXISTS idx_employees_branch      ON hr.employees (branch_id);
+
+-- Keep existing deployments in sync with the current employee role set.
+ALTER TABLE hr.employees DROP CONSTRAINT IF EXISTS employees_role_check;
+ALTER TABLE hr.employees
+    ADD CONSTRAINT employees_role_check
+    CHECK (role IN ('branch_manager', 'manager', 'user', 'inventory'));
 
 -- Multi-branch access: every employee carries a normalized array of branches.
 -- For manager / user / single-branch staff it'll have one element.

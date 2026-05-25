@@ -6,12 +6,13 @@ export const ROLES = {
     ADMIN:          'admin',
     BRANCH_MANAGER: 'branch_manager',
     MANAGER:        'manager',
+    INVENTORY:      'inventory',
     USER:           'user',
 };
 
 /** Can edit norms (Product Norms / Category Norms / Slabs / Values). */
 export const canEditNorms = (user) =>
-    !!user && [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.BRANCH_MANAGER].includes(user.role);
+    !!user && [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.BRANCH_MANAGER, ROLES.INVENTORY].includes(user.role);
 
 /** Can download stock dashboard reports (Vendor / Showroom / Dead Stock CSV).
  *  Allowed for every role EXCEPT the bottom-tier 'user'. */

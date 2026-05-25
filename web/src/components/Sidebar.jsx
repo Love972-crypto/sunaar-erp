@@ -135,22 +135,112 @@ const NAV = [
         label: 'Vendors',
         icon: IconBox,
         match: '/vendors',
-        rolesOnly: ['super_admin', 'admin', 'branch_manager'],
+        rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager'],
         children: [
-            { type: 'item', to: '/vendors/list', label: 'Vendor List', icon: IconLayers },
+            { type: 'item', to: '/vendors/dashboard', label: 'Dashboard',       icon: IconGrid },
+            { type: 'item', to: '/vendors/list',      label: 'Vendor List',     icon: IconLayers,
+              rolesOnly: ['super_admin', 'admin', 'branch_manager'] },
+            { type: 'item', to: '/vendors/products',  label: 'Catalog',         icon: IconCircle },
+            { type: 'item', to: '/vendors/orders',    label: 'Orders',          icon: IconRing },
         ],
     },
 ];
 
 /* Vendor-only NAV — replaces the staff NAV entirely when user.role === 'vendor'.
-   They never see admin/sales/stock/etc. screens. Add-product, bulk upload,
-   orders-received and order-history items land here in Phase 3-6. */
+   They never see admin/sales/stock/etc. screens. Bulk upload, orders-received
+   and order-history items land here in Phase 4-6. */
 const VENDOR_NAV = [
     {
         type: 'item',
         to: '/vendor/dashboard',
         label: 'Dashboard',
         icon: IconGrid,
+    },
+    {
+        type: 'item',
+        to: '/vendor/orders-dashboard',
+        label: 'Orders Analytics',
+        icon: IconGrid,
+    },
+    {
+        type: 'item',
+        to: '/vendor/products',
+        label: 'My Products',
+        icon: IconBox,
+    },
+    {
+        type: 'item',
+        to: '/vendor/orders',
+        label: 'Orders Received',
+        icon: IconRing,
+    },
+];
+
+const INVENTORY_NAV = [
+    {
+        type: 'group',
+        label: 'Stock',
+        icon: IconBox,
+        match: '/stock',
+        children: [
+            { type: 'item', to: '/stock/dashboard', label: 'Stock Dashboard', icon: IconLayers },
+            {
+                type: 'group',
+                label: 'Gold Plain',
+                icon: IconRing,
+                match: ['/stock/gold-plain', '/stock/norms/gold-plain', '/stock/cat-norms/gold-plain'],
+                children: [
+                    { to: '/stock/gold-plain', label: 'Gold Plain Dashboard', icon: IconLayers },
+                    { to: '/stock/cat-norms/gold-plain', label: 'Gold Plain Weight Norm', icon: IconLayers },
+                    { to: '/stock/norms/gold-plain', label: "Gold Plain Product Pcs's Norms", icon: IconRing },
+                ],
+            },
+            {
+                type: 'group',
+                label: 'Diamond',
+                icon: IconGem,
+                match: ['/stock/diamond', '/stock/norms/diamond-jewellery', '/stock/cat-norms/diamond-jewellery'],
+                children: [
+                    { to: '/stock/diamond', label: 'Diamond Dashboard', icon: IconLayers },
+                    { to: '/stock/cat-norms/diamond-jewellery', label: 'Diamond Carat Norm', icon: IconLayers },
+                    { to: '/stock/norms/diamond-jewellery', label: "Diamond Product Pcs's Norms", icon: IconGem },
+                ],
+            },
+            {
+                type: 'group',
+                label: 'PJWS',
+                icon: IconCircle,
+                match: ['/stock/pjws', '/stock/norms/pjws', '/stock/cat-norms/pjws'],
+                children: [
+                    { to: '/stock/pjws', label: 'PJWS Dashboard', icon: IconLayers },
+                    { to: '/stock/cat-norms/pjws', label: 'PJWS Weight Norm', icon: IconLayers },
+                    { to: '/stock/norms/pjws', label: "PJWS Product Pcs's Norms", icon: IconCircle },
+                ],
+            },
+            {
+                type: 'group',
+                label: 'Others',
+                icon: IconBox,
+                match: ['/stock/other', '/stock/norms/others', '/stock/cat-norms/others'],
+                children: [
+                    { to: '/stock/other', label: 'Others Dashboard', icon: IconLayers },
+                    { to: '/stock/cat-norms/others', label: 'Others Weight Norm', icon: IconLayers },
+                    { to: '/stock/norms/others', label: "Others Product Pcs's Norms", icon: IconBox },
+                ],
+            },
+        ],
+    },
+    {
+        type: 'group',
+        label: 'Vendors',
+        icon: IconBox,
+        match: '/vendors',
+        children: [
+            { type: 'item', to: '/vendors/dashboard', label: 'Dashboard',   icon: IconGrid },
+            { type: 'item', to: '/vendors/list',      label: 'Vendor List', icon: IconLayers },
+            { type: 'item', to: '/vendors/products',  label: 'Catalog',     icon: IconCircle },
+            { type: 'item', to: '/vendors/orders',    label: 'Orders',      icon: IconRing },
+        ],
     },
 ];
 
@@ -182,7 +272,9 @@ const FLYOUT_GRACE_MS = 180;
 
 export const Sidebar = ({ open, onClose, onToggle, user }) => {
     const loc = useLocation();
-    const activeNav = user?.role === 'vendor' ? VENDOR_NAV : NAV;
+    const activeNav = user?.role === 'vendor'
+        ? VENDOR_NAV
+        : user?.role === 'inventory' ? INVENTORY_NAV : NAV;
     const routeGroups = useMemo(
         () => computeRouteOpen(activeNav, loc.pathname),
         [activeNav, loc.pathname],
