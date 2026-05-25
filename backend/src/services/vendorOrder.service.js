@@ -12,7 +12,20 @@
    for the timeline view (Phase 7).
    ─────────────────────────────────────────────────────────────────── */
 
+import fsp from 'node:fs/promises';
+import path from 'node:path';
 import { pool } from '../config/db.js';
+import { UPLOAD_ROOT } from '../utils/imagePipeline.js';
+
+/* Cheap async existsSync alternative — checks if a relative upload path
+   actually has a file behind it. Used to heal stale snapshot photos
+   when the underlying file got deleted but the DB row still references
+   it. */
+const uploadFileExists = async (relPath) => {
+    if (!relPath) return false;
+    try { await fsp.access(path.join(UPLOAD_ROOT, relPath)); return true; }
+    catch { return false; }
+};
 
 const STATUS_DISPLAY = {
     draft_cart:           'Draft Cart',
@@ -405,6 +418,28 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
           ORDER BY id`,
         [id],
     );
+
+    /* Heal stale photo URLs: if the snapshot file no longer exists on
+       disk (vendor wiped, photo got moved, etc.), fall back to the
+       current product's primary photo so the UI still shows something
+       relevant. If even THAT is missing we null it out so the frontend
+       can render a "No photo" placeholder instead of a broken icon. */
+    for (const it of items.rows) {
+        if (!it.snapshot_primary_photo) continue;
+        if (await uploadFileExists(it.snapshot_primary_photo)) continue;
+        const cur = await pool.query(
+            `SELECT file_path FROM vendors.product_photos
+              WHERE product_id = $1 ORDER BY sort_order, id LIMIT 1`,
+            [it.product_id],
+        );
+        const curPath = cur.rows[0]?.file_path || null;
+        if (curPath && await uploadFileExists(curPath)) {
+            it.primary_photo_url = '/uploads/' + curPath;
+        } else {
+            it.primary_photo_url = null;
+        }
+    }
+
     return decorate(o.rows[0], items.rows);
 };
 

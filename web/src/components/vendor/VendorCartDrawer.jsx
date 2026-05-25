@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { FormDrawer } from '../ui/FormDrawer.jsx';
+import { SafeProductImg } from './SafeProductImg.jsx';
 import { AppButton, AppDropdown } from '../shared/index.js';
 import { IconX, IconCheck, IconTrash } from '../ui/Icons.jsx';
 import { vendorOrderApi } from '../../api/vendorOrder.api.js';
@@ -208,7 +209,7 @@ const CartLine = ({ item, onChangeQty, onRemove }) => {
         <li className="cart-line">
             <div className="cart-line__photo">
                 {p.primary_photo_url
-                    ? <img src={p.primary_photo_url} alt={p.name} />
+                    ? <SafeProductImg src={p.primary_photo_url} alt={p.name} />
                     : <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>No photo</span>}
             </div>
             <div className="cart-line__info">

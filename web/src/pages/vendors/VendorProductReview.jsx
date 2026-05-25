@@ -14,6 +14,7 @@ import {
     EntityFilterPopover, EntityToolbar,
 } from '../../components/shared/index.js';
 import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
+import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { IconSearch, IconRefresh, IconPlus, IconX } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
@@ -200,7 +201,7 @@ export const VendorProductReview = () => {
                                         style={{ cursor: row.primary_photo_url ? 'zoom-in' : 'default' }}
                                     >
                                         {row.primary_photo_url ? (
-                                            <img src={row.primary_photo_url} alt={row.name} loading="lazy" />
+                                            <SafeProductImg src={row.primary_photo_url} alt={row.name} />
                                         ) : (
                                             <div className="vp-card__photo-empty">No photo</div>
                                         )}

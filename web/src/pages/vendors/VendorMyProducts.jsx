@@ -11,6 +11,7 @@ import {
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { IconPlus, IconSearch, IconRefresh, IconEdit, IconCheck, IconX, IconUpload, IconDownload, IconTrash } from '../../components/ui/Icons.jsx';
 import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
+import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
@@ -324,11 +325,10 @@ const ProductCard = ({ row, busy, onEdit, onPublish, onUnpublish, onZoom }) => {
                 onClick={row.primary_photo_url ? onZoom : undefined}
                 style={{ cursor: row.primary_photo_url ? 'zoom-in' : 'default' }}
             >
-                {row.primary_photo_url ? (
-                    <img src={row.primary_photo_url} alt={row.name} loading="lazy" />
-                ) : (
-                    <div className="vp-card__photo-empty">No photo yet</div>
-                )}
+                <SafeProductImg src={row.primary_photo_url} alt={row.name}
+                                className="vp-card__photo-img"
+                                placeholderText="No photo" />
+                {/* Make the placeholder feel like a card-photo spot */}
                 <span className={`vp-card__status pill ${tone}`}>{statusLabel}</span>
             </div>
             <div className="vp-card__body">

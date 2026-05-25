@@ -9,6 +9,7 @@ import {
 } from '../../components/shared/index.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
+import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
 import { IconRefresh, IconCheck, IconX, IconArrowL } from '../../components/ui/Icons.jsx';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
@@ -167,12 +168,10 @@ export const VendorOrderDetail = () => {
                         <div className="order-item-grid">
                             {(order.items || []).map((item, idx) => (
                                 <div key={item.id} className="order-item-card">
-                                    {item.primary_photo_url && (
-                                        <div className="order-item-card__photo"
-                                             onClick={() => setLightboxIdx(idx)}>
-                                            <img src={item.primary_photo_url} alt={item.snapshot_name} />
-                                        </div>
-                                    )}
+                                    <div className="order-item-card__photo"
+                                         onClick={() => item.primary_photo_url && setLightboxIdx(idx)}>
+                                        <SafeProductImg src={item.primary_photo_url} alt={item.snapshot_name} />
+                                    </div>
                                     <div className="order-item-card__body">
                                         <div className="order-item-card__head">
                                             <div className="order-item-card__title" title={item.snapshot_name}>
