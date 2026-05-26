@@ -291,6 +291,42 @@ export const getVendors = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
+// ─── GET /api/sales/vendor-turn ──────────────────────────────────────
+//     Sir's rotation formula per vendor — sell-through % ÷ months of
+//     relationship — plus rotation-day truth check, dead-stock %, and
+//     window-narrowed revenue. Branch-scoped server-side for non-admins.
+//
+//     verdicts query param: comma-separated 'green','amber','red'.
+//     Empty / all-three / unknown values = no verdict filter.
+const VENDOR_TURN_SORTS = new Set([
+    'turn','rotation','sellthru','received','sold','in_stock',
+    'stuck','stockvalue','dead','relationship','revenue','window',
+]);
+const VENDOR_TURN_VERDICT_SET = new Set(['green', 'amber', 'red']);
+const parseVerdicts = (raw) => {
+    if (!raw) return [];
+    const arr = Array.isArray(raw) ? raw : String(raw).split(',');
+    return arr.map((v) => String(v).trim().toLowerCase())
+              .filter((v) => VENDOR_TURN_VERDICT_SET.has(v));
+};
+export const getVendorTurn = async (req, res) => {
+    try {
+        const cap = isAdminRole(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER;
+        const sortByRaw = String(req.query.sortBy || '').trim();
+        const data = await insights.vendorTurnList({
+            user: req.user,
+            ...parseRange(req),
+            page:      Math.max(1, Number(req.query.page) || 1),
+            perPage:   Math.min(Math.max(1, Number(req.query.perPage) || 25), cap),
+            q:         (req.query.q || '').trim(),
+            sortBy:    VENDOR_TURN_SORTS.has(sortByRaw) ? sortByRaw : 'turn',
+            minPieces: Math.max(0, Number(req.query.minPieces) || 50),
+            verdicts:  parseVerdicts(req.query.verdicts),
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
 // ─── GET /api/sales/rso-audit ────────────────────────────────────────
 //     Paginated raw list of RSO reassignments (legacy view).
 export const getRsoAudit = async (req, res) => {

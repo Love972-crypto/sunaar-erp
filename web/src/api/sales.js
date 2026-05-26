@@ -60,6 +60,18 @@ export const salesApi = {
     vendors:      (args = {}) => paginated('/sales/vendors',      args),
     transactions: (args = {}) => paginated('/sales/transactions', args),
 
+    /* Vendor Turn — sir's sell-through ÷ months rotation analysis.
+     * Lifetime metrics + window-narrowed revenue (from/to apply only to
+     * the *value_window* column, not the turn formula itself).
+     * verdicts: array of 'green'|'amber'|'red' to filter, joined as CSV. */
+    vendorTurn:   ({ from, to, page, perPage, q, sortBy, minPieces, verdicts } = {}) =>
+        api.get(`/sales/vendor-turn${buildQS({
+                    from, to, page, perPage, q, sortBy, minPieces,
+                    verdicts: Array.isArray(verdicts) && verdicts.length > 0
+                              ? verdicts.join(',') : undefined,
+                })}`,
+                { timeout: 90_000 }).then(r => r.data),
+
     rsoAudit: ({ from, to, page, perPage, q, rso, sale_date, invno, tagid } = {}) =>
         api.get(`/sales/rso-audit${buildQS({ from, to, page, perPage, q, rso, sale_date, invno, tagid })}`,
                 { timeout: 60_000 }).then(r => r.data),

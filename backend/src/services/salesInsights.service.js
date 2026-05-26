@@ -1216,6 +1216,324 @@ export const vendorList = (args = {}) => paginatedList({
 });
 
 /* ═══════════════════════════════════════════════════════════════════════
+   VENDOR TURN — "Sir's formula" rotation analysis per vendor.
+   Combines lifetime sales (sales.transactions) with current snapshot stock
+   (inventory.stock_snapshots) to compute:
+
+     received_lifetime   = sold_lifetime + in_stock_now
+     sell_through_pct    = sold_lifetime / received_lifetime × 100
+     months_rel          = months since first arrival (today − first_grn)
+                           where first_grn = min(sale_date − age_in_ho)
+                                          ∪ min(snapshot_date − AGE_HO)
+     turn_pct_per_month  = sell_through_pct / months_rel        ← sir's metric
+     avg_rotation_days   = avg(age_in_ho) on sold pieces        ← truth check
+     avg_age_today       = avg(AGE_HO) on currently sitting pieces
+     dead_stock_pct      = pieces sitting >= 365d / in_stock × 100
+     stuck_pct           = in_stock / received_lifetime × 100
+
+   5-bucket aging breakdown — matches insights.service.js AGE_BUCKETS:
+     Normal    [0,   90)   pieces_normal
+     Monitor   [90,  180)  pieces_monitor
+     Push      [180, 270)  pieces_push
+     Clearance [270, 365)  pieces_clearance
+     Dead      [365, ∞)    pieces_dead
+   These are computed only on currently-in-stock pieces (latest snapshot).
+
+   "from / to" filter narrows ONLY the window-specific value/pieces columns
+   (sold_window, value_window) so the user can layer a FY view on top of the
+   lifetime turn metric without breaking sir's formula.
+
+   Branch scope: super_admin/admin see ALL vendors; others restricted by
+   user.branch_ids on BOTH sides (sales.transactions._branch_id AND
+   inventory.stock_snapshots._branch_id).
+   ═══════════════════════════════════════════════════════════════════════ */
+
+const VENDOR_TURN_SORTS = {
+    turn:         'turn_pct_per_month DESC NULLS LAST, received DESC',
+    rotation:     'avg_rotation_days ASC NULLS LAST, received DESC',
+    sellthru:     'sell_through_pct DESC NULLS LAST, received DESC',
+    received:     'received DESC',
+    sold:         'sold_lifetime DESC',
+    in_stock:     'in_stock DESC',
+    stuck:        'stuck_pct DESC NULLS LAST, in_stock DESC',
+    stockvalue:   'stock_value DESC',
+    dead:         'dead_stock_pct DESC NULLS LAST, pieces_dead DESC',
+    relationship: 'months_rel DESC',
+    revenue:      'value_lifetime DESC',
+    window:       'value_window DESC',
+};
+
+/* Allowed verdict values — server-side validation, anything else is dropped. */
+const VENDOR_TURN_VERDICTS = new Set(['green', 'amber', 'red']);
+
+export const vendorTurnList = async ({
+    user, from, to,
+    page = 1, perPage = 25, q = '', sortBy = 'turn',
+    minPieces = 50,
+    verdicts = [],   /* array of 'green'|'amber'|'red'. empty = all. */
+} = {}) => {
+    const range = dateRangeBounds(from, to);
+
+    /* Branch scope is applied independently to sales and stock CTEs so a
+     * non-admin sees only vendors with stock or sales in their own branch.
+     * Both tables happen to use `_branch_id` (int) so the same helper works. */
+    const salesBs = branchScope(user, 3); /* $1=from, $2=to, then scope */
+    const stockBs = branchScope(user, 3 + salesBs.params.length);
+
+    /* The CTE — fixed prefix params: [from, to, ...salesScope, ...stockScope]. */
+    const cteParams = [range.from, range.to, ...salesBs.params, ...stockBs.params];
+    let nextIdx = cteParams.length + 1;
+
+    const baseCte = `
+        WITH sold AS (
+            SELECT
+                UPPER(TRIM(vendorname))                          AS vendor,
+                COUNT(*)::int                                    AS pieces_sold_lifetime,
+                COUNT(*) FILTER (WHERE sale_date >= $1::date AND sale_date <= $2::date)::int
+                                                                 AS pieces_sold_window,
+                COALESCE(SUM(finalsalepricewithtax)
+                         FILTER (WHERE sale_date >= $1::date AND sale_date <= $2::date), 0)::float
+                                                                 AS value_window,
+                COALESCE(SUM(finalsalepricewithtax), 0)::float   AS value_lifetime,
+                COALESCE(ROUND(AVG(age_in_ho)
+                         FILTER (WHERE age_in_ho BETWEEN 0 AND 1825)), 0)::int
+                                                                 AS avg_rotation_days,
+                MIN(sale_date - (age_in_ho || ' days')::interval)::date
+                                                                 AS first_arrival_sold
+              FROM sales.transactions
+             WHERE qty > 0
+               AND vendorname IS NOT NULL AND TRIM(vendorname) <> ''
+               AND age_in_ho BETWEEN 0 AND 3650
+               ${salesBs.sql}
+             GROUP BY 1
+        ),
+        stock AS (
+            SELECT
+                UPPER(TRIM("VENDERNAME"))                                          AS vendor,
+                COUNT(*)::int                                                      AS pieces_in_stock,
+                COALESCE(SUM(NULLIF("Stock_Value", '')::numeric), 0)::float        AS stock_value,
+                COALESCE(ROUND(AVG(NULLIF("AGE_HO", '')::int)), 0)::int            AS avg_age_today,
+                /* 5-bucket aging — matches insights.service.js AGE_BUCKETS exactly. */
+                COUNT(*) FILTER (WHERE NULLIF("AGE_HO", '')::int <  90)::int       AS pieces_normal,
+                COUNT(*) FILTER (WHERE NULLIF("AGE_HO", '')::int >= 90
+                                   AND NULLIF("AGE_HO", '')::int <  180)::int      AS pieces_monitor,
+                COUNT(*) FILTER (WHERE NULLIF("AGE_HO", '')::int >= 180
+                                   AND NULLIF("AGE_HO", '')::int <  270)::int      AS pieces_push,
+                COUNT(*) FILTER (WHERE NULLIF("AGE_HO", '')::int >= 270
+                                   AND NULLIF("AGE_HO", '')::int <  365)::int      AS pieces_clearance,
+                COUNT(*) FILTER (WHERE NULLIF("AGE_HO", '')::int >= 365)::int      AS pieces_dead,
+                MIN(snapshot_date - (NULLIF("AGE_HO", '')::int || ' days')::interval)::date
+                                                                                   AS first_arrival_stock
+              FROM inventory.stock_snapshots
+             WHERE snapshot_date = (SELECT MAX(snapshot_date) FROM inventory.stock_snapshots)
+               AND "VENDERNAME" IS NOT NULL AND TRIM("VENDERNAME") <> ''
+               AND "AGE_HO" ~ '^[0-9]+$'
+               ${stockBs.sql}
+             GROUP BY 1
+        ),
+        combined AS (
+            SELECT
+                COALESCE(s.vendor, k.vendor)                                       AS vendor,
+                COALESCE(s.pieces_sold_lifetime, 0)                                AS sold_lifetime,
+                COALESCE(s.pieces_sold_window, 0)                                  AS sold_window,
+                COALESCE(s.value_lifetime, 0)                                      AS value_lifetime,
+                COALESCE(s.value_window, 0)                                        AS value_window,
+                COALESCE(s.avg_rotation_days, 0)                                   AS avg_rotation_days,
+                COALESCE(k.pieces_in_stock, 0)                                     AS in_stock,
+                COALESCE(k.stock_value, 0)                                         AS stock_value,
+                COALESCE(k.avg_age_today, 0)                                       AS avg_age_today,
+                COALESCE(k.pieces_normal, 0)                                       AS pieces_normal,
+                COALESCE(k.pieces_monitor, 0)                                      AS pieces_monitor,
+                COALESCE(k.pieces_push, 0)                                         AS pieces_push,
+                COALESCE(k.pieces_clearance, 0)                                    AS pieces_clearance,
+                COALESCE(k.pieces_dead, 0)                                         AS pieces_dead,
+                LEAST(COALESCE(s.first_arrival_sold,  DATE '2099-12-31'),
+                      COALESCE(k.first_arrival_stock, DATE '2099-12-31'))          AS first_arrival
+              FROM sold s
+              FULL OUTER JOIN stock k USING (vendor)
+        ),
+        rated AS (
+            SELECT
+                vendor,
+                (sold_lifetime + in_stock)                                         AS received,
+                sold_lifetime,
+                sold_window,
+                in_stock,
+                value_lifetime,
+                value_window,
+                stock_value,
+                avg_rotation_days,
+                avg_age_today,
+                pieces_normal,
+                pieces_monitor,
+                pieces_push,
+                pieces_clearance,
+                pieces_dead,
+                first_arrival,
+                GREATEST(1, ROUND((CURRENT_DATE - first_arrival) / 30.0)::int)     AS months_rel,
+                COALESCE(ROUND(
+                    (sold_lifetime::numeric / NULLIF(sold_lifetime + in_stock, 0)) * 100,
+                    1), 0)::float                                                  AS sell_through_pct,
+                COALESCE(ROUND(
+                    ((sold_lifetime::numeric / NULLIF(sold_lifetime + in_stock, 0)) * 100)
+                    / NULLIF(GREATEST(1, ROUND((CURRENT_DATE - first_arrival) / 30.0)::int), 0)::numeric,
+                    2), 0)::float                                                  AS turn_pct_per_month,
+                COALESCE(ROUND(
+                    (in_stock::numeric / NULLIF(sold_lifetime + in_stock, 0)) * 100,
+                    1), 0)::float                                                  AS stuck_pct,
+                /* Dead = sitting >= 365 days, aligned with Stock Overview. */
+                COALESCE(ROUND(
+                    (pieces_dead::numeric / NULLIF(in_stock, 0)) * 100,
+                    1), 0)::float                                                  AS dead_stock_pct
+              FROM combined
+              WHERE vendor IS NOT NULL AND vendor <> '' AND vendor <> '(UNKNOWN)'
+        ),
+        /* Verdict derived inline so we can both filter on it AND return
+           it per-row — single source of truth, matches frontend exactly. */
+        labelled AS (
+            SELECT *,
+                CASE
+                    WHEN turn_pct_per_month >= 3
+                         AND avg_rotation_days BETWEEN 1 AND 90 THEN 'green'
+                    WHEN turn_pct_per_month < 1.5
+                         OR avg_rotation_days > 270
+                         OR dead_stock_pct >= 25                THEN 'red'
+                    ELSE 'amber'
+                END AS verdict
+              FROM rated
+        )`;
+
+    /* Search (vendor name ILIKE) + min-pieces filter + verdict filter. */
+    const filterParams = [];
+    let filterSql = '';
+    if (q && q.trim()) {
+        filterSql += ` AND vendor ILIKE $${nextIdx}`;
+        filterParams.push(`%${q.trim().toUpperCase()}%`);
+        nextIdx += 1;
+    }
+    const minP = Math.max(0, Number(minPieces) || 0);
+    filterSql += ` AND received >= $${nextIdx}`;
+    filterParams.push(minP);
+    nextIdx += 1;
+    /* Verdict filter — only applied if 1 or 2 verdicts selected (all 3 = no filter). */
+    const verdictList = Array.isArray(verdicts)
+        ? verdicts.filter((v) => VENDOR_TURN_VERDICTS.has(v))
+        : [];
+    if (verdictList.length > 0 && verdictList.length < 3) {
+        filterSql += ` AND verdict = ANY($${nextIdx}::text[])`;
+        filterParams.push(verdictList);
+        nextIdx += 1;
+    }
+
+    const orderClause = VENDOR_TURN_SORTS[sortBy] || VENDOR_TURN_SORTS.turn;
+
+    /* Total + summary in a single round-trip. */
+    const countSummarySql = `
+        ${baseCte}
+        SELECT
+            COUNT(*)::int                                                AS vendor_count,
+            COALESCE(SUM(received), 0)::int                              AS total_received,
+            COALESCE(SUM(sold_lifetime), 0)::int                         AS total_sold,
+            COALESCE(SUM(in_stock), 0)::int                              AS total_in_stock,
+            COALESCE(SUM(stock_value), 0)::float                         AS total_stock_value,
+            COALESCE(SUM(value_lifetime), 0)::float                      AS total_revenue,
+            COALESCE(SUM(value_window), 0)::float                        AS window_revenue,
+            COALESCE(SUM(pieces_normal), 0)::int                         AS total_normal,
+            COALESCE(SUM(pieces_monitor), 0)::int                        AS total_monitor,
+            COALESCE(SUM(pieces_push), 0)::int                           AS total_push,
+            COALESCE(SUM(pieces_clearance), 0)::int                      AS total_clearance,
+            COALESCE(SUM(pieces_dead), 0)::int                           AS total_dead,
+            COALESCE(ROUND(AVG(turn_pct_per_month::numeric)
+                     FILTER (WHERE received >= 100), 2), 0)::float       AS avg_turn,
+            COALESCE(ROUND(AVG(avg_rotation_days)
+                     FILTER (WHERE sold_lifetime > 0), 0), 0)::int       AS avg_rotation,
+            /* Use the resolved verdict label (mutually exclusive by CASE
+               precedence) so the three counts always sum to total — no
+               negative amber when the underlying thresholds overlap. */
+            COUNT(*) FILTER (WHERE verdict = 'green')::int               AS count_green,
+            COUNT(*) FILTER (WHERE verdict = 'amber')::int               AS count_amber,
+            COUNT(*) FILTER (WHERE verdict = 'red')::int                 AS count_red
+          FROM labelled
+         WHERE 1=1 ${filterSql}
+    `;
+    const sumRes = await pool.query(countSummarySql, [...cteParams, ...filterParams]);
+    const summary = sumRes.rows[0] || {};
+
+    /* Rows for the visible page — same labelled view so verdict filter applies
+       and each row already carries its verdict tag. */
+    const offset = Math.max(0, (Number(page) - 1) * Number(perPage));
+    const rowsSql = `
+        ${baseCte}
+        SELECT *
+          FROM labelled
+         WHERE 1=1 ${filterSql}
+         ORDER BY ${orderClause}
+         LIMIT $${nextIdx} OFFSET $${nextIdx + 1}
+    `;
+    const rowsRes = await pool.query(
+        rowsSql,
+        [...cteParams, ...filterParams, perPage, offset],
+    );
+
+    const total = Number(summary.vendor_count) || 0;
+    return {
+        range,
+        page:     Number(page),
+        perPage:  Number(perPage),
+        total,
+        pages:    Math.max(1, Math.ceil(total / Number(perPage))),
+        sortBy,
+        minPieces: minP,
+        verdicts: verdictList,
+        summary: {
+            vendorCount:     Number(summary.vendor_count) || 0,
+            totalReceived:   Number(summary.total_received) || 0,
+            totalSold:       Number(summary.total_sold) || 0,
+            totalInStock:    Number(summary.total_in_stock) || 0,
+            totalStockValue: Number(summary.total_stock_value) || 0,
+            totalRevenue:    Number(summary.total_revenue) || 0,
+            windowRevenue:   Number(summary.window_revenue) || 0,
+            /* 5-bucket aging totals (current stock). */
+            totalNormal:     Number(summary.total_normal) || 0,
+            totalMonitor:    Number(summary.total_monitor) || 0,
+            totalPush:       Number(summary.total_push) || 0,
+            totalClearance:  Number(summary.total_clearance) || 0,
+            totalDead:       Number(summary.total_dead) || 0,
+            avgTurn:         Number(summary.avg_turn) || 0,
+            avgRotation:     Number(summary.avg_rotation) || 0,
+            countGreen:      Number(summary.count_green) || 0,
+            countAmber:      Number(summary.count_amber) || 0,
+            countRed:        Number(summary.count_red) || 0,
+        },
+        rows: rowsRes.rows.map((r) => ({
+            vendor:           r.vendor,
+            received:         Number(r.received) || 0,
+            soldLifetime:     Number(r.sold_lifetime) || 0,
+            soldWindow:       Number(r.sold_window) || 0,
+            inStock:          Number(r.in_stock) || 0,
+            valueLifetime:    Number(r.value_lifetime) || 0,
+            valueWindow:      Number(r.value_window) || 0,
+            stockValue:       Number(r.stock_value) || 0,
+            avgRotationDays:  Number(r.avg_rotation_days) || 0,
+            avgAgeToday:      Number(r.avg_age_today) || 0,
+            /* 5-bucket aging counts (current stock pieces). Dead = >= 365 days. */
+            piecesNormal:     Number(r.pieces_normal) || 0,
+            piecesMonitor:    Number(r.pieces_monitor) || 0,
+            piecesPush:       Number(r.pieces_push) || 0,
+            piecesClearance:  Number(r.pieces_clearance) || 0,
+            piecesDead:       Number(r.pieces_dead) || 0,
+            firstArrival:     r.first_arrival,
+            monthsRel:        Number(r.months_rel) || 0,
+            sellThroughPct:   Number(r.sell_through_pct) || 0,
+            turnPctPerMonth:  Number(r.turn_pct_per_month) || 0,
+            stuckPct:         Number(r.stuck_pct) || 0,
+            deadStockPct:     Number(r.dead_stock_pct) || 0,
+            verdict:          r.verdict || 'amber',  /* 'green'|'amber'|'red' */
+        })),
+    };
+};
+
+/* ═══════════════════════════════════════════════════════════════════════
    RSO DETAIL — full performance profile for a single RSO across the
    selected range + 13-month trend (with main-category mix per month).
    Drives /sales/rso/:name page.
