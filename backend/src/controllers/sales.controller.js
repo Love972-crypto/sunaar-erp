@@ -309,21 +309,62 @@ const parseVerdicts = (raw) => {
     return arr.map((v) => String(v).trim().toLowerCase())
               .filter((v) => VENDOR_TURN_VERDICT_SET.has(v));
 };
+
+/* Canonical 4-slug main-category system. Accepts CSV string or array;
+ * silently drops anything unknown so a typo can't poison the query. */
+const MAIN_CATEGORY_SET = new Set(['gold-plain', 'diamond-jewellery', 'pjws', 'others']);
+const parseMainCategories = (raw) => {
+    if (!raw) return [];
+    const arr = Array.isArray(raw) ? raw : String(raw).split(',');
+    return arr.map((v) => String(v).trim().toLowerCase())
+              .filter((v) => MAIN_CATEGORY_SET.has(v));
+};
+
 export const getVendorTurn = async (req, res) => {
     try {
         const cap = isAdminRole(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER;
         const sortByRaw = String(req.query.sortBy || '').trim();
+        const range = parseRange(req);
+        /* Pull the latest few days of sales from MSSQL before we compute the
+           rotation. Without this the page only ever reflects what the nightly
+           sync grabbed — sold-today / stock-decrement-today are invisible. */
+        await maybeRefreshLiveRange(range.from, range.to);
         const data = await insights.vendorTurnList({
             user: req.user,
-            ...parseRange(req),
-            page:      Math.max(1, Number(req.query.page) || 1),
-            perPage:   Math.min(Math.max(1, Number(req.query.perPage) || 25), cap),
-            q:         (req.query.q || '').trim(),
-            sortBy:    VENDOR_TURN_SORTS.has(sortByRaw) ? sortByRaw : 'turn',
-            minPieces: Math.max(0, Number(req.query.minPieces) || 50),
-            verdicts:  parseVerdicts(req.query.verdicts),
+            ...range,
+            page:           Math.max(1, Number(req.query.page) || 1),
+            perPage:        Math.min(Math.max(1, Number(req.query.perPage) || 25), cap),
+            q:              (req.query.q || '').trim(),
+            sortBy:         VENDOR_TURN_SORTS.has(sortByRaw) ? sortByRaw : 'turn',
+            minPieces:      Math.max(0, Number(req.query.minPieces) || 50),
+            verdicts:       parseVerdicts(req.query.verdicts),
+            mainCategories: parseMainCategories(req.query.mainCategories),
         });
-        ok(res, data);
+        /* Stamp the response so the UI can show a "Last refreshed" timestamp. */
+        ok(res, { ...data, refreshedAt: new Date().toISOString() });
+    } catch (err) { fail(res, err); }
+};
+
+// ─── GET /api/sales/vendor-turn/export.xlsx ──────────────────────────
+//     Multi-sheet workbook (Overall + Diamond + Gold-plain + PJWS + Others).
+//     Overall reflects the caller's mainCategories filter; the per-category
+//     sheets are always populated. Returns a binary .xlsx blob.
+export const exportVendorTurnXlsx = async (req, res) => {
+    try {
+        const sortByRaw = String(req.query.sortBy || '').trim();
+        const { buffer, filename, contentType } = await insights.vendorTurnExportXlsx({
+            user:           req.user,
+            ...parseRange(req),
+            q:              (req.query.q || '').trim(),
+            sortBy:         VENDOR_TURN_SORTS.has(sortByRaw) ? sortByRaw : 'turn',
+            minPieces:      Math.max(0, Number(req.query.minPieces) || 50),
+            verdicts:       parseVerdicts(req.query.verdicts),
+            mainCategories: parseMainCategories(req.query.mainCategories),
+        });
+        res.setHeader('Content-Type', contentType);
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        res.setHeader('Content-Length', buffer.length);
+        return res.end(buffer);
     } catch (err) { fail(res, err); }
 };
 

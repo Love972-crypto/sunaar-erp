@@ -63,14 +63,31 @@ export const salesApi = {
     /* Vendor Turn — sir's sell-through ÷ months rotation analysis.
      * Lifetime metrics + window-narrowed revenue (from/to apply only to
      * the *value_window* column, not the turn formula itself).
-     * verdicts: array of 'green'|'amber'|'red' to filter, joined as CSV. */
-    vendorTurn:   ({ from, to, page, perPage, q, sortBy, minPieces, verdicts } = {}) =>
+     * verdicts: array of 'green'|'amber'|'red' to filter, joined as CSV.
+     * mainCategories: array of canonical slugs to scope the rotation
+     *   analysis to specific main categories. Empty / all-4 = no filter. */
+    vendorTurn:   ({ from, to, page, perPage, q, sortBy, minPieces, verdicts, mainCategories } = {}) =>
         api.get(`/sales/vendor-turn${buildQS({
                     from, to, page, perPage, q, sortBy, minPieces,
                     verdicts: Array.isArray(verdicts) && verdicts.length > 0
                               ? verdicts.join(',') : undefined,
+                    mainCategories: Array.isArray(mainCategories) && mainCategories.length > 0
+                              ? mainCategories.join(',') : undefined,
                 })}`,
                 { timeout: 90_000 }).then(r => r.data),
+
+    /* Multi-sheet XLSX download — Overall + Diamond + Gold-plain + PJWS +
+     * Others. Returns a Blob; caller is responsible for triggering the
+     * browser download (Blob URL + anchor click). */
+    vendorTurnExportXlsx: ({ from, to, q, sortBy, minPieces, verdicts, mainCategories } = {}) =>
+        api.get(`/sales/vendor-turn/export.xlsx${buildQS({
+                    from, to, q, sortBy, minPieces,
+                    verdicts: Array.isArray(verdicts) && verdicts.length > 0
+                              ? verdicts.join(',') : undefined,
+                    mainCategories: Array.isArray(mainCategories) && mainCategories.length > 0
+                              ? mainCategories.join(',') : undefined,
+                })}`,
+                { responseType: 'blob', timeout: 120_000 }).then(r => r.data),
 
     rsoAudit: ({ from, to, page, perPage, q, rso, sale_date, invno, tagid } = {}) =>
         api.get(`/sales/rso-audit${buildQS({ from, to, page, perPage, q, rso, sale_date, invno, tagid })}`,

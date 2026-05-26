@@ -14,7 +14,8 @@
    bar (Normal / Monitor / Push / Clearance / Dead — same scheme as Stock
    Overview, Dead = 365+ days) plus all per-vendor metrics.
    ─────────────────────────────────────────────────────────────────── */
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState } from 'react';
+import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
 import toast from 'react-hot-toast';
 
 import { salesApi } from '../../api/sales.js';
@@ -33,7 +34,6 @@ import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
-import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import { compactRs, fullRs, compactN, fullN } from '../../utils/numberFormat.js';
 
 const todayYMD = () => {
@@ -493,51 +493,72 @@ const AgingLegend = ({ row }) => (
 
 /* Sort popover — short label on the trigger keeps the toolbar single-row;
    full descriptive label still appears inside the popover chips. */
-const VendorSortControl = ({ value, onChange }) => {
-    const current = SORT_OPTIONS.find((option) => option.value === value);
-    return (
-        <EntityFilterPopover
-            title="Sort vendors"
-            triggerLabel={`Sort: ${current?.short || 'Turn %'}`}
-            sections={[{
-                key: 'sort',
-                label: 'Sort by',
-                selected: [value],
-                options: SORT_OPTIONS,
-                onChange: (next) => {
-                    const selected = next[next.length - 1];
-                    if (selected) onChange(selected);
-                },
-            }]}
-        />
-    );
-};
-
-/* Verdict popover — multi-select chips. Empty / all-three = no filter. */
+/* Verdict + Category multi-select option lists — kept outside the
+   unified popover so other helpers (active-filter chips in result-meta,
+   CSV labels, etc.) can reuse them. */
 const VERDICT_OPTIONS = [
     { value: 'green', label: 'Fast' },
     { value: 'amber', label: 'OK'   },
     { value: 'red',   label: 'Slow' },
 ];
-const VendorVerdictFilter = ({ value = [], onChange }) => {
-    const triggerLabel = (() => {
-        if (!value.length || value.length === VERDICT_OPTIONS.length) return 'Verdict: All';
-        const labels = value
-            .map((v) => VERDICT_OPTIONS.find((o) => o.value === v)?.label)
-            .filter(Boolean);
-        return `Verdict: ${labels.join(', ')}`;
-    })();
+
+const CATEGORY_OPTIONS = [
+    { value: 'diamond-jewellery', label: 'Diamond Jewellery' },
+    { value: 'gold-plain',        label: 'Gold Plain' },
+    { value: 'pjws',              label: 'PJWS' },
+    { value: 'others',            label: 'Others' },
+];
+
+/* Unified filters + sort popover — three sections in one trigger button.
+   Compresses what used to be 3 separate popovers into a single toolbar
+   item, so the toolbar fits on one row at typical desktop widths. */
+const VendorFiltersPopover = ({
+    verdicts, onVerdictsChange,
+    categories, onCategoriesChange,
+    sort, onSortChange,
+}) => {
+    const sortLabel = SORT_OPTIONS.find((o) => o.value === sort)?.short || 'Turn %';
+
+    /* Badge count: 1 per active multi-select filter + always count sort as
+       implicitly "set" (it's a required choice, not a filter on/off). */
+    const activeFilters =
+        (verdicts.length > 0 && verdicts.length < VERDICT_OPTIONS.length ? 1 : 0) +
+        (categories.length > 0 && categories.length < CATEGORY_OPTIONS.length ? 1 : 0);
+
+    const triggerLabel = activeFilters > 0
+        ? `Filters · Sort: ${sortLabel}`
+        : `Sort: ${sortLabel}`;
+
     return (
         <EntityFilterPopover
-            title="Filter by verdict"
+            title="Filters & sort"
             triggerLabel={triggerLabel}
-            sections={[{
-                key: 'verdict',
-                label: 'Show only',
-                selected: value,
-                options: VERDICT_OPTIONS,
-                onChange,
-            }]}
+            sections={[
+                {
+                    key: 'verdict',
+                    label: 'Verdict',
+                    selected: verdicts,
+                    options: VERDICT_OPTIONS,
+                    onChange: onVerdictsChange,
+                },
+                {
+                    key: 'category',
+                    label: 'Main category',
+                    selected: categories,
+                    options: CATEGORY_OPTIONS,
+                    onChange: onCategoriesChange,
+                },
+                {
+                    key: 'sort',
+                    label: 'Sort by',
+                    selected: [sort],
+                    options: SORT_OPTIONS,
+                    onChange: (next) => {
+                        const selected = next[next.length - 1];
+                        if (selected) onSortChange(selected);
+                    },
+                },
+            ]}
         />
     );
 };
@@ -624,6 +645,8 @@ export const VendorTurnDashboard = () => {
     const [sortBy, setSortBy]         = useState('turn');
     /* Verdict filter — empty array = no filter. */
     const [selectedVerdicts, setSelectedVerdicts] = useState([]);
+    /* Main-category filter — empty array = no filter (Overall). */
+    const [selectedCategories, setSelectedCategories] = useState([]);
     const [page, setPage]             = useState(1);
     const [perPage, setPerPage]       = useState(PAGE_SIZE);
 
@@ -645,6 +668,7 @@ export const VendorTurnDashboard = () => {
                 from, to, page: nextPage, perPage,
                 q: dQ, sortBy, minPieces,
                 verdicts: selectedVerdicts,
+                mainCategories: selectedCategories,
             });
             setData(r);
         } catch (err) {
@@ -653,8 +677,20 @@ export const VendorTurnDashboard = () => {
     };
 
     useEffect(() => { setPage(1); load(1); /* eslint-disable-line */ },
-        [from, to, dQ, minPieces, sortBy, perPage, selectedVerdicts]);
+        [from, to, dQ, minPieces, sortBy, perPage, selectedVerdicts, selectedCategories]);
     useEffect(() => { if (page > 1) load(page); /* eslint-disable-line */ }, [page]);
+
+    /* Live refresh on tab focus / visibility — pulls the latest sales sync
+       so today's sold pieces flip the rotation numbers without manual
+       Reload. Also re-fires every 60s while the tab is foregrounded. */
+    useAutoRefresh(() => load(page));
+    useEffect(() => {
+        const id = setInterval(() => {
+            if (document.visibilityState === 'visible') load(page);
+        }, 60_000);
+        return () => clearInterval(id);
+        /* eslint-disable-next-line react-hooks/exhaustive-deps */
+    }, [page, from, to, dQ, minPieces, sortBy, selectedVerdicts, selectedCategories]);
 
     const handlePage = (nextPage) => { setPage(nextPage); load(nextPage); };
 
@@ -667,47 +703,34 @@ export const VendorTurnDashboard = () => {
         });
     };
 
-    const exportCsv = async () => {
+    /* Multi-sheet Excel download — Overall + Diamond + Gold-plain + PJWS +
+       Others. The "Overall" sheet honours the active category filter; the
+       four per-category sheets are always populated. Server builds the
+       workbook so the browser never has to page through thousands of rows. */
+    const exportXlsx = async () => {
         if (!allowExport) return;
         setBusyExport(true);
         try {
-            const all = await fetchAllPages(
-                (args) => salesApi.vendorTurn(args),
-                { from, to, q: dQ, sortBy, minPieces, verdicts: selectedVerdicts },
-            );
-            if (!all.rows.length) { toast.error('Nothing to export.'); return; }
-            /* Verdict label resolver — fallback to client-side compute if the
-               server didn't send one (defensive). */
-            const verdictLabel = (r) => {
-                const v = r.verdict || verdictOf(r);
-                return VERDICT_META[v]?.label || 'OK';
-            };
-            const cols = [
-                { key: 'vendor',           label: 'Vendor' },
-                { key: '__verdict',        label: 'Verdict', format: (_, row) => verdictLabel(row) },
-                { key: 'received',         label: 'Received (lifetime)' },
-                { key: 'soldLifetime',     label: 'Sold (lifetime)' },
-                { key: 'inStock',          label: 'In stock (today)' },
-                { key: 'monthsRel',        label: 'Relationship (months)' },
-                { key: 'sellThroughPct',   label: 'Sell-through %' },
-                { key: 'turnPctPerMonth',  label: "Turn % / month (Sir's formula)" },
-                { key: 'avgRotationDays',  label: 'Avg rotation days (sold)' },
-                { key: 'avgAgeToday',      label: 'Avg age — current stock' },
-                { key: 'piecesNormal',     label: 'Stock — Normal (<90d)' },
-                { key: 'piecesMonitor',    label: 'Stock — Monitor (90-179d)' },
-                { key: 'piecesPush',       label: 'Stock — Push (180-269d)' },
-                { key: 'piecesClearance',  label: 'Stock — Clearance (270-364d)' },
-                { key: 'piecesDead',       label: 'Stock — Dead (365d+)' },
-                { key: 'deadStockPct',     label: 'Dead stock %' },
-                { key: 'stuckPct',         label: 'Stuck %' },
-                { key: 'stockValue',       label: 'Stuck capital (₹)', format: (val) => fullRs(val) },
-                { key: 'valueLifetime',    label: 'Lifetime revenue (₹)', format: (val) => fullRs(val) },
-                { key: 'valueWindow',      label: 'Revenue in window (₹)', format: (val) => fullRs(val) },
-                { key: 'soldWindow',       label: 'Pieces sold in window' },
-                { key: 'firstArrival',     label: 'First arrival (date)', format: (val) => String(val).slice(0, 10) },
-            ];
-            downloadCsv(`vendor-turn-${from}-to-${to}.csv`, toCsv(all.rows, cols));
-            toast.success(`${all.rows.length} vendors exported.`);
+            const blob = await salesApi.vendorTurnExportXlsx({
+                from, to, q: dQ, sortBy, minPieces,
+                verdicts: selectedVerdicts,
+                mainCategories: selectedCategories,
+            });
+            if (!blob || (typeof blob.size === 'number' && blob.size === 0)) {
+                toast.error('Nothing to export.');
+                return;
+            }
+            /* Trigger browser download from the Blob. Anchor+click is the
+               broadly-supported pattern (works in Safari, Edge, Chrome). */
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `vendor-turn-${from}-to-${to}.xlsx`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            toast.success('Excel file downloaded.');
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Export failed.'));
         } finally { setBusyExport(false); }
@@ -889,12 +912,21 @@ export const VendorTurnDashboard = () => {
                     )}
                     actions={(
                         <>
-                            <VendorVerdictFilter value={selectedVerdicts} onChange={setSelectedVerdicts} />
-                            <VendorSortControl value={sortBy} onChange={setSortBy} />
+                            {/* One unified popover for Verdict + Category + Sort.
+                                Primary action: Excel export. Secondary actions
+                                (Guide, Reload) are icon-only to save row space. */}
+                            <VendorFiltersPopover
+                                verdicts={selectedVerdicts}
+                                onVerdictsChange={setSelectedVerdicts}
+                                categories={selectedCategories}
+                                onCategoriesChange={setSelectedCategories}
+                                sort={sortBy}
+                                onSortChange={setSortBy}
+                            />
                             <AppButton
-                                variant="secondary"
+                                variant="ghost"
                                 size="sm"
-                                icon={<IconInfo size={13} />}
+                                icon={<IconInfo size={14} />}
                                 onClick={() => {
                                     const opened = openCalculationGuide({
                                         summary: s, rows, from, to,
@@ -904,29 +936,29 @@ export const VendorTurnDashboard = () => {
                                     }
                                 }}
                                 disabled={!data?.total}
-                                title="Open a printable explanation of every formula with live numbers"
-                            >
-                                Calculation Guide
-                            </AppButton>
+                                title="Calculation Guide — printable explanation with your live data"
+                                aria-label="Calculation Guide"
+                            />
                             <AppButton
-                                variant="secondary"
+                                variant="ghost"
                                 size="sm"
-                                icon={<IconRotate size={13} />}
+                                icon={<IconRotate size={14} />}
                                 loading={busy}
                                 onClick={() => load(page)}
-                            >
-                                Reload
-                            </AppButton>
+                                title="Reload data"
+                                aria-label="Reload"
+                            />
                             {allowExport && (
                                 <AppButton
-                                    variant="secondary"
+                                    variant="primary"
                                     size="sm"
                                     icon={<IconDownload size={13} />}
                                     loading={busyExport}
-                                    onClick={exportCsv}
+                                    onClick={exportXlsx}
                                     disabled={!data?.total}
+                                    title="Download Excel — multi-sheet workbook: Overall + Diamond Jewellery + Gold Plain + PJWS + Others"
                                 >
-                                    Download CSV
+                                    Download Excel
                                 </AppButton>
                             )}
                         </>
@@ -959,7 +991,48 @@ export const VendorTurnDashboard = () => {
                                 </button>
                             </span>
                         )}
+                        {selectedCategories.length > 0 && selectedCategories.length < CATEGORY_OPTIONS.length && (
+                            <span title="Click × to clear the category filter">
+                                <strong>Category:</strong>
+                                &nbsp;{selectedCategories
+                                    .map((c) => CATEGORY_OPTIONS.find((o) => o.value === c)?.label)
+                                    .filter(Boolean)
+                                    .join(' + ')}
+                                <button type="button"
+                                        onClick={() => setSelectedCategories([])}
+                                        aria-label="Clear category filter"
+                                        style={{
+                                            background: 'transparent',
+                                            border: 'none',
+                                            color: 'var(--text-muted)',
+                                            cursor: 'pointer',
+                                            padding: '0 0 0 6px',
+                                            marginLeft: 'var(--space-1)',
+                                            fontSize: '14px',
+                                            lineHeight: 1,
+                                            fontFamily: 'inherit',
+                                        }}>
+                                    ×
+                                </button>
+                            </span>
+                        )}
                         <span>Showing {fmtN(rows.length)} on this page</span>
+                        {data?.refreshedAt && (
+                            <span title={new Date(data.refreshedAt).toLocaleString('en-IN')}>
+                                <span aria-hidden style={{
+                                    display: 'inline-block', width: 6, height: 6,
+                                    borderRadius: '50%', background: 'var(--success)',
+                                    marginRight: 6, verticalAlign: 'middle',
+                                }} />
+                                Live · refreshed {(() => {
+                                    const s = Math.max(0, Math.round((Date.now() - new Date(data.refreshedAt).getTime()) / 1000));
+                                    if (s < 5)   return 'just now';
+                                    if (s < 60)  return `${s}s ago`;
+                                    if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+                                    return `${Math.floor(s / 3600)}h ago`;
+                                })()}
+                            </span>
+                        )}
                     </div>
                 )}
 

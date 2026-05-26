@@ -15,6 +15,7 @@
    Branch scope: super_admin/admin see ALL, others limited to user.branch_ids.
    ─────────────────────────────────────────────────────────────────── */
 
+import * as XLSX from 'xlsx';
 import { pool } from '../config/db.js';
 import { ensureSchema as ensureSalesSchema } from './salesStorage.service.js';
 
@@ -1266,11 +1267,54 @@ const VENDOR_TURN_SORTS = {
 /* Allowed verdict values — server-side validation, anything else is dropped. */
 const VENDOR_TURN_VERDICTS = new Set(['green', 'amber', 'red']);
 
+/* Allowed main-category slugs — must match CATEGORY_SLUGS exactly. */
+const VENDOR_TURN_MAIN_CATEGORIES = new Set(CATEGORY_SLUGS);
+
+/* Build a category-filter clause that:
+ *   - is a no-op when the list is empty or contains all 4 canonical slugs
+ *   - matches exact slugs for gold-plain/diamond-jewellery/pjws
+ *   - includes NULL rows when 'others' is selected (NULL is "uncategorised
+ *     → others" in both sales.transactions and inventory.stock_snapshots)
+ *
+ * Returns `{ sql, params }` where params get appended to the caller's
+ * existing param array; sql starts with " AND ..." (or '' for no-op).
+ * `paramIdx` is the 1-based index of the FIRST parameter slot we'll use. */
+const buildMainCategoryClause = (mains, column, paramIdx) => {
+    const slugs = Array.isArray(mains)
+        ? mains.filter((s) => VENDOR_TURN_MAIN_CATEGORIES.has(s))
+        : [];
+    if (slugs.length === 0 || slugs.length === CATEGORY_SLUGS.length) {
+        return { sql: '', params: [] };
+    }
+    const wantsOthers = slugs.includes('others');
+    const exact = slugs.filter((s) => s !== 'others');
+    if (wantsOthers && exact.length === 0) {
+        /* Only 'others' selected. */
+        return {
+            sql: ` AND (${column} IS NULL OR ${column} = $${paramIdx})`,
+            params: ['others'],
+        };
+    }
+    if (!wantsOthers) {
+        /* No NULL inclusion. */
+        return {
+            sql: ` AND ${column} = ANY($${paramIdx}::text[])`,
+            params: [exact],
+        };
+    }
+    /* 'others' + other slugs. */
+    return {
+        sql: ` AND (${column} IS NULL OR ${column} = ANY($${paramIdx}::text[]))`,
+        params: [[...exact, 'others']],
+    };
+};
+
 export const vendorTurnList = async ({
     user, from, to,
     page = 1, perPage = 25, q = '', sortBy = 'turn',
     minPieces = 50,
-    verdicts = [],   /* array of 'green'|'amber'|'red'. empty = all. */
+    verdicts = [],         /* array of 'green'|'amber'|'red'. empty = all. */
+    mainCategories = [],   /* array of canonical slugs. empty/all-4 = no filter. */
 } = {}) => {
     const range = dateRangeBounds(from, to);
 
@@ -1280,9 +1324,39 @@ export const vendorTurnList = async ({
     const salesBs = branchScope(user, 3); /* $1=from, $2=to, then scope */
     const stockBs = branchScope(user, 3 + salesBs.params.length);
 
-    /* The CTE — fixed prefix params: [from, to, ...salesScope, ...stockScope]. */
-    const cteParams = [range.from, range.to, ...salesBs.params, ...stockBs.params];
+    /* The CTE — fixed prefix params: [from, to, ...salesScope, ...stockScope,
+     * ...salesCatParams, ...stockCatParams]. The sales + stock category
+     * filters use the SAME slug set but live in different tables, so we bind
+     * the array twice (once per CTE) to keep the param indices linear. */
+    let cteParams = [range.from, range.to, ...salesBs.params, ...stockBs.params];
+
+    /* Sales-side category clause. */
+    const salesCat = buildMainCategoryClause(
+        mainCategories,
+        '_main_category',
+        cteParams.length + 1,
+    );
+    cteParams = [...cteParams, ...salesCat.params];
+
+    /* Stock-side category clause — same column name, different table. */
+    const stockCat = buildMainCategoryClause(
+        mainCategories,
+        '_main_category',
+        cteParams.length + 1,
+    );
+    cteParams = [...cteParams, ...stockCat.params];
+
     let nextIdx = cteParams.length + 1;
+
+    /* Normalised echo: empty array (= no filter) when caller passed all-4. */
+    const normalisedMains = (() => {
+        const valid = Array.isArray(mainCategories)
+            ? mainCategories.filter((s) => VENDOR_TURN_MAIN_CATEGORIES.has(s))
+            : [];
+        return (valid.length === 0 || valid.length === CATEGORY_SLUGS.length)
+            ? []
+            : valid;
+    })();
 
     const baseCte = `
         WITH sold AS (
@@ -1305,6 +1379,7 @@ export const vendorTurnList = async ({
                AND vendorname IS NOT NULL AND TRIM(vendorname) <> ''
                AND age_in_ho BETWEEN 0 AND 3650
                ${salesBs.sql}
+               ${salesCat.sql}
              GROUP BY 1
         ),
         stock AS (
@@ -1329,6 +1404,7 @@ export const vendorTurnList = async ({
                AND "VENDERNAME" IS NOT NULL AND TRIM("VENDERNAME") <> ''
                AND "AGE_HO" ~ '^[0-9]+$'
                ${stockBs.sql}
+               ${stockCat.sql}
              GROUP BY 1
         ),
         combined AS (
@@ -1485,6 +1561,7 @@ export const vendorTurnList = async ({
         sortBy,
         minPieces: minP,
         verdicts: verdictList,
+        mainCategories: normalisedMains,
         summary: {
             vendorCount:     Number(summary.vendor_count) || 0,
             totalReceived:   Number(summary.total_received) || 0,
@@ -1530,6 +1607,128 @@ export const vendorTurnList = async ({
             deadStockPct:     Number(r.dead_stock_pct) || 0,
             verdict:          r.verdict || 'amber',  /* 'green'|'amber'|'red' */
         })),
+    };
+};
+
+/* ═══════════════════════════════════════════════════════════════════════
+   VENDOR TURN — multi-sheet XLSX export.
+
+   Builds one workbook with 5 sheets:
+     - Overall            (respects caller's mainCategories filter)
+     - Diamond Jewellery  (forced to ['diamond-jewellery'])
+     - Gold Plain         (forced to ['gold-plain'])
+     - PJWS               (forced to ['pjws'])
+     - Others             (forced to ['others'])
+
+   Returns { buffer, filename, contentType } so the controller can pipe
+   the binary straight to the client.
+   ═══════════════════════════════════════════════════════════════════════ */
+export const vendorTurnExportXlsx = async (args = {}) => {
+    /* Single huge page — vendor counts are in the hundreds, never enough
+     * to need pagination on export. 999999 ≫ any realistic vendor count. */
+    const PER_PAGE = 999999;
+
+    const SHEETS = [
+        { key: 'overall',           label: 'Overall',           filter: args.mainCategories || [] },
+        { key: 'diamond-jewellery', label: 'Diamond Jewellery', filter: ['diamond-jewellery'] },
+        { key: 'gold-plain',        label: 'Gold Plain',        filter: ['gold-plain'] },
+        { key: 'pjws',              label: 'PJWS',              filter: ['pjws'] },
+        { key: 'others',            label: 'Others',            filter: ['others'] },
+    ];
+
+    const workbook = XLSX.utils.book_new();
+
+    const headers = [
+        'Vendor',
+        'Verdict',
+        'Received (lifetime)',
+        'Sold (lifetime)',
+        'In stock (today)',
+        'Relationship (months)',
+        'Sell-through %',
+        "Turn % / month (Sir's formula)",
+        'Avg rotation days (sold)',
+        'Avg age — current stock',
+        'Stock — Normal (<90d)',
+        'Stock — Monitor (90-179d)',
+        'Stock — Push (180-269d)',
+        'Stock — Clearance (270-364d)',
+        'Stock — Dead (365d+)',
+        'Dead stock %',
+        'Stuck %',
+        'Stuck capital (₹)',
+        'Lifetime revenue (₹)',
+        'Revenue in window (₹)',
+        'Pieces sold in window',
+        'First arrival (date)',
+    ];
+
+    /* Match the page UI labels exactly. */
+    const verdictLabel = (v) => ({ green: 'Fast', amber: 'OK', red: 'Slow' }[v] || 'OK');
+
+    /* Reasonable column widths so the workbook is readable on first open. */
+    const colWidths = [
+        { wch: 36 },  // Vendor
+        { wch: 10 },  // Verdict
+        { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 22 },
+        { wch: 14 }, { wch: 28 }, { wch: 22 }, { wch: 22 },
+        { wch: 20 }, { wch: 20 }, { wch: 20 }, { wch: 22 }, { wch: 20 },
+        { wch: 14 }, { wch: 14 }, { wch: 20 }, { wch: 20 }, { wch: 22 }, { wch: 22 },
+        { wch: 16 },
+    ];
+
+    for (const sheet of SHEETS) {
+        const data = await vendorTurnList({
+            ...args,
+            mainCategories: sheet.filter,
+            page: 1,
+            perPage: PER_PAGE,
+        });
+
+        const rows = (data.rows || []).map((r) => [
+            r.vendor,
+            verdictLabel(r.verdict),
+            r.received,
+            r.soldLifetime,
+            r.inStock,
+            r.monthsRel,
+            r.sellThroughPct,
+            r.turnPctPerMonth,
+            r.avgRotationDays,
+            r.avgAgeToday,
+            r.piecesNormal,
+            r.piecesMonitor,
+            r.piecesPush,
+            r.piecesClearance,
+            r.piecesDead,
+            r.deadStockPct,
+            r.stuckPct,
+            r.stockValue,
+            r.valueLifetime,
+            r.valueWindow,
+            r.soldWindow,
+            r.firstArrival ? String(r.firstArrival).slice(0, 10) : '',
+        ]);
+
+        const aoa = [headers, ...rows];
+        if (rows.length === 0) {
+            aoa.push(['No vendors in this category for the current filters.']);
+        }
+
+        const ws = XLSX.utils.aoa_to_sheet(aoa);
+        ws['!cols'] = colWidths;
+        XLSX.utils.book_append_sheet(workbook, ws, sheet.label);
+    }
+
+    const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
+    const from = args.from ? args.from : 'all';
+    const to   = args.to   ? args.to   : 'now';
+    const filename = `vendor-turn-${from}-to-${to}.xlsx`;
+
+    return {
+        buffer,
+        filename,
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     };
 };
 
