@@ -365,6 +365,21 @@ export const getVendorTurn = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
+// ─── GET /api/sales/vendor-turn/breakdown ────────────────────────────
+//     Per-vendor 4-category breakdown for the in-card nested expansion.
+//     Fans out 4 vendorTurnList calls in parallel (one per canonical
+//     main category) and returns the matched row from each.
+export const getVendorTurnBreakdown = async (req, res) => {
+    try {
+        const data = await insights.vendorTurnBreakdown({
+            user:   req.user,
+            vendor: String(req.query.vendor || '').trim(),
+            ...parseRange(req),
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
 // ─── GET /api/sales/vendor-turn/export.xlsx ──────────────────────────
 //     Multi-sheet workbook (Overall + Diamond + Gold-plain + PJWS + Others).
 //     Overall reflects the caller's mainCategories filter; the per-category

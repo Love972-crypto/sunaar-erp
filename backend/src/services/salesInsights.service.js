@@ -1649,6 +1649,62 @@ export const vendorTurnList = async ({
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
+   VENDOR TURN — per-vendor category breakdown.
+
+   For a single vendor, runs `vendorTurnList` 4 times in parallel — once
+   per canonical main category — and returns the matched row from each
+   call (or null if the vendor has no activity in that category).
+
+   The frontend uses this to render expandable category sub-cards inside
+   the vendor card body, so the user can drill down from vendor totals
+   into per-category turn metrics in one place.
+   ═══════════════════════════════════════════════════════════════════════ */
+export const vendorTurnBreakdown = async ({
+    user, vendor, from, to,
+} = {}) => {
+    if (!vendor || !String(vendor).trim()) {
+        return { vendor: null, categories: [] };
+    }
+    const vendorUpper = String(vendor).trim().toUpperCase();
+
+    const CATEGORIES = [
+        { slug: 'diamond-jewellery', label: 'Diamond Jewellery' },
+        { slug: 'gold-plain',        label: 'Gold Plain' },
+        { slug: 'pjws',              label: 'PJWS' },
+        { slug: 'others',            label: 'Others' },
+    ];
+
+    /* Run the 4 category queries in parallel — each is a cheap CTE
+     * scoped to a single vendor + single category, returning at most
+     * one row. minPieces=0 so categories with little activity still
+     * surface (the UI shows "No activity" rather than hiding them). */
+    const results = await Promise.all(CATEGORIES.map(async (cat) => {
+        try {
+            const r = await vendorTurnList({
+                user,
+                from, to,
+                mainCategories: [cat.slug],
+                q: vendorUpper,
+                page: 1,
+                perPage: 1,
+                minPieces: 0,
+                sortBy: 'turn',
+                verdicts: [],
+            });
+            const row = (r.rows || []).find((x) => x.vendor === vendorUpper) || null;
+            return { slug: cat.slug, label: cat.label, data: row };
+        } catch (err) {
+            /* Per-category failure shouldn't tank the whole breakdown.
+             * Return null so the UI can show "No activity" instead. */
+            console.error(`vendorTurnBreakdown[${cat.slug}] failed:`, err.message);
+            return { slug: cat.slug, label: cat.label, data: null };
+        }
+    }));
+
+    return { vendor: vendorUpper, categories: results };
+};
+
+/* ═══════════════════════════════════════════════════════════════════════
    VENDOR TURN — multi-sheet XLSX export.
 
    Builds one workbook with 5 sheets:

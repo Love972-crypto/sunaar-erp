@@ -1018,11 +1018,9 @@
 }
 
 .entity-filter__search:focus-within {
-    /* Match the rest of the app's gold accent on focus, instead of the
-       generic blue --color-focus-ring (which clashes with the iOS-glass
-       aesthetic and stands out unpleasantly in the filter popover). */
-    border-color: var(--gold, #c8a15a);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold, #c8a15a) 22%, transparent);
+    /* Subtle focus state — no halo / glow. The popover already has a
+       defined surface; an outer ring clashes with the iOS-glass look. */
+    border-color: var(--glass-border-hi, var(--glass-border));
 }
 
 .entity-filter__search-icon {

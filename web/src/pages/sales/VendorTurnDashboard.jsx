@@ -15,6 +15,7 @@
    Overview, Dead = 365+ days) plus all per-vendor metrics.
    ─────────────────────────────────────────────────────────────────── */
 import { useEffect, useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
 import toast from 'react-hot-toast';
 
@@ -22,7 +23,7 @@ import { salesApi } from '../../api/sales.js';
 import {
     IconReports, IconSearch, IconRotate, IconDownload,
     IconBox, IconLayers, IconRing, IconShield, IconClock,
-    IconInfo,
+    IconInfo, IconChevD,
 } from '../../components/ui/Icons.jsx';
 import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
 import {
@@ -641,39 +642,246 @@ const VendorFiltersPopover = ({
     );
 };
 
-/* One vendor row, collapsed → summary; expanded → details + aging visualization.
-   Prefer server-provided verdict (single source of truth) but fall back to
-   client compute so the card still works in any race condition. */
-const VendorCard = ({ row, isOpen, onToggle }) => {
+/* Build the row-details list shared by both VendorCard and CategorySubCard
+   expansions — same metrics for both, just driven by a different `row`. */
+const buildMetricDetails = (row) => [
+    /* Headline numbers — duplicated from the subtitle for clarity when expanded. */
+    { label: 'Received (lifetime)',      value: fmtN(row.received) },
+    { label: 'Sold (lifetime)',          value: fmtN(row.soldLifetime) },
+    { label: 'In stock (today)',         value: fmtN(row.inStock) },
+    { label: 'Relationship (months)',    value: fmtN(row.monthsRel) },
+    /* Computed performance metrics. */
+    { label: 'Sell-through %',           value: fmtPct(row.sellThroughPct) },
+    { label: "Turn % / month (Sir's)",   value: `${(row.turnPctPerMonth || 0).toFixed(2)} %` },
+    { label: 'Rotation days (sold avg)', value: row.avgRotationDays > 0 ? `${row.avgRotationDays} d` : '—' },
+    { label: 'Avg age — current stock',  value: row.inStock > 0 ? `${row.avgAgeToday} d` : '—' },
+    { label: 'Dead %  (365+ days)',      value: row.inStock > 0 ? fmtPct(row.deadStockPct) : '—' },
+    /* Money. */
+    { label: 'Stuck capital',            value: row.stockValue > 0 ? <span title={fullRs(row.stockValue)}>{compactRs(row.stockValue)}</span> : '—' },
+    { label: 'Lifetime revenue',         value: row.valueLifetime > 0 ? <span title={fullRs(row.valueLifetime)}>{compactRs(row.valueLifetime)}</span> : '—' },
+    { label: 'Revenue in window',        value: row.valueWindow > 0
+                                                ? <span title={fullRs(row.valueWindow)}>{compactRs(row.valueWindow)} <small style={{ color: 'var(--text-muted)' }}>({fmtN(row.soldWindow)} pcs)</small></span>
+                                                : '—' },
+];
+
+/* Skeleton placeholder shown while the 4-category breakdown is being
+   fetched. Mirrors the sub-card layout so layout doesn't jump when
+   real data arrives. */
+const CategorySubCardSkeleton = () => (
+    <div style={{
+        background: 'var(--bg-soft, var(--color-canvas-very-subtle))',
+        border: '1px solid var(--border)',
+        borderRadius: 'var(--radius-sm)',
+        padding: 'var(--space-2) var(--space-3)',
+        display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
+        opacity: 0.6,
+    }} aria-hidden>
+        <span style={{
+            flex: 1, height: 14,
+            background: 'var(--color-canvas-subtle)',
+            borderRadius: 'var(--radius-xs)',
+        }} />
+        <span style={{
+            width: 60, height: 14,
+            background: 'var(--color-canvas-subtle)',
+            borderRadius: 'var(--radius-xs)',
+        }} />
+    </div>
+);
+
+/* NESTED sub-card — one per main category inside a vendor card.
+   - Collapsed: category name + verdict + tiny headline.
+   - Expanded:  same metric grid + aging visualisation as the parent.
+   - Null data: "No activity in this category" placeholder (no expand).
+   Independent open-state per sub-card; doesn't affect the parent card. */
+const CategorySubCard = ({ slug, label, data }) => {
+    const [open, setOpen] = useState(false);
+
+    /* No-activity placeholder — flat, not expandable. */
+    if (!data) {
+        return (
+            <div style={{
+                background: 'var(--bg-soft, var(--color-canvas-very-subtle))',
+                border: '1px solid var(--border)',
+                borderRadius: 'var(--radius-sm)',
+                padding: 'var(--space-2) var(--space-3)',
+                display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
+                color: 'var(--text-muted)',
+                fontSize: 'var(--fs-label)',
+            }}>
+                <strong style={{
+                    color: 'var(--text)',
+                    fontWeight: 'var(--font-weight-control)',
+                    flex: '0 0 auto',
+                    minWidth: 140,
+                }}>{label}</strong>
+                <span style={{ flex: 1 }}>No activity in this category</span>
+                <span aria-hidden>—</span>
+            </div>
+        );
+    }
+
+    const v = data.verdict || verdictOf(data);
+    const meta = VERDICT_META[v];
+    const headline = `${fmtN(data.received)} received · ${fmtN(data.soldLifetime)} sold · ${fmtN(data.inStock)} in stock`;
+    const details = buildMetricDetails(data);
+
+    return (
+        <article
+            data-tone={meta.tone}
+            data-slug={slug}
+            style={{
+                background: 'var(--bg-soft, var(--color-canvas-very-subtle))',
+                border: '1px solid var(--border)',
+                borderRadius: 'var(--radius-sm)',
+                overflow: 'hidden',
+            }}
+        >
+            <button
+                type="button"
+                onClick={() => setOpen((s) => !s)}
+                aria-expanded={open}
+                aria-label={`${open ? 'Collapse' : 'Expand'} ${label} breakdown`}
+                style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 'var(--space-2)',
+                    padding: 'var(--space-2) var(--space-3)',
+                    background: 'transparent',
+                    border: 'none',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    fontFamily: 'inherit',
+                    color: 'var(--text)',
+                    minHeight: 44, /* a11y touch target */
+                }}
+            >
+                <strong style={{
+                    fontWeight: 'var(--font-weight-control)',
+                    flex: '0 0 auto',
+                    minWidth: 140,
+                }}>{label}</strong>
+                <VerdictChip kind={v} />
+                <span style={{
+                    flex: 1,
+                    color: 'var(--text-muted)',
+                    fontSize: 'var(--fs-label)',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                }}>{headline}</span>
+                <span aria-hidden style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    color: 'var(--text-muted)',
+                    transition: 'transform 200ms var(--ease-ios)',
+                    transform: open ? 'rotate(180deg)' : 'rotate(0deg)',
+                }}>
+                    <IconChevD size={14} />
+                </span>
+            </button>
+            <AnimatePresence initial={false}>
+                {open && (
+                    <motion.div
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
+                        style={{ overflow: 'hidden' }}
+                    >
+                        <div style={{
+                            padding: '0 var(--space-3) var(--space-3)',
+                            borderTop: '1px solid var(--border)',
+                            paddingTop: 'var(--space-3)',
+                        }}>
+                            <dl className="entity-card__meta">
+                                {details.map((d) => (
+                                    <div key={d.label} className="entity-card__meta-row">
+                                        <dt>{d.label}</dt>
+                                        <dd>{d.value ?? '—'}</dd>
+                                    </div>
+                                ))}
+                            </dl>
+                            <div style={{
+                                marginTop: 'var(--space-3)',
+                                fontSize: 'var(--fs-label)',
+                                color: 'var(--text-muted)',
+                                display: 'flex', justifyContent: 'space-between',
+                                gap: 'var(--space-2)',
+                                flexWrap: 'wrap',
+                                marginBottom: 'var(--space-1)',
+                            }}>
+                                <span>Stock aging — {label} ({fmtN(data.inStock)} pieces)</span>
+                                <span>{meta.advice}</span>
+                            </div>
+                            <AgingStack row={data} />
+                            <AgingLegend row={data} />
+                        </div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+        </article>
+    );
+};
+
+/* One vendor row, collapsed → summary; expanded → details + aging
+   visualization + 4 nested category sub-cards (lazy-fetched).
+   Prefer server-provided verdict (single source of truth) but fall back
+   to client compute so the card still works in any race condition. */
+const VendorCard = ({ row, isOpen, onToggle, breakdown, breakdownLoading }) => {
     const v = row.verdict || verdictOf(row);
     const meta = VERDICT_META[v];
 
     const headline = `${fmtN(row.received)} received · ${fmtN(row.soldLifetime)} sold · ${fmtN(row.inStock)} in stock`;
     const eyebrow = `${row.monthsRel} mo${row.firstArrival ? ` · since ${String(row.firstArrival).slice(0, 7)}` : ''}`;
 
-    /* Stocky details list inside the expanded card body.
-       First block = headline numbers (same as collapsed subtitle, but explicit
-       per-row so they're scannable and copyable). Second block = computed
-       metrics. Third block = money. */
-    const details = [
-        /* Headline numbers — duplicated from the subtitle for clarity when expanded. */
-        { label: 'Received (lifetime)',      value: fmtN(row.received) },
-        { label: 'Sold (lifetime)',          value: fmtN(row.soldLifetime) },
-        { label: 'In stock (today)',         value: fmtN(row.inStock) },
-        { label: 'Relationship (months)',    value: fmtN(row.monthsRel) },
-        /* Computed performance metrics. */
-        { label: 'Sell-through %',           value: fmtPct(row.sellThroughPct) },
-        { label: "Turn % / month (Sir's)",   value: `${(row.turnPctPerMonth || 0).toFixed(2)} %` },
-        { label: 'Rotation days (sold avg)', value: row.avgRotationDays > 0 ? `${row.avgRotationDays} d` : '—' },
-        { label: 'Avg age — current stock',  value: row.inStock > 0 ? `${row.avgAgeToday} d` : '—' },
-        { label: 'Dead %  (365+ days)',      value: row.inStock > 0 ? fmtPct(row.deadStockPct) : '—' },
-        /* Money. */
-        { label: 'Stuck capital',            value: row.stockValue > 0 ? <span title={fullRs(row.stockValue)}>{compactRs(row.stockValue)}</span> : '—' },
-        { label: 'Lifetime revenue',         value: row.valueLifetime > 0 ? <span title={fullRs(row.valueLifetime)}>{compactRs(row.valueLifetime)}</span> : '—' },
-        { label: 'Revenue in window',        value: row.valueWindow > 0
-                                                    ? <span title={fullRs(row.valueWindow)}>{compactRs(row.valueWindow)} <small style={{ color: 'var(--text-muted)' }}>({fmtN(row.soldWindow)} pcs)</small></span>
-                                                    : '—' },
-    ];
+    const details = buildMetricDetails(row);
+
+    /* Category breakdown block — divider + heading + (skeleton | sub-cards).
+       Rendered inside the `actions` slot of EntityCard so it sits below
+       the overall aging visualisation. */
+    const renderBreakdown = () => {
+        const showLoading = !!breakdownLoading && !breakdown;
+        const cats = breakdown || [];
+        return (
+            <div style={{ marginTop: 'var(--space-3)' }}>
+                <div style={{
+                    display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
+                    marginBottom: 'var(--space-2)',
+                }}>
+                    <span style={{
+                        flex: '0 0 auto',
+                        fontSize: 'var(--fs-label)',
+                        color: 'var(--text-muted)',
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.04em',
+                        fontWeight: 'var(--font-weight-control)',
+                    }}>Category Breakdown</span>
+                    <span aria-hidden style={{
+                        flex: 1, height: 1,
+                        background: 'var(--border)',
+                    }} />
+                </div>
+                <div style={{
+                    display: 'flex', flexDirection: 'column',
+                    gap: 'var(--space-1-5, var(--space-2))',
+                }}>
+                    {showLoading && Array.from({ length: 4 }).map((_, i) => (
+                        <CategorySubCardSkeleton key={i} />
+                    ))}
+                    {!showLoading && cats.map((c) => (
+                        <CategorySubCard
+                            key={c.slug}
+                            slug={c.slug}
+                            label={c.label}
+                            data={c.data}
+                        />
+                    ))}
+                </div>
+            </div>
+        );
+    };
 
     return (
         <EntityCard
@@ -700,6 +908,7 @@ const VendorCard = ({ row, isOpen, onToggle }) => {
                     </div>
                     <AgingStack row={row} />
                     <AgingLegend row={row} />
+                    {renderBreakdown()}
                 </div>
             )}
         />
@@ -732,6 +941,11 @@ export const VendorTurnDashboard = () => {
     const [busy, setBusy]             = useState(false);
     const [busyExport, setBusyExport] = useState(false);
     const [openCards, setOpenCards]   = useState(() => new Set());
+    /* Per-vendor category breakdown cache. Keyed by vendor name.
+       Lazy-loaded on first expand; persists for the rest of the page
+       lifetime so re-expanding is instant. */
+    const [breakdownCache, setBreakdownCache]     = useState({});
+    const [breakdownLoading, setBreakdownLoading] = useState({});
 
     /* Debounce search to avoid a roundtrip per keystroke. */
     useEffect(() => {
@@ -772,14 +986,53 @@ export const VendorTurnDashboard = () => {
 
     const handlePage = (nextPage) => { setPage(nextPage); load(nextPage); };
 
+    /* On first expand of a vendor card, fetch the 4-category breakdown
+       lazily. Subsequent expand/collapse uses the cached value. Failed
+       fetches are stored as `[]` so we don't spam the API on every retry
+       — user can click Reload to retry. */
+    const ensureBreakdown = async (vendorName) => {
+        if (!vendorName) return;
+        if (breakdownCache[vendorName] || breakdownLoading[vendorName]) return;
+        setBreakdownLoading((s) => ({ ...s, [vendorName]: true }));
+        try {
+            const r = await salesApi.vendorTurnBreakdown({ vendor: vendorName, from, to });
+            setBreakdownCache((s) => ({ ...s, [vendorName]: r.categories || [] }));
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Could not load category breakdown.'));
+            setBreakdownCache((s) => ({ ...s, [vendorName]: [] }));
+        } finally {
+            setBreakdownLoading((s) => {
+                const next = { ...s };
+                delete next[vendorName];
+                return next;
+            });
+        }
+    };
+
     const toggleCard = (id) => {
         setOpenCards((current) => {
             const next = new Set(current);
-            if (next.has(id)) next.delete(id);
-            else next.add(id);
+            if (next.has(id)) {
+                next.delete(id);
+            } else {
+                next.add(id);
+                /* Trigger lazy breakdown fetch on FIRST expand. The id
+                   format is `vendor-${vendor_name}` — strip the prefix. */
+                if (id.startsWith('vendor-')) {
+                    ensureBreakdown(id.slice('vendor-'.length));
+                }
+            }
             return next;
         });
     };
+
+    /* When the active date window changes, the category breakdowns may be
+       affected (value_window / soldWindow specifically). Invalidate cache
+       so re-expanding a vendor refetches with the new window. */
+    useEffect(() => {
+        setBreakdownCache({});
+        /* eslint-disable-next-line react-hooks/exhaustive-deps */
+    }, [from, to]);
 
     /* Multi-sheet Excel download — Overall + Diamond + Gold-plain + PJWS +
        Others. The "Overall" sheet honours the active category filter; the
@@ -1173,6 +1426,8 @@ export const VendorTurnDashboard = () => {
                                         row={row}
                                         isOpen={openCards.has(id)}
                                         onToggle={() => toggleCard(id)}
+                                        breakdown={breakdownCache[row.vendor]}
+                                        breakdownLoading={breakdownLoading[row.vendor]}
                                     />
                                 );
                             })}

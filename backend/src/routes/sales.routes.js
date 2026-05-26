@@ -31,6 +31,7 @@ router.get('/branches',         allowRead, ctrl.getBranchesList);
 router.get('/products',         allowRead, ctrl.getProducts);
 router.get('/vendors',          allowRead, ctrl.getVendors);
 router.get('/vendor-turn/export.xlsx', allowRead, ctrl.exportVendorTurnXlsx);
+router.get('/vendor-turn/breakdown',   allowRead, ctrl.getVendorTurnBreakdown);
 router.get('/vendor-turn',      allowRead, ctrl.getVendorTurn);
 router.get('/transactions',     allowRead, ctrl.getTransactions);
 router.get('/rso-audit',         allowRead,  ctrl.getRsoAudit);

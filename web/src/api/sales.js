@@ -76,6 +76,13 @@ export const salesApi = {
                 })}`,
                 { timeout: 90_000 }).then(r => r.data),
 
+    /* Per-vendor category breakdown — 4 categories, each with its own
+     * full Vendor Turn row (or null if the vendor has no activity in
+     * that category). Used by the in-card nested expansion. */
+    vendorTurnBreakdown: ({ vendor, from, to } = {}) =>
+        api.get(`/sales/vendor-turn/breakdown${buildQS({ vendor, from, to })}`,
+                { timeout: 60_000 }).then((r) => r.data),
+
     /* Multi-sheet XLSX download — Overall + Diamond + Gold-plain + PJWS +
      * Others. Returns a Blob; caller is responsible for triggering the
      * browser download (Blob URL + anchor click). */
