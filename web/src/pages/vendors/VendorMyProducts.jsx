@@ -1302,13 +1302,38 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                         <form onSubmit={onSave} className="drawer-form" noValidate>
                             {!canFullyEdit && (
                                 <div style={{
-                                    padding: '10px 12px', borderRadius: 8,
-                                    background: 'var(--bg-soft)',
-                                    fontSize: 12, color: 'var(--text-muted)',
+                                    padding: '12px 14px', borderRadius: 8,
+                                    background: 'var(--color-accent-soft, #fdf3df)',
+                                    border: '1px solid var(--gold, #c8a15a)',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 'var(--space-3, 12px)',
+                                    flexWrap: 'wrap',
                                 }}>
-                                    This product is <strong>Available</strong> in the catalog.
-                                    You can adjust stock pieces here. To edit name / weights / category,
-                                    click <strong>Mark unavailable</strong> first.
+                                    <div style={{
+                                        flex: '1 1 220px',
+                                        minWidth: 0,
+                                        fontSize: 12,
+                                        color: 'var(--text)',
+                                        lineHeight: 1.45,
+                                    }}>
+                                        This product is <strong>Available</strong> in the catalog.
+                                        Stock pieces can be edited here. To change the
+                                        <strong> name, category, or weights</strong>, mark it
+                                        unavailable first — the product temporarily leaves the
+                                        catalog while you edit, then needs re-approval.
+                                    </div>
+                                    <AppButton
+                                        variant="secondary"
+                                        size="sm"
+                                        icon={<IconX size={13} />}
+                                        loading={actBusy === 'unpublish'}
+                                        onClick={onUnpublish}
+                                        type="button"
+                                        className="is-danger-subtle"
+                                    >
+                                        Mark unavailable to edit
+                                    </AppButton>
                                 </div>
                             )}
                             <AppDropdown label="Main Category" required value={form.master_category}
@@ -1499,13 +1524,40 @@ const MasterProductNameField = ({
                 ? 'No master names found for this category'
                 : 'Start typing to search...';
 
+    /* If the form has a value that ISN'T in the master list (legacy product
+       saved before the normalize-to-upper rule, or a mixed-case input that
+       the master list stores as UPPERCASE), inject it as the FIRST option
+       so the dropdown can render it instead of falling back to placeholder.
+       Marked with "(current — non-standard)" so the vendor knows it should
+       be replaced with a standard master-list value next time they edit. */
+    const valueStr = String(value || '').trim();
+    const upperValue = valueStr.toUpperCase();
+    const isInList = options.some((o) => o.value === valueStr || o.value === upperValue);
+    const displayOptions = (() => {
+        if (!valueStr) return options;
+        if (isInList && !options.some((o) => o.value === valueStr)) {
+            /* Value matches case-insensitively — auto-fix by normalising
+               to the canonical UPPER form so it renders against the option
+               list. We can't mutate `value` here, but we CAN add the
+               original cased version as an alias so it matches. */
+            return [{ value: valueStr, label: valueStr }, ...options];
+        }
+        if (!isInList) {
+            return [
+                { value: valueStr, label: `${valueStr} (current — non-standard)` },
+                ...options,
+            ];
+        }
+        return options;
+    })();
+
     return (
         <div onBlur={onBlur}>
             <AppDropdown
                 label="Product Name"
                 required
                 searchable
-                options={options}
+                options={displayOptions}
                 value={value || ''}
                 onChange={onChange}
                 placeholder={placeholder}
