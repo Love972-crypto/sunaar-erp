@@ -460,32 +460,30 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
         [id],
     );
 
-    /* Pick the best photo path: prefer the snapshot taken at order time
-       (so the buyer sees what they ordered), fall back to the product's
-       current primary photo if no snapshot was stored.
-
-       Snapshot path: stored as a string copy of file_path at order time
-       (no photo id captured). Continue to serve via legacy /api/uploads —
-       the /api/photos/:id route still falls back to disk for legacy paths,
-       but old snapshots predate the BYTEA migration and only ever existed
-       on the FS, so the existing static handler is the right fit.
-
-       Current-primary fallback: we DO know the photo id, so prefer the
-       id-based URL — that pulls bytes straight from BYTEA when present. */
+    /* Always prefer the product's current photo via /api/photos/:id (which
+       serves bytes from BYTEA). Snapshot file_path strings (captured at
+       order time) used to be served from disk, but since the photo
+       migration moved everything into the DB and the on-disk files were
+       removed, snapshot URLs would 404. We keep snapshot_primary_photo
+       in the response for backward compat / debugging, but the URL the
+       UI consumes always points at /api/photos/:id when a photo exists. */
     for (const it of items.rows) {
-        if (it.snapshot_primary_photo) {
-            it.primary_photo_url = uploadUrlFor(it.snapshot_primary_photo);
-            continue;
-        }
         const cur = await pool.query(
-            `SELECT id, file_path FROM vendors.product_photos
+            `SELECT id FROM vendors.product_photos
               WHERE product_id = $1 ORDER BY sort_order, id LIMIT 1`,
             [it.product_id],
         );
         const photo = cur.rows[0];
-        it.primary_photo_url = photo
-            ? `/api/photos/${photo.id}`
-            : null;
+        if (photo) {
+            it.primary_photo_url = `/api/photos/${photo.id}`;
+        } else if (it.snapshot_primary_photo) {
+            /* No current photo (product photo got hard-deleted) — last
+               resort: try the legacy file URL. /api/uploads route still
+               works for legacy rows backfilled into BYTEA via file_path. */
+            it.primary_photo_url = uploadUrlFor(it.snapshot_primary_photo);
+        } else {
+            it.primary_photo_url = null;
+        }
     }
 
     return decorate(o.rows[0], items.rows);
@@ -530,6 +528,17 @@ export const listOrders = async ({
                o.status, o.manager_remarks, o.vendor_remarks,
                o.created_at, o.sent_at, o.confirmed_at, o.rejected_at, o.cancelled_at, o.completed_at,
                (SELECT COUNT(*)::int FROM vendors.order_items WHERE order_id = o.id) AS item_count,
+               /* Cover thumb: pick the first current photo (any) of the order's first
+                  item's product. We resolve via product_id → product_photos.id so
+                  the URL hits /api/photos/:id (BYTEA stream) and survives the
+                  disk-→-DB migration. Falls back to the snapshot file_path only
+                  when no current photo exists. */
+               (SELECT pp.id
+                  FROM vendors.order_items oi
+                  JOIN vendors.product_photos pp ON pp.product_id = oi.product_id
+                 WHERE oi.order_id = o.id
+                 ORDER BY oi.id, pp.sort_order, pp.id
+                 LIMIT 1) AS cover_photo_id,
                (SELECT oi.snapshot_primary_photo
                   FROM vendors.order_items oi
                  WHERE oi.order_id = o.id
@@ -557,11 +566,12 @@ export const listOrders = async ({
         rows: r.rows.map((row) => ({
             ...row,
             status_display: STATUS_DISPLAY[row.status] || row.status,
-            /* Cover thumb: best-effort. We skip the existsSync heal here
-               because filesystem stats per row would dominate query time
-               on long lists. SafeProductImg's onError already falls back
-               to the "No photo" placeholder when the file 404s. */
-            cover_photo_url: row.cover_photo_path ? uploadUrlFor(row.cover_photo_path) : null,
+            /* Cover thumb: prefer the DB-backed /api/photos/:id URL (works
+               post-migration). Only fall back to the legacy file_path URL
+               when no current photo row exists for the order's items. */
+            cover_photo_url: row.cover_photo_id
+                ? `/api/photos/${row.cover_photo_id}`
+                : (row.cover_photo_path ? uploadUrlFor(row.cover_photo_path) : null),
         })),
         total: c.rows[0].total,
     };
