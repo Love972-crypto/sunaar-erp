@@ -1362,22 +1362,33 @@ export const vendorTurnList = async ({
         WITH sold AS (
             SELECT
                 UPPER(TRIM(vendorname))                          AS vendor,
-                COUNT(*)::int                                    AS pieces_sold_lifetime,
-                COUNT(*) FILTER (WHERE sale_date >= $1::date AND sale_date <= $2::date)::int
+                /* SUM(qty) instead of COUNT(*) — returns (qty = -1) net
+                   out against original sales automatically, giving the
+                   true number of pieces NET sold. No qty>0 filter so
+                   every row contributes. */
+                COALESCE(SUM(qty), 0)::int                       AS pieces_sold_lifetime,
+                COALESCE(SUM(qty)
+                         FILTER (WHERE sale_date >= $1::date AND sale_date <= $2::date), 0)::int
                                                                  AS pieces_sold_window,
+                /* Money also nets returns out automatically because
+                   refund rows carry negative finalsalepricewithtax. */
                 COALESCE(SUM(finalsalepricewithtax)
                          FILTER (WHERE sale_date >= $1::date AND sale_date <= $2::date), 0)::float
                                                                  AS value_window,
                 COALESCE(SUM(finalsalepricewithtax), 0)::float   AS value_lifetime,
+                /* Rotation AVG: only positive-qty rows with sane age_in_ho
+                   so returns (qty<0) and corrupt rows don't pollute the
+                   average days-to-sell. */
                 COALESCE(ROUND(AVG(age_in_ho)
-                         FILTER (WHERE age_in_ho BETWEEN 0 AND 1825)), 0)::int
+                         FILTER (WHERE qty > 0 AND age_in_ho BETWEEN 0 AND 1825)), 0)::int
                                                                  AS avg_rotation_days,
-                MIN(sale_date - (age_in_ho || ' days')::interval)::date
+                /* First arrival: only consider actual sales with sane
+                   age_in_ho; returns and corrupt rows skipped. */
+                MIN(sale_date - (age_in_ho || ' days')::interval)
+                    FILTER (WHERE qty > 0 AND age_in_ho BETWEEN 0 AND 3650)::date
                                                                  AS first_arrival_sold
               FROM sales.transactions
-             WHERE qty > 0
-               AND vendorname IS NOT NULL AND TRIM(vendorname) <> ''
-               AND age_in_ho BETWEEN 0 AND 3650
+             WHERE vendorname IS NOT NULL AND TRIM(vendorname) <> ''
                ${salesBs.sql}
                ${salesCat.sql}
              GROUP BY 1

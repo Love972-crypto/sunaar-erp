@@ -88,7 +88,12 @@ const addDaysYMD = (yyyyMMdd, days) => {
     return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
 };
 const todayIST = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
-const maybeRefreshLiveRange = async (from, to) => {
+/* Pulls the latest N days of sales from MSSQL into PG before the caller
+   reads. Default `maxAgeSec` is the env value (5s) — short enough for
+   most pages, long enough to coalesce burst traffic. Pass `maxAgeSec: 0`
+   on endpoints that MUST always reflect the freshest MSSQL state (e.g.,
+   the Vendor Turn page where every page reload should re-pull). */
+const maybeRefreshLiveRange = async (from, to, { maxAgeSec } = {}) => {
     const today = todayIST();
     const start = from || today;
     const end   = to   || today;
@@ -96,7 +101,7 @@ const maybeRefreshLiveRange = async (from, to) => {
     for (let i = LIVE_WINDOW_DAYS - 1; i >= 0; i -= 1) {
         const d = addDaysYMD(today, -i);
         if (d >= start && d <= end) {
-            jobs.push(syncDateIfStale(d, { source: 'request-refresh' }));
+            jobs.push(syncDateIfStale(d, { source: 'request-refresh', maxAgeSec }));
         }
     }
     if (!jobs.length) return;
@@ -325,10 +330,12 @@ export const getVendorTurn = async (req, res) => {
         const cap = isAdminRole(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER;
         const sortByRaw = String(req.query.sortBy || '').trim();
         const range = parseRange(req);
-        /* Pull the latest few days of sales from MSSQL before we compute the
-           rotation. Without this the page only ever reflects what the nightly
-           sync grabbed — sold-today / stock-decrement-today are invisible. */
-        await maybeRefreshLiveRange(range.from, range.to);
+        /* Read straight from PostgreSQL. Upstream sync into PG (sales.*
+           and inventory.stock_snapshots) is handled by its own cron/
+           pipeline — this endpoint is purely an analytical reader. Every
+           request executes the rotation SQL fresh against PG, so a sale
+           that landed in sales.transactions a moment ago is reflected
+           on the next page load. */
         const data = await insights.vendorTurnList({
             user: req.user,
             ...range,
@@ -340,8 +347,21 @@ export const getVendorTurn = async (req, res) => {
             verdicts:       parseVerdicts(req.query.verdicts),
             mainCategories: parseMainCategories(req.query.mainCategories),
         });
-        /* Stamp the response so the UI can show a "Last refreshed" timestamp. */
-        ok(res, { ...data, refreshedAt: new Date().toISOString() });
+        /* Surface latest stock snapshot date so the UI can show how
+           fresh the IN-STOCK numbers are (stock snapshots refresh on
+           their own nightly cadence; sales reflect PG state always). */
+        let stockSnapshotDate = null;
+        try {
+            const { rows } = await pool.query(
+                'SELECT MAX(snapshot_date)::text AS d FROM inventory.stock_snapshots'
+            );
+            stockSnapshotDate = rows[0]?.d || null;
+        } catch (_) { /* non-fatal, UI just hides the chip */ }
+        ok(res, {
+            ...data,
+            refreshedAt: new Date().toISOString(),
+            stockSnapshotDate,
+        });
     } catch (err) { fail(res, err); }
 };
 

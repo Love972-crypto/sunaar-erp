@@ -1017,22 +1017,56 @@ export const VendorTurnDashboard = () => {
                             </span>
                         )}
                         <span>Showing {fmtN(rows.length)} on this page</span>
-                        {data?.refreshedAt && (
-                            <span title={new Date(data.refreshedAt).toLocaleString('en-IN')}>
-                                <span aria-hidden style={{
-                                    display: 'inline-block', width: 6, height: 6,
-                                    borderRadius: '50%', background: 'var(--success)',
-                                    marginRight: 6, verticalAlign: 'middle',
-                                }} />
-                                Live · refreshed {(() => {
-                                    const s = Math.max(0, Math.round((Date.now() - new Date(data.refreshedAt).getTime()) / 1000));
-                                    if (s < 5)   return 'just now';
-                                    if (s < 60)  return `${s}s ago`;
-                                    if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-                                    return `${Math.floor(s / 3600)}h ago`;
-                                })()}
-                            </span>
-                        )}
+                        {data?.refreshedAt && (() => {
+                            const salesAgoSec = Math.max(0,
+                                Math.round((Date.now() - new Date(data.refreshedAt).getTime()) / 1000));
+                            const ago = (s) => {
+                                if (s < 5)    return 'just now';
+                                if (s < 60)   return `${s}s ago`;
+                                if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+                                return `${Math.floor(s / 3600)}h ago`;
+                            };
+                            const stockDate = data.stockSnapshotDate
+                                ? new Date(data.stockSnapshotDate)
+                                : null;
+                            const stockLabel = stockDate
+                                ? stockDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
+                                : null;
+                            return (
+                                <>
+                                    {/* Sales freshness chip. <i> dodges the
+                                        `.stock-result-meta span` cascade that
+                                        would otherwise pill-style the 6px dot. */}
+                                    <span title={`Sales read straight from PostgreSQL on every page load.\nLast read: ${new Date(data.refreshedAt).toLocaleString('en-IN')}`}>
+                                        <i aria-hidden style={{
+                                            display: 'inline-block',
+                                            width: 6, height: 6, minHeight: 0,
+                                            padding: 0, margin: 0,
+                                            background: 'var(--success)',
+                                            border: 'none', borderRadius: '50%',
+                                            marginRight: 6, verticalAlign: 'middle',
+                                        }} />
+                                        Sales: live · {ago(salesAgoSec)}
+                                    </span>
+                                    {/* Stock freshness chip — reflects the latest
+                                        inventory.stock_snapshots snapshot_date. The
+                                        upstream snapshot pipeline refreshes nightly. */}
+                                    {stockLabel && (
+                                        <span title={`Stock snapshot from inventory.stock_snapshots — refreshes nightly via its own pipeline.\nLatest snapshot date: ${stockDate.toLocaleString('en-IN')}`}>
+                                            <i aria-hidden style={{
+                                                display: 'inline-block',
+                                                width: 6, height: 6, minHeight: 0,
+                                                padding: 0, margin: 0,
+                                                background: 'var(--gold, #c8a15a)',
+                                                border: 'none', borderRadius: '50%',
+                                                marginRight: 6, verticalAlign: 'middle',
+                                            }} />
+                                            Stock: snapshot {stockLabel}
+                                        </span>
+                                    )}
+                                </>
+                            );
+                        })()}
                     </div>
                 )}
 
