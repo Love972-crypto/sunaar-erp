@@ -219,10 +219,29 @@ export const resetPassword = async (req, res, next) => {
 // (Hostinger blip) became an unhandled rejection → uncaughtException
 // → process.exit(1) → nodemon restart loop. Now it surfaces a clean
 // 503 and keeps the server alive.
+//
+// Security guard (2026-05-26): defensively verify that the account
+// returned by findAccountById has the SAME role + account_type as the
+// signed JWT. If they ever drift (account renamed, table migrated, id
+// collision across tables, etc.) we refuse to return the account so the
+// frontend can't silently render the user under the wrong role. This is
+// the server-side companion to AuthContext.isHostileRoleSwitch().
 export const me = async (req, res, next) => {
     try {
         const account = await findAccountById(req.user.account_type, req.user.sub);
         if (!account) return res.status(404).json({ message: 'Account not found.' });
+
+        if (account.account_type !== req.user.account_type || account.role !== req.user.role) {
+            console.warn('[auth /me] account/JWT drift detected — refusing response.', {
+                jwt_account_type: req.user.account_type,
+                jwt_role:         req.user.role,
+                db_account_type:  account.account_type,
+                db_role:          account.role,
+                sub:              req.user.sub,
+            });
+            return res.status(401).json({ message: 'Session is stale. Please sign in again.' });
+        }
+
         return res.json({ user: serializeAccount(account) });
     } catch (err) {
         return next(err);   // let the global error handler classify (503 for ENETUNREACH etc.)

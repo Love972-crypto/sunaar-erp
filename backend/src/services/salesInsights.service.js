@@ -1376,16 +1376,29 @@ export const vendorTurnList = async ({
                          FILTER (WHERE sale_date >= $1::date AND sale_date <= $2::date), 0)::float
                                                                  AS value_window,
                 COALESCE(SUM(finalsalepricewithtax), 0)::float   AS value_lifetime,
-                /* Rotation AVG: only positive-qty rows with sane age_in_ho
-                   so returns (qty<0) and corrupt rows don't pollute the
-                   average days-to-sell. */
+                /* Rotation AVG: only positive-qty rows with non-negative
+                   age_in_ho. Returns (qty<0) and physically-impossible
+                   negative ages are excluded — but NO upper cap, so
+                   genuine multi-year-old sales count fully no matter how
+                   far in the future the system is queried (2030, 3030,
+                   doesn't matter). User decision 2026-05-26. */
                 COALESCE(ROUND(AVG(age_in_ho)
-                         FILTER (WHERE qty > 0 AND age_in_ho BETWEEN 0 AND 1825)), 0)::int
+                         FILTER (WHERE qty > 0 AND age_in_ho >= 0)), 0)::int
                                                                  AS avg_rotation_days,
-                /* First arrival: only consider actual sales with sane
-                   age_in_ho; returns and corrupt rows skipped. */
+                /* First arrival (sales side): MIN(sale_date - age_in_ho).
+                   Filter:
+                     - qty > 0     → ignore customer returns so refund
+                                     rows don't pull arrival forward.
+                     - age_in_ho >= 0 → physically impossible to sell a
+                                        piece before it arrived. Negative
+                                        age means corrupt source data;
+                                        such a row would yank arrival INTO
+                                        THE FUTURE (sale_date - negative
+                                        = later). Excluded for safety.
+                   No upper cap — 8-year-old rows, 80-year-old rows,
+                   anything goes. The data is the data. */
                 MIN(sale_date - (age_in_ho || ' days')::interval)
-                    FILTER (WHERE qty > 0 AND age_in_ho BETWEEN 0 AND 3650)::date
+                    FILTER (WHERE qty > 0 AND age_in_ho >= 0)::date
                                                                  AS first_arrival_sold
               FROM sales.transactions
              WHERE vendorname IS NOT NULL AND TRIM(vendorname) <> ''
@@ -1396,7 +1409,15 @@ export const vendorTurnList = async ({
         stock AS (
             SELECT
                 UPPER(TRIM("VENDERNAME"))                                          AS vendor,
-                COUNT(*)::int                                                      AS pieces_in_stock,
+                /* SUM(QTY) instead of COUNT(*) so bundle/set rows where
+                   QTY > 1 (a single ticket holding multiple pieces) are
+                   counted correctly. At this client every QTY in current
+                   snapshot = 1, so SUM == COUNT — but the change future-proofs
+                   the metric and stays consistent with sales-side SUM(qty).
+                   "QTY" is text in the source so we cast defensively; the
+                   numeric-regex guard in WHERE protects against non-numeric
+                   junk (none found 2026-05-26). */
+                COALESCE(SUM(NULLIF("QTY", '')::numeric), 0)::int                  AS pieces_in_stock,
                 COALESCE(SUM(NULLIF("Stock_Value", '')::numeric), 0)::float        AS stock_value,
                 COALESCE(ROUND(AVG(NULLIF("AGE_HO", '')::int)), 0)::int            AS avg_age_today,
                 /* 5-bucket aging — matches insights.service.js AGE_BUCKETS exactly. */
@@ -1408,12 +1429,18 @@ export const vendorTurnList = async ({
                 COUNT(*) FILTER (WHERE NULLIF("AGE_HO", '')::int >= 270
                                    AND NULLIF("AGE_HO", '')::int <  365)::int      AS pieces_clearance,
                 COUNT(*) FILTER (WHERE NULLIF("AGE_HO", '')::int >= 365)::int      AS pieces_dead,
+                /* First arrival (stock side): MIN(snapshot_date - AGE_HO).
+                   No upper cap — any age, any year. The numeric-regex
+                   guard in WHERE ("AGE_HO" ~ '^[0-9]+$') already rejects
+                   junk values, so we trust whatever positive integer
+                   comes through. User decision 2026-05-26. */
                 MIN(snapshot_date - (NULLIF("AGE_HO", '')::int || ' days')::interval)::date
                                                                                    AS first_arrival_stock
               FROM inventory.stock_snapshots
              WHERE snapshot_date = (SELECT MAX(snapshot_date) FROM inventory.stock_snapshots)
                AND "VENDERNAME" IS NOT NULL AND TRIM("VENDERNAME") <> ''
                AND "AGE_HO" ~ '^[0-9]+$'
+               AND ("QTY" IS NULL OR "QTY" ~ '^[0-9]+(\.[0-9]+)?$')
                ${stockBs.sql}
                ${stockCat.sql}
              GROUP BY 1
@@ -1671,11 +1698,23 @@ export const vendorTurnExportXlsx = async (args = {}) => {
         'Lifetime revenue (₹)',
         'Revenue in window (₹)',
         'Pieces sold in window',
-        'First arrival (date)',
+        'First arrival (dd-MMM-yyyy)',
     ];
 
     /* Match the page UI labels exactly. */
     const verdictLabel = (v) => ({ green: 'Fast', amber: 'OK', red: 'Slow' }[v] || 'OK');
+
+    /* dd-MMM-yyyy (e.g. 15-Jul-2024) — friendlier than ISO in Excel and
+       unambiguous across locales (Indian users see dd/mm, US sees mm/dd
+       when given a Date cell; this stays a string, always readable). */
+    const fmtDMY = (val) => {
+        if (!val) return '';
+        const d = new Date(val);
+        if (isNaN(d.getTime())) return String(val).slice(0, 10);
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        return `${String(d.getDate()).padStart(2, '0')}-${months[d.getMonth()]}-${d.getFullYear()}`;
+    };
 
     /* Reasonable column widths so the workbook is readable on first open. */
     const colWidths = [
@@ -1718,7 +1757,7 @@ export const vendorTurnExportXlsx = async (args = {}) => {
             r.valueLifetime,
             r.valueWindow,
             r.soldWindow,
-            r.firstArrival ? String(r.firstArrival).slice(0, 10) : '',
+            fmtDMY(r.firstArrival),
         ]);
 
         const aoa = [headers, ...rows];

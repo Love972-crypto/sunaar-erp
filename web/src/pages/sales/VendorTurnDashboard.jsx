@@ -138,10 +138,11 @@ const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
         <p style="margin:6px 0 0">Using <strong>${esc(fast.vendor)}</strong> from your current data
         (relationship: ${fast.monthsRel} months, since ${fast.firstArrival ? String(fast.firstArrival).slice(0, 7) : '—'}):</p>
         <div class="example">
+            sold (NET, via SUM(qty)) = <strong>${fmtIN(fast.soldLifetime)} pieces</strong> (refunds already deducted)<br>
             received = sold (${fmtIN(fast.soldLifetime)}) + in_stock (${fmtIN(fast.inStock)}) = <strong>${fmtIN(fast.received)} pieces</strong><br>
             sell_through = ${fmtIN(fast.soldLifetime)} / ${fmtIN(fast.received)} × 100 = <strong>${(fast.sellThroughPct || 0).toFixed(1)}%</strong><br>
             turn / month  = ${(fast.sellThroughPct || 0).toFixed(1)} ÷ ${fast.monthsRel} = <strong>${(fast.turnPctPerMonth || 0).toFixed(2)}%/month</strong><br>
-            rotation days = <strong>${fast.avgRotationDays} d</strong> (average age_in_ho on sold pieces)<br>
+            rotation days = <strong>${fast.avgRotationDays} d</strong> (average age_in_ho on positive-qty rows only)<br>
             dead % = <strong>${(fast.deadStockPct || 0).toFixed(1)}%</strong> (pieces sitting 365+ days in current stock)<br>
             <strong>Verdict: ${verdictBadge('green')}</strong> — Turn ≥ 3 AND Rotation 1-90 days, both pass.
         </div>` : '<p><em>No fast vendor in current view to use as an example.</em></p>';
@@ -150,6 +151,7 @@ const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
         <p style="margin:6px 0 0">Using <strong>${esc(slow.vendor)}</strong> from your current data
         (relationship: ${slow.monthsRel} months, since ${slow.firstArrival ? String(slow.firstArrival).slice(0, 7) : '—'}):</p>
         <div class="example">
+            sold (NET, via SUM(qty)) = <strong>${fmtIN(slow.soldLifetime)} pieces</strong> (refunds already deducted)<br>
             received = ${fmtIN(slow.soldLifetime)} + ${fmtIN(slow.inStock)} = <strong>${fmtIN(slow.received)} pieces</strong><br>
             sell_through = <strong>${(slow.sellThroughPct || 0).toFixed(1)}%</strong> (looks fine by itself…)<br>
             but turn / month = ${(slow.sellThroughPct || 0).toFixed(1)} ÷ ${slow.monthsRel} = <strong>${(slow.turnPctPerMonth || 0).toFixed(2)}%/month</strong><br>
@@ -235,10 +237,12 @@ const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
 
 <h2>Data sources (single source of truth)</h2>
 <ul>
-    <li><strong>sales.transactions</strong> — every sold piece with vendorname, sale_date, age_in_ho, finalsalepricewithtax</li>
-    <li><strong>inventory.stock_snapshots</strong> (latest snapshot_date) — every unsold piece with VENDERNAME, AGE_HO, Stock_Value</li>
-    <li><strong>Vendor matching:</strong> case-insensitive UPPER(TRIM(name)) on both sides — 99% of vendors overlap cleanly</li>
-    <li><strong>Date filter:</strong> only narrows the "Revenue in window" column. Lifetime metrics ignore it.</li>
+    <li><strong>Source = PostgreSQL only.</strong> The page reads straight from PG on every load — no MSSQL touched at request time. Upstream sync into PG runs on its own pipeline / cron.</li>
+    <li><strong>sales.transactions</strong> — every sold piece AND every refund (refunds have <code>qty = -1</code> and negative <code>finalsalepricewithtax</code>). All sold counts use <code>SUM(qty)</code> so refunds net out automatically.</li>
+    <li><strong>inventory.stock_snapshots</strong> (latest <code>snapshot_date</code>) — every unsold piece with VENDERNAME, AGE_HO, Stock_Value. Refreshes nightly via its own pipeline.</li>
+    <li><strong>Vendor matching:</strong> case-insensitive UPPER(TRIM(name)) on both sides — 99% of vendors overlap cleanly.</li>
+    <li><strong>Date filter:</strong> only narrows the "Revenue in window" and "Pieces sold in window" columns. All lifetime metrics ignore it.</li>
+    <li><strong>Live:</strong> the page re-reads PG every page open / tab focus / 60s / Reload click. No caches, no materialized views.</li>
 </ul>
 
 <h2>Every metric — formula and live example</h2>
@@ -246,49 +250,111 @@ const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
 <div class="metric">
     <h3>1. Received (lifetime)</h3>
     <div class="formula">Received = Sold (lifetime) + In stock (today)</div>
-    <p>Total pieces this vendor has ever shipped you. We assume every piece is either sold by now or sitting in stock today.</p>
+    <p>Total pieces this vendor has ever <em>net</em> shipped you. Since
+       <strong>Sold</strong> is now <code>SUM(qty)</code> (refunds net out automatically),
+       <strong>Received</strong> already reflects returned pieces as still
+       being in your inventory.</p>
 </div>
 
 <div class="metric">
-    <h3>2. Sold (lifetime)</h3>
-    <div class="formula">Sold = COUNT(*) FROM sales.transactions WHERE vendorname = X AND qty &gt; 0</div>
-    <p>All-time sale count. <code>qty &gt; 0</code> excludes returns (which have qty = -1).</p>
+    <h3>2. Sold (lifetime) — NET</h3>
+    <div class="formula">Sold = SUM(qty) FROM sales.transactions WHERE vendorname = X</div>
+    <p><strong>Net pieces sold.</strong> A sale carries <code>qty = +1</code>;
+       a customer return carries <code>qty = -1</code>. Summing them gives
+       net sold automatically — no separate refund calculation needed.</p>
+    <p>Example: vendor billed 545 pieces, customer returned 20 →
+       <code>SUM(qty) = 545 − 20 = 525</code> NET sold.</p>
+    <p><strong>Live:</strong> the page reads PG on every load, so a sale or
+       return that landed seconds ago is included.</p>
 </div>
 
 <div class="metric">
     <h3>3. In stock (today)</h3>
-    <div class="formula">In stock = COUNT(*) FROM inventory.stock_snapshots
+    <div class="formula">In stock = SUM(NULLIF("QTY", '')::numeric) FROM inventory.stock_snapshots
 WHERE snapshot_date = MAX(snapshot_date) AND "VENDERNAME" = X</div>
-    <p>Latest daily snapshot only. Updated by the nightly cron.</p>
+    <p>From the most recent daily snapshot in PostgreSQL. We sum the
+       <code>QTY</code> column (instead of <code>COUNT(*)</code>) so that
+       bundle / set rows where one ticket represents multiple pieces are
+       counted correctly. At this client every snapshot row currently has
+       <code>QTY = 1</code>, so the two are equal — but the sum future-proofs
+       the metric and stays consistent with sales-side <code>SUM(qty)</code>.</p>
+    <p>The snapshot pipeline refreshes nightly; the date of the latest
+       snapshot is shown in the page footer chip so freshness is always
+       visible.</p>
 </div>
 
 <div class="metric">
-    <h3>4. Months of relationship</h3>
-    <div class="formula">first_arrival = MIN of:
-   (a) MIN(sale_date − age_in_ho) over sold pieces
-   (b) MIN(snapshot_date − AGE_HO) over in-stock pieces
+    <h3>4. Months of relationship — first arrival math</h3>
+    <p>How long ago the <strong>very first piece</strong> from this vendor
+       arrived in HO. We compute the arrival from <em>two independent
+       sources</em> and take whichever is older:</p>
+    <div class="formula">first_arrival = LEAST(sales_arrival, stock_arrival)
 
-months = ROUND( (today − first_arrival) ÷ 30 )</div>
-    <p>How long ago the very first piece from this vendor arrived in HO. We check both sold and unsold pieces — whichever is older wins.</p>
+   sales_arrival = MIN(sale_date − age_in_ho)
+                   over sold pieces with qty &gt; 0 and age_in_ho &gt;= 0
+   stock_arrival = MIN(snapshot_date − AGE_HO)
+                   over current-stock pieces (AGE_HO is positive integer)
+
+months_of_relationship = ROUND( (today − first_arrival) ÷ 30 )</div>
+    <p><strong>Why two sources?</strong> A vendor may have shipped a piece
+       that already sold long ago (so it's only visible on the sales side)
+       OR may have shipped a piece that's still sitting in stock (only
+       visible on the stock side). Pieces can't be sold before they
+       arrive, so taking the OLDER of the two arrival dates is always
+       correct — whichever source remembers further back wins.</p>
+    <p><strong>No upper age limit — any age, any year.</strong> Whether the
+       system is queried in 2026 or 3030, an 8-year-old or 80-year-old row
+       still counts. Only impossible values are excluded: negative
+       <code>age_in_ho</code> (would mean a piece sold <em>before</em> it
+       arrived, physically impossible — usually corrupt source data), and
+       non-numeric <code>AGE_HO</code> strings on the stock side. The data
+       is the data.</p>
+
+    <p style="margin-top:14px"><strong>Worked example — ROYAL JEWELLERS
+       (reference vendor, numbers pulled live 2026-05-26):</strong></p>
+    <div class="example">
+        SALES side — oldest sale row had age_in_ho = 565 days<br>
+        &nbsp; → sales_arrival = sale_date − 565 d = <strong>25-Jul-2024</strong><br><br>
+        STOCK side — oldest still-in-stock piece has AGE_HO = 339 days<br>
+        &nbsp;&nbsp;&nbsp;on today's snapshot (25-May-2026)<br>
+        &nbsp; → stock_arrival = 25-May-2026 − 339 d = <strong>20-Jun-2025</strong><br><br>
+        first_arrival = LEAST(25-Jul-2024, 20-Jun-2025) = <strong>25-Jul-2024</strong><br>
+        months_of_relationship = ROUND( (today − 25-Jul-2024) ÷ 30 ) = <strong>22 months</strong>
+    </div>
+    <p>Notice the SALES side wins here even though intuition says "stock
+       should be older because pieces arrive before they sell." That's true
+       <em>per piece</em>, but the OLDEST stock piece can be newer than
+       the OLDEST sale once the very-first pieces have already sold and
+       are gone from inventory. <code>LEAST()</code> handles both cases.</p>
 </div>
 
 <div class="metric">
     <h3>5. Sell-through %</h3>
-    <div class="formula">sell_through_pct = (Sold ÷ Received) × 100</div>
-    <p>Of every piece this vendor ever shipped, what percent has actually sold?</p>
+    <div class="formula">sell_through_pct = (Sold ÷ Received) × 100
+                  = (NET sold ÷ (NET sold + In stock today)) × 100</div>
+    <p>Of every piece this vendor ever shipped, what percent has
+       actually <strong>net</strong> sold (after returns are deducted)?</p>
 </div>
 
 <div class="metric">
     <h3>6. Turn % per month — Sir's formula</h3>
     <div class="formula">turn_pct_per_month = sell_through_pct ÷ months_of_relationship</div>
-    <p>The main metric. How much of total received stock cycles through per month of relationship. Higher = faster vendor.</p>
+    <p>The main metric. How much of total received stock cycles through
+       per month of relationship. Higher = faster vendor. Auto-recomputes
+       whenever Sell-through or Months changes.</p>
 </div>
 
 <div class="metric">
     <h3>7. Rotation days (truth check)</h3>
-    <div class="formula">rotation = AVG(age_in_ho) over sold pieces of this vendor
-            (filtered to age_in_ho between 0 and 1825 to skip corrupt rows)</div>
-    <p>Average days a sold piece sat in HO before it was sold. Lower = faster. This catches vendors who look good on turn but actually sell slowly.</p>
+    <div class="formula">rotation = AVG(age_in_ho)
+              FILTER (WHERE qty &gt; 0 AND age_in_ho &gt;= 0)</div>
+    <p>Average days a sold piece sat in HO before it was sold. Returns
+       (<code>qty &lt; 0</code>) and negative-age rows (physically
+       impossible — sold before arrival) are excluded so they don't
+       skew the days-to-sell average. No upper cap — a piece that
+       genuinely sat for 8 years counts as 8 years. Lower number = faster
+       vendor. This catches vendors who look good on turn but actually
+       sell slowly.</p>
 </div>
 
 <div class="metric">
@@ -300,7 +366,8 @@ Clearance  "AGE_HO" 270-364        → discount / liquidate
 Dead       "AGE_HO" ≥ 365          → capital trap
 
 dead_stock_pct = (pieces_dead ÷ in_stock) × 100</div>
-    <p>Same scheme as the Stock Overview page so both reports speak one language.</p>
+    <p>Same scheme as the Stock Overview page so both reports speak one
+       language.</p>
 </div>
 
 <div class="metric">
@@ -310,9 +377,20 @@ dead_stock_pct = (pieces_dead ÷ in_stock) × 100</div>
 </div>
 
 <div class="metric">
-    <h3>10. Revenue in window (₹)</h3>
-    <div class="formula">SUM(finalsalepricewithtax) WHERE sale_date BETWEEN [Window from] AND [Window to]</div>
-    <p>The <em>only</em> column affected by the date filter. Use it to answer "What did this vendor contribute to revenue in FY 25-26?"</p>
+    <h3>10. Lifetime revenue (₹) — NET</h3>
+    <div class="formula">SUM(finalsalepricewithtax) over ALL rows for this vendor</div>
+    <p>Net revenue across the relationship. Refund rows carry negative
+       <code>finalsalepricewithtax</code>, so the sum is automatically
+       reduced by every refund — no separate deduction needed.</p>
+</div>
+
+<div class="metric">
+    <h3>11. Revenue in window (₹) — NET</h3>
+    <div class="formula">SUM(finalsalepricewithtax)
+           FILTER (WHERE sale_date BETWEEN [Window from] AND [Window to])</div>
+    <p>The <em>only</em> column affected by the date filter. Also net of
+       returns made within that same window. Use it to answer
+       "What did this vendor contribute to net revenue in FY 25-26?"</p>
 </div>
 
 <h2>Verdict classification — Fast / OK / Slow</h2>
