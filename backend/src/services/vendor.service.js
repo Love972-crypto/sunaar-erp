@@ -8,9 +8,51 @@
 
 import bcrypt from 'bcryptjs';
 import { pool } from '../config/db.js';
+import { MAIN_CATEGORIES } from './masterProductNames.service.js';
 
 const EMAIL_RE  = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MOBILE_RE = /^\+?[0-9\s\-()]{8,20}$/;  // permissive: spaces, hyphens, +country allowed
+
+/* Canonical main-category slugs sourced from masterProductNames.service
+   so vendor.service and the rest of the catalog stay in sync. */
+const CANONICAL_MAIN_CATEGORY_SLUGS = new Set(MAIN_CATEGORIES.map((c) => c.slug));
+
+/**
+ * Normalise an incoming main_categories payload to a clean string[].
+ *
+ * Accepts: undefined / null / [] / string[] of slugs.
+ * Drops:   non-strings, unknown slugs (silently — logs a warning).
+ * Returns: deduped, in canonical order. Empty array is valid (means
+ *          "vendor not onboarded for any category yet").
+ *
+ * Returns null when the caller did not supply a value at all
+ * (undefined) — used to distinguish "leave column alone" from
+ * "set to empty" on UPDATE.
+ */
+const normaliseMainCategories = (raw) => {
+    if (raw === undefined) return null;
+    if (raw === null) return [];
+    if (!Array.isArray(raw)) {
+        throw Object.assign(new Error('main_categories must be an array of slugs.'), { status: 422 });
+    }
+    const cleaned = [];
+    const dropped = [];
+    for (const v of raw) {
+        const s = String(v || '').trim().toLowerCase();
+        if (!s) continue;
+        if (CANONICAL_MAIN_CATEGORY_SLUGS.has(s)) {
+            if (!cleaned.includes(s)) cleaned.push(s);
+        } else {
+            dropped.push(s);
+        }
+    }
+    if (dropped.length) {
+        console.warn('[vendor.service] dropping unknown main_categories slugs:', dropped);
+    }
+    /* Return in canonical order so DB rows are stable + diffable. */
+    const canonical = MAIN_CATEGORIES.map((c) => c.slug).filter((s) => cleaned.includes(s));
+    return canonical;
+};
 
 /** Strip password_hash before sending vendor row to client. */
 export const serializeVendor = (v) => {
@@ -83,6 +125,7 @@ export const listVendors = async ({
     const countSql = `SELECT COUNT(*)::int AS total FROM vendors.accounts ${w}`;
     const dataSql  = `
         SELECT id, vendor_name, contact_person, email, mobile, is_active,
+               main_categories,
                last_login_at, created_at, updated_at
           FROM vendors.accounts
           ${w}
@@ -101,6 +144,7 @@ export const listVendors = async ({
 export const findVendorById = async (id) => {
     const r = await pool.query(
         `SELECT id, vendor_name, contact_person, email, mobile, is_active,
+                main_categories,
                 last_login_at, created_at, updated_at
            FROM vendors.accounts
           WHERE id = $1
@@ -115,15 +159,21 @@ export const createVendor = async (data, actor) => {
     const errs = validateVendorInput(data);
     if (errs.length) throw Object.assign(new Error(errs.join(' ')), { status: 422, errors: errs });
 
+    /* main_categories is optional on create — an empty list means the
+       vendor exists but cannot create products until admin assigns. */
+    const mainCategories = normaliseMainCategories(data.main_categories) || [];
+
     const hash = await bcrypt.hash(data.password, 12);
     try {
         const { rows } = await pool.query(
             `INSERT INTO vendors.accounts
                  (vendor_name, contact_person, email, mobile, password_hash,
-                  is_active, created_by_type, created_by_id,
+                  is_active, main_categories,
+                  created_by_type, created_by_id,
                   updated_by_type, updated_by_id)
-             VALUES ($1, $2, LOWER($3), $4, $5, $6, $7, $8, $7, $8)
+             VALUES ($1, $2, LOWER($3), $4, $5, $6, $7, $8, $9, $8, $9)
              RETURNING id, vendor_name, contact_person, email, mobile, is_active,
+                       main_categories,
                        last_login_at, created_at, updated_at`,
             [
                 String(data.vendor_name).trim(),
@@ -132,6 +182,7 @@ export const createVendor = async (data, actor) => {
                 String(data.mobile).trim(),
                 hash,
                 data.is_active !== false,
+                mainCategories,
                 actor?.account_type || null,
                 actor?.sub || null,
             ],
@@ -148,6 +199,9 @@ export const updateVendor = async (id, data, actor) => {
     if (errs.length) throw Object.assign(new Error(errs.join(' ')), { status: 422, errors: errs });
 
     const passwordHash = data.password ? await bcrypt.hash(data.password, 12) : null;
+    /* `null` means "caller didn't send main_categories at all" → keep
+       the existing column. Any non-null value (incl. []) overwrites. */
+    const mainCategories = normaliseMainCategories(data.main_categories);
 
     try {
         const { rows } = await pool.query(
@@ -158,11 +212,13 @@ export const updateVendor = async (id, data, actor) => {
                  mobile          = $4,
                  is_active       = COALESCE($5, is_active),
                  password_hash   = COALESCE($6, password_hash),
-                 updated_by_type = $7,
-                 updated_by_id   = $8,
+                 main_categories = COALESCE($7, main_categories),
+                 updated_by_type = $8,
+                 updated_by_id   = $9,
                  updated_at      = NOW()
-              WHERE id = $9
+              WHERE id = $10
           RETURNING id, vendor_name, contact_person, email, mobile, is_active,
+                    main_categories,
                     last_login_at, created_at, updated_at`,
             [
                 String(data.vendor_name).trim(),
@@ -171,6 +227,7 @@ export const updateVendor = async (id, data, actor) => {
                 String(data.mobile).trim(),
                 data.is_active,
                 passwordHash,
+                mainCategories,
                 actor?.account_type || null,
                 actor?.sub || null,
                 id,
@@ -192,6 +249,7 @@ export const setVendorActive = async (id, isActive, actor) => {
              updated_at      = NOW()
           WHERE id = $4
       RETURNING id, vendor_name, contact_person, email, mobile, is_active,
+                main_categories,
                 last_login_at, created_at, updated_at`,
         [!!isActive, actor?.account_type || null, actor?.sub || null, id],
     );

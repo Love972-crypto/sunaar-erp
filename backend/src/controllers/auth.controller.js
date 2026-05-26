@@ -73,6 +73,13 @@ export const login = async (req, res, next) => {
         full_name:    account.full_name || null,
         email:        account.email     || null,
         branch_ids:   Array.isArray(account.branch_ids) ? account.branch_ids : [],
+        /* Phase B: vendors need their allowed main_categories to filter
+         * the product-create UI client-side without a second fetch.
+         * If admin changes the vendor's categories, vendor re-logs to
+         * refresh — same rotation model as branch_ids. */
+        ...(account.account_type === 'vendor'
+            ? { main_categories: Array.isArray(account.main_categories) ? account.main_categories : [] }
+            : {}),
     });
 
     return res.json({

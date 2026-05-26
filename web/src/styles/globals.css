@@ -2080,6 +2080,8 @@ a:hover { color: var(--gold); }
 .pill-light   { background: rgba(255,255,255,0.65);  color: var(--text-muted); border: 1px solid rgba(54, 69, 79, 0.10); }
 .pill-success { background: rgba(79, 138, 106, 0.14); color: #2b6347;          border: 1px solid rgba(79, 138, 106, 0.30); }
 .pill-muted   { background: rgba(54, 69, 79, 0.06);  color: var(--text-muted); border: 1px solid rgba(54, 69, 79, 0.12); }
+.pill-danger  { background: rgba(164, 48, 42, 0.10); color: #8b2820;           border: 1px solid rgba(164, 48, 42, 0.28); }
+.pill-info    { background: rgba(37, 99, 235, 0.10); color: #1f4cb5;           border: 1px solid rgba(37, 99, 235, 0.28); }
 
 /* ═══════════════════════════════════════════════════════════════════════
    Stock Norms — master/detail layout + editable grid
@@ -14556,4 +14558,300 @@ table td.empty {
     .globe-canvas {
         transition: none;
     }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Phase 3 — vendor approval workflow shared primitives
+   ════════════════════════════════════════════════════════════════════ */
+
+/* ─── SidebarNavBadge ─────────────────────────────────────────────────
+   Tiny pill rendered next to sidebar nav labels. Sits in a flex parent
+   (.sb-link / .sb-group-head) and uses margin-left:auto to occupy the
+   right rail without touching the parent. */
+.sidebar-nav-badge {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 16px;
+    padding: 0 var(--space-1-5);
+    border-radius: var(--radius-pill);
+    font-family: var(--font);
+    font-weight: 700;
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    line-height: 1;
+    color: var(--color-text-inverse);
+    background: var(--color-warning);
+    box-shadow: 0 0 0 2px var(--color-surface);
+    transition: background var(--duration-fast) var(--ease-standard);
+    font-variant-numeric: tabular-nums;
+}
+.sidebar-nav-badge[data-tone="danger"]  { background: var(--color-danger); }
+.sidebar-nav-badge[data-tone="info"]    { background: var(--color-info); }
+.sidebar-nav-badge[data-tone="success"] { background: var(--color-success); }
+.sidebar-nav-badge[data-tone="warn"]    { background: var(--color-warning); }
+
+/* When the sidebar nav row is active (dark gradient) the white halo
+   would clash — drop it. */
+.sb-link.is-active .sidebar-nav-badge,
+.sb-sublink.is-active .sidebar-nav-badge {
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.18);
+}
+
+/* ─── BulkActionBar ──────────────────────────────────────────────────
+   Sticky shelf above the page chrome that surfaces multi-select actions. */
+.bulk-action-bar {
+    position: sticky;
+    z-index: var(--layer-sticky);
+    width: 100%;
+    pointer-events: none;
+}
+.bulk-action-bar--bottom { bottom: var(--space-4); margin-top: var(--space-4); }
+.bulk-action-bar--top    { top: var(--space-4);    margin-bottom: var(--space-4); }
+
+.bulk-action-bar__inner {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-xl);
+    background: var(--glass-fill-strong);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--elevation-3);
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+}
+
+.bulk-action-bar__lead {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+    flex-shrink: 0;
+}
+
+.bulk-action-bar__count {
+    font-family: var(--font);
+    font-size: 13px;
+    color: var(--color-text-soft);
+    white-space: nowrap;
+}
+.bulk-action-bar__count strong {
+    color: var(--color-text);
+    font-weight: var(--font-weight-heading);
+    font-variant-numeric: tabular-nums;
+    margin-right: var(--space-1);
+}
+
+.bulk-action-bar__clear {
+    appearance: none;
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-sm);
+    font-family: var(--font);
+    font-size: 12px;
+    color: var(--color-text-muted);
+    transition: background var(--duration-fast) var(--ease-standard);
+}
+.bulk-action-bar__clear:hover {
+    background: var(--color-surface-inset);
+    color: var(--color-text);
+}
+
+.bulk-action-bar__slot {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: var(--color-text-soft);
+    font-size: 12px;
+}
+
+.bulk-action-bar__actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-left: auto;
+    flex-wrap: wrap;
+}
+
+.bulk-action-bar__btn {
+    appearance: none;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius-md);
+    font-family: var(--font);
+    font-size: 12px;
+    font-weight: var(--font-weight-control);
+    line-height: 1;
+    border: 1px solid transparent;
+    min-height: 36px;
+    transition: background var(--duration-fast) var(--ease-standard),
+                color var(--duration-fast) var(--ease-standard),
+                transform var(--duration-fast) var(--ease-standard);
+}
+.bulk-action-bar__btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.bulk-action-bar__btn:active:not(:disabled) { transform: translateY(1px); }
+
+.bulk-action-bar__btn.is-primary {
+    background: var(--color-primary);
+    color: var(--color-text-inverse);
+}
+.bulk-action-bar__btn.is-primary:hover:not(:disabled) {
+    background: var(--color-primary-hover);
+}
+.bulk-action-bar__btn.is-secondary {
+    background: var(--color-surface);
+    color: var(--color-text);
+    border-color: var(--color-border-strong);
+}
+.bulk-action-bar__btn.is-secondary:hover:not(:disabled) {
+    background: var(--color-surface-inset);
+}
+.bulk-action-bar__btn.is-danger {
+    background: var(--color-danger);
+    color: var(--color-text-inverse);
+}
+.bulk-action-bar__btn.is-danger:hover:not(:disabled) {
+    background: var(--color-danger);
+    filter: brightness(0.94);
+}
+
+.bulk-action-bar__btn:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+}
+
+.bulk-action-bar__btn-icon {
+    display: inline-flex;
+}
+
+/* Mobile — stack the action cluster underneath the count */
+@media (max-width: 640px) {
+    .bulk-action-bar--bottom { bottom: var(--space-2); }
+    .bulk-action-bar--top    { top: var(--space-2); }
+    .bulk-action-bar__inner {
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--space-2);
+        padding: var(--space-2);
+    }
+    .bulk-action-bar__lead {
+        justify-content: space-between;
+    }
+    .bulk-action-bar__actions {
+        margin-left: 0;
+        flex-direction: column;
+        align-items: stretch;
+    }
+    .bulk-action-bar__btn {
+        justify-content: center;
+        width: 100%;
+    }
+}
+
+/* ─── ConfirmWithReasonDialog ────────────────────────────────────────
+   Extends .modal-card with reason-specific chrome (preset chips, textarea,
+   character counter). Inherits scrim / portal styles from the base modal. */
+.confirm-reason-card {
+    max-width: 520px;
+    padding: var(--space-7) var(--space-7) var(--space-5);
+}
+
+.confirm-reason-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin: 0 0 var(--space-3);
+}
+
+.confirm-reason-chip {
+    appearance: none;
+    cursor: pointer;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-pill);
+    padding: var(--space-1) var(--space-3);
+    font-family: var(--font);
+    font-size: 11px;
+    color: var(--color-text-soft);
+    line-height: 1.5;
+    transition: background var(--duration-fast) var(--ease-standard),
+                color var(--duration-fast) var(--ease-standard),
+                border-color var(--duration-fast) var(--ease-standard);
+}
+.confirm-reason-chip:hover:not(:disabled) {
+    background: var(--color-surface-inset);
+    color: var(--color-text);
+}
+.confirm-reason-chip.is-active {
+    background: var(--color-primary-soft);
+    color: var(--color-primary);
+    border-color: var(--color-primary-border);
+}
+.confirm-reason-chip:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.confirm-reason-label {
+    display: block;
+    margin: var(--space-2) 0 var(--space-1);
+    font-family: var(--font);
+    font-size: 11px;
+    font-weight: var(--font-weight-label);
+    color: var(--color-text-soft);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.confirm-reason-textarea {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+    min-height: 96px;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-strong);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-family: var(--font);
+    font-size: 13px;
+    line-height: var(--line-height-body);
+    transition: border-color var(--duration-fast) var(--ease-standard),
+                box-shadow var(--duration-fast) var(--ease-standard);
+}
+.confirm-reason-textarea:focus {
+    outline: none;
+    border-color: var(--color-focus);
+    box-shadow: 0 0 0 3px var(--color-focus-ring);
+}
+.confirm-reason-textarea.is-error,
+.confirm-reason-textarea.is-error:focus {
+    border-color: var(--color-danger);
+    box-shadow: 0 0 0 3px var(--color-danger-soft);
+}
+.confirm-reason-textarea:disabled {
+    background: var(--color-surface-inset);
+    cursor: not-allowed;
+}
+
+.confirm-reason-counter {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin: var(--space-1) 0 var(--space-4);
+    font-family: var(--font);
+    font-size: 10px;
+    color: var(--color-text-muted);
+    font-variant-numeric: tabular-nums;
+}
+.confirm-reason-counter.is-error {
+    color: var(--color-danger);
 }

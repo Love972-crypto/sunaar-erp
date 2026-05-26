@@ -1,5 +1,25 @@
 import { api } from './client.js';
 
+/* Vendor REST client.
+ *
+ * Vendor record shape (returned by list/get):
+ *   {
+ *     id, vendor_name, contact_person, email, mobile, is_active,
+ *     main_categories: string[],   // canonical slugs: 'gold-plain' |
+ *                                  // 'diamond-jewellery' | 'pjws' | 'others'
+ *     last_login_at, created_at, updated_at,
+ *   }
+ *
+ * Create/Update payload (Phase B):
+ *   {
+ *     vendor_name, contact_person, email, mobile,
+ *     password?,                    // required on create, optional on update
+ *     is_active?,                   // bool
+ *     main_categories?: string[],   // canonical slugs; unknown slugs silently
+ *                                   // dropped server-side. Empty [] means
+ *                                   // vendor cannot create products yet.
+ *   }
+ */
 const qs = (obj) => {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(obj || {})) {

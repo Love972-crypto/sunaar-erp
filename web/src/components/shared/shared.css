@@ -1325,7 +1325,7 @@
 .vp-grid {
     display: grid;
     gap: var(--space-3, 16px);
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
     transition: opacity var(--duration-base) var(--ease-ios);
 }
 
@@ -1335,6 +1335,7 @@
 }
 
 .vp-card {
+    position: relative;
     background: var(--surface, #fffefa);
     border: 1px solid var(--glass-border);
     border-radius: 14px;
@@ -1342,22 +1343,42 @@
     display: flex;
     flex-direction: column;
     box-shadow: 0 1px 2px rgba(20, 19, 17, 0.04);
-    transition: box-shadow var(--duration-base) var(--ease-ios),
-                transform var(--duration-base) var(--ease-ios),
-                border-color var(--duration-base) var(--ease-ios);
+    transition: box-shadow 200ms var(--ease-ios),
+                transform 200ms var(--ease-ios),
+                border-color 200ms var(--ease-ios);
+}
+
+/* Card-as-button — VendorMyProducts opts in via `is-clickable` so the
+   pointer cursor + focus ring only apply where the whole card opens a
+   drawer. Other vp-card consumers (catalog review) leave it off. */
+.vp-card.is-clickable {
+    cursor: pointer;
 }
 
 .vp-card:hover {
-    box-shadow: 0 8px 28px rgba(20, 19, 17, 0.10);
+    box-shadow: 0 10px 32px rgba(20, 19, 17, 0.12);
     transform: translateY(-2px);
-    border-color: color-mix(in srgb, var(--gold, #c8a15a) 30%, var(--glass-border));
+    border-color: color-mix(in srgb, var(--gold, #c8a15a) 45%, var(--glass-border));
+}
+
+.vp-card:focus-visible {
+    outline: none;
+    box-shadow:
+        0 0 0 2px color-mix(in srgb, var(--gold, #c8a15a) 55%, transparent),
+        0 10px 32px rgba(20, 19, 17, 0.12);
+    border-color: color-mix(in srgb, var(--gold, #c8a15a) 55%, var(--glass-border));
 }
 
 .vp-card__photo {
     position: relative;
     aspect-ratio: 1 / 1;
-    background: var(--bg-soft, #f5efe2);
+    background:
+        linear-gradient(135deg,
+            color-mix(in srgb, var(--gold, #c8a15a) 6%, var(--bg-soft, #f5efe2)) 0%,
+            var(--bg-soft, #f5efe2) 50%,
+            color-mix(in srgb, var(--text-muted) 4%, var(--bg-soft, #f5efe2)) 100%);
     overflow: hidden;
+    cursor: zoom-in;
 }
 
 .vp-card__photo img {
@@ -1365,23 +1386,47 @@
     height: 100%;
     object-fit: cover;
     display: block;
-    transition: transform 0.4s var(--ease-ios);
+    transition: transform 0.5s var(--ease-ios);
 }
 
 .vp-card:hover .vp-card__photo img {
-    transform: scale(1.04);
+    transform: scale(1.05);
 }
 
+/* Subtle decorative pattern when no photo is uploaded — better than
+   a blank gray box. Diagonal hairlines + gem mark in the centre. */
 .vp-card__photo-empty {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     display: flex;
     align-items: center;
     justify-content: center;
+    flex-direction: column;
+    gap: 8px;
     color: var(--text-muted);
-    font-size: 12px;
-    letter-spacing: 0.04em;
+    font-size: 11px;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
+    background-image:
+        repeating-linear-gradient(
+            45deg,
+            transparent 0,
+            transparent 9px,
+            rgba(17, 24, 22, 0.035) 9px,
+            rgba(17, 24, 22, 0.035) 10px
+        );
+}
+
+.vp-card__photo-empty::before {
+    content: '';
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.5);
+    border: 1.5px dashed color-mix(in srgb, var(--text-muted) 40%, transparent);
+    display: block;
 }
 
 /* SafeProductImg fallback. Shown when src is missing OR when the
@@ -1411,15 +1456,24 @@
     object-fit: cover;
 }
 .vp-card:hover .vp-card__photo-img {
-    transform: scale(1.04);
-    transition: transform 0.4s var(--ease-ios);
+    transform: scale(1.05);
+    transition: transform 0.5s var(--ease-ios);
 }
 
+/* Status pill overlay — top-right corner of the photo, glass backdrop
+   so it stays legible over any image. */
 .vp-card__status {
     position: absolute;
     top: 10px;
-    left: 10px;
-    backdrop-filter: blur(8px);
+    right: 10px;
+    z-index: 2;
+    backdrop-filter: blur(10px) saturate(140%);
+    -webkit-backdrop-filter: blur(10px) saturate(140%);
+    background: rgba(255, 255, 255, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    box-shadow: 0 2px 8px rgba(20, 19, 17, 0.12);
+    font-weight: 600;
+    letter-spacing: 0.03em;
 }
 
 .vp-card__body {
@@ -1427,6 +1481,7 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+    flex: 1 1 auto;
 }
 
 .vp-card__head {
@@ -1481,12 +1536,261 @@
     -webkit-box-orient: vertical;
 }
 
+/* Footer toolbar — ONE primary action on the right, icon-only ghost
+   buttons (Activity / Details) tucked on the left in a compact tray.
+   Keeps the card visually quiet — primary action wins, secondaries
+   are there but don't compete. */
 .vp-card__actions {
-    margin-top: 4px;
+    margin-top: auto;
+    padding-top: 8px;
     display: flex;
     gap: 6px;
-    justify-content: flex-end;
+    justify-content: space-between;
+    align-items: center;
+    border-top: 1px dashed color-mix(in srgb, var(--glass-border) 60%, transparent);
+}
+
+.vp-card__actions-tray {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+
+/* Icon-only ghost button in the tray. Square, 28px, subtle hover. */
+.vp-card__icon-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    color: var(--text-muted);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background-color 140ms var(--ease-ios), color 140ms var(--ease-ios);
+}
+
+.vp-card__icon-btn:hover {
+    background: var(--bg-soft);
+    color: var(--text);
+}
+
+.vp-card__icon-btn:focus-visible {
+    outline: 2px solid var(--color-focus, #2d66c3);
+    outline-offset: 2px;
+}
+
+.vp-card__icon-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.vp-card__actions-primary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+/* ─── Vendor My Products: status tabs + bulk-select chrome ──────────── */
+.vp-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2, 8px);
+    padding: 6px;
+    margin: 0 0 var(--space-3, 14px);
+    background: linear-gradient(180deg, var(--glass-fill-strong, rgba(255,255,255,0.65)), var(--glass-fill, rgba(255,255,255,0.45)));
+    border: 1px solid var(--glass-border);
+    border-radius: 14px;
+    backdrop-filter: blur(var(--glass-blur, 12px)) saturate(var(--glass-sat, 1.1));
+    -webkit-backdrop-filter: blur(var(--glass-blur, 12px)) saturate(var(--glass-sat, 1.1));
+    box-shadow: var(--shadow-card-sm, 0 1px 2px rgba(20,19,17,0.04));
+}
+
+.vp-tab {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    font-family: var(--font);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-muted);
+    letter-spacing: 0.04em;
+    transition: all .15s var(--ease-ios, ease);
+    min-height: 36px;
+}
+
+.vp-tab:hover { color: var(--text); background: rgba(255,255,255,0.55); }
+
+/* Active tab — bigger, bolder, gold underline (already inset shadow),
+   plus a touch more horizontal padding so the underline reads. */
+.vp-tab.is-active {
+    background: var(--surface, #fffefa);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 700;
+    padding: 8px 16px;
+    box-shadow: 0 1px 0 var(--glass-border),
+                0 6px 16px -8px rgba(54, 69, 79, 0.32),
+                inset 0 -2px 0 var(--gold, #c8a15a);
+    cursor: default;
+}
+
+.vp-tab__count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 18px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--bg-soft, rgba(0,0,0,0.06));
+    color: var(--text-muted);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0;
+}
+
+/* Tone-aware tab count pills. The tab's data-tone tells us which
+   colour to tint the count badge with, regardless of active state.
+   Active state then deepens the tint. */
+.vp-tab[data-tone="muted"]   .vp-tab__count { background: color-mix(in srgb, var(--text-muted) 14%, var(--surface)); color: var(--text-soft); }
+.vp-tab[data-tone="gold"]    .vp-tab__count { background: color-mix(in srgb, var(--gold, #c8a15a) 16%, var(--surface)); color: var(--gold-deep, #94681e); }
+.vp-tab[data-tone="info"]    .vp-tab__count { background: color-mix(in srgb, var(--color-info, #234f9d) 14%, var(--surface)); color: var(--color-info, #234f9d); }
+.vp-tab[data-tone="success"] .vp-tab__count { background: color-mix(in srgb, var(--color-success, #176344) 14%, var(--surface)); color: var(--color-success, #176344); }
+.vp-tab[data-tone="danger"]  .vp-tab__count { background: color-mix(in srgb, var(--color-danger, #a63229) 14%, var(--surface)); color: var(--color-danger, #a63229); }
+
+.vp-tab.is-active[data-tone="muted"]   .vp-tab__count { background: color-mix(in srgb, var(--text-muted) 24%, var(--surface)); }
+.vp-tab.is-active[data-tone="gold"]    .vp-tab__count { background: color-mix(in srgb, var(--gold, #c8a15a) 28%, var(--surface)); color: var(--text); }
+.vp-tab.is-active[data-tone="info"]    .vp-tab__count { background: color-mix(in srgb, var(--color-info, #234f9d) 22%, var(--surface)); }
+.vp-tab.is-active[data-tone="success"] .vp-tab__count { background: color-mix(in srgb, var(--color-success, #176344) 22%, var(--surface)); }
+.vp-tab.is-active[data-tone="danger"]  .vp-tab__count { background: color-mix(in srgb, var(--color-danger, #a63229) 22%, var(--surface)); }
+
+.vp-tab.is-active .vp-tab__count {
+    color: var(--text);
+}
+
+/* Mobile: scrollable horizontal tab strip so all 5 tabs fit even on 360px. */
+.vp-tabs {
+    -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 640px) {
+    .vp-tabs {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+        padding: 4px;
+        gap: 4px;
+    }
+    .vp-tabs::-webkit-scrollbar { display: none; }
+    .vp-tab {
+        flex-shrink: 0;
+        padding: 6px 10px;
+        font-size: 11px;
+        min-height: 34px;
+    }
+    .vp-tab.is-active { font-size: 12px; padding: 6px 12px; }
+}
+
+/* Selected card — full gold ring + slight inner glow so it reads
+   strongly across the grid. */
+.vp-card.is-selected {
+    border-color: color-mix(in srgb, var(--gold, #c8a15a) 70%, var(--glass-border));
+    box-shadow:
+        0 0 0 2px color-mix(in srgb, var(--gold, #c8a15a) 38%, transparent),
+        0 8px 22px -8px rgba(54, 69, 79, 0.22);
+}
+
+.vp-card.is-selected:hover {
+    box-shadow:
+        0 0 0 2px color-mix(in srgb, var(--gold, #c8a15a) 55%, transparent),
+        0 12px 32px rgba(20, 19, 17, 0.14);
+}
+
+/* Checkbox lives top-LEFT of the photo (status pill is top-right).
+   Fades in to slightly higher opacity on hover so it doesn't compete. */
+.vp-card__check {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.78);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 1px 4px rgba(20, 19, 17, 0.14);
+    cursor: pointer;
+    opacity: 0.85;
+    transition: opacity 140ms var(--ease-ios);
+}
+
+.vp-card:hover .vp-card__check,
+.vp-card.is-selected .vp-card__check {
+    opacity: 1;
+}
+
+.vp-card__check input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    cursor: pointer;
+    accent-color: var(--gold, #c8a15a);
+    margin: 0;
+}
+
+.vp-card__waiting {
+    flex: 1 1 auto;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    letter-spacing: 0.04em;
+    font-style: italic;
+    padding: 4px 0;
+}
+
+/* Bulk action bar — vendor catalog extras (select-all link, warning). */
+.vp-bulk-links {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.vp-bulk-link {
+    appearance: none;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    color: var(--gold-deep, #9b7a3e);
+    font-family: var(--font);
+    font-size: 11px;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+}
+.vp-bulk-link:hover { color: var(--text); }
+
+.vp-bulk-warning {
+    font-size: 11px;
+    color: var(--color-danger, #a4302a);
+    font-style: italic;
+    line-height: 1.3;
 }
 
 /* ─── Quantity stepper (catalog cart) ─────────────────────────────────
@@ -2310,6 +2614,63 @@
     display: flex;
     gap: var(--space-2);
     margin-left: auto;
+}
+
+/* ─── Vendor card category strip ────────────────────────────────────
+   Used by VendorsList.jsx in the EntityCard `subtitle` slot. The
+   parent .entity-card__main applies nowrap/ellipsis to bare <span>
+   children — wrapping in a <div> escapes that and lets the chip strip
+   wrap naturally. */
+.vendor-card-sub {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.vendor-card-sub__email {
+    font-family: var(--font);
+    font-size: var(--fs-label);
+    font-weight: var(--fw-label);
+    color: var(--text-muted);
+    letter-spacing: var(--ls-label);
+    text-transform: uppercase;
+    line-height: var(--lh-ui);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.vendor-card-sub__chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    align-items: center;
+}
+
+/* In-drawer warning banner for vendors with zero main categories. */
+.vendor-cat-banner {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-3);
+    margin-bottom: var(--space-3);
+    border-radius: var(--r-md);
+    background: rgba(164, 48, 42, 0.08);
+    border: 1px solid rgba(164, 48, 42, 0.28);
+    color: #8b2820;
+    font-family: var(--font);
+    font-size: var(--fs-body-sm);
+    line-height: var(--lh-ui);
+}
+
+.vendor-cat-banner strong {
+    font-weight: var(--fw-card-title);
+}
+
+.vendor-cat-banner span {
+    color: var(--text-soft);
+    font-size: var(--fs-label);
 }
 
 .entity-form-row {
@@ -9133,6 +9494,127 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     padding: var(--card-pad);
 }
 
+/* ─── Vendor dashboard: approval-workflow tiles + activity feed ─────── */
+.vd-kpi-card--pulse {
+    animation: vdPulse 1.2s var(--ease-ios, ease) 1;
+}
+
+@keyframes vdPulse {
+    0%   { box-shadow: var(--shadow-card); }
+    40%  { box-shadow: 0 0 0 4px color-mix(in srgb, var(--vd-tone) 28%, transparent), var(--shadow-card); }
+    100% { box-shadow: var(--shadow-card); }
+}
+
+.vd-rejected-card .vd-rejected-reasons {
+    margin-top: var(--space-2);
+    display: grid;
+    gap: 4px;
+    font-size: var(--fs-caption, 11px);
+    color: var(--text-soft);
+}
+
+.vd-rejected-reasons__row {
+    display: grid;
+    grid-template-columns: minmax(0, 100px) minmax(0, 1fr);
+    gap: 8px;
+    align-items: baseline;
+    line-height: 1.3;
+}
+
+.vd-rejected-reasons__name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+    font-weight: 600;
+}
+
+.vd-rejected-reasons__why {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-danger, #a4302a);
+}
+
+.vd-pending-card .vd-kpi-card__meta .vp-bulk-link,
+.vd-pending-card .vd-kpi-card__meta {
+    white-space: normal;
+}
+
+.vd-activity-panel {
+    background: linear-gradient(180deg, var(--glass-fill-strong), var(--glass-fill));
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-card);
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+}
+
+.vd-activity-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 6px;
+}
+
+.vd-activity-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: center;
+    padding: 10px 12px;
+    background: var(--surface, #fffefa);
+    border: 1px solid var(--glass-border);
+    border-radius: 10px;
+    transition: border-color .15s var(--ease-ios), background .15s var(--ease-ios);
+}
+
+.vd-activity-row:hover { border-color: color-mix(in srgb, var(--gold, #c8a15a) 30%, var(--glass-border)); }
+
+.vd-activity-row[data-status="rejected"] { background: color-mix(in srgb, var(--color-danger, #a4302a) 5%, var(--surface)); }
+.vd-activity-row[data-status="approved"] { background: color-mix(in srgb, var(--color-success, #1f8a3d) 5%, var(--surface)); }
+.vd-activity-row[data-status="submitted"] { background: color-mix(in srgb, var(--color-info, #2563eb) 5%, var(--surface)); }
+
+.vd-activity-row__main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.vd-activity-row__main strong {
+    font-size: 13px;
+    color: var(--text);
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vd-activity-row__main span {
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.vd-activity-row__meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 10px;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.vd-activity-row__tag {
+    padding: 2px 8px;
+    background: var(--bg-soft);
+    border-radius: 999px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10px;
+    color: var(--text-muted);
+}
+
 @media (max-width: 1024px) {
     .vd-dashboard-split {
         grid-template-columns: minmax(0, 1fr);
@@ -9387,4 +9869,335 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
 @media (max-width: 900px) {
     .vod-grid { grid-template-columns: 1fr; }
     .vod-card--wide { grid-column: span 1; }
+}
+
+/* My Products skeleton — mirrors the real card layout: 1:1 photo,
+   status overlay pill, body with 2 text lines + chip + footer toolbar.
+   Uses the shared @keyframes shimmer so timing matches the rest of
+   the app. */
+.vp-card--skeleton {
+    pointer-events: none;
+    cursor: default;
+}
+
+.vp-card--skeleton:hover {
+    transform: none;
+    box-shadow: 0 1px 2px rgba(20, 19, 17, 0.04);
+    border-color: var(--glass-border);
+}
+
+.vp-card__photo--skeleton {
+    aspect-ratio: 1 / 1;
+    background: linear-gradient(90deg,
+        rgba(54, 69, 79, 0.06) 0%,
+        rgba(54, 69, 79, 0.14) 50%,
+        rgba(54, 69, 79, 0.06) 100%);
+    background-size: 200% 100%;
+    animation: shimmer 1.5s linear infinite;
+    position: relative;
+}
+
+/* Fake status pill overlay so the skeleton silhouette matches. */
+.vp-card__photo--skeleton::after {
+    content: '';
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 64px;
+    height: 22px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.55);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+}
+
+.vp-card--skeleton .sk-line {
+    display: block;
+    height: 12px;
+    border-radius: 6px;
+    background: linear-gradient(90deg,
+        rgba(54, 69, 79, 0.06) 0%,
+        rgba(54, 69, 79, 0.14) 50%,
+        rgba(54, 69, 79, 0.06) 100%);
+    background-size: 200% 100%;
+    animation: shimmer 1.5s linear infinite;
+    margin: 4px 0;
+}
+
+.vp-card--skeleton .sk-chip {
+    display: inline-block;
+    width: 80px;
+    height: 18px;
+    border-radius: 999px;
+    background: linear-gradient(90deg,
+        rgba(54, 69, 79, 0.06) 0%,
+        rgba(54, 69, 79, 0.14) 50%,
+        rgba(54, 69, 79, 0.06) 100%);
+    background-size: 200% 100%;
+    animation: shimmer 1.5s linear infinite;
+}
+
+.vp-card--skeleton .sk-footer {
+    margin-top: auto;
+    padding-top: 10px;
+    border-top: 1px dashed color-mix(in srgb, var(--glass-border) 60%, transparent);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.vp-card--skeleton .sk-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: linear-gradient(90deg,
+        rgba(54, 69, 79, 0.06) 0%,
+        rgba(54, 69, 79, 0.14) 50%,
+        rgba(54, 69, 79, 0.06) 100%);
+    background-size: 200% 100%;
+    animation: shimmer 1.5s linear infinite;
+}
+
+.vp-card--skeleton .sk-btn {
+    width: 90px;
+    height: 28px;
+    border-radius: 8px;
+    background: linear-gradient(90deg,
+        rgba(54, 69, 79, 0.06) 0%,
+        rgba(54, 69, 79, 0.14) 50%,
+        rgba(54, 69, 79, 0.06) 100%);
+    background-size: 200% 100%;
+    animation: shimmer 1.5s linear infinite;
+}
+
+/* Drawer section headers — used by Add/Edit drawer to group fields
+   into logical chunks (Identity / Weight / Conditional / Photos). */
+.vp-form-section {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.vp-form-section__head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 2px;
+}
+
+.vp-form-section__title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.vp-form-section__rule {
+    flex: 1 1 auto;
+    height: 1px;
+    background: linear-gradient(90deg,
+        color-mix(in srgb, var(--glass-border) 90%, transparent),
+        transparent);
+}
+
+/* ───────────────────────────────────────────────────────────────────
+   Phase E — Vendor portal UI polish (kpi-card pulse + vp-card motion).
+   The pulse animation matches the .vd-kpi-card--pulse keyframe but
+   targets the unified .kpi-card class used on VendorDashboard,
+   VendorTurnDashboard, and VendorApprovalQueue.
+─────────────────────────────────────────────────────────────────── */
+.kpi-card--pulse {
+    animation: kpiCardPulse 1.2s var(--ease-ios, ease) 1;
+}
+
+@keyframes kpiCardPulse {
+    0%   { box-shadow: var(--shadow-glass); }
+    40%  {
+        box-shadow:
+            0 0 0 4px color-mix(in srgb, var(--gold, #c8a15a) 24%, transparent),
+            var(--shadow-glass);
+    }
+    100% { box-shadow: var(--shadow-glass); }
+}
+
+/* My Products grid uses Framer Motion now — hint to the layout engine
+   that the cards are independent items, and lighten the hover lift so
+   the motion-based hover feels intentional rather than additive. */
+.vp-card[data-motion="true"] {
+    will-change: transform;
+}
+
+/* Vendor orders status tiles — Phase E upgrade. Read as KPI tiles
+   visually but stay button-y via cursor + hover lift. */
+.vo-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: var(--space-3);
+    margin-bottom: var(--space-4);
+}
+
+.vo-kpi {
+    appearance: none;
+    cursor: pointer;
+    text-align: left;
+    font-family: inherit;
+}
+
+.vo-kpi:hover {
+    transform: translateY(-2px);
+}
+
+.vo-kpi:focus-visible {
+    outline: 2px solid var(--gold, #c8a15a);
+    outline-offset: 2px;
+}
+
+.vo-kpi .label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+@media (max-width: 600px) {
+    .vo-kpi-grid { grid-template-columns: repeat(2, 1fr); gap: var(--space-2); }
+}
+
+/* ─── Clickable KPI card — filter chip styled like a dashboard tile ───
+   Used by VendorMyProducts status tabs + VendorOrdersList status filter
+   tiles. Inherits the glass aesthetic of .kpi-card and adds:
+     • pointer cursor + hover lift (button feel)
+     • focus-visible ring (a11y)
+     • is-active gold tint + inset ring (selected filter)
+     • icon slot on the right via .sales-kpi-icon
+   Mobile: tighter padding so cards still wrap cleanly at 360px. */
+.kpi-card--clickable {
+    appearance: none;
+    -webkit-appearance: none;
+    cursor: pointer;
+    text-align: left;
+    font: inherit;
+    color: inherit;
+    width: 100%;
+    /* Re-assert padding because <button> resets some agent styles in
+       certain browsers. Keep the same values as .kpi-card. */
+    padding: 18px 20px 20px;
+    transition: transform .25s var(--ease-ios),
+                border-color .25s var(--ease-ios),
+                box-shadow   .25s var(--ease-ios),
+                background   .25s var(--ease-ios);
+}
+
+.kpi-card--clickable:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in srgb, var(--gold, #c8a15a) 35%, var(--glass-border));
+}
+
+.kpi-card--clickable:focus-visible {
+    outline: 2px solid var(--gold, #c8a15a);
+    outline-offset: 2px;
+}
+
+.kpi-card--clickable.is-active {
+    /* Filled gold-deep active state — high contrast, always legible
+       regardless of the underlying tile theme. White text + amber
+       background reads instantly as "this filter is on". */
+    background: linear-gradient(180deg,
+        color-mix(in srgb, var(--gold-deep, #94681e) 85%, white) 0%,
+        var(--gold-deep, #94681e) 100%);
+    border-color: var(--gold-deep, #94681e);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.18),
+        0 10px 24px -10px rgba(148, 104, 30, 0.45);
+}
+
+/* Force white text inside the active tile — high specificity beats
+   the global .kpi-card .label / .value / .hint colours. */
+.kpi-filter-strip .kpi-card--clickable.is-active .label,
+.kpi-filter-strip .kpi-card--clickable.is-active .value,
+.kpi-filter-strip .kpi-card--clickable.is-active .hint {
+    color: #fff;
+}
+
+.kpi-filter-strip .kpi-card--clickable.is-active .label {
+    color: rgba(255, 255, 255, 0.85);
+}
+
+.kpi-filter-strip .kpi-card--clickable.is-active .hint {
+    color: rgba(255, 255, 255, 0.78);
+}
+
+/* Icon on the right — same affordance the dashboards use, but tuned
+   lighter when sitting on a non-sales page (no dark sales-page bg). */
+.kpi-card--clickable .sales-kpi-icon {
+    position: absolute;
+    top: 50%;
+    right: var(--space-4, 16px);
+    z-index: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    color: var(--text-muted);
+    opacity: 0.20;
+    transform: translateY(-50%);
+    pointer-events: none;
+    transition: opacity .25s var(--ease-ios), color .25s var(--ease-ios);
+}
+
+.kpi-card--clickable .sales-kpi-icon svg { width: 100%; height: 100%; }
+
+.kpi-card--clickable:hover .sales-kpi-icon { opacity: 0.34; }
+
+.kpi-card--clickable.is-active .sales-kpi-icon {
+    color: rgba(255, 255, 255, 0.55);
+    opacity: 1;
+}
+
+/* Keep text content above the icon — same z-index trick the sales
+   dashboards use. */
+.kpi-card--clickable > :not(.sales-kpi-icon) {
+    position: relative;
+    z-index: 1;
+}
+
+/* The "filter strip" container — sits at the top of a list page. It
+   inherits .kpi-grid layout, but pulls the gap tighter and lets the
+   cells wrap into a 2-col layout on narrow viewports rather than
+   collapsing to a single column too early. */
+.kpi-filter-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: var(--space-3, 12px);
+    margin-bottom: var(--space-4, 16px);
+}
+
+.kpi-filter-strip .kpi-card--clickable .value {
+    margin-top: 10px;
+    font-size: 26px;
+    line-height: 1.05;
+}
+
+.kpi-filter-strip .kpi-card--clickable .hint {
+    margin-top: 6px;
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+@media (max-width: 640px) {
+    .kpi-filter-strip {
+        grid-template-columns: repeat(2, 1fr);
+        gap: var(--space-2, 8px);
+    }
+    .kpi-filter-strip .kpi-card--clickable {
+        padding: 12px 14px 14px;
+        min-height: 0;
+    }
+    .kpi-filter-strip .kpi-card--clickable .value { font-size: 22px; margin-top: 6px; }
+    .kpi-filter-strip .kpi-card--clickable .hint  { display: none; }
+    .kpi-filter-strip .kpi-card--clickable .sales-kpi-icon {
+        width: 28px; height: 28px; right: 10px;
+    }
 }

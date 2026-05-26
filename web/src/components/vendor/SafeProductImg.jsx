@@ -19,7 +19,10 @@ export const SafeProductImg = ({
 
     if (!resolvedSrc || failed) {
         return (
-            <div className={`safe-img safe-img--empty ${className}`} onClick={onClick}>
+            <div className={`safe-img safe-img--empty ${className}`}
+                 onClick={onClick}
+                 role={onClick ? 'button' : undefined}
+                 tabIndex={onClick ? 0 : undefined}>
                 <span>{placeholderText}</span>
             </div>
         );

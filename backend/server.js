@@ -16,7 +16,12 @@ import crmRoutes     from './src/routes/crm.routes.js';
 import vendorRoutes  from './src/routes/vendor.routes.js';
 import { vendorSelfRouter, vendorProductReviewRouter } from './src/routes/vendorProduct.routes.js';
 import { managerOrdersRouter, vendorOrdersRouter }     from './src/routes/vendorOrder.routes.js';
-import { UPLOAD_ROOT } from './src/utils/imagePipeline.js';
+import realtimeRoutes from './src/routes/realtime.routes.js';
+import masterRoutes   from './src/routes/master.routes.js';
+import photoRoutes    from './src/routes/photo.routes.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { UPLOAD_ROOT, normalizeUploadPath } from './src/utils/imagePipeline.js';
 import { startStockCron }        from './src/cron/stockDaily.js';
 import { startSalesCron }        from './src/cron/salesDaily.js';
 import { startSalesHealingCron } from './src/cron/salesHealing.js';
@@ -24,7 +29,8 @@ import { startPaymentsCron }        from './src/cron/paymentsDaily.js';
 import { startPaymentsHealingCron } from './src/cron/paymentsHealing.js';
 import { startCrmCron }              from './src/cron/crmDaily.js';
 import { startCrmHealingCron }       from './src/cron/crmHealing.js';
-import { startVendorDraftCleanupCron } from './src/cron/vendorDraftCleanup.js';
+// DISABLED 2026-05-26: drafts now persist until vendor acts (new approval workflow).
+// import { startVendorDraftCleanupCron } from './src/cron/vendorDraftCleanup.js';
 
 /* ─── Boot-time secret validation ──────────────────────────────────────
  * Refuse to start if JWT_SECRET is missing, too short, or still the
@@ -71,14 +77,44 @@ app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'Sunaar ERP API' }));
 
 const uploadStaticOptions = {
-    fallthrough: false,
+    fallthrough: true,    // let the fallback middleware see the request when the file is missing
     maxAge: '7d',
     etag: true,
 };
 
+/* When UPLOAD_FALLBACK_URL is set (local dev pointing at production), any
+   /uploads/* request that doesn't have a matching file on local disk is
+   302-redirected to <UPLOAD_FALLBACK_URL>/uploads/<path>. This is what
+   makes vendor product photos visible on the developer machine without
+   syncing the whole uploads/ folder from the VPS. Leave the env unset in
+   production — production has its own files. */
+const UPLOAD_FALLBACK_URL = (process.env.UPLOAD_FALLBACK_URL || '').trim().replace(/\/+$/, '');
+
+const uploadFallback = (req, res, _next) => {
+    /* Anything that reaches this middleware means express.static did not
+       find a file (or the request method isn't GET/HEAD). Decide between
+       "redirect to fallback" and "send a 404". */
+    const rel = normalizeUploadPath(decodeURIComponent(req.path || ''));
+    if (rel) {
+        const abs = path.resolve(UPLOAD_ROOT, ...rel.split('/'));
+        try {
+            if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+                /* express.static already declined (likely a non-GET). Don't
+                   over-reach — just 404 it. */
+                return res.status(404).end();
+            }
+        } catch { /* swallow */ }
+        if (UPLOAD_FALLBACK_URL && (req.method === 'GET' || req.method === 'HEAD')) {
+            const target = `${UPLOAD_FALLBACK_URL}/uploads/${rel.split('/').map(encodeURIComponent).join('/')}`;
+            return res.redirect(302, target);
+        }
+    }
+    return res.status(404).end();
+};
+
 /* Serve uploads under /api too, so production deployments that already
    proxy /api to Node do not need a separate nginx /uploads rule. */
-app.use('/api/uploads', express.static(UPLOAD_ROOT, uploadStaticOptions));
+app.use('/api/uploads', express.static(UPLOAD_ROOT, uploadStaticOptions), uploadFallback);
 
 app.use('/api/auth',    authRoutes);
 app.use('/api/reports', reportsRoutes);
@@ -90,18 +126,27 @@ app.use('/api/crm',     crmRoutes);
 /* More-specific paths must be mounted BEFORE the catch-all /api/vendors
    router — Express resolves in mount order. Otherwise `/api/vendors/products`
    would be swallowed by the `/api/vendors/:id` GET route in vendorRoutes. */
+app.use('/api/master',           masterRoutes);
+/* Vendor product photo BYTEA serve — pull image bytes from
+   vendors.product_photos.file_data. Public (no auth) to match how the
+   /api/uploads/* legacy route was served. */
+app.use('/api/photos',           photoRoutes);
 app.use('/api/vendors/products', vendorProductReviewRouter);
 app.use('/api/vendors/orders',   managerOrdersRouter);
 app.use('/api/vendors',          vendorRoutes);
 app.use('/api/vendor/products',  vendorSelfRouter);
 app.use('/api/vendor/orders',    vendorOrdersRouter);
 
+/* Server-Sent Events stream for live UI updates (vendor approval flow,
+   order status pushes, etc.). Auth via Bearer header OR ?token= query
+   param because EventSource cannot set custom headers. */
+app.use('/api/events', realtimeRoutes);
+
 /* Static serve for uploaded vendor product photos. In production nginx
    handles this directly at /uploads/ — but Express also serves it so
-   local dev (and the APK pointing to localhost) works without nginx. */
-app.use('/uploads', express.static(UPLOAD_ROOT, {
-    ...uploadStaticOptions,
-}));
+   local dev (and the APK pointing to localhost) works without nginx.
+   Same fallthrough + UPLOAD_FALLBACK_URL redirect chain as /api/uploads. */
+app.use('/uploads', express.static(UPLOAD_ROOT, uploadStaticOptions), uploadFallback);
 
 // 404
 app.use((req, res) => res.status(404).json({ message: 'Route not found.' }));
@@ -185,8 +230,10 @@ const startBackgroundJobs = () => {
     startCrmCron();
     // CRM auto-heal — every 15 min, detect missing (month, branch) cells + retry.
     if (process.env.DISABLE_CRM_HEAL_CRON !== '1') startCrmHealingCron();
-    // Vendor draft cleanup — hourly purge of unpublished drafts > 24h old.
-    startVendorDraftCleanupCron();
+    // DISABLED 2026-05-26: drafts now persist until vendor acts (new approval workflow).
+    // The cleanup logic still lives in src/cron/vendorDraftCleanup.js in case we
+    // need to re-enable later — just uncomment the import and the line below.
+    // startVendorDraftCleanupCron();
 };
 
 const handleListenError = async (err) => {

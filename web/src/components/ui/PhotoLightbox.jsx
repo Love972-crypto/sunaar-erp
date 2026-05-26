@@ -1,4 +1,4 @@
-import { useEffect, useCallback } from 'react';
+import { useEffect, useCallback, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { IconX, IconChevR, IconChevD } from './Icons.jsx';
 
@@ -24,6 +24,10 @@ export const PhotoLightbox = ({
     const currentUrl = typeof current?.url === 'string' && current.url.startsWith('/uploads/')
         ? `/api${current.url}`
         : current?.url;
+    /* Track 404 per-URL so we can swap a broken <img> for a clean
+       "photo missing" message instead of the browser's broken-icon glyph. */
+    const [failedUrl, setFailedUrl] = useState(null);
+    const isMissing = failedUrl && failedUrl === currentUrl;
 
     const goPrev = useCallback(() => {
         if (!gallery || total <= 1) return;
@@ -113,17 +117,40 @@ export const PhotoLightbox = ({
                     display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12,
                 }}
             >
-                <img
-                    src={currentUrl}
-                    alt={current.alt || alt || 'Photo'}
-                    style={{
-                        maxWidth: '92vw', maxHeight: gallery ? '78vh' : '84vh',
-                        objectFit: 'contain',
+                {isMissing ? (
+                    /* Image 404'd — show a clean "photo missing" panel instead
+                       of letting the browser draw its broken-img glyph. */
+                    <div style={{
+                        width: 'min(92vw, 520px)',
+                        minHeight: 280,
                         borderRadius: 12,
-                        boxShadow: '0 20px 50px rgba(0,0,0,0.45)',
-                        background: '#fff',
-                    }}
-                />
+                        background: 'rgba(255,255,255,0.06)',
+                        border: '1px dashed rgba(255,255,255,0.25)',
+                        display: 'flex', flexDirection: 'column',
+                        alignItems: 'center', justifyContent: 'center',
+                        gap: 8, padding: 24, color: 'rgba(255,255,255,0.85)',
+                        textAlign: 'center',
+                    }}>
+                        <div style={{ fontSize: 16, fontWeight: 600 }}>Photo missing</div>
+                        <div style={{ fontSize: 12, opacity: 0.7, maxWidth: 360, lineHeight: 1.5 }}>
+                            The file is no longer on the server. Open the product and
+                            re-upload it to fix.
+                        </div>
+                    </div>
+                ) : (
+                    <img
+                        src={currentUrl}
+                        alt={current.alt || alt || 'Photo'}
+                        onError={() => setFailedUrl(currentUrl)}
+                        style={{
+                            maxWidth: '92vw', maxHeight: gallery ? '78vh' : '84vh',
+                            objectFit: 'contain',
+                            borderRadius: 12,
+                            boxShadow: '0 20px 50px rgba(0,0,0,0.45)',
+                            background: '#fff',
+                        }}
+                    />
+                )}
                 {(caption || current.caption || (gallery && total > 1)) && (
                     <figcaption style={{
                         fontFamily: 'inherit', fontSize: 13, color: 'rgba(255,255,255,0.86)',

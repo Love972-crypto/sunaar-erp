@@ -254,4 +254,10 @@ nano .env
 
 Mobile APK: scp "d:\Apps\Sunaar The Jeweller ERP\web\android\app\build\outputs\apk\debug\app-debug.apk" root@***REDACTED***:/var/www/sunaar-erp-web/current/sunaar.apk
 
+
+
+
+
+Most Imp: cd /opt/sunaar-erp && git pull && cd web && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
+
 `

@@ -4,7 +4,8 @@
 
    Vendor self-service routes pull vendorId from req.user.sub when
    req.user.account_type === 'vendor'.
-   Manager routes pass vendor_id via query for filtering.
+   Staff routes pass actor=req.user into the service so audit rows
+   carry the real reviewer.
    ─────────────────────────────────────────────────────────────────── */
 
 import multer from 'multer';
@@ -12,19 +13,17 @@ import { pagination } from '../utils/pagination.js';
 import { photoUploader } from '../utils/imagePipeline.js';
 import { parseSheet } from '../services/bulkImport.service.js';
 import * as svc from '../services/vendorProduct.service.js';
+import { pool } from '../config/db.js';
 
 export const uploader = photoUploader;
 
-/* Separate multer instance for the bulk Excel/CSV upload — different
-   mime types, larger single file, only 1 file per request. */
+/* Separate multer instance for the bulk Excel/CSV upload. */
 export const bulkUploader = multer({
     storage: multer.memoryStorage(),
     limits:  { fileSize: 16 * 1024 * 1024, files: 1 },
 });
 
-/* Multer for bulk PHOTOS — many image files in one request. Per-file
-   cap stays at 20 MB. No batch-count cap (sanity ceiling at 10k just to
-   protect multer's internal arrays). File-type filter unchanged. */
+/* Multer for bulk PHOTOS. */
 const ACCEPTED_PHOTO_MIME = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
 export const bulkPhotosUploader = multer({
     storage: multer.memoryStorage(),
@@ -75,11 +74,12 @@ export const listMine = async (req, res) => {
         const vendorId = vendorIdFromReq(req);
         const { page, perPage, limit, offset } = pagination(req.query);
         const { q = '', status = '', master_category = '' } = req.query;
-        const { rows, total } = await svc.listVendorProducts({
+        const { rows, total, counts } = await svc.listVendorProducts({
             vendorId, q, status, master_category, limit, offset,
         });
         ok(res, {
             data: rows,
+            counts,
             pagination: { page, perPage, total, pages: Math.max(1, Math.ceil(total / perPage)) },
         });
     } catch (err) { fail(res, err); }
@@ -100,7 +100,7 @@ export const getMine = async (req, res) => {
 export const createMine = async (req, res) => {
     try {
         const vendorId = vendorIdFromReq(req);
-        const row = await svc.createVendorProduct(req.body, { vendorId });
+        const row = await svc.createVendorProduct(req.body, { vendorId, actor: req.user });
         ok(res, { data: row });
     } catch (err) { fail(res, err); }
 };
@@ -111,7 +111,7 @@ export const updateMine = async (req, res) => {
         const id = Number(req.params.id);
         if (!Number.isFinite(id) || id <= 0)
             return res.status(400).json({ message: 'Invalid product id.' });
-        const row = await svc.updateVendorProduct(id, req.body, { vendorId });
+        const row = await svc.updateVendorProduct(id, req.body, { vendorId, actor: req.user });
         ok(res, { data: row });
     } catch (err) { fail(res, err); }
 };
@@ -127,14 +127,25 @@ export const updateStockMine = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
+/* Submit a product for staff approval (formerly "Publish"). */
 export const publishMine = async (req, res) => {
     try {
         const vendorId = vendorIdFromReq(req);
         const id = Number(req.params.id);
         if (!Number.isFinite(id) || id <= 0)
             return res.status(400).json({ message: 'Invalid product id.' });
-        const row = await svc.publishVendorProduct(id, { vendorId });
+        const row = await svc.publishVendorProduct(id, { vendorId, actor: req.user });
         ok(res, { data: row });
+    } catch (err) { fail(res, err); }
+};
+
+/* Bulk submit (vendor). */
+export const submitBulkMine = async (req, res) => {
+    try {
+        const vendorId = vendorIdFromReq(req);
+        const ids = Array.isArray(req.body?.productIds) ? req.body.productIds : [];
+        const out = await svc.bulkSubmitVendorProducts(ids, { vendorId, actor: req.user });
+        ok(res, out);
     } catch (err) { fail(res, err); }
 };
 
@@ -144,12 +155,12 @@ export const unpublishMine = async (req, res) => {
         const id = Number(req.params.id);
         if (!Number.isFinite(id) || id <= 0)
             return res.status(400).json({ message: 'Invalid product id.' });
-        const row = await svc.unpublishVendorProduct(id, { vendorId });
+        const row = await svc.unpublishVendorProduct(id, { vendorId, actor: req.user });
         ok(res, { data: row });
     } catch (err) { fail(res, err); }
 };
 
-/* Legacy alias for back-compat with older clients. */
+/* Legacy alias — points to publish (now submit-for-approval). */
 export const submitMine = publishMine;
 
 export const cancelMine = async (req, res) => {
@@ -176,11 +187,39 @@ export const uploadMyPhotos = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
-export const downloadBulkTemplate = async (_req, res) => {
+export const downloadBulkTemplate = async (req, res) => {
     try {
-        const buf = svc.buildBulkTemplate();
-        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-        res.setHeader('Content-Disposition', 'attachment; filename="vendor-products-template.csv"');
+        /* Resolve which vendor the template should be tailored for.
+           Vendor JWT → use req.user.sub. Staff browsing as a vendor
+           → use ?vendor_id= or /:id param. Falls back to no-vendor
+           (legacy unscoped template) if neither is present. */
+        let vendor = null;
+        let vendorId = null;
+        if (req.user?.account_type === 'vendor') {
+            vendorId = req.user.sub;
+        } else if (req.params?.id && Number.isFinite(Number(req.params.id))) {
+            vendorId = Number(req.params.id);
+        } else if (req.query?.vendor_id && Number.isFinite(Number(req.query.vendor_id))) {
+            vendorId = Number(req.query.vendor_id);
+        }
+        if (vendorId) {
+            const r = await pool.query(
+                `SELECT id, vendor_name, main_categories FROM vendors.accounts WHERE id = $1 LIMIT 1`,
+                [vendorId],
+            );
+            if (r.rowCount) vendor = r.rows[0];
+        }
+
+        const buf = await svc.buildBulkTemplate(vendor);
+
+        const safeName = vendor?.vendor_name
+            ? `vendor-products-template-${String(vendor.vendor_name).replace(/[^\w]+/g, '_')}.xlsx`
+            : 'vendor-products-template.xlsx';
+        res.setHeader(
+            'Content-Type',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+        res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
         res.end(buf);
     } catch (err) { fail(res, err); }
 };
@@ -229,11 +268,13 @@ export const listAll = async (req, res) => {
     try {
         const { page, perPage, limit, offset } = pagination(req.query);
         const { q = '', vendor_id = '', status = '', master_category = '' } = req.query;
-        const { rows, total } = await svc.listAllVendorProducts({
+        const { rows, total, applied_statuses } = await svc.listAllVendorProducts({
             q, vendor_id, status, master_category, limit, offset,
+            actorRole: req.user?.role,
         });
         ok(res, {
             data: rows,
+            applied_statuses,
             pagination: { page, perPage, total, pages: Math.max(1, Math.ceil(total / perPage)) },
         });
     } catch (err) { fail(res, err); }
@@ -250,3 +291,82 @@ export const getOne = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
+/* ── Approval actions ─────────────────────────────────────────────── */
+
+export const approveOne = async (req, res) => {
+    try {
+        const id = Number(req.params.id);
+        if (!Number.isFinite(id) || id <= 0)
+            return res.status(400).json({ message: 'Invalid product id.' });
+        const row = await svc.approveVendorProduct(id, { actor: req.user });
+        ok(res, { data: row });
+    } catch (err) { fail(res, err); }
+};
+
+export const approveBulk = async (req, res) => {
+    try {
+        const ids = Array.isArray(req.body?.productIds) ? req.body.productIds : [];
+        const out = await svc.bulkApproveVendorProducts(ids, { actor: req.user });
+        ok(res, out);
+    } catch (err) { fail(res, err); }
+};
+
+export const rejectOne = async (req, res) => {
+    try {
+        const id = Number(req.params.id);
+        if (!Number.isFinite(id) || id <= 0)
+            return res.status(400).json({ message: 'Invalid product id.' });
+        const row = await svc.rejectVendorProduct(id, {
+            reason: req.body?.reason,
+            actor:  req.user,
+        });
+        ok(res, { data: row });
+    } catch (err) { fail(res, err); }
+};
+
+export const rejectBulk = async (req, res) => {
+    try {
+        const ids = Array.isArray(req.body?.productIds) ? req.body.productIds : [];
+        const out = await svc.bulkRejectVendorProducts(ids, {
+            reason: req.body?.reason,
+            actor:  req.user,
+        });
+        ok(res, out);
+    } catch (err) { fail(res, err); }
+};
+
+export const deleteOne = async (req, res) => {
+    try {
+        const id = Number(req.params.id);
+        if (!Number.isFinite(id) || id <= 0)
+            return res.status(400).json({ message: 'Invalid product id.' });
+        const row = await svc.deleteVendorProductByStaff(id, {
+            reason: req.body?.reason,
+            actor:  req.user,
+        });
+        ok(res, { data: row });
+    } catch (err) { fail(res, err); }
+};
+
+export const deleteBulk = async (req, res) => {
+    try {
+        const ids = Array.isArray(req.body?.productIds) ? req.body.productIds : [];
+        const out = await svc.bulkDeleteVendorProductsByStaff(ids, {
+            reason: req.body?.reason,
+            actor:  req.user,
+        });
+        ok(res, out);
+    } catch (err) { fail(res, err); }
+};
+
+/* ── History (read; either vendor-self or staff-any) ──────────────── */
+
+export const history = async (req, res) => {
+    try {
+        const id = Number(req.params.id);
+        if (!Number.isFinite(id) || id <= 0)
+            return res.status(400).json({ message: 'Invalid product id.' });
+        const rows = await svc.getProductHistory(id, { user: req.user });
+        ok(res, { data: rows });
+    } catch (err) { fail(res, err); }
+};

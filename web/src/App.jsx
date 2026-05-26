@@ -34,6 +34,7 @@ import VendorsList       from './pages/vendors/VendorsList.jsx';
 import VendorDashboard   from './pages/vendors/VendorDashboard.jsx';
 import VendorMyProducts  from './pages/vendors/VendorMyProducts.jsx';
 import VendorProductReview  from './pages/vendors/VendorProductReview.jsx';
+import VendorApprovalQueue  from './pages/vendors/VendorApprovalQueue.jsx';
 import VendorOrdersList     from './pages/vendors/VendorOrdersList.jsx';
 import VendorOrderDetail    from './pages/vendors/VendorOrderDetail.jsx';
 import VendorOrdersDashboard from './pages/vendors/VendorOrdersDashboard.jsx';
@@ -48,6 +49,7 @@ const STOCK_VIEW_ROLES = [...CORE_STAFF_ROLES, INVENTORY_ROLE];
 const PRIV_ROLES   = ['super_admin', 'admin'];
 const VENDOR_MANAGE_ROLES = ['super_admin', 'admin', 'branch_manager', INVENTORY_ROLE];
 const VENDOR_ORDER_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', INVENTORY_ROLE];
+const VENDOR_APPROVAL_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];
 const VENDOR_ONLY  = ['vendor'];
 
 export default function App() {
@@ -157,6 +159,10 @@ export default function App() {
 
                 {/* Vendors — Super Admin / Admin / Branch Manager only. */}
                 <Route path="/vendors"            element={<Navigate to="/vendors/list" replace />} />
+                {/* Approval Queue must come BEFORE /vendors/:something catch-alls. */}
+                <Route path="/vendors/approval-queue" element={
+                    <ProtectedRoute roles={VENDOR_APPROVAL_ROLES}><VendorApprovalQueue /></ProtectedRoute>
+                }/>
                 <Route path="/vendors/list"       element={
                     <ProtectedRoute roles={VENDOR_MANAGE_ROLES}><VendorsList /></ProtectedRoute>
                 }/>

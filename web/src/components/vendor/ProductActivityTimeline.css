@@ -1,0 +1,217 @@
+/* ProductActivityTimeline
+ * Vertical activity log with iOS-glass icon badges connected by a single
+ * hairline rail. Tokens only — extend via theme.css.
+ */
+
+.pat-timeline {
+    width: 100%;
+    overflow-y: auto;
+    padding-right: var(--space-1);
+}
+
+.pat-list {
+    list-style: none;
+    margin: 0;
+    padding: var(--space-1) 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.pat-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    column-gap: var(--space-3);
+    padding: var(--space-2) var(--space-1) var(--space-2) 0;
+    border-radius: var(--radius-md);
+    transition: background var(--duration-base) var(--ease-standard);
+}
+
+.pat-row.is-fresh {
+    animation: pat-flash 1.2s var(--ease-standard) 1;
+}
+
+@keyframes pat-flash {
+    0%   { background: var(--color-accent-soft); }
+    100% { background: transparent; }
+}
+
+/* Vertical rail — drawn as a single 1px line down the icon column.
+ * Hidden on the final row's bottom half so the line ends cleanly. */
+.pat-rail {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 13px;
+    width: 1px;
+    background: var(--color-border);
+    z-index: 0;
+}
+
+.pat-row.is-last .pat-rail {
+    bottom: 50%;
+}
+
+.pat-event-icon {
+    position: relative;
+    z-index: 1;
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--color-surface);
+    color: var(--color-text-muted);
+    border: 1px solid var(--color-border-strong);
+    box-shadow: var(--elevation-1);
+}
+
+.pat-event-icon[data-tone="success"] {
+    background: var(--color-success-soft);
+    color: var(--color-success);
+    border-color: var(--color-success);
+}
+.pat-event-icon[data-tone="danger"] {
+    background: var(--color-danger-soft);
+    color: var(--color-danger);
+    border-color: var(--color-danger);
+}
+.pat-event-icon[data-tone="info"] {
+    background: var(--color-info-soft);
+    color: var(--color-info);
+    border-color: var(--color-info);
+}
+.pat-event-icon[data-tone="accent"] {
+    background: var(--color-accent-soft);
+    color: var(--color-accent-hover);
+    border-color: var(--color-accent-border);
+}
+.pat-event-icon[data-tone="muted"] {
+    background: var(--color-surface-inset);
+    color: var(--color-text-muted);
+    border-color: var(--color-border);
+}
+
+.pat-event-body {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+.pat-event-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+}
+
+.pat-event-line {
+    font-family: var(--font);
+    font-weight: var(--font-weight-label);
+    font-size: var(--fs-body, 13px);
+    color: var(--color-text);
+    line-height: var(--line-height-ui);
+    word-break: break-word;
+}
+
+.pat-event-time {
+    font-family: var(--font);
+    font-size: 11px;
+    color: var(--color-text-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: help;
+}
+
+.pat-event-sub {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: 11px;
+    color: var(--color-text-muted);
+    flex-wrap: wrap;
+}
+
+.pat-role-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px var(--space-2);
+    border-radius: var(--radius-pill);
+    background: var(--color-surface-inset);
+    border: 1px solid var(--color-border);
+    color: var(--color-text-soft);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    line-height: 1.6;
+}
+
+.pat-status-flow {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+    flex-wrap: wrap;
+}
+
+.pat-status-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px var(--space-2);
+    border-radius: var(--radius-pill);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    line-height: 1.6;
+    background: var(--color-surface-inset);
+    border: 1px solid var(--color-border);
+    color: var(--color-text-soft);
+}
+
+.pat-status-pill.is-to {
+    background: var(--color-primary-soft);
+    color: var(--color-primary);
+    border-color: var(--color-primary-border);
+}
+
+.pat-status-arrow {
+    color: var(--color-text-faint);
+    font-size: 11px;
+}
+
+.pat-reason {
+    margin: var(--space-1) 0 0;
+    font-family: var(--font);
+    font-size: 12px;
+    font-style: italic;
+    color: var(--color-text-muted);
+    line-height: var(--line-height-body);
+    border-left: 2px solid var(--color-border);
+    padding-left: var(--space-2);
+    word-break: break-word;
+}
+
+/* Mobile — keep the rail intact but compact a little */
+@media (max-width: 640px) {
+    .pat-row {
+        grid-template-columns: 24px minmax(0, 1fr);
+        column-gap: var(--space-2);
+    }
+    .pat-rail {
+        left: 11px;
+    }
+    .pat-event-icon {
+        width: 24px;
+        height: 24px;
+    }
+    .pat-event-head {
+        gap: var(--space-1);
+    }
+    .pat-event-time {
+        font-size: 10px;
+    }
+}

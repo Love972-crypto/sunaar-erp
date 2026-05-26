@@ -1,13 +1,24 @@
 /* ───────────────────────────────────────────────────────────────────────
    Image upload pipeline — multer (memory) + sharp (resize + webp).
 
-   Vendor uploads land on disk at:
-     <UPLOAD_ROOT>/vendor-products/<vendor_id>/<product_id>/img-<n>.webp
+   Storage model (2026-05-26 onwards): vendor photo BYTES live in the
+   database (vendors.product_photos.file_data, BYTEA). saveVendorProductPhoto
+   does the sharp pipeline and returns the buffer for the caller to INSERT.
+   No disk write happens for new uploads. The `file_path` column still
+   stores a STRING — but for new rows it's a *logical reference* like
+     db/<vendor_id>/<product_id>/img-<index>.webp
+   (used only for debugging / dedup; never touched as a real path).
 
-   Returned file_path is RELATIVE (e.g. "vendor-products/12/45/img-1.webp")
-   so the upload root can move (local dev → /opt/sunaar-erp/uploads on
-   VPS) without rewriting DB rows. nginx serves <UPLOAD_ROOT> at
-   /uploads/ in production; Express does the same in dev.
+   LEGACY rows: pre-migration photos still live on disk at
+     <UPLOAD_ROOT>/vendor-products/<vendor_id>/<product_id>/img-<n>.webp
+   and `file_path` for those rows IS the relative disk path. The
+   /api/photos/:id route reads file_data first; if NULL, it falls back to
+   reading the file off disk using uploadAbsPath().
+
+   The disk helpers (uploadAbsPath / uploadFileExistsSync / etc.) remain
+   exported because the fallback path + uploads static middleware still
+   need them. nginx /uploads passthrough also continues to work for
+   anything that's still on disk.
    ─────────────────────────────────────────────────────────────────── */
 
 import 'dotenv/config';
@@ -91,53 +102,59 @@ export const photoUploader = multer({
     },
 });
 
-const ensureDir = async (dir) => {
-    await fs.promises.mkdir(dir, { recursive: true });
-};
+/* (No more ensureDir — new photos go to BYTEA, not disk.) */
+
+/* Logical reference string stored on new rows' file_path column.
+   NOT a real disk path — the `db/` prefix is what marks a row as
+   "lives in BYTEA, do not stat the filesystem". The backfill script
+   uses the same prefix check to skip rows that are already DB-native. */
+export const buildLogicalPath = (vendorId, productId, index) =>
+    path.posix.join('db', String(vendorId), String(productId), `img-${index}.webp`);
 
 /**
- * Persist one in-memory upload as a WebP file under
- *   <UPLOAD_ROOT>/<relDir>/img-<index>.webp
- * Returns metadata for inserting into vendors.product_photos.
+ * Sharp-transform one in-memory upload into a WebP buffer suitable for
+ * INSERT into vendors.product_photos.file_data (BYTEA). Returns metadata
+ * for the caller to write the row.
+ *
+ * NOTE: no disk write. Photo storage moved fully to PostgreSQL on
+ * 2026-05-26 so backups + cross-environment sync work out of the box.
  *
  * Resizes longest edge to 1600px (no upscale) so vendor phone shots
  * (5–10 MP) become ~200–400 KB. Quality 82 is the sweet spot for
  * jewellery photography (chains/diamonds — detail-heavy).
  */
 export const saveVendorProductPhoto = async ({ buffer, vendorId, productId, index }) => {
-    const relDir   = path.posix.join('vendor-products', String(vendorId), String(productId));
-    const absDir   = path.join(UPLOAD_ROOT, relDir);
-    await ensureDir(absDir);
-
-    const fileName = `img-${index}.webp`;
-    const relPath  = path.posix.join(relDir, fileName);
-    const absPath  = path.join(absDir, fileName);
-
     const out = await sharp(buffer)
         .rotate() // honour EXIF orientation
         .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
         .webp({ quality: 82 })
-        .toFile(absPath);
+        .toBuffer({ resolveWithObject: true });
 
     return {
-        file_path:  relPath,
-        mime_type:  'image/webp',
-        file_size:  out.size,
-        width:      out.width,
-        height:     out.height,
+        relPath:    buildLogicalPath(vendorId, productId, index),
+        buffer:     out.data,           // BYTEA payload
+        mimeType:   'image/webp',
+        sizeBytes:  out.data.length,
+        width:      out.info.width,
+        height:     out.info.height,
     };
 };
 
-/** Delete one photo from disk. Tolerant — missing file is not an error. */
+/** Delete one photo from disk if it lives there. New-style `db/...` paths
+ *  are no-ops (nothing to delete on disk — the DB row carries the bytes
+ *  and the caller's DELETE FROM vendors.product_photos drops them). */
 export const deleteVendorProductPhoto = async (relPath) => {
     if (!relPath) return;
+    if (String(relPath).startsWith('db/')) return;  // DB-native — nothing on disk
     const abs = uploadAbsPath(relPath);
     if (!abs) return;
     try { await fs.promises.unlink(abs); }
     catch (err) { if (err?.code !== 'ENOENT') throw err; }
 };
 
-/** Bulk delete all photos for a product (when product itself is deleted). */
+/** Bulk delete all on-disk photos for a product. Safe to call even when
+ *  the product had only DB-native photos — the directory simply won't
+ *  exist, which `rm -rf` ignores. */
 export const deleteVendorProductDir = async (vendorId, productId) => {
     const abs = path.join(UPLOAD_ROOT, 'vendor-products', String(vendorId), String(productId));
     try { await fs.promises.rm(abs, { recursive: true, force: true }); }

@@ -1,68 +1,108 @@
 /* ───────────────────────────────────────────────────────────────────────
-   Vendor product service — CRUD + status transitions + photo helpers.
+   Vendor product service — CRUD + approval workflow + photo helpers.
 
-   Status flow (enforced here, NOT just in the DB CHECK constraint):
-     draft → submitted → under_review → approved → ordered
-                                      ↘ rejected → (vendor edits) → submitted
-     draft → cancelled (vendor deletes own draft)
+   STATE MACHINE (Phase 2 rebuild — Nov 2026):
+       draft       ──vendor submit──▶ submitted
+       rejected    ──vendor submit──▶ submitted   (re-submit loop)
+       submitted   ──staff approve──▶ approved
+       submitted   ──staff reject ──▶ rejected    (with required reason)
+       approved    ──vendor unpub ──▶ draft       (vendor pulls back)
+       any active  ──staff delete ──▶ cancelled   (admin, with reason)
 
-   Editing rules:
-     - Vendor can edit only when status IN ('draft', 'rejected').
-     - Once submitted/under_review/approved/ordered, payload is frozen.
+   AUDIT:
+       Every transition writes a row to vendors.product_status_history
+       in the SAME transaction as the products UPDATE. Reads happen via
+       getProductHistory() — used by the Phase 3 timeline component.
+
+   REALTIME:
+       Post-commit, broadcastEvent() fans transitions out over SSE. See
+       backend/src/realtime/eventBus.js. Per-vendor channel +
+       staff:approval / staff:catalog channels.
+
+   PERMISSIONS:
+       Routes enforce role gates (APPROVAL_ROLES, VENDOR_PRODUCT_DELETE_ROLES,
+       VENDOR_ONLY). Services trust the caller; they only validate STATE.
    ─────────────────────────────────────────────────────────────────── */
 
 import { pool } from '../config/db.js';
+import xlsx from 'xlsx';
+import { broadcastEvent } from '../realtime/eventBus.js';
 import {
     saveVendorProductPhoto,
     deleteVendorProductPhoto,
     deleteVendorProductDir,
-    uploadFileExistsSync,
     uploadUrlFor,
 } from '../utils/imagePipeline.js';
+import {
+    MAIN_CATEGORIES,
+    isValidProductName,
+    listProductNames,
+    validateBulkNames,
+} from './masterProductNames.service.js';
 
-const MASTER_CATEGORIES = new Set(['gold-plain', 'diamond', 'antique']);
+/* Phase B (2026-05): legacy slugs (gold-plain / diamond / antique) have
+   been retired. Canonical slugs come from masterProductNames.service so
+   the catalog stays in lockstep with the DB CHECK constraint. */
+const MASTER_CATEGORIES = new Set(MAIN_CATEGORIES.map((c) => c.slug));
 
-/* Antique is internally stored as 'antique' but DISPLAYED as
-   "PJWS Jewellery" across the app — that is what the showroom team
-   calls this product line. Keep the stored value stable so existing
-   bulk uploads / DB rows don't need migration; only the user-facing
-   labels change. */
 const CATEGORY_DISPLAY = {
-    'gold-plain': 'Gold Plain',
-    'diamond':    'Diamond',
-    'antique':    'PJWS Jewellery',
+    'gold-plain':        'Gold Plain',
+    'diamond-jewellery': 'Diamond Jewellery',
+    'pjws':              'PJWS Jewellery',
+    'others':            'Others',
 };
 
 const DIAMOND_COLORS  = new Set(['D','E','F','G','H','I','J','K','L','M']);
 const DIAMOND_CLARITY = new Set(['FL','IF','VVS1','VVS2','VS1','VS2','SI1','SI2','I1','I2','I3']);
 
 const EDITABLE_STATUSES = new Set(['draft', 'rejected']);
-/* Photos can be added / removed on any non-cancelled product — even
-   once it is "Available" in the catalog, vendor often wants to add
-   better shots later. Spec edits are still gated to EDITABLE_STATUSES. */
+/* Photos can be added / removed on draft / rejected / submitted /
+   under_review / approved — even once "Available", vendor often wants
+   to upload better shots. Spec edits are still gated to
+   EDITABLE_STATUSES. */
 const PHOTO_EDITABLE_STATUSES = new Set(['draft', 'rejected', 'submitted', 'under_review', 'approved']);
 
-/* Business model: NO approval gate. Vendor uploads → publishes to the
-   catalog → manager browses and orders. Legacy enum values (submitted,
-   under_review, rejected) are kept in the schema for backward-compat
-   with rows already persisted but are no longer produced by the new
-   "Publish" flow. `approved` is repurposed as "Available" — the
-   catalog-visible state. */
 const STATUS_DISPLAY = {
     draft:        'Draft',
-    submitted:    'Submitted',      // legacy
-    under_review: 'Under Review',   // legacy
-    approved:     'Available',      // catalog-visible
-    rejected:     'Rejected',       // legacy
+    submitted:    'Pending Approval',
+    under_review: 'Under Review',
+    approved:     'Approved',
+    rejected:     'Rejected',
     ordered:      'Ordered',
     cancelled:    'Cancelled',
 };
 
+/* Allowed status filter values per role (used by listAllVendorProducts). */
+const STATUS_WHITELIST_BY_ROLE = {
+    super_admin:   ['draft','submitted','under_review','approved','rejected','ordered','cancelled'],
+    admin:         ['draft','submitted','under_review','approved','rejected','ordered','cancelled'],
+    inventory:     ['draft','submitted','under_review','approved','rejected','ordered','cancelled'],
+    manager:       ['approved','ordered'],
+    branch_manager:['approved','ordered'],
+};
+
+const APPROVAL_ROLES = new Set(['super_admin', 'admin', 'inventory']);
+
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
-const photoUrlFor = (filePath) => (
-    filePath && uploadFileExistsSync(filePath) ? uploadUrlFor(filePath) : null
-);
+/* Build a URL for a vendor product photo.
+
+   Photos-to-DB migration (2026-05-26): new photos are stored as BYTEA
+   on vendors.product_photos.file_data and served via /api/photos/:id.
+   Legacy disk-only rows still serve via the same route — it falls back
+   to the filesystem when file_data IS NULL.
+
+   Always prefer the id-based URL when we have a photo row id. Fall back
+   to the legacy `/api/uploads/<path>` only when we genuinely don't have
+   an id (e.g. an order item snapshot that copied a file_path at order
+   time but not the photo id — kept on the legacy URL on purpose; those
+   are point-in-time snapshots, not live catalog photos). */
+const photoUrlForRow = (photoRow) => {
+    if (!photoRow) return null;
+    if (photoRow.id) return `/api/photos/${photoRow.id}`;
+    if (photoRow.file_path) return uploadUrlFor(photoRow.file_path);
+    return null;
+};
 
 const validateProductInput = (data) => {
     const errors = [];
@@ -71,17 +111,17 @@ const validateProductInput = (data) => {
     if (!data.vendor_tag_id || !String(data.vendor_tag_id).trim())
         errors.push('Design Code is required.');
     if (!data.master_category || !MASTER_CATEGORIES.has(data.master_category))
-        errors.push('Master Category must be Gold Plain, Diamond or Antique.');
+        errors.push('Main Category must be Gold Plain, Diamond Jewellery, PJWS Jewellery or Others.');
     const gw = Number(data.gross_weight);
     const nw = Number(data.net_weight);
     if (!Number.isFinite(gw) || gw <= 0) errors.push('Gross Weight must be a positive number.');
     if (!Number.isFinite(nw) || nw <= 0) errors.push('Net Weight must be a positive number.');
     if (Number.isFinite(gw) && Number.isFinite(nw) && nw > gw)
         errors.push('Net Weight cannot exceed Gross Weight.');
-    if (data.master_category === 'diamond') {
+    if (data.master_category === 'diamond-jewellery') {
         const dc = Number(data.diamond_carat);
         if (!Number.isFinite(dc) || dc <= 0)
-            errors.push('Diamond Carat is required for Diamond products.');
+            errors.push('Diamond Carat is required for Diamond Jewellery products.');
         if (data.diamond_color && !DIAMOND_COLORS.has(String(data.diamond_color).toUpperCase()))
             errors.push('Diamond Color must be one of D–M.');
         if (data.diamond_clarity && !DIAMOND_CLARITY.has(String(data.diamond_clarity).toUpperCase()))
@@ -97,7 +137,7 @@ const validateProductInput = (data) => {
                 errors.push('Color Stones Carat must be a positive number.');
         }
     }
-    if (data.master_category === 'antique') {
+    if (data.master_category === 'pjws') {
         if (data.stone_weight !== undefined && data.stone_weight !== null && data.stone_weight !== '') {
             const sw = Number(data.stone_weight);
             if (!Number.isFinite(sw) || sw <= 0)
@@ -112,11 +152,56 @@ const validateProductInput = (data) => {
     return errors;
 };
 
+/* ─── VENDOR-SCOPED VALIDATION (Phase B) ────────────────────────────── */
+
+/** Fetch the vendor's allowed main_categories. Throws 404 if vendor
+ *  not found, 400 if vendor has none assigned. */
+const fetchVendorMainCategories = async (vendorId) => {
+    if (!Number.isFinite(Number(vendorId)) || Number(vendorId) <= 0)
+        throw fail(400, 'Invalid vendor id.');
+    const { rows } = await pool.query(
+        `SELECT main_categories FROM vendors.accounts WHERE id = $1 LIMIT 1`,
+        [vendorId],
+    );
+    if (!rows.length) throw fail(404, 'Vendor not found.');
+    const allowed = Array.isArray(rows[0].main_categories) ? rows[0].main_categories : [];
+    if (allowed.length === 0)
+        throw fail(400, 'This vendor has no main categories assigned. Ask admin to assign first.');
+    return allowed;
+};
+
+/** Validate that the input.master_category is one of the vendor's
+ *  allowed categories AND that input.name is in the master product
+ *  list for that category. Returns the normalised (UPPER + trimmed)
+ *  name so caller can save it that way. */
+const validateProductForVendor = async (input, vendorId, allowedCategories = null) => {
+    const allowed = allowedCategories || await fetchVendorMainCategories(vendorId);
+    if (!allowed.includes(input.master_category)) {
+        const allowedLabels = allowed.map((s) => CATEGORY_DISPLAY[s] || s).join(', ');
+        throw fail(
+            400,
+            `Main category "${CATEGORY_DISPLAY[input.master_category] || input.master_category}" is not allowed for this vendor. Allowed: ${allowedLabels}.`,
+        );
+    }
+
+    const normName = String(input.name || '').trim().toUpperCase();
+    const nameOk = await isValidProductName(input.master_category, normName);
+    if (!nameOk) {
+        const sample = (await listProductNames(input.master_category)).slice(0, 5);
+        const examples = sample.length ? sample.join(', ') : '(no products yet in master list)';
+        throw fail(
+            400,
+            `Product name "${input.name}" is not in the master list for ${CATEGORY_DISPLAY[input.master_category]}. Examples of valid names: ${examples}, ...`,
+        );
+    }
+    return normName;
+};
+
 /** Augment a product row with computed display fields + photo URLs. */
 const decorate = (row, photos = []) => {
     if (!row) return null;
     const visiblePhotos = photos
-        .map((p) => ({ ...p, url: photoUrlFor(p.file_path) }))
+        .map((p) => ({ ...p, url: photoUrlForRow(p) }))
         .filter((p) => p.url);
     return {
         ...row,
@@ -134,11 +219,46 @@ const decorate = (row, photos = []) => {
     };
 };
 
-/** List products for a vendor (vendor-side: scoped to their own id).
-   When `status` is empty we EXCLUDE ordered + cancelled products by
-   default — those are visible elsewhere (Orders Received page) and
-   would just be noise here. The vendor can pass status=ordered
-   explicitly if they want to see them. */
+/* ─── HISTORY HELPER ────────────────────────────────────────────────── */
+
+/**
+ * Insert one row into vendors.product_status_history. MUST be called
+ * with the same client used for the main UPDATE so the audit row
+ * commits/rollbacks atomically.
+ *
+ * actor = req.user shape: { sub, account_type, role, full_name }
+ * metadata = optional object; will be JSON.stringified
+ */
+const insertProductHistory = async (client, {
+    productId, eventType, fromStatus, toStatus, actor, reason, metadata,
+}) => {
+    await client.query(
+        `INSERT INTO vendors.product_status_history
+             (product_id, event_type, from_status, to_status,
+              actor_type, actor_id, actor_name, actor_role,
+              reason, metadata_json)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [
+            productId,
+            eventType,
+            fromStatus || null,
+            toStatus   || null,
+            actor?.account_type || 'system',
+            actor?.sub          || null,
+            actor?.full_name    || null,
+            actor?.role         || null,
+            reason || null,
+            metadata ? JSON.stringify(metadata) : null,
+        ],
+    );
+};
+
+/* ─── LISTS ─────────────────────────────────────────────────────────── */
+
+/** Vendor-side list. By default exclude `ordered` + `cancelled` from the
+ *  vendor's "My Products" page — those are noise (visible elsewhere).
+ *  Returns counts by status so Phase 4 can render tabs without a second
+ *  round-trip. */
 export const listVendorProducts = async ({
     vendorId, q = '', status = '', master_category = '',
     limit = 20, offset = 0,
@@ -156,9 +276,10 @@ export const listVendorProducts = async ({
         params.push(statuses);
         where.push(`p.status = ANY($${params.length})`);
     } else {
-        /* Default scope: vendor's My Products page hides committed +
-           cancelled items. They live on the Orders page. */
-        where.push(`p.status NOT IN ('ordered', 'cancelled')`);
+        /* Vendors see the whole approval pipeline by default: drafts,
+           submissions awaiting review, approved (live), and rejected
+           ones they need to act on. Ordered + cancelled stay hidden. */
+        where.push(`p.status IN ('draft','submitted','approved','rejected')`);
     }
     const cats = String(master_category || '').split(',').map((s) => s.trim()).filter(Boolean);
     if (cats.length) {
@@ -171,11 +292,12 @@ export const listVendorProducts = async ({
         SELECT p.id, p.vendor_id, p.vendor_tag_id, p.name, p.master_category,
                p.gross_weight, p.net_weight, p.diamond_carat, p.stock_pcs,
                p.diamond_color, p.diamond_clarity, p.diamond_pcs, p.stone_weight, p.color_stones_carat,
-               p.status, p.status_reason, p.submitted_at, p.reviewed_at,
+               p.status, p.status_reason, p.review_reason, p.submitted_at, p.reviewed_at,
                p.created_at, p.updated_at,
+               (SELECT id        FROM vendors.product_photos
+                 WHERE product_id = p.id ORDER BY sort_order, id LIMIT 1) AS primary_photo_id,
                (SELECT file_path FROM vendors.product_photos
                  WHERE product_id = p.id ORDER BY sort_order, id LIMIT 1) AS primary_photo,
-               /* Active orders for this product (excludes cancelled + rejected). */
                (SELECT COUNT(*)::int FROM vendors.order_items oi
                   JOIN vendors.orders o ON o.id = oi.order_id
                  WHERE oi.product_id = p.id
@@ -186,9 +308,18 @@ export const listVendorProducts = async ({
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
     const countSql = `SELECT COUNT(*)::int AS total FROM vendors.products p ${w}`;
 
-    const [c, r] = await Promise.all([
+    /* Counts by status — across ALL of the vendor's products (independent
+       of the current filter). Used to render tab badges. */
+    const countsSql = `
+        SELECT status, COUNT(*)::int AS n
+          FROM vendors.products
+         WHERE vendor_id = $1
+         GROUP BY status`;
+
+    const [c, r, cb] = await Promise.all([
         pool.query(countSql, params),
         pool.query(dataSql,  [...params, limit, offset]),
+        pool.query(countsSql, [vendorId]),
     ]);
 
     const rows = r.rows.map((row) => ({
@@ -196,17 +327,51 @@ export const listVendorProducts = async ({
         status_display:   STATUS_DISPLAY[row.status] || row.status,
         category_display: CATEGORY_DISPLAY[row.master_category] || row.master_category,
         is_editable:      EDITABLE_STATUSES.has(row.status),
-        primary_photo_url: photoUrlFor(row.primary_photo),
+        primary_photo_url: photoUrlForRow({ id: row.primary_photo_id, file_path: row.primary_photo }),
     }));
 
-    return { rows, total: c.rows[0].total };
+    const counts = { draft: 0, submitted: 0, approved: 0, rejected: 0, ordered: 0, cancelled: 0, under_review: 0 };
+    for (const cr of cb.rows) counts[cr.status] = cr.n;
+
+    return { rows, total: c.rows[0].total, counts };
 };
 
-/** Manager-side: list across ALL vendors with vendor join. */
+/** Staff-side list with role-aware defaults.
+ *
+ *  Behaviour by role:
+ *  - super_admin / admin / inventory : if no `status` passed, default
+ *      to the approval queue (`['submitted']`) so the user lands on
+ *      pending items. Otherwise honor the requested status (whitelisted).
+ *  - manager / branch_manager : FORCED to ['approved','ordered'] —
+ *      they cannot see drafts / rejected / cancelled. Any requested
+ *      status is intersected with the whitelist.
+ *
+ *  `actorRole` MUST be passed (req.user.role). If not recognised,
+ *  treated as a manager (most restrictive).
+ */
 export const listAllVendorProducts = async ({
     q = '', vendor_id = '', status = '', master_category = '',
-    limit = 20, offset = 0,
+    limit = 20, offset = 0, actorRole = null,
 }) => {
+    const role = String(actorRole || '').toLowerCase();
+    const whitelist = STATUS_WHITELIST_BY_ROLE[role] || STATUS_WHITELIST_BY_ROLE.manager;
+    const isApprover = APPROVAL_ROLES.has(role);
+
+    const requested = String(status || '').split(',').map((s) => s.trim()).filter(Boolean);
+    let statuses;
+    if (requested.length) {
+        statuses = requested.filter((s) => whitelist.includes(s));
+        if (!statuses.length) {
+            /* User asked for something they can't see — fall back to
+               their default scope instead of returning an error. */
+            statuses = isApprover ? ['submitted'] : whitelist;
+        }
+    } else {
+        /* No filter: approvers default to the pending queue; managers
+           default to the full approved catalog. */
+        statuses = isApprover ? ['submitted'] : whitelist;
+    }
+
     const params = [];
     const where  = [];
 
@@ -220,25 +385,25 @@ export const listAllVendorProducts = async ({
         params.push(vendorIds);
         where.push(`p.vendor_id = ANY($${params.length})`);
     }
-    const statuses = String(status || '').split(',').map((s) => s.trim()).filter(Boolean);
-    if (statuses.length) {
-        params.push(statuses);
-        where.push(`p.status = ANY($${params.length})`);
-    }
+    params.push(statuses);
+    where.push(`p.status = ANY($${params.length})`);
+
     const cats = String(master_category || '').split(',').map((s) => s.trim()).filter(Boolean);
     if (cats.length) {
         params.push(cats);
         where.push(`p.master_category = ANY($${params.length})`);
     }
-    const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const w = `WHERE ${where.join(' AND ')}`;
 
     const dataSql = `
         SELECT p.id, p.vendor_id, p.vendor_tag_id, p.name, p.master_category,
                p.gross_weight, p.net_weight, p.diamond_carat, p.stock_pcs,
                p.diamond_color, p.diamond_clarity, p.diamond_pcs, p.stone_weight, p.color_stones_carat,
-               p.status, p.status_reason, p.submitted_at, p.reviewed_at,
+               p.status, p.status_reason, p.review_reason, p.submitted_at, p.reviewed_at,
                p.created_at, p.updated_at,
                v.vendor_name, v.contact_person,
+               (SELECT id        FROM vendors.product_photos
+                 WHERE product_id = p.id ORDER BY sort_order, id LIMIT 1) AS primary_photo_id,
                (SELECT file_path FROM vendors.product_photos
                  WHERE product_id = p.id ORDER BY sort_order, id LIMIT 1) AS primary_photo
           FROM vendors.products p
@@ -260,9 +425,9 @@ export const listAllVendorProducts = async ({
         status_display:   STATUS_DISPLAY[row.status] || row.status,
         category_display: CATEGORY_DISPLAY[row.master_category] || row.master_category,
         is_editable:      EDITABLE_STATUSES.has(row.status),
-        primary_photo_url: photoUrlFor(row.primary_photo),
+        primary_photo_url: photoUrlForRow({ id: row.primary_photo_id, file_path: row.primary_photo }),
     }));
-    return { rows, total: c.rows[0].total };
+    return { rows, total: c.rows[0].total, applied_statuses: statuses };
 };
 
 /** Fetch single product + all photos. `vendorId` enforces vendor-scope when set. */
@@ -291,21 +456,30 @@ export const getVendorProduct = async (id, { vendorId } = {}) => {
     return decorate(r.rows[0], photos.rows);
 };
 
-export const createVendorProduct = async (data, { vendorId }) => {
+/* ─── CREATE / UPDATE ───────────────────────────────────────────────── */
+
+export const createVendorProduct = async (data, { vendorId, actor } = {}) => {
     const errs = validateProductInput(data);
     if (errs.length) throw Object.assign(fail(422, errs.join(' ')), { errors: errs });
 
-    const isDiamond = data.master_category === 'diamond';
-    const isAntique = data.master_category === 'antique';
+    /* Phase B: vendor-scope + master-name validation. Throws 400 if
+       the master_category is outside the vendor's allowed list or the
+       name is not in the catalog for that category. */
+    const normName = await validateProductForVendor(data, vendorId);
+
+    const isDiamond = data.master_category === 'diamond-jewellery';
+    const isPjws    = data.master_category === 'pjws';
     const dPcs = isDiamond && data.diamond_pcs !== '' && data.diamond_pcs != null
         ? Number(data.diamond_pcs) : null;
-    const sWeight = isAntique && data.stone_weight !== '' && data.stone_weight != null
+    const sWeight = isPjws && data.stone_weight !== '' && data.stone_weight != null
         ? Number(data.stone_weight) : null;
     const csCarat = isDiamond && data.color_stones_carat !== '' && data.color_stones_carat != null
         ? Number(data.color_stones_carat) : null;
 
+    const client = await pool.connect();
     try {
-        const { rows } = await pool.query(
+        await client.query('BEGIN');
+        const { rows } = await client.query(
             `INSERT INTO vendors.products
                  (vendor_id, vendor_tag_id, name, master_category,
                   gross_weight, net_weight, diamond_carat, stock_pcs,
@@ -316,7 +490,7 @@ export const createVendorProduct = async (data, { vendorId }) => {
             [
                 vendorId,
                 String(data.vendor_tag_id).trim(),
-                String(data.name).trim(),
+                normName,
                 data.master_category,
                 Number(data.gross_weight),
                 Number(data.net_weight),
@@ -329,38 +503,66 @@ export const createVendorProduct = async (data, { vendorId }) => {
                 csCarat,
             ],
         );
-        return decorate(rows[0], []);
+        const product = rows[0];
+        await insertProductHistory(client, {
+            productId: product.id,
+            eventType: 'created',
+            fromStatus: null,
+            toStatus:   'draft',
+            actor:      actor || { account_type: 'vendor', sub: vendorId, role: 'vendor' },
+        });
+        await client.query('COMMIT');
+        return decorate(product, []);
     } catch (err) {
+        await client.query('ROLLBACK');
         if (err?.code === '23505') {
             throw fail(409, 'This Design Code is already in use for your account.');
         }
         throw err;
+    } finally {
+        client.release();
     }
 };
 
-export const updateVendorProduct = async (id, data, { vendorId }) => {
+export const updateVendorProduct = async (id, data, { vendorId, actor } = {}) => {
     const existing = await getVendorProduct(id, { vendorId });
     if (!existing) throw fail(404, 'Product not found.');
     if (!EDITABLE_STATUSES.has(existing.status))
         throw fail(409, `Cannot edit a product in "${STATUS_DISPLAY[existing.status]}" status.`);
 
-    const errs = validateProductInput({ ...existing, ...data });
+    const merged = { ...existing, ...data };
+    const errs = validateProductInput(merged);
     if (errs.length) throw Object.assign(fail(422, errs.join(' ')), { errors: errs });
 
+    /* Phase B: enforce vendor-scope + master-name on edits too. */
+    const normName = await validateProductForVendor(merged, vendorId);
+
     const cat = data.master_category ?? existing.master_category;
-    const isDiamond = cat === 'diamond';
-    const isAntique = cat === 'antique';
+    const isDiamond = cat === 'diamond-jewellery';
+    const isPjws    = cat === 'pjws';
     const dColor   = isDiamond ? (data.diamond_color   ?? existing.diamond_color)   : null;
     const dClarity = isDiamond ? (data.diamond_clarity ?? existing.diamond_clarity) : null;
     const dPcsRaw  = isDiamond ? (data.diamond_pcs     ?? existing.diamond_pcs)     : null;
-    const sWtRaw   = isAntique ? (data.stone_weight    ?? existing.stone_weight)    : null;
+    const sWtRaw   = isPjws    ? (data.stone_weight    ?? existing.stone_weight)    : null;
     const csRaw    = isDiamond ? (data.color_stones_carat ?? existing.color_stones_carat) : null;
     const dPcs = dPcsRaw === '' || dPcsRaw == null ? null : Number(dPcsRaw);
     const sWt  = sWtRaw  === '' || sWtRaw  == null ? null : Number(sWtRaw);
     const csCt = csRaw   === '' || csRaw   == null ? null : Number(csRaw);
 
+    /* Lightweight diff — capture which fields actually changed so the
+       audit log shows what the edit touched (no full payload bloat). */
+    const trackedFields = [
+        'vendor_tag_id','name','master_category','gross_weight','net_weight',
+        'diamond_carat','stock_pcs','diamond_color','diamond_clarity',
+        'diamond_pcs','stone_weight','color_stones_carat',
+    ];
+    const changed = trackedFields.filter((f) =>
+        data[f] !== undefined && String(data[f] ?? '') !== String(existing[f] ?? ''));
+
+    const client = await pool.connect();
     try {
-        const { rows } = await pool.query(
+        await client.query('BEGIN');
+        const { rows } = await client.query(
             `UPDATE vendors.products SET
                  vendor_tag_id      = $1,
                  name               = $2,
@@ -379,7 +581,7 @@ export const updateVendorProduct = async (id, data, { vendorId }) => {
           RETURNING *`,
             [
                 String(data.vendor_tag_id ?? existing.vendor_tag_id).trim(),
-                String(data.name ?? existing.name).trim(),
+                normName,
                 cat,
                 Number(data.gross_weight ?? existing.gross_weight),
                 Number(data.net_weight ?? existing.net_weight),
@@ -393,11 +595,23 @@ export const updateVendorProduct = async (id, data, { vendorId }) => {
                 id,
             ],
         );
+        await insertProductHistory(client, {
+            productId: id,
+            eventType: 'edited',
+            fromStatus: existing.status,
+            toStatus:   existing.status,
+            actor:      actor || { account_type: 'vendor', sub: vendorId, role: 'vendor' },
+            metadata:   { changed_fields: changed },
+        });
+        await client.query('COMMIT');
         return decorate(rows[0], existing.photos);
     } catch (err) {
+        await client.query('ROLLBACK');
         if (err?.code === '23505')
             throw fail(409, 'This Design Code is already in use for your account.');
         throw err;
+    } finally {
+        client.release();
     }
 };
 
@@ -423,69 +637,693 @@ export const updateStockPcs = async (id, stockPcs, { vendorId }) => {
     return decorate(rows[0], existing.photos);
 };
 
+/* ─── SUBMIT (vendor) ───────────────────────────────────────────────── */
+
 /**
- * Publish a draft product directly to the catalog (status='approved',
- * which displays as "Available"). No manager approval needed — the
- * portal is closed B2B, vendors are pre-vetted via Vendor Master.
+ * Vendor submits a draft or rejected product for staff review.
+ * Old behaviour ("publish straight to Available") is now governed by
+ * the approval workflow — staff must approve before it appears in the
+ * catalog.
+ *
+ * Validates: ≥1 photo, vendor owns it, status IN ('draft','rejected').
+ * Atomic UPDATE + history INSERT, then broadcasts to approval channel.
+ *
+ * Returns the updated product row.
  */
-export const publishVendorProduct = async (id, { vendorId }) => {
+export const publishVendorProduct = async (id, { vendorId, actor } = {}) => {
     const existing = await getVendorProduct(id, { vendorId });
     if (!existing) throw fail(404, 'Product not found.');
-    /* Allow publishing from draft OR rejected (legacy state). */
-    if (!['draft', 'rejected', 'submitted', 'under_review'].includes(existing.status))
-        throw fail(409, `Cannot publish a product in "${STATUS_DISPLAY[existing.status]}" status.`);
-
+    if (!['draft', 'rejected'].includes(existing.status))
+        throw fail(409, `Cannot submit a product in "${STATUS_DISPLAY[existing.status]}" status.`);
     if (!existing.photos?.length)
-        throw fail(422, 'Add at least one product photo before publishing.');
+        throw fail(422, 'Add at least one product photo before submitting.');
 
-    const { rows } = await pool.query(
-        `UPDATE vendors.products SET
-             status = 'approved',
-             status_reason = NULL,
-             submitted_at = COALESCE(submitted_at, NOW()),
-             reviewed_at  = NOW(),
-             updated_at   = NOW()
-          WHERE id = $1
-      RETURNING *`,
-        [id],
+    const fromStatus = existing.status;
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const { rows } = await client.query(
+            `UPDATE vendors.products SET
+                 status        = 'submitted',
+                 status_reason = NULL,
+                 review_reason = NULL,
+                 submitted_at  = NOW(),
+                 updated_at    = NOW()
+              WHERE id = $1
+                AND vendor_id = $2
+                AND status IN ('draft','rejected')
+          RETURNING *`,
+            [id, vendorId],
+        );
+        if (!rows.length) {
+            await client.query('ROLLBACK');
+            throw fail(409, 'Product status changed — please refresh.');
+        }
+        await insertProductHistory(client, {
+            productId: id,
+            eventType: 'submitted',
+            fromStatus,
+            toStatus:  'submitted',
+            actor:     actor || { account_type: 'vendor', sub: vendorId, role: 'vendor' },
+        });
+        await client.query('COMMIT');
+
+        broadcastEvent(['staff:approval', `vendor:${rows[0].vendor_id}`], {
+            type:    'product.submitted',
+            payload: {
+                product_id:  rows[0].id,
+                vendor_id:   rows[0].vendor_id,
+                vendor_name: existing.vendor_name,
+                name:        rows[0].name,
+                vendor_tag_id: rows[0].vendor_tag_id,
+            },
+        });
+        return decorate(rows[0], existing.photos);
+    } catch (err) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        throw err;
+    } finally {
+        client.release();
+    }
+};
+
+/** Back-compat alias — kept so older callers (legacy /submit route) keep working. */
+export const submitVendorProduct = publishVendorProduct;
+
+/* ─── BULK SUBMIT (vendor) ──────────────────────────────────────────── */
+
+/**
+ * Vendor submits multiple products in one call. Atomic per-product:
+ * each valid id is UPDATEd + history-inserted inside the same
+ * transaction; invalid ids accumulate skip reasons.
+ *
+ * Skip reasons: 'not_found' | 'wrong_vendor' | 'invalid_status' | 'no_photo'
+ * Returns: { submitted: [ids], skipped: [{id, reason}], submittedRows: [...] }
+ */
+export const bulkSubmitVendorProducts = async (productIds, { vendorId, actor } = {}) => {
+    const ids = [...new Set((productIds || []).map(Number).filter((n) => Number.isFinite(n) && n > 0))];
+    if (!ids.length) throw fail(422, 'At least one product id is required.');
+
+    /* Pre-fetch eligible rows + photo counts. We resolve everything in
+       app-code so we can return a clean per-id breakdown of why each
+       id was skipped (vs. an opaque single-row failure). */
+    const { rows: fetched } = await pool.query(
+        `SELECT p.id, p.vendor_id, p.status, p.name, p.vendor_tag_id,
+                (SELECT COUNT(*)::int FROM vendors.product_photos
+                  WHERE product_id = p.id) AS photo_count,
+                v.vendor_name
+           FROM vendors.products p
+           JOIN vendors.accounts v ON v.id = p.vendor_id
+          WHERE p.id = ANY($1::int[])`,
+        [ids],
     );
-    return decorate(rows[0], existing.photos);
+    const byId = new Map(fetched.map((r) => [r.id, r]));
+
+    const submitted = [];
+    const skipped   = [];
+    const submittedRows = [];
+    const vendorName = fetched[0]?.vendor_name || null;
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        for (const id of ids) {
+            const row = byId.get(id);
+            if (!row)                       { skipped.push({ id, reason: 'not_found' });      continue; }
+            if (row.vendor_id !== vendorId) { skipped.push({ id, reason: 'wrong_vendor' });   continue; }
+            if (!['draft','rejected'].includes(row.status))
+                                            { skipped.push({ id, reason: 'invalid_status' }); continue; }
+            if (!row.photo_count)           { skipped.push({ id, reason: 'no_photo' });       continue; }
+
+            const upd = await client.query(
+                `UPDATE vendors.products SET
+                     status='submitted', status_reason=NULL, review_reason=NULL,
+                     submitted_at=NOW(), updated_at=NOW()
+                  WHERE id=$1 AND vendor_id=$2 AND status IN ('draft','rejected')
+              RETURNING *`,
+                [id, vendorId],
+            );
+            if (!upd.rowCount) { skipped.push({ id, reason: 'invalid_status' }); continue; }
+
+            await insertProductHistory(client, {
+                productId: id,
+                eventType: 'submitted',
+                fromStatus: row.status,
+                toStatus:   'submitted',
+                actor:      actor || { account_type: 'vendor', sub: vendorId, role: 'vendor' },
+                metadata:   { bulk: true },
+            });
+            submitted.push(id);
+            submittedRows.push(upd.rows[0]);
+        }
+        await client.query('COMMIT');
+    } catch (err) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        throw err;
+    } finally {
+        client.release();
+    }
+
+    if (submitted.length) {
+        broadcastEvent(['staff:approval', `vendor:${vendorId}`], {
+            type:    'product.bulk.submitted',
+            payload: {
+                vendor_id:   vendorId,
+                vendor_name: vendorName,
+                count:       submitted.length,
+                product_ids: submitted,
+            },
+        });
+    }
+    return { submitted, skipped, submittedRows };
+};
+
+/* ─── APPROVE (staff) ───────────────────────────────────────────────── */
+
+/**
+ * Staff approves a submitted product → status='approved'. Trusts the
+ * caller (route enforces APPROVAL_ROLES). Validates current status.
+ */
+export const approveVendorProduct = async (productId, { actor }) => {
+    const id = Number(productId);
+    if (!Number.isFinite(id) || id <= 0) throw fail(400, 'Invalid product id.');
+
+    const existing = await getVendorProduct(id);
+    if (!existing) throw fail(404, 'Product not found.');
+    if (existing.status !== 'submitted')
+        throw fail(409, `Cannot approve a product in "${STATUS_DISPLAY[existing.status]}" status.`);
+
+    const reviewerType = actor?.account_type === 'admin' ? 'admin' : 'employee';
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const { rows } = await client.query(
+            `UPDATE vendors.products SET
+                 status='approved',
+                 review_reason=NULL,
+                 status_reason=NULL,
+                 reviewed_at=NOW(),
+                 reviewed_by_type=$2,
+                 reviewed_by_id=$3,
+                 updated_at=NOW()
+              WHERE id=$1 AND status='submitted'
+          RETURNING *`,
+            [id, reviewerType, actor?.sub || null],
+        );
+        if (!rows.length) {
+            await client.query('ROLLBACK');
+            throw fail(409, 'Product status changed — please refresh.');
+        }
+        await insertProductHistory(client, {
+            productId: id,
+            eventType: 'approved',
+            fromStatus: 'submitted',
+            toStatus:   'approved',
+            actor,
+        });
+        await client.query('COMMIT');
+
+        broadcastEvent(['staff:catalog', `vendor:${rows[0].vendor_id}`], {
+            type:    'product.approved',
+            payload: {
+                product_id:  rows[0].id,
+                vendor_id:   rows[0].vendor_id,
+                name:        rows[0].name,
+                vendor_tag_id: rows[0].vendor_tag_id,
+            },
+        });
+        return decorate(rows[0], existing.photos);
+    } catch (err) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        throw err;
+    } finally {
+        client.release();
+    }
+};
+
+/** Bulk approve. Per-id atomic update; one bulk broadcast at the end. */
+export const bulkApproveVendorProducts = async (productIds, { actor }) => {
+    const ids = [...new Set((productIds || []).map(Number).filter((n) => Number.isFinite(n) && n > 0))];
+    if (!ids.length) throw fail(422, 'At least one product id is required.');
+
+    const reviewerType = actor?.account_type === 'admin' ? 'admin' : 'employee';
+    const { rows: fetched } = await pool.query(
+        `SELECT id, vendor_id, status FROM vendors.products WHERE id = ANY($1::int[])`,
+        [ids],
+    );
+    const byId = new Map(fetched.map((r) => [r.id, r]));
+
+    const approved = [];
+    const skipped  = [];
+    const byVendor = new Map(); // vendor_id → [product_id]
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        for (const id of ids) {
+            const row = byId.get(id);
+            if (!row)                       { skipped.push({ id, reason: 'not_found' });      continue; }
+            if (row.status !== 'submitted') { skipped.push({ id, reason: 'invalid_status' }); continue; }
+            const upd = await client.query(
+                `UPDATE vendors.products SET
+                     status='approved', review_reason=NULL, status_reason=NULL,
+                     reviewed_at=NOW(), reviewed_by_type=$2, reviewed_by_id=$3, updated_at=NOW()
+                  WHERE id=$1 AND status='submitted'
+              RETURNING id, vendor_id`,
+                [id, reviewerType, actor?.sub || null],
+            );
+            if (!upd.rowCount) { skipped.push({ id, reason: 'invalid_status' }); continue; }
+            await insertProductHistory(client, {
+                productId: id,
+                eventType: 'approved',
+                fromStatus: 'submitted',
+                toStatus:   'approved',
+                actor,
+                metadata:   { bulk: true },
+            });
+            approved.push(id);
+            const list = byVendor.get(row.vendor_id) || [];
+            list.push(id);
+            byVendor.set(row.vendor_id, list);
+        }
+        await client.query('COMMIT');
+    } catch (err) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        throw err;
+    } finally {
+        client.release();
+    }
+
+    if (approved.length) {
+        const vendorChannels = [...byVendor.keys()].map((vid) => `vendor:${vid}`);
+        broadcastEvent(['staff:catalog', ...vendorChannels], {
+            type:    'product.bulk.approved',
+            payload: {
+                count:       approved.length,
+                product_ids: approved,
+                by_vendor:   Object.fromEntries(byVendor),
+            },
+        });
+    }
+    return { approved, skipped };
+};
+
+/* ─── REJECT (staff) ────────────────────────────────────────────────── */
+
+const validateReason = (reason, label = 'Reason') => {
+    const s = String(reason || '').trim();
+    if (s.length < 3)    throw fail(400, `${label} is required (minimum 3 characters).`);
+    if (s.length > 1000) throw fail(400, `${label} cannot exceed 1000 characters.`);
+    return s;
 };
 
 /**
- * Vendor pulls a product out of the catalog back into draft. Only
- * possible when it is NOT currently in an active order (status !==
- * 'ordered'). Useful when vendor wants to update photos / re-stage.
+ * Staff rejects a submitted product with a required reason. The reason
+ * lands BOTH on the product row (review_reason) and in the history row.
  */
-export const unpublishVendorProduct = async (id, { vendorId }) => {
+export const rejectVendorProduct = async (productId, { reason, actor }) => {
+    const id = Number(productId);
+    if (!Number.isFinite(id) || id <= 0) throw fail(400, 'Invalid product id.');
+    const cleanReason = validateReason(reason, 'Rejection reason');
+
+    const existing = await getVendorProduct(id);
+    if (!existing) throw fail(404, 'Product not found.');
+    if (existing.status !== 'submitted')
+        throw fail(409, `Cannot reject a product in "${STATUS_DISPLAY[existing.status]}" status.`);
+
+    const reviewerType = actor?.account_type === 'admin' ? 'admin' : 'employee';
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const { rows } = await client.query(
+            `UPDATE vendors.products SET
+                 status='rejected',
+                 review_reason=$2,
+                 status_reason=$2,
+                 reviewed_at=NOW(),
+                 reviewed_by_type=$3,
+                 reviewed_by_id=$4,
+                 updated_at=NOW()
+              WHERE id=$1 AND status='submitted'
+          RETURNING *`,
+            [id, cleanReason, reviewerType, actor?.sub || null],
+        );
+        if (!rows.length) {
+            await client.query('ROLLBACK');
+            throw fail(409, 'Product status changed — please refresh.');
+        }
+        await insertProductHistory(client, {
+            productId: id,
+            eventType: 'rejected',
+            fromStatus: 'submitted',
+            toStatus:   'rejected',
+            actor,
+            reason:     cleanReason,
+        });
+        await client.query('COMMIT');
+
+        broadcastEvent([`vendor:${rows[0].vendor_id}`, 'staff:approval'], {
+            type:    'product.rejected',
+            payload: {
+                product_id:  rows[0].id,
+                vendor_id:   rows[0].vendor_id,
+                name:        rows[0].name,
+                vendor_tag_id: rows[0].vendor_tag_id,
+                reason:      cleanReason,
+            },
+        });
+        return decorate(rows[0], existing.photos);
+    } catch (err) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        throw err;
+    } finally {
+        client.release();
+    }
+};
+
+/** Bulk reject — shared reason for the entire batch. */
+export const bulkRejectVendorProducts = async (productIds, { reason, actor }) => {
+    const ids = [...new Set((productIds || []).map(Number).filter((n) => Number.isFinite(n) && n > 0))];
+    if (!ids.length) throw fail(422, 'At least one product id is required.');
+    const cleanReason = validateReason(reason, 'Rejection reason');
+
+    const reviewerType = actor?.account_type === 'admin' ? 'admin' : 'employee';
+    const { rows: fetched } = await pool.query(
+        `SELECT id, vendor_id, status FROM vendors.products WHERE id = ANY($1::int[])`,
+        [ids],
+    );
+    const byId = new Map(fetched.map((r) => [r.id, r]));
+
+    const rejected = [];
+    const skipped  = [];
+    const byVendor = new Map();
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        for (const id of ids) {
+            const row = byId.get(id);
+            if (!row)                       { skipped.push({ id, reason: 'not_found' });      continue; }
+            if (row.status !== 'submitted') { skipped.push({ id, reason: 'invalid_status' }); continue; }
+            const upd = await client.query(
+                `UPDATE vendors.products SET
+                     status='rejected', review_reason=$2, status_reason=$2,
+                     reviewed_at=NOW(), reviewed_by_type=$3, reviewed_by_id=$4, updated_at=NOW()
+                  WHERE id=$1 AND status='submitted'
+              RETURNING id, vendor_id`,
+                [id, cleanReason, reviewerType, actor?.sub || null],
+            );
+            if (!upd.rowCount) { skipped.push({ id, reason: 'invalid_status' }); continue; }
+            await insertProductHistory(client, {
+                productId: id,
+                eventType: 'rejected',
+                fromStatus: 'submitted',
+                toStatus:   'rejected',
+                actor,
+                reason:    cleanReason,
+                metadata:  { bulk: true },
+            });
+            rejected.push(id);
+            const list = byVendor.get(row.vendor_id) || [];
+            list.push(id);
+            byVendor.set(row.vendor_id, list);
+        }
+        await client.query('COMMIT');
+    } catch (err) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        throw err;
+    } finally {
+        client.release();
+    }
+
+    if (rejected.length) {
+        const vendorChannels = [...byVendor.keys()].map((vid) => `vendor:${vid}`);
+        broadcastEvent(['staff:approval', ...vendorChannels], {
+            type:    'product.bulk.rejected',
+            payload: {
+                count:       rejected.length,
+                product_ids: rejected,
+                reason:      cleanReason,
+                by_vendor:   Object.fromEntries(byVendor),
+            },
+        });
+    }
+    return { rejected, skipped };
+};
+
+/* ─── UNPUBLISH (vendor) ────────────────────────────────────────────── */
+
+/**
+ * Vendor pulls an approved product back to draft (e.g. to update photos
+ * or specs). Only allowed when it is NOT inside an active order.
+ */
+export const unpublishVendorProduct = async (id, { vendorId, actor } = {}) => {
     const existing = await getVendorProduct(id, { vendorId });
     if (!existing) throw fail(404, 'Product not found.');
     if (existing.status === 'ordered')
         throw fail(409, 'Cannot unpublish a product that is in an active order.');
     if (existing.status === 'draft')
-        return existing;   // no-op
+        return existing; // no-op
 
-    const { rows } = await pool.query(
-        `UPDATE vendors.products SET
-             status = 'draft',
-             status_reason = NULL,
-             updated_at = NOW()
-          WHERE id = $1
-      RETURNING *`,
-        [id],
-    );
-    return decorate(rows[0], existing.photos);
+    const fromStatus = existing.status;
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const { rows } = await client.query(
+            `UPDATE vendors.products SET
+                 status='draft',
+                 status_reason=NULL,
+                 review_reason=NULL,
+                 updated_at=NOW()
+              WHERE id=$1 AND vendor_id=$2
+          RETURNING *`,
+            [id, vendorId],
+        );
+        if (!rows.length) {
+            await client.query('ROLLBACK');
+            throw fail(404, 'Product not found.');
+        }
+        await insertProductHistory(client, {
+            productId: id,
+            eventType: 'unpublished',
+            fromStatus,
+            toStatus:   'draft',
+            actor:     actor || { account_type: 'vendor', sub: vendorId, role: 'vendor' },
+        });
+        await client.query('COMMIT');
+
+        broadcastEvent([`vendor:${rows[0].vendor_id}`, 'staff:catalog'], {
+            type:    'product.unpublished',
+            payload: {
+                product_id:  rows[0].id,
+                vendor_id:   rows[0].vendor_id,
+                name:        rows[0].name,
+                vendor_tag_id: rows[0].vendor_tag_id,
+            },
+        });
+        return decorate(rows[0], existing.photos);
+    } catch (err) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        throw err;
+    } finally {
+        client.release();
+    }
 };
 
-/* Back-compat alias — older callers still import submitVendorProduct. */
-export const submitVendorProduct = publishVendorProduct;
+/* ─── DELETE (staff, soft) ──────────────────────────────────────────── */
 
-/** Vendor-side delete (soft cancel — only for drafts). */
+/** Helper: throw 409 if the product is part of any active order. */
+const assertNotInActiveOrder = async (client, productId) => {
+    const { rows } = await client.query(
+        `SELECT o.id, o.order_no, o.status
+           FROM vendors.order_items oi
+           JOIN vendors.orders o ON o.id = oi.order_id
+          WHERE oi.product_id = $1
+            AND o.status NOT IN ('cancelled_by_manager','rejected_by_vendor','completed')
+          LIMIT 1`,
+        [productId],
+    );
+    if (rows.length) {
+        throw fail(409, `Product is part of active order ${rows[0].order_no}.`);
+    }
+};
+
+/**
+ * Admin soft-deletes a product → status='cancelled' with a required
+ * reason. Hard-blocks if the product is inside an active order
+ * (anything not cancelled / rejected / completed).
+ */
+export const deleteVendorProductByStaff = async (productId, { reason, actor }) => {
+    const id = Number(productId);
+    if (!Number.isFinite(id) || id <= 0) throw fail(400, 'Invalid product id.');
+    const cleanReason = validateReason(reason, 'Deletion reason');
+
+    const existing = await getVendorProduct(id);
+    if (!existing) throw fail(404, 'Product not found.');
+    if (existing.status === 'cancelled')
+        throw fail(409, 'Product is already cancelled.');
+
+    const fromStatus = existing.status;
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        await assertNotInActiveOrder(client, id);
+        const { rows } = await client.query(
+            `UPDATE vendors.products SET
+                 status='cancelled',
+                 status_reason=$2,
+                 review_reason=$2,
+                 updated_at=NOW()
+              WHERE id=$1
+          RETURNING *`,
+            [id, cleanReason],
+        );
+        await insertProductHistory(client, {
+            productId: id,
+            eventType: 'deleted_by_staff',
+            fromStatus,
+            toStatus:   'cancelled',
+            actor,
+            reason:     cleanReason,
+        });
+        await client.query('COMMIT');
+
+        broadcastEvent([`vendor:${rows[0].vendor_id}`, 'staff:approval', 'staff:catalog'], {
+            type:    'product.deleted_by_staff',
+            payload: {
+                product_id:  rows[0].id,
+                vendor_id:   rows[0].vendor_id,
+                name:        rows[0].name,
+                vendor_tag_id: rows[0].vendor_tag_id,
+                reason:      cleanReason,
+            },
+        });
+        return decorate(rows[0], existing.photos);
+    } catch (err) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        throw err;
+    } finally {
+        client.release();
+    }
+};
+
+/** Bulk soft-delete with shared reason. Stops the FIRST product that is
+ *  in an active order — that's a 409 for the whole batch (deliberate;
+ *  partial deletes are too dangerous). */
+export const bulkDeleteVendorProductsByStaff = async (productIds, { reason, actor }) => {
+    const ids = [...new Set((productIds || []).map(Number).filter((n) => Number.isFinite(n) && n > 0))];
+    if (!ids.length) throw fail(422, 'At least one product id is required.');
+    const cleanReason = validateReason(reason, 'Deletion reason');
+
+    const { rows: fetched } = await pool.query(
+        `SELECT id, vendor_id, status FROM vendors.products WHERE id = ANY($1::int[])`,
+        [ids],
+    );
+    const byId = new Map(fetched.map((r) => [r.id, r]));
+
+    const deleted = [];
+    const skipped = [];
+    const byVendor = new Map();
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        for (const id of ids) {
+            const row = byId.get(id);
+            if (!row)                        { skipped.push({ id, reason: 'not_found' });      continue; }
+            if (row.status === 'cancelled')  { skipped.push({ id, reason: 'invalid_status' }); continue; }
+            /* Active-order check is a HARD stop — abort the whole batch. */
+            await assertNotInActiveOrder(client, id);
+            const upd = await client.query(
+                `UPDATE vendors.products SET
+                     status='cancelled', status_reason=$2, review_reason=$2, updated_at=NOW()
+                  WHERE id=$1 AND status <> 'cancelled'
+              RETURNING id, vendor_id`,
+                [id, cleanReason],
+            );
+            if (!upd.rowCount) { skipped.push({ id, reason: 'invalid_status' }); continue; }
+            await insertProductHistory(client, {
+                productId: id,
+                eventType: 'deleted_by_staff',
+                fromStatus: row.status,
+                toStatus:   'cancelled',
+                actor,
+                reason:    cleanReason,
+                metadata:  { bulk: true },
+            });
+            deleted.push(id);
+            const list = byVendor.get(row.vendor_id) || [];
+            list.push(id);
+            byVendor.set(row.vendor_id, list);
+        }
+        await client.query('COMMIT');
+    } catch (err) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        throw err;
+    } finally {
+        client.release();
+    }
+
+    if (deleted.length) {
+        const vendorChannels = [...byVendor.keys()].map((vid) => `vendor:${vid}`);
+        broadcastEvent(['staff:approval', 'staff:catalog', ...vendorChannels], {
+            type:    'product.bulk.deleted',
+            payload: {
+                count:       deleted.length,
+                product_ids: deleted,
+                reason:      cleanReason,
+                by_vendor:   Object.fromEntries(byVendor),
+            },
+        });
+    }
+    return { deleted, skipped };
+};
+
+/* ─── HISTORY READ ──────────────────────────────────────────────────── */
+
+/**
+ * Return the audit trail for a product (DESC by created_at). Vendor
+ * may only read their own products; staff may read any.
+ *
+ * Returns: [{ id, event_type, from_status, to_status,
+ *             actor_type, actor_id, actor_name, actor_role,
+ *             reason, metadata, created_at }]
+ */
+export const getProductHistory = async (productId, { user }) => {
+    const id = Number(productId);
+    if (!Number.isFinite(id) || id <= 0) throw fail(400, 'Invalid product id.');
+
+    /* Permission gate: vendors are scoped to their own; staff = any. */
+    const { rows: pRows } = await pool.query(
+        `SELECT id, vendor_id FROM vendors.products WHERE id = $1 LIMIT 1`,
+        [id],
+    );
+    if (!pRows.length) throw fail(404, 'Product not found.');
+    if (user?.account_type === 'vendor' && pRows[0].vendor_id !== user?.sub) {
+        throw fail(403, 'You can only view your own product history.');
+    }
+
+    const { rows } = await pool.query(
+        `SELECT id, event_type, from_status, to_status,
+                actor_type, actor_id, actor_name, actor_role,
+                reason, metadata_json AS metadata, created_at
+           FROM vendors.product_status_history
+          WHERE product_id = $1
+          ORDER BY created_at DESC, id DESC`,
+        [id],
+    );
+    return rows;
+};
+
+/* ─── VENDOR DRAFT DELETE (existing) ────────────────────────────────── */
+
+/** Vendor-side delete (HARD delete — only for drafts). */
 export const cancelVendorProduct = async (id, { vendorId }) => {
     const existing = await getVendorProduct(id, { vendorId });
     if (!existing) throw fail(404, 'Product not found.');
     if (existing.status !== 'draft')
-        throw fail(409, 'Only draft products can be cancelled.');
+        throw fail(409, 'Only draft products can be deleted.');
 
     await pool.query(`DELETE FROM vendors.products WHERE id = $1`, [id]);
     await deleteVendorProductDir(vendorId, id);
@@ -510,50 +1348,38 @@ export const addVendorProductPhotos = async (productId, files, { vendorId }) => 
             productId,
             index:     Date.now() + i,
         });
+        /* Photos-to-DB: file_data carries the BYTEA payload; file_size +
+           file_size_bytes both store the byte length (file_size stays for
+           back-compat with anything still reading the legacy column). */
         const { rows } = await pool.query(
             `INSERT INTO vendors.product_photos
-                 (product_id, file_path, mime_type, file_size, sort_order)
-             VALUES ($1, $2, $3, $4, $5)
+                 (product_id, file_path, mime_type, file_size,
+                  sort_order, file_data, file_size_bytes)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
           RETURNING id, file_path, mime_type, file_size, sort_order`,
-            [productId, saved.file_path, saved.mime_type, saved.file_size, already + i],
+            [
+                productId, saved.relPath, saved.mimeType, saved.sizeBytes,
+                already + i, saved.buffer, saved.sizeBytes,
+            ],
         );
-        out.push({ ...rows[0], url: uploadUrlFor(rows[0].file_path) });
+        out.push({ ...rows[0], url: photoUrlForRow(rows[0]) });
     }
     return out;
 };
 
 /**
- * Bulk photo upload — vendor uploads a folder of images; backend matches
- * each filename to one of THIS vendor's `vendor_tag_id` values and
- * attaches the photo to the matching product.
- *
- * Match rule: take the filename minus the extension, lowercase it, and
- * find the longest existing tag_id (also lowercased) it STARTS with. This
- * handles common naming patterns:
- *     AG-001.jpg            → tag "AG-001"
- *     AG-001-2.jpg          → tag "AG-001" (or "AG-001-2" if that exists)
- *     AG-001 (2).png        → tag "AG-001"
- *     AG-001_alt.webp       → tag "AG-001"
- *
- * Each product respects the same 6-photo cap and photo-editable status
- * gate as single-photo upload. Photos beyond the cap are reported as
- * errors, not silently dropped.
- *
- * IMPORTANT: vendor_tag_id is unique per vendor, NOT globally. The match
- * is scoped to `vendorId` so two vendors with the same tag don't collide.
+ * Bulk photo upload — see original implementation, behaviour unchanged.
  */
 export const bulkUploadPhotos = async (files, { vendorId }) => {
     const result = {
         totalFiles:  files.length,
         attached:    0,
         skipped:     0,
-        unmatched:   [],   // [{ filename, reason }]
-        attachedByTag: {}, // { 'AG-001': 3, ... }
+        unmatched:   [],
+        attachedByTag: {},
     };
     if (!files.length) return result;
 
-    /* Pull all the vendor's products (id, tag, status, current photo count).
-       Sort by tag length DESC so longest-prefix matches win. */
     const { rows: products } = await pool.query(
         `SELECT p.id, p.vendor_tag_id, p.status, p.vendor_id,
                 (SELECT COUNT(*)::int FROM vendors.product_photos pp WHERE pp.product_id = p.id) AS photo_count
@@ -566,8 +1392,6 @@ export const bulkUploadPhotos = async (files, { vendorId }) => {
         .map((p) => ({ ...p, tag_lc: String(p.vendor_tag_id).toLowerCase() }))
         .sort((a, b) => b.tag_lc.length - a.tag_lc.length);
 
-    /* Track running photo counts so two files for the same tag in the
-       same request can't BOTH push the product past 6. */
     const liveCounts = new Map(products.map((p) => [p.id, p.photo_count]));
 
     for (const file of files) {
@@ -609,13 +1433,17 @@ export const bulkUploadPhotos = async (files, { vendorId }) => {
                 buffer:    file.buffer,
                 vendorId,
                 productId: match.id,
-                index:     Date.now() + result.attached,  // unique per save
+                index:     Date.now() + result.attached,
             });
             await pool.query(
                 `INSERT INTO vendors.product_photos
-                     (product_id, file_path, mime_type, file_size, sort_order)
-                 VALUES ($1, $2, $3, $4, $5)`,
-                [match.id, saved.file_path, saved.mime_type, saved.file_size, have],
+                     (product_id, file_path, mime_type, file_size,
+                      sort_order, file_data, file_size_bytes)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+                [
+                    match.id, saved.relPath, saved.mimeType, saved.sizeBytes,
+                    have, saved.buffer, saved.sizeBytes,
+                ],
             );
             liveCounts.set(match.id, have + 1);
             result.attached += 1;
@@ -652,19 +1480,41 @@ export const deletePhoto = async (photoId, { vendorId }) => {
     return { ok: true };
 };
 
-/* ─── BULK IMPORT ───────────────────────────────────────────────────── */
+/* ─── BULK IMPORT (Excel/CSV) ───────────────────────────────────────── */
 
-/** Validate a single row from an Excel/CSV bulk file. Returns { ok, data, errors }. */
-const validateBulkRow = (row) => {
+/* Normalise a free-text main_category cell from a spreadsheet to a
+   canonical slug. Accepts the canonical slugs themselves AND a handful
+   of common label variants users might type. Returns null on no match. */
+const normaliseBulkCategory = (raw) => {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s) return null;
+    if (['gold-plain', 'gold plain', 'gold'].includes(s)) return 'gold-plain';
+    if ([
+        'diamond-jewellery', 'diamond jewellery', 'diamond jewelry',
+        'diamond', 'diamonds',
+    ].includes(s)) return 'diamond-jewellery';
+    if ([
+        'pjws', 'pjws jewellery', 'pjws jewelry',
+        'antique', 'antique jewellery',
+    ].includes(s)) return 'pjws';
+    if (['others', 'other'].includes(s)) return 'others';
+    return null;
+};
+
+/* `allowedCategories` is the vendor's main_categories[] array. When
+   provided, the row is also rejected if its category is not in that
+   list — error message names the allowed labels so the vendor can fix
+   their CSV without leaving the page. */
+const validateBulkRow = (row, allowedCategories = null) => {
     const errors = [];
-    const catRaw = String(row.master_category || row.category || '').trim().toLowerCase();
-    /* Accept "PJWS Jewellery" / "PJWS" as a friendly alias for antique
-       since that is what the bulk uploader will see in the template. */
-    const catNorm = catRaw === 'gold plain' || catRaw === 'gold-plain' ? 'gold-plain'
-                  : catRaw === 'diamond'    ? 'diamond'
-                  : ['antique', 'pjws', 'pjws jewellery', 'pjws jewelry'].includes(catRaw) ? 'antique'
-                  : null;
-    if (!catNorm) errors.push('Master Category must be "Gold Plain", "Diamond" or "PJWS Jewellery".');
+    const catRaw = row.master_category || row.category || row.main_category || '';
+    const catNorm = normaliseBulkCategory(catRaw);
+    if (!catNorm) {
+        errors.push('Main Category must be "Gold Plain", "Diamond Jewellery", "PJWS Jewellery" or "Others".');
+    } else if (allowedCategories && !allowedCategories.includes(catNorm)) {
+        const allowedLabels = allowedCategories.map((s) => CATEGORY_DISPLAY[s] || s).join(', ');
+        errors.push(`Main Category "${CATEGORY_DISPLAY[catNorm]}" is not allowed for this vendor. Allowed: ${allowedLabels}.`);
+    }
 
     const name = String(row.product_name || row.name || '').trim();
     if (!name) errors.push('Product Name is required.');
@@ -679,7 +1529,6 @@ const validateBulkRow = (row) => {
     if (Number.isFinite(gw) && Number.isFinite(nw) && nw > gw)
         errors.push('Net Weight cannot exceed Gross Weight.');
 
-    /* Stock pieces — optional in the file. Defaults to 1 if blank. */
     let sp = 1;
     const spRaw = row.stock_pcs ?? row.stock ?? row.pcs ?? '';
     if (String(spRaw).trim() !== '') {
@@ -688,9 +1537,9 @@ const validateBulkRow = (row) => {
     }
 
     let dc = null, dColor = null, dClarity = null, dPcs = null, csCt = null;
-    if (catNorm === 'diamond') {
+    if (catNorm === 'diamond-jewellery') {
         dc = Number(row.diamond_carat ?? row.carat ?? '');
-        if (!Number.isFinite(dc) || dc <= 0) errors.push('Diamond Carat is required for Diamond products.');
+        if (!Number.isFinite(dc) || dc <= 0) errors.push('Diamond Carat is required for Diamond Jewellery products.');
 
         const colorRaw = String(row.diamond_color ?? row.color ?? '').trim().toUpperCase();
         if (colorRaw) {
@@ -718,7 +1567,7 @@ const validateBulkRow = (row) => {
     }
 
     let stoneWt = null;
-    if (catNorm === 'antique') {
+    if (catNorm === 'pjws') {
         const swRaw = row.stone_weight ?? row.stone ?? '';
         if (String(swRaw).trim() !== '') {
             const n = Number(swRaw);
@@ -731,27 +1580,23 @@ const validateBulkRow = (row) => {
     return {
         ok: true,
         data: {
-            name, vendor_tag_id: tag, master_category: catNorm,
+            /* Name normalised to UPPER(TRIM) so it lines up with the
+               master list (which is also UPPER). Master-name check
+               happens after the per-row pass, in bulkInsertVendorProducts. */
+            name: name.toUpperCase(),
+            vendor_tag_id: tag,
+            master_category: catNorm,
             gross_weight: gw, net_weight: nw, stock_pcs: sp,
-            diamond_carat:      catNorm === 'diamond' ? dc : null,
-            diamond_color:      catNorm === 'diamond' ? dColor   : null,
-            diamond_clarity:    catNorm === 'diamond' ? dClarity : null,
-            diamond_pcs:        catNorm === 'diamond' ? dPcs     : null,
-            color_stones_carat: catNorm === 'diamond' ? csCt     : null,
-            stone_weight:       catNorm === 'antique' ? stoneWt  : null,
+            diamond_carat:      catNorm === 'diamond-jewellery' ? dc       : null,
+            diamond_color:      catNorm === 'diamond-jewellery' ? dColor   : null,
+            diamond_clarity:    catNorm === 'diamond-jewellery' ? dClarity : null,
+            diamond_pcs:        catNorm === 'diamond-jewellery' ? dPcs     : null,
+            color_stones_carat: catNorm === 'diamond-jewellery' ? csCt     : null,
+            stone_weight:       catNorm === 'pjws'              ? stoneWt  : null,
         },
     };
 };
 
-/**
- * Bulk-insert vendor products from parsed Excel/CSV rows.
- * Strategy: single transaction; duplicate-tag conflicts inside the file
- * itself OR against existing DB rows are reported per-row, not silently
- * skipped. `dryRun=true` runs validation + dup-check WITHOUT inserting
- * — used by the frontend preview step.
- *
- * Returns { totalRows, successRows, failedRows, errors:[{row, message}], log_id? }
- */
 export const bulkInsertVendorProducts = async (rows, { vendorId, fileName, dryRun = false }) => {
     const result = {
         totalRows: rows.length,
@@ -762,20 +1607,24 @@ export const bulkInsertVendorProducts = async (rows, { vendorId, fileName, dryRu
     };
     if (!rows.length) return result;
 
-    /* Pre-fetch existing tag IDs once instead of per-row to keep the
-     * dry-run preview snappy on 1000-row sheets. */
+    /* Phase B: fetch the vendor's allowed main_categories ONCE before
+       the row loop so per-row vendor-scope checks are cheap. */
+    const allowedCategories = await fetchVendorMainCategories(vendorId);
+
     const existing = await pool.query(
         `SELECT vendor_tag_id FROM vendors.products WHERE vendor_id = $1`,
         [vendorId],
     );
     const existingTags = new Set(existing.rows.map((r) => String(r.vendor_tag_id).toLowerCase()));
 
-    /* Two-pass: validate row + in-file duplicates first. */
     const validated = [];
+    /* Track validated rows alongside their original 2-based row number
+       so master-name errors can be reported with row context. */
+    const validatedWithRow = [];
     const inFileTags = new Set();
     rows.forEach((row, i) => {
-        const rowNum = i + 2; // +1 for header, +1 for 1-indexed
-        const check = validateBulkRow(row);
+        const rowNum = i + 2;
+        const check = validateBulkRow(row, allowedCategories);
         if (!check.ok) {
             result.errors.push({ row: rowNum, message: check.errors.join(' ') });
             result.failedRows += 1;
@@ -794,16 +1643,52 @@ export const bulkInsertVendorProducts = async (rows, { vendorId, fileName, dryRu
         }
         inFileTags.add(tagLc);
         validated.push(check.data);
+        validatedWithRow.push({ data: check.data, rowNum });
     });
+
+    /* Phase B: batch-validate product names per main_category. Names
+       NOT in the master list are dropped from `validated` with a per-
+       row error so the vendor sees exactly which line to fix. */
+    const byCategory = new Map(); // slug -> [{ data, rowNum }]
+    for (const item of validatedWithRow) {
+        const list = byCategory.get(item.data.master_category) || [];
+        list.push(item);
+        byCategory.set(item.data.master_category, list);
+    }
+    const invalidRowNums = new Set();
+    for (const [slug, items] of byCategory) {
+        const namesByRow = new Map(items.map((it) => [it.rowNum, it.data.name]));
+        const { invalid } = await validateBulkNames(slug, [...namesByRow.values()]);
+        const invalidSet = new Set(invalid);
+        const sample = (await listProductNames(slug)).slice(0, 5);
+        const examples = sample.length ? sample.join(', ') : '(no products yet)';
+        for (const [rowNum, name] of namesByRow) {
+            if (invalidSet.has(name)) {
+                result.errors.push({
+                    row: rowNum,
+                    message: `Product name "${name}" is not in the master list for ${CATEGORY_DISPLAY[slug]}. Examples: ${examples}.`,
+                });
+                result.failedRows += 1;
+                invalidRowNums.add(rowNum);
+            }
+        }
+    }
+    /* Strip the bad-name rows from `validated` (preserving original
+       order). validated and validatedWithRow are in sync. */
+    if (invalidRowNums.size) {
+        for (let i = validatedWithRow.length - 1; i >= 0; i--) {
+            if (invalidRowNums.has(validatedWithRow[i].rowNum)) {
+                validated.splice(i, 1);
+                validatedWithRow.splice(i, 1);
+            }
+        }
+    }
 
     if (dryRun) {
         result.successRows = validated.length;
         return result;
     }
 
-    /* Insert in one transaction. If any insert fails the whole batch
-     * rolls back — keeps the partial-import story simple: a vendor
-     * either gets ALL valid rows from the file or none. */
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
@@ -839,7 +1724,6 @@ export const bulkInsertVendorProducts = async (rows, { vendorId, fileName, dryRu
         client.release();
     }
 
-    /* Audit log row. */
     const log = await pool.query(
         `INSERT INTO vendors.bulk_upload_logs
              (vendor_id, file_name, total_rows, success_rows, failed_rows, errors_json)
@@ -853,34 +1737,126 @@ export const bulkInsertVendorProducts = async (rows, { vendorId, fileName, dryRu
     return result;
 };
 
-/** Generate the downloadable Excel template as a Buffer. */
-export const buildBulkTemplate = () => {
-    const headers = [
-        'Design Code', 'Product Name', 'Master Category',
+/* Per-category sample row used by buildBulkTemplate. Picks a master
+   product name when available so the vendor sees a row that would
+   actually pass the catalog check. */
+const SAMPLE_BY_CATEGORY = {
+    'gold-plain':        ['AG-001', 'BANGLE LADIES',      'Gold Plain',        8.250,  8.100, 5, '',    '',  '',    '',  '',    ''],
+    'diamond-jewellery': ['AG-002', 'FINGER RING LADIES', 'Diamond Jewellery', 3.500,  3.400, 2, 0.580, 'G', 'VS1', 12,  0.250, ''],
+    'pjws':              ['AG-003', 'NECKLINE',           'PJWS Jewellery',    18.000, 14.500, 1, '',    '',  '',    '',  '',    4.200],
+    'others':            ['AG-004', 'OTHER',              'Others',            5.000,  4.800, 1, '',    '',  '',    '',  '',    ''],
+};
+
+/**
+ * Build a vendor-aware bulk-upload template (XLSX bytes).
+ *
+ * Accepts a vendor object (or null for the legacy unscoped template).
+ * Returns a multi-sheet workbook:
+ *   1. "Products"       — header row + one sample row per allowed
+ *                         main category (the actual data-entry sheet)
+ *   2. "Categories"     — the canonical slug + display label for every
+ *                         category the vendor is allowed to use
+ *   3. "Product Names"  — full list of valid product names per category
+ *                         sourced from the master product names service
+ *
+ * When vendor.main_categories is empty (or vendor is null), falls back
+ * to all four canonical slugs so the template is still a useful
+ * reference for admin onboarding flows.
+ *
+ * Returns a Promise<Buffer> — async because it fetches master product
+ * names per category.
+ */
+export const buildBulkTemplate = async (vendor = null) => {
+    /* Resolve which categories to include. Vendor with no assigned
+       categories falls back to all canonical slugs — the upload itself
+       will fail at vendor-scope validation, but the template is still
+       useful documentation. */
+    const allowedSlugs = (Array.isArray(vendor?.main_categories) && vendor.main_categories.length
+        ? vendor.main_categories
+        : MAIN_CATEGORIES.map((c) => c.slug)
+    ).filter((slug) => MASTER_CATEGORIES.has(slug));
+
+    const wb = xlsx.utils.book_new();
+
+    /* SHEET 1: Products — the actual data-entry sheet. */
+    const productHeaders = [
+        'Design Code', 'Product Name', 'Main Category',
         'Gross Weight', 'Net Weight', 'Stock Pieces',
-        'Diamond Carat', 'Diamond Color', 'Diamond Clarity', 'Diamond Pieces',
-        'Color Stones Carat',
-        'Stone Weight',
+        'Diamond Carat', 'Diamond Color', 'Diamond Clarity',
+        'Diamond Pieces', 'Color Stones Carat', 'Stone Weight',
     ];
-    const samples = [
-        // Gold Plain: only base + stock fields
-        ['AG-001', 'Sample Gold Bangle 8g',   'Gold Plain',      8.250,  8.100, 5, '',    '',  '',    '',  '',    ''],
-        // Diamond: carat + color + clarity + pcs + color stones
-        ['AG-002', 'Sample Diamond Pendant',  'Diamond',         3.500,  3.400, 2, 0.580, 'G', 'VS1', 12,  0.250, ''],
-        // PJWS (Antique): includes stone weight
-        ['AG-003', 'Sample PJWS Kundan Set',  'PJWS Jewellery',  18.000, 14.500, 1, '',    '',  '',    '',  '',    4.200],
+    const sampleRows = allowedSlugs
+        .map((slug) => SAMPLE_BY_CATEGORY[slug])
+        .filter((row) => Array.isArray(row) && row.length);
+
+    const productsSheet = xlsx.utils.aoa_to_sheet([productHeaders, ...sampleRows]);
+    productsSheet['!cols'] = [
+        { wch: 16 }, // Design Code
+        { wch: 28 }, // Product Name
+        { wch: 20 }, // Main Category
+        { wch: 12 }, // Gross Weight
+        { wch: 12 }, // Net Weight
+        { wch: 12 }, // Stock Pieces
+        { wch: 12 }, // Diamond Carat
+        { wch: 12 }, // Diamond Color
+        { wch: 14 }, // Diamond Clarity
+        { wch: 12 }, // Diamond Pieces
+        { wch: 16 }, // Color Stones Carat
+        { wch: 12 }, // Stone Weight
     ];
-    /* Build CSV with header row + samples. Easy on both sides — Excel
-     * imports CSV directly, and we avoid pulling in an Excel writer. */
-    const escape = (v) => {
-        const s = String(v ?? '');
-        if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-        return s;
-    };
-    const rows = [headers, ...samples];
-    return Buffer.from(rows.map((r) => r.map(escape).join(',')).join('\r\n'), 'utf8');
+    xlsx.utils.book_append_sheet(wb, productsSheet, 'Products');
+
+    /* SHEET 2: Categories — list of valid main_category values. The
+       canonical slug is what the bulk-upload parser expects, but we
+       also show the human label so the vendor can copy whichever they
+       prefer (the parser normalises both). */
+    const catHeaders = ['Main Category (use this value)', 'Display Label'];
+    const catRows = allowedSlugs.map((slug) => [
+        CATEGORY_DISPLAY[slug] || slug, // human label — preferred for the Products sheet
+        CATEGORY_DISPLAY[slug] || slug,
+    ]);
+    const categoriesSheet = xlsx.utils.aoa_to_sheet([
+        ['Use one of the values below in the "Main Category" column on the Products sheet.'],
+        [''],
+        catHeaders,
+        ...catRows,
+    ]);
+    categoriesSheet['!cols'] = [{ wch: 32 }, { wch: 28 }];
+    xlsx.utils.book_append_sheet(wb, categoriesSheet, 'Categories');
+
+    /* SHEET 3: Product Names — long list of valid product names per
+       allowed category. Vendors copy/paste these into the Products
+       sheet to avoid typos that would fail the master-name check. */
+    const nameHeaders = ['Main Category', 'Product Name (use exact value)'];
+    const nameRows = [];
+    for (const slug of allowedSlugs) {
+        const label = CATEGORY_DISPLAY[slug] || slug;
+        try {
+            // eslint-disable-next-line no-await-in-loop
+            const names = await listProductNames(slug);
+            if (!names.length) {
+                nameRows.push([label, '(no product names yet — contact admin)']);
+            } else {
+                for (const name of names) nameRows.push([label, name]);
+            }
+        } catch (_err) {
+            nameRows.push([label, '(failed to load — contact admin)']);
+        }
+    }
+    const productNamesSheet = xlsx.utils.aoa_to_sheet([
+        ['These are the only valid Product Name values. Copy/paste them as-is into the Products sheet.'],
+        [''],
+        nameHeaders,
+        ...nameRows,
+    ]);
+    productNamesSheet['!cols'] = [{ wch: 22 }, { wch: 38 }];
+    /* Freeze the three header rows so the list stays scannable. xlsx
+       v0.18 may not respect this on every reader, but it's harmless. */
+    productNamesSheet['!freeze'] = { xSplit: 0, ySplit: 3 };
+    xlsx.utils.book_append_sheet(wb, productNamesSheet, 'Product Names');
+
+    return xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
 };
 
 export { CATEGORY_DISPLAY, DIAMOND_COLORS, DIAMOND_CLARITY };
-
 export { STATUS_DISPLAY, MASTER_CATEGORIES, EDITABLE_STATUSES };

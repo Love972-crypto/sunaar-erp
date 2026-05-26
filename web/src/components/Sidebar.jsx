@@ -5,6 +5,13 @@ import {
     IconGrid, IconBox, IconLayers, IconGem, IconRing, IconCircle,
     IconChevR, IconChevD, IconReports, IconShield,
 } from './ui/Icons.jsx';
+import { SidebarNavBadge } from './shared/SidebarNavBadge.jsx';
+import {
+    usePendingApprovalCount,
+    useMyProductCounts,
+    usePendingVendorOrdersCount,
+    useStaffPendingOrdersCount,
+} from '../context/PendingApprovalProvider.jsx';
 
 const NAV = [
     {
@@ -142,6 +149,8 @@ const NAV = [
             { type: 'item', to: '/vendors/list',      label: 'Vendor List',     icon: IconLayers,
               rolesOnly: ['super_admin', 'admin', 'branch_manager'] },
             { type: 'item', to: '/vendors/products',  label: 'Catalog',         icon: IconCircle },
+            { type: 'item', to: '/vendors/approval-queue', label: 'Approval Queue', icon: IconShield,
+              rolesOnly: ['super_admin', 'admin', 'inventory'] },
             { type: 'item', to: '/vendors/orders',    label: 'Orders',          icon: IconRing },
         ],
     },
@@ -240,6 +249,7 @@ const INVENTORY_NAV = [
             { type: 'item', to: '/vendors/dashboard', label: 'Dashboard',   icon: IconGrid },
             { type: 'item', to: '/vendors/list',      label: 'Vendor List', icon: IconLayers },
             { type: 'item', to: '/vendors/products',  label: 'Catalog',     icon: IconCircle },
+            { type: 'item', to: '/vendors/approval-queue', label: 'Approval Queue', icon: IconShield },
             { type: 'item', to: '/vendors/orders',    label: 'Orders',      icon: IconRing },
         ],
     },
@@ -271,11 +281,104 @@ const computeRouteOpen = (nav, pathname, parentPath = []) => {
 
 const FLYOUT_GRACE_MS = 180;
 
+/* Nav items may declare a badge as either a bare number (`badge: 47`)
+ * or a full descriptor (`badge: { count, tone, srLabel }`). Normalise
+ * to an object so the renderer is uniform. Returns null when nothing
+ * should be shown. */
+const normalizeBadge = (raw) => {
+    if (raw == null || raw === false) return null;
+    if (typeof raw === 'number') {
+        return raw > 0 ? { count: raw, tone: 'warn' } : null;
+    }
+    if (typeof raw === 'object') {
+        const count = Number(raw.count) || 0;
+        if (count <= 0) return null;
+        return { count, tone: raw.tone || 'warn', srLabel: raw.srLabel };
+    }
+    return null;
+};
+
+/* Return a NAV tree clone with badge overrides applied at specific
+ * routes. Cheap structural-copy (groups + items only) so the memo
+ * recomputes only when the *resolved* counts change — not every
+ * render. */
+const withBadges = (nav, badgeMap) => {
+    if (!badgeMap || !Object.keys(badgeMap).length) return nav;
+    return nav.map((n) => {
+        if (n.type === 'group' && n.children?.length) {
+            return { ...n, children: withBadges(n.children, badgeMap) };
+        }
+        if ((n.type === 'item' || (!n.type && n.to)) && badgeMap[n.to]) {
+            return { ...n, badge: badgeMap[n.to] };
+        }
+        return n;
+    });
+};
+
 export const Sidebar = ({ open, onClose, onToggle, user }) => {
     const loc = useLocation();
-    const activeNav = user?.role === 'vendor'
+    const baseNav = user?.role === 'vendor'
         ? VENDOR_NAV
         : user?.role === 'inventory' ? INVENTORY_NAV : NAV;
+
+    /* Live counts. All hooks return safe defaults (0 / empty) for roles
+     * that don't apply, so we don't need a role-guard here. */
+    const { count: pendingApproval }     = usePendingApprovalCount();
+    const { counts: myCounts }           = useMyProductCounts();
+    const { count: vendorOrdersPending } = usePendingVendorOrdersCount();
+    const { count: staffOrdersPending }  = useStaffPendingOrdersCount();
+
+    /* Build the route → badge overlay map. Vendor sidebar gets a
+     * "needs your attention" count on My Products (drafts + rejections)
+     * AND on Orders Received (new orders awaiting confirm/reject).
+     * Staff sidebars get the live approval queue badge + a count of
+     * orders currently sitting with vendors. */
+    const badgeMap = useMemo(() => {
+        const m = {};
+        if (user?.role === 'vendor') {
+            const need = Number(myCounts?.draft || 0) + Number(myCounts?.rejected || 0);
+            if (need > 0) {
+                m['/vendor/products'] = {
+                    count:   need,
+                    tone:    'info',
+                    srLabel: `${need} product${need === 1 ? '' : 's'} need your attention`,
+                };
+            }
+            if (vendorOrdersPending > 0) {
+                m['/vendor/orders'] = {
+                    count:   vendorOrdersPending,
+                    tone:    'warn',
+                    srLabel: `${vendorOrdersPending} order${vendorOrdersPending === 1 ? '' : 's'} awaiting your action`,
+                };
+            }
+        } else {
+            if (pendingApproval > 0) {
+                m['/vendors/approval-queue'] = {
+                    count:   pendingApproval,
+                    tone:    'warn',
+                    srLabel: `${pendingApproval} pending approval${pendingApproval === 1 ? '' : 's'}`,
+                };
+            }
+            if (staffOrdersPending > 0) {
+                m['/vendors/orders'] = {
+                    count:   staffOrdersPending,
+                    tone:    'info',
+                    srLabel: `${staffOrdersPending} order${staffOrdersPending === 1 ? '' : 's'} awaiting vendor response`,
+                };
+            }
+        }
+        return m;
+    }, [
+        user?.role,
+        myCounts?.draft, myCounts?.rejected,
+        pendingApproval, vendorOrdersPending, staffOrdersPending,
+    ]);
+
+    const activeNav = useMemo(
+        () => withBadges(baseNav, badgeMap),
+        [baseNav, badgeMap],
+    );
+
     const routeGroups = useMemo(
         () => computeRouteOpen(activeNav, loc.pathname),
         [activeNav, loc.pathname],
@@ -344,6 +447,7 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
 
         if (n.type === 'item' || (!n.type && n.to)) {
             const Icon = n.icon;
+            const badge = normalizeBadge(n.badge);
             return (
                 <NavLink
                     key={n.to}
@@ -357,6 +461,13 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
                 >
                     {Icon && <Icon size={depth > 0 ? 14 : 16} />}
                     <span>{n.label}</span>
+                    {badge && (
+                        <SidebarNavBadge
+                            count={badge.count}
+                            tone={badge.tone}
+                            srLabel={badge.srLabel || `${badge.count} for ${n.label}`}
+                        />
+                    )}
                 </NavLink>
             );
         }
@@ -386,6 +497,16 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
                         aria-expanded={expanded || hasFlyout}>
                     {Icon && <Icon size={depth > 0 ? 14 : 16} />}
                     <span>{n.label}</span>
+                    {(() => {
+                        const groupBadge = normalizeBadge(n.badge);
+                        return groupBadge ? (
+                            <SidebarNavBadge
+                                count={groupBadge.count}
+                                tone={groupBadge.tone}
+                                srLabel={groupBadge.srLabel || `${groupBadge.count} for ${n.label}`}
+                            />
+                        ) : null;
+                    })()}
                     <span className="sb-chev">
                         {expanded ? <IconChevD size={depth > 0 ? 12 : 14}/> : <IconChevR size={depth > 0 ? 12 : 14}/>}
                     </span>

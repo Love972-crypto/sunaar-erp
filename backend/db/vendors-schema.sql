@@ -18,6 +18,13 @@
 -- ════════════════════════════════════════════════════════════════════════
 
 -- ─── ACCOUNTS  (vendor credentials + profile) ───────────────────────────
+-- `main_categories` is the set of canonical category slugs the vendor
+-- supplies. Values MUST come from the canonical four — kept identical to
+-- core.categories.main_category and sales.transactions._main_category so
+-- vendor / catalog / sales analytics all join cleanly on the same key:
+--     'gold-plain' | 'diamond-jewellery' | 'pjws' | 'others'
+-- Phase A (2026-05-26) migration aligned vendors.products.master_category
+-- to these same slugs; legacy 'diamond'/'antique' were rewritten.
 CREATE TABLE IF NOT EXISTS vendors.accounts (
     id               SERIAL PRIMARY KEY,
     vendor_name      VARCHAR(180) NOT NULL,
@@ -27,6 +34,7 @@ CREATE TABLE IF NOT EXISTS vendors.accounts (
     password_hash    VARCHAR(255) NOT NULL,
     is_active        BOOLEAN      NOT NULL DEFAULT TRUE,
     last_login_at    TIMESTAMPTZ,
+    main_categories  TEXT[]       NOT NULL DEFAULT ARRAY[]::TEXT[],
     -- Who created/edited this vendor (admin or employee actor)
     created_by_type  VARCHAR(10)  CHECK (created_by_type IN ('admin', 'employee')),
     created_by_id    INTEGER,
@@ -35,18 +43,25 @@ CREATE TABLE IF NOT EXISTS vendors.accounts (
     created_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
+-- Back-compat for pre-Phase-A databases that already have vendors.accounts.
+ALTER TABLE vendors.accounts
+    ADD COLUMN IF NOT EXISTS main_categories TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];
 CREATE INDEX IF NOT EXISTS idx_vendors_email_lc ON vendors.accounts (LOWER(email));
 CREATE INDEX IF NOT EXISTS idx_vendors_mobile   ON vendors.accounts (mobile);
 CREATE INDEX IF NOT EXISTS idx_vendors_active   ON vendors.accounts (is_active, created_at DESC);
 
 -- ─── PRODUCTS  (vendor-uploaded jewellery items) ────────────────────────
+-- master_category uses the four canonical slugs (aligned 2026-05-26 Phase A):
+--   'gold-plain' | 'diamond-jewellery' | 'pjws' | 'others'
+-- These match sales.transactions._main_category and core.categories.main_category
+-- so vendor catalog rows join cleanly to sales + stock analytics.
 CREATE TABLE IF NOT EXISTS vendors.products (
     id              SERIAL PRIMARY KEY,
     vendor_id       INTEGER       NOT NULL REFERENCES vendors.accounts(id) ON DELETE CASCADE,
     vendor_tag_id   VARCHAR(80)   NOT NULL,
     name            VARCHAR(180)  NOT NULL,
     master_category VARCHAR(20)   NOT NULL
-                    CHECK (master_category IN ('gold-plain', 'diamond', 'antique')),
+                    CHECK (master_category IN ('gold-plain', 'diamond-jewellery', 'pjws', 'others')),
     gross_weight    NUMERIC(12,3) NOT NULL CHECK (gross_weight > 0),
     net_weight      NUMERIC(12,3) NOT NULL CHECK (net_weight    > 0),
     diamond_carat   NUMERIC(12,3),
@@ -61,8 +76,8 @@ CREATE TABLE IF NOT EXISTS vendors.products (
     updated_at      TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
     UNIQUE (vendor_id, vendor_tag_id),
     CHECK (net_weight <= gross_weight),
-    -- Diamond products MUST have a carat value; non-diamond may leave it NULL
-    CHECK (master_category <> 'diamond' OR (diamond_carat IS NOT NULL AND diamond_carat > 0))
+    -- Diamond-jewellery products MUST have a carat value; non-diamond may leave it NULL
+    CHECK (master_category <> 'diamond-jewellery' OR (diamond_carat IS NOT NULL AND diamond_carat > 0))
 );
 CREATE INDEX IF NOT EXISTS idx_vp_vendor_status  ON vendors.products (vendor_id, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_vp_status_created ON vendors.products (status, created_at DESC);
@@ -129,18 +144,33 @@ BEGIN
 END $$;
 
 -- ─── PRODUCT PHOTOS  (multiple photos per product) ──────────────────────
--- Files stored at <UPLOAD_ROOT>/vendor-products/<vendor_id>/<product_id>/<file>.
--- `file_path` is RELATIVE so the upload root can move without DB updates.
+-- Photo BYTES live in `file_data` (BYTEA) — single source of truth, ships
+-- with every backup, identical on local + VPS. `file_path` is kept as a
+-- logical reference like `db/<vendor>/<product>/img-<N>.webp` for new
+-- rows (NOT a real disk path) and as the legacy relative path for old
+-- rows uploaded before the BYTEA migration. The serve route at
+-- /api/photos/:id reads `file_data` first and falls back to disk when
+-- `file_data IS NULL` (legacy rows that haven't been backfilled yet).
 CREATE TABLE IF NOT EXISTS vendors.product_photos (
-    id           SERIAL PRIMARY KEY,
-    product_id   INTEGER      NOT NULL REFERENCES vendors.products(id) ON DELETE CASCADE,
-    file_path    VARCHAR(500) NOT NULL,
-    mime_type    VARCHAR(60)  NOT NULL,
-    file_size    INTEGER      NOT NULL,
-    sort_order   INTEGER      NOT NULL DEFAULT 0,
-    created_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+    id              SERIAL PRIMARY KEY,
+    product_id      INTEGER      NOT NULL REFERENCES vendors.products(id) ON DELETE CASCADE,
+    file_path       VARCHAR(500) NOT NULL,                  -- logical ref (db/...) or legacy disk path
+    mime_type       VARCHAR(60)  NOT NULL,                  -- e.g. 'image/webp'
+    file_size       INTEGER      NOT NULL,                  -- legacy on-disk size (kept for back-compat)
+    sort_order      INTEGER      NOT NULL DEFAULT 0,
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    -- BYTEA storage (Phase: photos-to-DB, 2026-05-26):
+    file_data       BYTEA,                                  -- the actual image bytes (NULL on legacy rows)
+    file_size_bytes INTEGER                                 -- length of file_data (mirror of LENGTH(file_data))
 );
+-- ALTER fallbacks so existing DBs pick up the new columns idempotently.
+ALTER TABLE vendors.product_photos
+    ADD COLUMN IF NOT EXISTS file_data       BYTEA,
+    ADD COLUMN IF NOT EXISTS file_size_bytes INTEGER;
 CREATE INDEX IF NOT EXISTS idx_vpp_product ON vendors.product_photos (product_id, sort_order, id);
+-- Fast filter for "which rows still need backfilling from disk".
+CREATE INDEX IF NOT EXISTS idx_vpp_data_present
+    ON vendors.product_photos ((file_data IS NOT NULL));
 
 -- ─── ORDERS  (manager → vendor orders) ──────────────────────────────────
 CREATE TABLE IF NOT EXISTS vendors.orders (
@@ -257,3 +287,33 @@ CREATE TABLE IF NOT EXISTS vendors.bulk_upload_logs (
     created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_vbul_vendor ON vendors.bulk_upload_logs (vendor_id, created_at DESC);
+
+-- ─── PRODUCT STATUS HISTORY  (full audit trail per product) ───────────
+-- Mirrors vendors.order_status_history shape exactly. Every product
+-- transition (created, submitted, approved, rejected, deleted_by_staff,
+-- unpublished, restored, photo_added, photo_removed, edited) is
+-- recorded with the actor + an optional reason / metadata blob so the
+-- product timeline can be reconstructed without inferring from
+-- timestamps. Used by Phase 4 timeline UI and the admin review queue.
+CREATE TABLE IF NOT EXISTS vendors.product_status_history (
+    id              BIGSERIAL PRIMARY KEY,
+    product_id      INTEGER     NOT NULL REFERENCES vendors.products(id) ON DELETE CASCADE,
+    event_type      VARCHAR(30) NOT NULL,  -- 'created','submitted','approved','rejected','deleted_by_staff','unpublished','restored','photo_added','photo_removed','edited'
+    from_status     VARCHAR(20),
+    to_status       VARCHAR(20),
+    actor_type      VARCHAR(10) NOT NULL CHECK (actor_type IN ('admin','employee','vendor','system')),
+    actor_id        INTEGER,
+    actor_name      VARCHAR(180),
+    actor_role      VARCHAR(30),           -- 'super_admin'|'admin'|'inventory'|'vendor'|... — for richer UI
+    reason          TEXT,                  -- rejection/deletion reason
+    metadata_json   JSONB,                 -- e.g. {"photo_id":42}, {"field":"price","old":"100","new":"120"}
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_vpsh_product_time ON vendors.product_status_history (product_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_vpsh_event ON vendors.product_status_history (event_type, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_vpsh_actor ON vendors.product_status_history (actor_type, actor_id);
+
+-- Free-form admin remark stored on the product itself (kept in addition
+-- to the immutable history row above — convenient for "what was the
+-- most recent reason" lookups without joining history).
+ALTER TABLE vendors.products ADD COLUMN IF NOT EXISTS review_reason TEXT;

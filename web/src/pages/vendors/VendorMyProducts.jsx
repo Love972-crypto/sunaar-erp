@@ -1,39 +1,98 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { vendorProductApi } from '../../api/vendorProduct.api.js';
+import { masterApi } from '../../api/master.api.js';
 import {
-    AppButton, AppDropdown, AppInput, AppPagination,
+    AppButton, AppDropdown, AppInput, AppPagination, BulkActionBar,
     EntityActiveFilters, EntityEmptyState,
     EntityFilterPopover, EntityToolbar,
 } from '../../components/shared/index.js';
+import {
+    CATEGORY_OPTIONS as ALL_CATEGORY_OPTIONS,
+    buildVendorCategoryOptions, catLabel,
+} from '../../constants/categories.js';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
-import { IconPlus, IconSearch, IconRefresh, IconEdit, IconCheck, IconX, IconUpload, IconDownload, IconTrash } from '../../components/ui/Icons.jsx';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
+import {
+    IconPlus, IconSearch, IconRefresh, IconEdit, IconCheck, IconX,
+    IconUpload, IconDownload, IconTrash, IconSend, IconClock, IconReports,
+    IconRotate, IconChevR, IconEye, IconBox, IconShield,
+} from '../../components/ui/Icons.jsx';
 import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
+import { ProductActivityTimeline } from '../../components/vendor/ProductActivityTimeline.jsx';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
+import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { compactN, fullN } from '../../utils/numberFormat.js';
 
 const PER_PAGE = 24;
 
-/* Vendor's My Products: only Draft + Available are visible here.
-   Ordered products live on the Orders Received page — surfacing them
-   here would be duplicate noise. */
+/* Vendor's My Products spans the full approval pipeline now: draft →
+   submitted → approved → rejected. Ordered + cancelled live elsewhere. */
 const STATUS_OPTIONS = [
-    { value: 'draft',    label: 'Draft (hidden)' },
-    { value: 'approved', label: 'Available'      },
+    { value: 'draft',     label: 'Draft (hidden)'     },
+    { value: 'submitted', label: 'Awaiting review'    },
+    { value: 'approved',  label: 'Available'          },
+    { value: 'rejected',  label: 'Rejected — fix it'  },
 ];
 
-/* "Antique" is the canonical DB value but the showroom calls this
-   product line "PJWS Jewellery" — that's what the user sees everywhere
-   in the UI (dropdown labels, cards, drawers, bulk template). */
-const CATEGORY_OPTIONS = [
-    { value: 'gold-plain', label: 'Gold Plain'      },
-    { value: 'diamond',    label: 'Diamond'         },
-    { value: 'antique',    label: 'PJWS Jewellery'  },
+/* Status tab order at the top of the page. "all" is a synthetic value
+   that maps to "no status filter". Each tab now renders as a KPI card
+   (label · big count · hint · icon · accent borderTop) so the strip
+   reads like the dashboards instead of a flat tab bar. */
+const TABS = [
+    { key: 'all',       label: 'All Products',     tone: 'muted',   Icon: IconBox,     accent: 'var(--text-muted)', hint: 'Everything in your catalog' },
+    { key: 'draft',     label: 'Draft (Private)',  tone: 'gold',    Icon: IconReports, accent: 'var(--gold)',       hint: 'Private — only you see these' },
+    { key: 'submitted', label: 'Submitted',        tone: 'info',    Icon: IconClock,   accent: 'var(--sapphire)',   hint: 'Awaiting staff review' },
+    { key: 'approved',  label: 'Approved (Live)',  tone: 'success', Icon: IconCheck,   accent: 'var(--success)',    hint: 'Visible in company catalog' },
+    { key: 'rejected',  label: 'Rejected',         tone: 'danger',  Icon: IconShield,  accent: 'var(--danger)',     hint: 'Returned with feedback' },
 ];
+
+/* Per-tab empty-state copy. Keeps the UI honest about WHY the list is
+   empty (e.g. "no rejected items" should feel like good news, not a
+   void). */
+const EMPTY_BY_TAB = {
+    all: {
+        title: 'No products yet',
+        hint: 'Upload your first jewellery item to get it reviewed.',
+    },
+    draft: {
+        title: 'No drafts in progress',
+        hint: 'Your drafts will appear here. Click Add Product to create one.',
+    },
+    submitted: {
+        title: 'Nothing waiting for review',
+        hint: 'Submit drafts to start the approval process — staff will review and approve, or reject with a reason.',
+    },
+    approved: {
+        title: 'No approved products yet',
+        hint: 'Approved products will appear here. Submit your first draft to get started.',
+    },
+    rejected: {
+        title: 'Nothing rejected — great work!',
+        hint: 'Items returned for fixes will show up here so you can edit and resubmit.',
+    },
+};
+
+/* Map skip reasons from submitBulk → human copy. */
+const SKIP_REASONS = {
+    no_photo:       'no photo attached',
+    invalid_status: 'not in draft/rejected',
+    not_found:      'not found',
+    wrong_vendor:   'belongs to another vendor',
+};
+
+/* Master-category labels + canonical option list are imported from
+   the shared constants module — never duplicate them here. Phase B+D
+   migrated the legacy slugs ('diamond' → 'diamond-jewellery',
+   'antique' → 'pjws') to the canonical 4 used by the backend CHECK
+   constraint, master-name API, and admin VendorsList form. */
 
 const DIAMOND_COLOR_OPTIONS = ['D','E','F','G','H','I','J','K','L','M']
     .map((v) => ({ value: v, label: v }));
@@ -43,71 +102,135 @@ const DIAMOND_CLARITY_OPTIONS = ['FL','IF','VVS1','VVS2','VS1','VS2','SI1','SI2'
 
 const STATUS_DISPLAY = {
     draft:        'Draft',
+    submitted:    'Awaiting review',
     approved:     'Available',
+    rejected:     'Rejected',
     ordered:      'Ordered',
 };
 
 const STATUS_TONE = {
     draft:        'pill-muted',
+    submitted:    'pill-info',
     approved:     'pill-success',
+    rejected:     'pill-danger',
     ordered:      'pill-deep',
 };
 
-const catLabel = (v) => CATEGORY_OPTIONS.find((c) => c.value === v)?.label || v;
-
 export const VendorMyProducts = () => {
     const navigate = useNavigate();
+    const { user } = useAuth();
+    const [searchParams, setSearchParams] = useSearchParams();
+    /* Honour an incoming ?tab=draft|submitted|approved|rejected so the
+       dashboard CTA can deep-link straight to the relevant tab. */
+    const initialTab = useMemo(() => {
+        const t = searchParams.get('tab');
+        return TABS.some((x) => x.key === t) ? t : 'all';
+    }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     usePageHeaderSet({
         label: 'Vendor Portal',
         title: 'My Products',
-        tag: 'Manage what is visible in the showroom catalog. Drafts are private to you — once you mark a product Available, managers can order it. Ordered items live on the "Orders Received" page.',
+        tag: 'Build your catalog — save drafts, submit for staff review, and track what is live in the showroom. Rejected items get a reason so you can fix and resubmit.',
     });
 
-    const [data, setData]       = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } });
+    const [data, setData]       = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE }, counts: {} });
     const [busy, setBusy]       = useState(false);
     const [loadError, setLoadError] = useState('');
     const [q, setQ]             = useState('');
-    /* Default landing view shows ONLY Available products — drafts are
-       work-in-progress, only visible when filter is toggled. */
-    const [statusF, setStatusF] = useState(['approved']);
+    /* Tab is the single primary status filter at the top. "all" = no
+       status filter; otherwise we send [tab]. The popover "Status" filter
+       is left in place for power users who want to combine multiple. */
+    const [tab, setTab]         = useState(initialTab);
+    const [statusF, setStatusF] = useState([]);
     const [catF, setCatF]       = useState([]);
     const [page, setPage]       = useState(1);
     const [perPage, setPerPage] = useState(PER_PAGE);
     const [lightbox, setLightbox] = useState(null); // { url, alt }
-    const [busyId, setBusyId] = useState(null);     // for publish/unpublish on a card
+    const [busyId, setBusyId] = useState(null);     // for submit/unpublish on a card
     const [addOpen, setAddOpen] = useState(false);
     const [bulkOpen, setBulkOpen] = useState(false);
     const [bulkPhotosOpen, setBulkPhotosOpen] = useState(false);
     const [detailRow, setDetailRow] = useState(null); // open Details/Edit drawer
+    const [historyRow, setHistoryRow] = useState(null); // open Activity drawer
+    const [selected, setSelected] = useState(() => new Set()); // bulk-select set of ids
+    const [bulkSubmitting, setBulkSubmitting] = useState(false);
+    const [confirmBulk, setConfirmBulk] = useState(null);     // { ids } | null
+    const [confirmCancel, setConfirmCancel] = useState(null); // row pending unpublish-from-submitted
 
-    const load = async () => {
+    /* Vendor's allowed categories — driven by admin assignment in Phase B's
+       JWT payload (user.main_categories: string[] of canonical slugs).
+       Drives the Add/Edit category dropdown options + empty-state banner. */
+    const vendorAllowedSlugs = useMemo(
+        () => Array.isArray(user?.main_categories) ? user.main_categories : [],
+        [user],
+    );
+    const vendorAllowedCategories = useMemo(
+        () => buildVendorCategoryOptions(vendorAllowedSlugs),
+        [vendorAllowedSlugs],
+    );
+    const hasNoCategories = vendorAllowedSlugs.length === 0;
+
+    /* Effective status filter sent to API = tab + popover filters merged.
+       "all" tab means rely solely on popover. */
+    const effectiveStatusF = useMemo(() => {
+        if (tab === 'all') return statusF;
+        if (statusF.length) return Array.from(new Set([tab, ...statusF]));
+        return [tab];
+    }, [tab, statusF]);
+
+    const load = useCallback(async (pageOverride) => {
         setBusy(true); setLoadError('');
         try {
             const res = await vendorProductApi.listMine({
-                q, status: statusF, master_category: catF, page, perPage,
+                q, status: effectiveStatusF, master_category: catF,
+                page: pageOverride ?? page, perPage,
             });
             setData(res);
         } catch (err) {
             const m = getApiErrorMessage(err, 'Could not load your products.');
             setLoadError(m); toast.error(m);
         } finally { setBusy(false); }
-    };
+    }, [q, effectiveStatusF, catF, page, perPage]);
 
-    useEffect(() => { load(); /* eslint-disable-line */ }, [q, statusF, catF, page, perPage]);
+    useEffect(() => { load(); /* eslint-disable-line */ }, [q, tab, statusF, catF, page, perPage]);
 
     /* Auto-reload when the tab regains focus — picks up changes made
        in another tab or after returning from a drawer. */
     useAutoRefresh(load);
 
-    const onQuickPublish = async (row) => {
+    /* Live updates — silent refetch + toast on events for this vendor. */
+    const myVendorId = user?.account_type === 'vendor' ? user?.id : null;
+    useRealTimeEvents([
+        'product.approved',
+        'product.rejected',
+        'product.deleted_by_staff',
+        'product.bulk.approved',
+        'product.bulk.rejected',
+        'product.bulk.deleted',
+    ], (event) => {
+        const p = event?.payload || {};
+        const byV = p.by_vendor || {};
+        const matchesMine =
+            (p.vendor_id != null && Number(p.vendor_id) === Number(myVendorId)) ||
+            (myVendorId != null && Object.keys(byV).map(String).includes(String(myVendorId)));
+        if (!myVendorId || !matchesMine) return;
+        load();
+        const single = ({
+            'product.approved':         'A product was approved.',
+            'product.rejected':         'A product was rejected — check the reason.',
+            'product.deleted_by_staff': 'Admin removed one of your products.',
+        })[event.type];
+        if (single) toast.success(single, { duration: 5000 });
+    });
+
+    const onQuickSubmit = async (row) => {
         setBusyId(row.id);
         try {
-            await vendorProductApi.publish(row.id);
-            toast.success(`"${row.name}" is now in the catalog.`);
+            await vendorProductApi.submit(row.id);
+            toast.success(`"${row.name}" submitted for approval.`);
             load();
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Publish failed.'));
+            toast.error(getApiErrorMessage(err, 'Submit failed.'));
         } finally { setBusyId(null); }
     };
 
@@ -123,10 +246,15 @@ export const VendorMyProducts = () => {
     };
 
     const rows = data.data || [];
-    const hasFilters = q.trim() || statusF.length || catF.length;
+    const counts = data.counts || {};
+    const hasFilters = q.trim() || statusF.length || catF.length || tab !== 'all';
     const showSkeleton = busy && rows.length === 0 && !loadError;
     const showError    = !!loadError && rows.length === 0;
     const showEmpty    = !busy && !showError && rows.length === 0;
+
+    /* Clear selection when filters or pagination change — selected ids
+       may no longer be on the current page. */
+    useEffect(() => { setSelected(new Set()); }, [tab, q, statusF, catF, page]);
 
     const filterGroups = useMemo(() => [
         {
@@ -136,13 +264,168 @@ export const VendorMyProducts = () => {
         },
         {
             key: 'master_category', label: 'Category', shortLabel: 'Category',
-            options: CATEGORY_OPTIONS, selected: catF,
+            options: ALL_CATEGORY_OPTIONS, selected: catF,
             onChange: (next) => { setPage(1); setCatF(next); },
         },
     ], [statusF, catF]);
 
+    /* Bulk-select helpers. */
+    const toggleSelect = (id) => setSelected((cur) => {
+        const next = new Set(cur);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        return next;
+    });
+
+    const selectablePageIds = useMemo(
+        () => rows.filter((r) => r.status === 'draft' || r.status === 'rejected').map((r) => r.id),
+        [rows],
+    );
+
+    const selectAllOnPage = () => setSelected(new Set(selectablePageIds));
+
+    const selectedRows = useMemo(
+        () => rows.filter((r) => selected.has(r.id)),
+        [rows, selected],
+    );
+
+    const selectedIsValidForBulkSubmit = selectedRows.length > 0
+        && selectedRows.every((r) => r.status === 'draft' || r.status === 'rejected');
+
+    const selectedAllHavePhoto = selectedRows.every((r) => r.primary_photo_url);
+
+    const submitBulkNow = async () => {
+        const ids = Array.from(selected);
+        if (!ids.length) return;
+        setBulkSubmitting(true);
+        try {
+            const res = await vendorProductApi.submitBulk(ids);
+            const submittedN = (res?.submitted || []).length;
+            const skipped    = res?.skipped || [];
+            if (submittedN && !skipped.length) {
+                toast.success(`Submitted ${submittedN} product${submittedN === 1 ? '' : 's'} for approval.`);
+            } else if (submittedN && skipped.length) {
+                const reasonGroups = skipped.reduce((acc, s) => {
+                    const reason = SKIP_REASONS[s.reason] || s.reason;
+                    acc[reason] = (acc[reason] || 0) + 1;
+                    return acc;
+                }, {});
+                const summary = Object.entries(reasonGroups)
+                    .map(([r, n]) => `${n} ${r}`).join('; ');
+                toast.success(
+                    `${submittedN} submitted, ${skipped.length} skipped (${summary}).`,
+                    { duration: 6000 },
+                );
+            } else if (!submittedN && skipped.length) {
+                toast.error(`Nothing was submitted — ${skipped.length} skipped.`);
+            }
+            setSelected(new Set());
+            setConfirmBulk(null);
+            load();
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Bulk submit failed.'));
+        } finally { setBulkSubmitting(false); }
+    };
+
+    const cancelSubmissionNow = async () => {
+        const row = confirmCancel;
+        if (!row) return;
+        setBusyId(row.id);
+        try {
+            await vendorProductApi.unpublish(row.id);
+            toast.success(`"${row.name}" moved back to draft.`);
+            setConfirmCancel(null);
+            load();
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Could not cancel submission.'));
+        } finally { setBusyId(null); }
+    };
+
+    /* Disabled-reason copy for the bulk submit action. */
+    const bulkBlockedReason = (() => {
+        if (!selectedRows.length) return '';
+        if (!selectedIsValidForBulkSubmit)
+            return 'Only draft or rejected products can be submitted in bulk.';
+        if (!selectedAllHavePhoto)
+            return 'One or more selected products are missing a photo.';
+        return '';
+    })();
+
     return (
         <div className="page">
+            {/* No-categories banner — vendor cannot create products until
+                admin assigns at least one main category. Stays visible
+                until the assignment lands (next /me refresh). */}
+            {hasNoCategories && (
+                <div
+                    role="alert"
+                    style={{
+                        margin: '0 0 var(--space-3, 12px)',
+                        padding: '10px 14px',
+                        borderRadius: 10,
+                        background: 'var(--bg-warning-soft, rgba(200, 161, 90, 0.12))',
+                        border: '1px solid var(--gold, #c8a15a)',
+                        color: 'var(--text)',
+                        fontSize: 13,
+                        lineHeight: 1.5,
+                    }}
+                >
+                    <strong>No product categories assigned yet.</strong>{' '}
+                    Your account doesn&apos;t have any main categories assigned.
+                    Contact your administrator to assign categories before you
+                    can add or upload products.
+                </div>
+            )}
+
+            {/* Status filter strip — KPI-card pattern. Each tile shows the
+                tab label (smallcaps), the live count, a one-line hint, an
+                accent borderTop in status colour, and an icon on the right.
+                Active tile gets a gold tint + inset ring. Clickable filter
+                contract is unchanged — onClick still calls setTab(). */}
+            <section
+                className="kpi-grid kpi-filter-strip"
+                role="tablist"
+                aria-label="Filter by status"
+            >
+                {TABS.map((t) => {
+                    const n = t.key === 'all'
+                        ? (Number(counts.draft || 0) + Number(counts.submitted || 0)
+                            + Number(counts.approved || 0) + Number(counts.rejected || 0))
+                        : Number(counts[t.key] || 0);
+                    const active = tab === t.key;
+                    const Icon = t.Icon;
+                    return (
+                        <button
+                            key={t.key}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            aria-pressed={active}
+                            data-tone={t.tone}
+                            className={`kpi-card kpi-card--clickable${active ? ' is-active' : ''}`}
+                            style={t.accent ? { borderTop: `2px solid ${t.accent}` } : undefined}
+                            onClick={() => {
+                                setPage(1);
+                                setTab(t.key);
+                                if (searchParams.get('tab')) {
+                                    const next = new URLSearchParams(searchParams);
+                                    next.delete('tab');
+                                    setSearchParams(next, { replace: true });
+                                }
+                            }}
+                        >
+                            <div className="label">{t.label}</div>
+                            <div className="value" title={fullN(n)}>{compactN(n)}</div>
+                            <p className="hint">{t.hint}</p>
+                            {Icon && (
+                                <span className="sales-kpi-icon" aria-hidden>
+                                    <Icon />
+                                </span>
+                            )}
+                        </button>
+                    );
+                })}
+            </section>
+
             <EntityToolbar
                 search={(
                     <AppInput
@@ -156,7 +439,7 @@ export const VendorMyProducts = () => {
                     <>
                         <EntityFilterPopover
                             title="Filter products"
-                            triggerLabel="Filters"
+                            triggerLabel="More filters"
                             sections={filterGroups}
                         />
                         <AppButton
@@ -164,6 +447,10 @@ export const VendorMyProducts = () => {
                             size="sm"
                             icon={<IconUpload size={13} />}
                             onClick={() => setBulkOpen(true)}
+                            disabled={hasNoCategories}
+                            title={hasNoCategories
+                                ? 'Admin must assign at least one category first.'
+                                : undefined}
                         >
                             Bulk Upload
                         </AppButton>
@@ -172,7 +459,10 @@ export const VendorMyProducts = () => {
                             size="sm"
                             icon={<IconUpload size={13} />}
                             onClick={() => setBulkPhotosOpen(true)}
-                            title="Upload many photos at once — filename should match Design Code"
+                            title={hasNoCategories
+                                ? 'Admin must assign at least one category first.'
+                                : 'Upload many photos at once — filename should match Design Code'}
+                            disabled={hasNoCategories}
                         >
                             Bulk Photos
                         </AppButton>
@@ -181,6 +471,10 @@ export const VendorMyProducts = () => {
                             size="sm"
                             icon={<IconPlus size={13} />}
                             onClick={() => setAddOpen(true)}
+                            disabled={hasNoCategories}
+                            title={hasNoCategories
+                                ? 'Admin must assign at least one category first.'
+                                : undefined}
                         >
                             Add Product
                         </AppButton>
@@ -191,13 +485,24 @@ export const VendorMyProducts = () => {
 
             <div className="entity-list-wrap">
                 {showSkeleton && (
-                    <div className="vp-grid" aria-hidden>
+                    <div className="vp-grid" aria-hidden aria-busy="true">
                         {Array.from({ length: 8 }).map((_, i) => (
-                            <div key={i} className="vp-card" style={{ minHeight: 340 }}>
-                                <div
-                                    className="vp-card__photo"
-                                    style={{ background: 'linear-gradient(120deg, var(--bg-soft), var(--surface), var(--bg-soft))' }}
-                                />
+                            <div key={i} className="vp-card vp-card--skeleton">
+                                <div className="vp-card__photo vp-card__photo--skeleton" />
+                                <div className="vp-card__body">
+                                    <div className="sk-line" style={{ width: '78%', height: 14 }} />
+                                    <div className="sk-line" style={{ width: '52%', height: 11 }} />
+                                    <div style={{ marginTop: 6 }}>
+                                        <span className="sk-chip" />
+                                    </div>
+                                    <div className="sk-footer">
+                                        <div style={{ display: 'inline-flex', gap: 4 }}>
+                                            <span className="sk-icon" />
+                                            <span className="sk-icon" />
+                                        </div>
+                                        <span className="sk-btn" />
+                                    </div>
+                                </div>
                             </div>
                         ))}
                     </div>
@@ -207,48 +512,77 @@ export const VendorMyProducts = () => {
                         title="Could not load your products"
                         hint={loadError}
                         action={(
-                            <AppButton variant="secondary" size="sm" icon={<IconRefresh size={13} />} onClick={load}>
+                            <AppButton variant="secondary" size="sm" icon={<IconRefresh size={13} />} onClick={() => load()}>
                                 Retry
                             </AppButton>
                         )}
                     />
                 )}
-                {showEmpty && (
-                    <EntityEmptyState
-                        title={hasFilters ? 'No products match your filters' : 'No products yet'}
-                        hint={hasFilters
-                            ? 'Try a shorter search term or clear one of the filters above.'
-                            : 'Upload your first jewellery item to get it reviewed.'}
-                        action={!hasFilters ? (
-                            <AppButton
-                                variant="primary"
-                                size="sm"
-                                icon={<IconPlus size={13} />}
-                                onClick={() => setAddOpen(true)}
-                            >
-                                Add Product
-                            </AppButton>
-                        ) : null}
-                    />
-                )}
+                {showEmpty && (() => {
+                    /* Filtered-empty wins over tab-empty so the vendor
+                       knows the message reflects their current filters. */
+                    const filteredCopy = {
+                        title: 'No products match your filters',
+                        hint: 'Try a shorter search term or clear one of the filters above.',
+                    };
+                    const copy = hasFilters
+                        ? filteredCopy
+                        : (EMPTY_BY_TAB[tab] || EMPTY_BY_TAB.all);
+                    /* Add-Product CTA only when the empty state is "no items"
+                       (not a filtered miss) AND the vendor can create. The
+                       draft tab gets it inline; other tabs surface a
+                       Submit-related nudge through the hint. */
+                    const showAddCta = !hasFilters && !hasNoCategories
+                        && (tab === 'all' || tab === 'draft' || tab === 'approved');
+                    return (
+                        <EntityEmptyState
+                            title={copy.title}
+                            hint={copy.hint}
+                            action={showAddCta ? (
+                                <AppButton
+                                    variant="primary"
+                                    size="sm"
+                                    icon={<IconPlus size={13} />}
+                                    onClick={() => setAddOpen(true)}
+                                >
+                                    Add Product
+                                </AppButton>
+                            ) : null}
+                        />
+                    );
+                })()}
                 {rows.length > 0 && (
-                    <div className={`vp-grid${busy ? ' is-busy' : ''}`} role="list" aria-busy={busy || undefined}>
-                        {rows.map((row) => (
-                            <ProductCard
-                                key={row.id}
-                                row={row}
-                                busy={busyId === row.id}
-                                onEdit={() => setDetailRow(row)}
-                                onPublish={() => onQuickPublish(row)}
-                                onUnpublish={() => onQuickUnpublish(row)}
-                                onZoom={() => row.primary_photo_url && setLightbox({
-                                    url: row.primary_photo_url,
-                                    alt: row.name,
-                                    caption: `${row.name} · ${row.vendor_tag_id}`,
-                                })}
-                            />
-                        ))}
-                    </div>
+                    <motion.div
+                        layout
+                        className={`vp-grid${busy ? ' is-busy' : ''}`}
+                        role="list"
+                        aria-busy={busy || undefined}
+                        /* `tab` is part of the key so a tab switch animates as a
+                           fresh entry rather than a re-layout of the previous set. */
+                        key={`grid-${tab}`}
+                    >
+                        <AnimatePresence initial={false} mode="popLayout">
+                            {rows.map((row) => (
+                                <ProductCard
+                                    key={row.id}
+                                    row={row}
+                                    busy={busyId === row.id}
+                                    selected={selected.has(row.id)}
+                                    onToggleSelect={() => toggleSelect(row.id)}
+                                    onEdit={() => setDetailRow(row)}
+                                    onHistory={() => setHistoryRow(row)}
+                                    onSubmit={() => onQuickSubmit(row)}
+                                    onUnpublish={() => onQuickUnpublish(row)}
+                                    onCancelSubmission={() => setConfirmCancel(row)}
+                                    onZoom={() => row.primary_photo_url && setLightbox({
+                                        url: row.primary_photo_url,
+                                        alt: row.name,
+                                        caption: `${row.name} · ${row.vendor_tag_id}`,
+                                    })}
+                                />
+                            ))}
+                        </AnimatePresence>
+                    </motion.div>
                 )}
                 {rows.length > 0 && data.pagination.total > 0 && (
                     <AppPagination
@@ -262,6 +596,39 @@ export const VendorMyProducts = () => {
                 )}
             </div>
 
+            <BulkActionBar
+                selected={selected}
+                totalAvailable={rows.length}
+                onClear={() => setSelected(new Set())}
+                actions={[
+                    {
+                        key: 'submit',
+                        label: `Submit ${selected.size} for approval`,
+                        icon: <IconSend size={13} />,
+                        variant: 'primary',
+                        onClick: () => setConfirmBulk({ ids: Array.from(selected) }),
+                        disabled: !selectedIsValidForBulkSubmit || !selectedAllHavePhoto || bulkSubmitting,
+                        loading: bulkSubmitting,
+                        title: bulkBlockedReason || `Submit ${selected.size} for staff approval`,
+                    },
+                ]}
+            >
+                <div className="vp-bulk-links">
+                    {selectablePageIds.length > selected.size && (
+                        <button
+                            type="button"
+                            className="vp-bulk-link"
+                            onClick={selectAllOnPage}
+                        >
+                            Select all submittable in this tab ({selectablePageIds.length})
+                        </button>
+                    )}
+                    {bulkBlockedReason && (
+                        <span className="vp-bulk-warning">{bulkBlockedReason}</span>
+                    )}
+                </div>
+            </BulkActionBar>
+
             <PhotoLightbox
                 open={!!lightbox}
                 onClose={() => setLightbox(null)}
@@ -273,6 +640,7 @@ export const VendorMyProducts = () => {
             <AddProductDrawer
                 open={addOpen}
                 onClose={() => setAddOpen(false)}
+                allowedCategories={vendorAllowedCategories}
                 onCreated={() => {
                     /* Photos uploaded inline — just close + refresh. The new
                        draft card will appear ready to "Make available". */
@@ -284,6 +652,7 @@ export const VendorMyProducts = () => {
             <BulkUploadDialog
                 open={bulkOpen}
                 onClose={() => setBulkOpen(false)}
+                allowedCategories={vendorAllowedCategories}
                 onImported={() => { setBulkOpen(false); load(); }}
             />
 
@@ -301,34 +670,142 @@ export const VendorMyProducts = () => {
                 <VendorProductDetailDrawer
                     key={detailRow.id}
                     row={detailRow}
+                    allowedCategories={vendorAllowedCategories}
                     onClose={() => { setDetailRow(null); setLightbox(null); }}
                     onSaved={() => load()}
                     onOpenPhoto={(url, alt, caption) => setLightbox({ url, alt, caption })}
                 />
             )}
+
+            {/* Activity drawer — vertical timeline for one product. */}
+            <FormDrawer
+                open={!!historyRow}
+                onClose={() => setHistoryRow(null)}
+                title={historyRow ? `Activity — ${historyRow.name}` : 'Activity'}
+                sub={historyRow ? historyRow.vendor_tag_id : ''}
+                width={520}
+            >
+                {historyRow && (
+                    <ProductActivityTimeline productId={historyRow.id} maxHeight="68vh" />
+                )}
+            </FormDrawer>
+
+            {/* Confirm bulk submit. */}
+            <ConfirmDialog
+                open={!!confirmBulk}
+                title={`Submit ${confirmBulk?.ids?.length || 0} products for approval?`}
+                message="They will move to the Submitted tab. Inventory staff will review and approve — or reject with a reason."
+                confirmLabel="Submit all"
+                cancelLabel="Cancel"
+                tone="primary"
+                busy={bulkSubmitting}
+                onCancel={() => !bulkSubmitting && setConfirmBulk(null)}
+                onConfirm={submitBulkNow}
+            />
+
+            {/* Confirm "cancel submission" — moves submitted item back to draft. */}
+            <ConfirmDialog
+                open={!!confirmCancel}
+                title="Cancel this submission?"
+                message={confirmCancel
+                    ? `"${confirmCancel.name}" will move back to Draft. You can resubmit any time.`
+                    : ''}
+                confirmLabel="Move to draft"
+                cancelLabel="Keep waiting"
+                tone="primary"
+                busy={busyId === confirmCancel?.id}
+                onCancel={() => busyId !== confirmCancel?.id && setConfirmCancel(null)}
+                onConfirm={cancelSubmissionNow}
+            />
         </div>
     );
 };
 
 /* ─── ProductCard ─────────────────────────────────────────────────────
-   Photo-first card used in the vendor's "My Products" grid. Click the
-   photo to zoom; Edit / Publish / Unpublish actions are on the card.
-   Status badge floats over the photo so it's visible at a glance even
-   in a dense grid. */
-const ProductCard = ({ row, busy, onEdit, onPublish, onUnpublish, onZoom }) => {
+   Photo-first card used in the vendor's "My Products" grid. The whole
+   card is the click target for opening the Details/Edit drawer.
+   - Photo (1:1, 260px+ on wide grids) zooms on click — falls through
+     to "open details" when there is no photo.
+   - Status pill OVERLAYS the top-right of the photo (glass backdrop).
+   - Bulk-select checkbox sits top-left of the photo.
+   - Footer toolbar: ONE status-aware primary action on the right, a
+     tray of icon-only ghost buttons (Activity / Details) on the left.
+   - Rejection reason shows inline in danger-soft so the vendor knows
+     what to fix without opening the drawer. */
+const ProductCard = ({
+    row, busy, selected, onToggleSelect, onEdit, onHistory,
+    onSubmit, onUnpublish, onCancelSubmission, onZoom,
+}) => {
     const statusLabel = STATUS_DISPLAY[row.status] || row.status;
     const tone = STATUS_TONE[row.status] || 'pill-muted';
+    const noPhoto = !row.primary_photo_url;
+    const rejectReason = row.review_reason || row.status_reason;
+
+    /* Card-level click → open Details. Photo & footer controls stop
+       propagation so they don't double-fire. Keyboard: Enter / Space
+       on the card also opens details. */
+    const openDetails = () => onEdit?.();
+    const onCardKey = (e) => {
+        if (e.target !== e.currentTarget) return; // ignore bubbled keys
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openDetails();
+        }
+    };
+
     return (
-        <article className="vp-card" role="listitem">
+        <motion.article
+            layout
+            data-motion="true"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.18 } }}
+            transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
+            className={`vp-card is-clickable${selected ? ' is-selected' : ''}`}
+            role="listitem"
+            tabIndex={0}
+            onClick={openDetails}
+            onKeyDown={onCardKey}
+            aria-label={`Open ${row.name || 'product'} details`}
+        >
             <div
                 className="vp-card__photo"
-                onClick={row.primary_photo_url ? onZoom : undefined}
-                style={{ cursor: row.primary_photo_url ? 'zoom-in' : 'default' }}
+                onClick={(e) => {
+                    e.stopPropagation();
+                    if (row.primary_photo_url) onZoom?.();
+                    else openDetails();
+                }}
+                style={{ cursor: row.primary_photo_url ? 'zoom-in' : 'pointer' }}
             >
-                <SafeProductImg src={row.primary_photo_url} alt={row.name}
-                                className="vp-card__photo-img"
-                                placeholderText="No photo" />
-                {/* Make the placeholder feel like a card-photo spot */}
+                {noPhoto ? (
+                    <div className="vp-card__photo-empty" aria-label="No photo uploaded">
+                        <span>No photo</span>
+                    </div>
+                ) : (
+                    <SafeProductImg
+                        src={row.primary_photo_url}
+                        alt={row.name}
+                        className="vp-card__photo-img"
+                        placeholderText="No photo"
+                    />
+                )}
+                {/* Bulk-select checkbox — top-left so it doesn't fight the
+                    status pill on the right. Stops propagation so toggling
+                    never opens the lightbox or the details drawer. */}
+                <label
+                    className="vp-card__check"
+                    onClick={(e) => e.stopPropagation()}
+                    title="Select for bulk action"
+                >
+                    <input
+                        type="checkbox"
+                        checked={!!selected}
+                        onChange={onToggleSelect}
+                        aria-label={`Select ${row.name}`}
+                    />
+                </label>
+                {/* Status pill — overlays top-right corner with a glass
+                    backdrop so it stays legible over any image. */}
                 <span className={`vp-card__status pill ${tone}`}>{statusLabel}</span>
             </div>
             <div className="vp-card__body">
@@ -340,7 +817,7 @@ const ProductCard = ({ row, busy, onEdit, onPublish, onUnpublish, onZoom }) => {
                     <span>{catLabel(row.master_category)}</span>
                     <span>·</span>
                     <span>Net {Number(row.net_weight).toFixed(2)} g</span>
-                    {row.master_category === 'diamond' && row.diamond_carat && (
+                    {row.master_category === 'diamond-jewellery' && row.diamond_carat && (
                         <>
                             <span>·</span>
                             <span>{Number(row.diamond_carat).toFixed(2)} ct</span>
@@ -352,45 +829,95 @@ const ProductCard = ({ row, busy, onEdit, onPublish, onUnpublish, onZoom }) => {
                         {row.stock_pcs ?? 1} pcs in stock
                     </span>
                 </div>
-                {row.status === 'rejected' && row.status_reason && (
-                    <div className="vp-card__reason" title={row.status_reason}>
-                        ⚠ {row.status_reason}
+                {row.status === 'rejected' && rejectReason && (
+                    <div className="vp-card__reason" title={rejectReason}>
+                        <strong>Rejected</strong> — {rejectReason}
                     </div>
                 )}
-                <div className="vp-card__actions">
-                    {/* "Details" opens the drawer for both view + edit + photo
-                       management. Available on every card so vendor can always
-                       inspect / update stock / replace photos. */}
-                    <AppButton variant="ghost" size="sm" icon={<IconEdit size={12} />} onClick={onEdit}>
-                        Details
-                    </AppButton>
-                    {row.status === 'draft' && (
-                        <AppButton
-                            variant="primary"
-                            size="sm"
-                            icon={<IconCheck size={12} />}
-                            loading={busy}
-                            onClick={onPublish}
-                            disabled={!row.primary_photo_url}
-                            title={!row.primary_photo_url ? 'Add a photo first' : 'Make this product visible in the catalog'}
+                <div
+                    className="vp-card__actions"
+                    onClick={(e) => e.stopPropagation()}
+                >
+                    {/* Icon-only tray on the left — quiet secondary actions
+                        (Activity / Details). Card body click also opens
+                        Details so these are belt-and-suspenders. */}
+                    <div className="vp-card__actions-tray">
+                        <button
+                            type="button"
+                            className="vp-card__icon-btn"
+                            onClick={onHistory}
+                            title="View activity timeline"
+                            aria-label="View activity"
                         >
-                            Make available
-                        </AppButton>
-                    )}
-                    {row.status === 'approved' && (
-                        <AppButton
-                            variant="ghost"
-                            size="sm"
-                            loading={busy}
-                            onClick={onUnpublish}
-                            title="Hide from catalog and move back to drafts"
+                            <IconClock size={14} />
+                        </button>
+                        <button
+                            type="button"
+                            className="vp-card__icon-btn"
+                            onClick={onEdit}
+                            title="Open details"
+                            aria-label="Open details"
                         >
-                            Mark unavailable
-                        </AppButton>
-                    )}
+                            <IconEye size={14} />
+                        </button>
+                    </div>
+                    <div className="vp-card__actions-primary">
+                        {/* Status-aware PRIMARY action — exactly one per card. */}
+                        {row.status === 'draft' && (
+                            <AppButton
+                                variant="primary"
+                                size="sm"
+                                icon={<IconSend size={12} />}
+                                loading={busy}
+                                onClick={onSubmit}
+                                disabled={noPhoto}
+                                title={noPhoto ? 'Add a photo first' : 'Send to staff for approval'}
+                            >
+                                Submit for approval
+                            </AppButton>
+                        )}
+                        {row.status === 'submitted' && (
+                            <AppButton
+                                variant="secondary"
+                                size="sm"
+                                icon={<IconRotate size={12} />}
+                                loading={busy}
+                                onClick={onCancelSubmission}
+                                title="Pull this back to draft so you can edit"
+                            >
+                                Cancel submission
+                            </AppButton>
+                        )}
+                        {row.status === 'approved' && (
+                            <AppButton
+                                variant="secondary"
+                                size="sm"
+                                icon={<IconX size={12} />}
+                                loading={busy}
+                                onClick={onUnpublish}
+                                title="Pull back from catalog and move to drafts"
+                            >
+                                Make unavailable
+                            </AppButton>
+                        )}
+                        {row.status === 'rejected' && (
+                            <AppButton
+                                variant="primary"
+                                size="sm"
+                                icon={<IconEdit size={12} />}
+                                onClick={onEdit}
+                                title="Edit and resubmit for approval"
+                            >
+                                Edit &amp; resubmit
+                            </AppButton>
+                        )}
+                        {/* No primary action for `ordered` etc. — the icon
+                            chevron implies the drawer is still reachable. */}
+                        <IconChevR size={14} aria-hidden style={{ color: 'var(--text-muted)' }} />
+                    </div>
                 </div>
             </div>
-        </article>
+        </motion.article>
     );
 };
 
@@ -399,7 +926,7 @@ const ProductCard = ({ row, busy, onEdit, onPublish, onUnpublish, onZoom }) => {
    in view mode; "Edit" toggles inline editing of all spec fields.
    Photos can be added or removed any time (editing or not). Footer
    carries Publish / Unpublish actions when applicable. */
-const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
+const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSaved, onOpenPhoto }) => {
     const [detail, setDetail] = useState(null);
     const [loading, setLoading] = useState(false);
     const [editing, setEditing] = useState(false);
@@ -409,6 +936,11 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
     const [saving, setSaving] = useState(false);
     const [uploading, setUploading] = useState(false);
     const [actBusy, setActBusy] = useState(null);  // 'publish' | 'unpublish'
+    /* Server-side validation errors keyed by field (name | master_category). */
+    const [serverErrors, setServerErrors] = useState({});
+    /* Per-category master-name cache lives INSIDE MasterProductNameField
+       (useRef) — keeping it out of parent state avoids the re-render loop
+       that previously pinned the dropdown on "Loading master list…". */
     const open = !!row;
 
     const reload = async () => {
@@ -420,7 +952,7 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
             setForm({
                 name:            data.name || '',
                 vendor_tag_id:   data.vendor_tag_id || '',
-                master_category: data.master_category || 'gold-plain',
+                master_category: data.master_category || '',
                 gross_weight:    data.gross_weight != null ? String(data.gross_weight) : '',
                 net_weight:      data.net_weight   != null ? String(data.net_weight)   : '',
                 diamond_carat:   data.diamond_carat!= null ? String(data.diamond_carat): '',
@@ -476,8 +1008,8 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
                 await vendorProductApi.updateStock(row.id, Number(form.stock_pcs));
                 toast.success('Stock updated.');
             } else {
-                const isDiamond = form.master_category === 'diamond';
-                const isAntique = form.master_category === 'antique';
+                const isDiamond = form.master_category === 'diamond-jewellery';
+                const isPjws    = form.master_category === 'pjws';
                 const payload = {
                     name: form.name.trim(),
                     vendor_tag_id: form.vendor_tag_id.trim(),
@@ -490,16 +1022,24 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
                     diamond_clarity:    isDiamond && form.diamond_clarity    ? form.diamond_clarity : null,
                     diamond_pcs:        isDiamond && form.diamond_pcs        ? Number(form.diamond_pcs) : null,
                     color_stones_carat: isDiamond && form.color_stones_carat ? Number(form.color_stones_carat) : null,
-                    stone_weight:       isAntique && form.stone_weight       ? Number(form.stone_weight): null,
+                    stone_weight:       isPjws    && form.stone_weight       ? Number(form.stone_weight): null,
                 };
                 await vendorProductApi.update(row.id, payload);
                 toast.success('Saved.');
             }
             setEditing(false);
+            setServerErrors({});
             await reload();
             onSaved?.();
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Save failed.'));
+            const msg = getApiErrorMessage(err, 'Save failed.');
+            /* Phase B error shapes — surface the relevant field inline so
+               the vendor can fix without reading toast copy carefully. */
+            const next = {};
+            if (/not in the master list/i.test(msg)) next.name = msg;
+            else if (/main category .* is not allowed/i.test(msg)) next.master_category = msg;
+            setServerErrors(next);
+            toast.error(msg);
         } finally { setSaving(false); }
     };
 
@@ -534,12 +1074,12 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
     const onPublish = async () => {
         setActBusy('publish');
         try {
-            await vendorProductApi.publish(row.id);
-            toast.success('Published.');
+            await vendorProductApi.submit(row.id);
+            toast.success('Submitted for approval.');
             onSaved?.();
             onClose?.();
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Publish failed.'));
+            toast.error(getApiErrorMessage(err, 'Submit failed.'));
         } finally { setActBusy(null); }
     };
 
@@ -568,7 +1108,7 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
             onClose={() => !saving && !uploading && onClose?.()}
             title={row?.name || 'Product'}
             sub={detail ? `${row.vendor_tag_id} · ${catLabel(row.master_category)}` : 'Loading…'}
-            width={620}
+            width={680}
             footer={detail ? (
                 <div className="vp-drawer-foot">
                     <div className="vp-drawer-foot__meta">
@@ -598,11 +1138,16 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
                                 </AppButton>
                             </>
                         )}
-                        {!editing && detail.status === 'draft' && photos.length > 0 && (
-                            <AppButton variant="primary" size="md" icon={<IconCheck size={13} />}
+                        {!editing && (detail.status === 'draft' || detail.status === 'rejected') && photos.length > 0 && (
+                            <AppButton variant="primary" size="md" icon={<IconSend size={13} />}
                                        loading={actBusy === 'publish'} onClick={onPublish}>
-                                Make available
+                                {detail.status === 'rejected' ? 'Resubmit' : 'Submit for approval'}
                             </AppButton>
+                        )}
+                        {!editing && detail.status === 'submitted' && (
+                            <span className="vp-card__waiting" title="Inventory will review this soon">
+                                Waiting for review
+                            </span>
                         )}
                         {!editing && detail.status === 'approved' && (
                             <AppButton variant="secondary" size="md"
@@ -721,12 +1266,15 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
                         <span className="pill pill-mid">
                             {detail.stock_pcs ?? 1} pcs in stock
                         </span>
-                        {detail.status_reason && (
-                            <span className="pill pill-danger" title={detail.status_reason}>
-                                ⚠ {detail.status_reason}
-                            </span>
-                        )}
                     </div>
+
+                    {/* Rejection reason banner — full-width so the vendor sees
+                       it immediately on opening a rejected item. */}
+                    {detail.status === 'rejected' && (detail.review_reason || detail.status_reason) && (
+                        <div className="vp-card__reason" style={{ fontSize: 12 }}>
+                            <strong>Rejected</strong> — {detail.review_reason || detail.status_reason}
+                        </div>
+                    )}
 
                     {/* Specs — view mode OR edit mode */}
                     {!editing ? (
@@ -736,17 +1284,17 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
                             ['Category',      catLabel(detail.master_category)],
                             ['Gross weight',  `${Number(detail.gross_weight).toFixed(3)} g`],
                             ['Net weight',    `${Number(detail.net_weight).toFixed(3)} g`],
-                            ...(detail.master_category === 'diamond' && detail.diamond_carat != null
+                            ...(detail.master_category === 'diamond-jewellery' && detail.diamond_carat != null
                                 ? [['Diamond carat', `${Number(detail.diamond_carat).toFixed(3)} ct`]] : []),
-                            ...(detail.master_category === 'diamond' && detail.diamond_color
+                            ...(detail.master_category === 'diamond-jewellery' && detail.diamond_color
                                 ? [['Diamond color', detail.diamond_color]] : []),
-                            ...(detail.master_category === 'diamond' && detail.diamond_clarity
+                            ...(detail.master_category === 'diamond-jewellery' && detail.diamond_clarity
                                 ? [['Diamond clarity', detail.diamond_clarity]] : []),
-                            ...(detail.master_category === 'diamond' && detail.diamond_pcs != null
+                            ...(detail.master_category === 'diamond-jewellery' && detail.diamond_pcs != null
                                 ? [['Diamond pieces', `${detail.diamond_pcs}`]] : []),
-                            ...(detail.master_category === 'diamond' && detail.color_stones_carat != null
+                            ...(detail.master_category === 'diamond-jewellery' && detail.color_stones_carat != null
                                 ? [['Color stones (ct)', `${Number(detail.color_stones_carat).toFixed(3)} ct`]] : []),
-                            ...(detail.master_category === 'antique' && detail.stone_weight != null
+                            ...(detail.master_category === 'pjws' && detail.stone_weight != null
                                 ? [['Stone weight', `${Number(detail.stone_weight).toFixed(3)} g`]] : []),
                             ['Stock pieces',  `${detail.stock_pcs ?? 1}`],
                         ]} />
@@ -763,18 +1311,32 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
                                     click <strong>Mark unavailable</strong> first.
                                 </div>
                             )}
-                            <AppInput label="Product name" required value={form.name}
-                                      onChange={setField('name')} onBlur={touchField('name')}
-                                      error={showErr('name')} placeholder="e.g. 22K Gold Bangle 8g" autoComplete="off"
-                                      disabled={!canFullyEdit} />
+                            <AppDropdown label="Main Category" required value={form.master_category}
+                                         onChange={(v) => {
+                                             /* Changing category clears the name — the master list
+                                                differs per category and the old name is almost
+                                                certainly not valid for the new one. */
+                                             setForm((s) => ({ ...s, master_category: v, name: '' }));
+                                             setTouched((s) => ({ ...s, master_category: true, name: false }));
+                                             setServerErrors({});
+                                         }}
+                                         options={allowedCategories}
+                                         allowClear={false}
+                                         placeholder={allowedCategories.length ? 'Choose category...' : 'No categories assigned'}
+                                         error={serverErrors.master_category || showErr('master_category')}
+                                         disabled={!canFullyEdit || allowedCategories.length === 0} />
+                            <MasterProductNameField
+                                value={form.name}
+                                onChange={(v) => { setField('name')(v); setServerErrors((s) => ({ ...s, name: undefined })); }}
+                                onBlur={touchField('name')}
+                                categorySlug={form.master_category}
+                                error={serverErrors.name || showErr('name')}
+                                disabled={!canFullyEdit}
+                            />
                             <AppInput label="Design Code" required value={form.vendor_tag_id}
                                       onChange={setField('vendor_tag_id')} onBlur={touchField('vendor_tag_id')}
                                       error={showErr('vendor_tag_id')} placeholder="AG-1234" autoComplete="off"
                                       disabled={!canFullyEdit} />
-                            <AppDropdown label="Master Category" required value={form.master_category}
-                                         onChange={(v) => { setField('master_category')(v); setTouched((s) => ({ ...s, master_category: true })); }}
-                                         options={CATEGORY_OPTIONS} allowClear={false} error={showErr('master_category')}
-                                         disabled={!canFullyEdit} />
                             <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))' }}>
                                 <AppInput label="Gross (g)" required type="number" step="0.001" min="0"
                                           value={form.gross_weight} onChange={setField('gross_weight')} onBlur={touchField('gross_weight')}
@@ -784,7 +1346,7 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
                                           value={form.net_weight} onChange={setField('net_weight')} onBlur={touchField('net_weight')}
                                           error={showErr('net_weight')} placeholder="0.000"
                                           disabled={!canFullyEdit} />
-                                {form.master_category === 'diamond' && (
+                                {form.master_category === 'diamond-jewellery' && (
                                     <AppInput label="Diamond Carat" required type="number" step="0.001" min="0"
                                               value={form.diamond_carat} onChange={setField('diamond_carat')} onBlur={touchField('diamond_carat')}
                                               error={showErr('diamond_carat')} placeholder="0.000"
@@ -794,7 +1356,7 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
                                           value={form.stock_pcs} onChange={setField('stock_pcs')} onBlur={touchField('stock_pcs')}
                                           error={showErr('stock_pcs')} placeholder="1" />
                             </div>
-                            {form.master_category === 'diamond' && (
+                            {form.master_category === 'diamond-jewellery' && (
                                 <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))' }}>
                                     <AppDropdown label="Diamond Color" value={form.diamond_color}
                                                  onChange={setField('diamond_color')}
@@ -814,7 +1376,7 @@ const VendorProductDetailDrawer = ({ row, onClose, onSaved, onOpenPhoto }) => {
                                               disabled={!canFullyEdit} />
                                 </div>
                             )}
-                            {form.master_category === 'antique' && (
+                            {form.master_category === 'pjws' && (
                                 <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
                                     <AppInput label="Stone Weight (g)" type="number" step="0.001" min="0"
                                               value={form.stone_weight} onChange={setField('stone_weight')} onBlur={touchField('stone_weight')}
@@ -863,11 +1425,108 @@ const DetailGrid = ({ title, items }) => (
     </div>
 );
 
+/* ─── Master product-name field ───────────────────────────────────────
+   Searchable AppDropdown sourced from the Phase A master API. Names are
+   fetched per category on first use and cached LOCALLY (via useRef) so
+   the vendor can flip categories without re-hitting the network.
+
+   - `categorySlug` empty → field disabled with placeholder hint
+   - first fetch → loading spinner via the AppDropdown placeholder
+   - subsequent visits → instant from the ref-backed cache
+   - selection is the UPPER(TRIM) canonical string, matching backend
+     normalisation, so the round-trip is lossless.
+
+   IMPORTANT — DO NOT widen the useEffect dependency array.
+   The cache is held in a `useRef` (not state) on purpose so it does NOT
+   re-trigger the effect when it mutates. The effect must depend ONLY on
+   `categorySlug` — the single real trigger. A previous version listed
+   `cache`, `loading`, and the setters in deps; that produced a re-render
+   loop because every `setCache` swapped the object reference, re-firing
+   the effect endlessly and pinning the dropdown on "Loading master
+   list…" forever. Setters from `useState` are reference-stable so they
+   never need to be deps, but we keep them out anyway for clarity. */
+const MasterProductNameField = ({
+    value, onChange, onBlur, categorySlug,
+    error, disabled = false,
+}) => {
+    /* slug -> string[] cache. Ref so mutations don't trigger re-render
+       or re-fire the fetch effect. Survives the component's lifetime
+       (typically the open lifetime of the parent drawer). */
+    const cacheRef = useRef({});
+    const [options, setOptions] = useState([]);
+    const [loading, setLoading] = useState(false);
+
+    useEffect(() => {
+        if (!categorySlug) {
+            setOptions([]);
+            setLoading(false);
+            return undefined;
+        }
+        /* Cache hit → synchronous swap, no fetch. */
+        const cached = cacheRef.current[categorySlug];
+        if (cached) {
+            setOptions(cached.map((n) => ({ value: n, label: n })));
+            setLoading(false);
+            return undefined;
+        }
+        let cancelled = false;
+        setLoading(true);
+        setOptions([]);
+        masterApi.listProductNames(categorySlug)
+            .then((names) => {
+                if (cancelled) return;
+                const arr = Array.isArray(names) ? names : [];
+                cacheRef.current[categorySlug] = arr;
+                setOptions(arr.map((n) => ({ value: n, label: n })));
+            })
+            .catch((err) => {
+                if (cancelled) return;
+                /* Cache the empty result so we don't retry every reopen. */
+                cacheRef.current[categorySlug] = [];
+                setOptions([]);
+                toast.error(getApiErrorMessage(err, 'Could not load master product names.'));
+            })
+            .finally(() => { if (!cancelled) setLoading(false); });
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- see header comment: deps MUST stay [categorySlug]
+    }, [categorySlug]);
+
+    const placeholder = !categorySlug
+        ? 'Choose a category first'
+        : loading
+            ? 'Loading master list…'
+            : options.length === 0
+                ? 'No master names found for this category'
+                : 'Start typing to search...';
+
+    return (
+        <div onBlur={onBlur}>
+            <AppDropdown
+                label="Product Name"
+                required
+                searchable
+                options={options}
+                value={value || ''}
+                onChange={onChange}
+                placeholder={placeholder}
+                hint="Pick from the master list. New names must be added by admin from sales/stock data."
+                disabled={disabled || !categorySlug || loading}
+                allowClear={false}
+                error={error}
+            />
+        </div>
+    );
+};
+
 /* ─── Add Product drawer ──────────────────────────────────────────────
    Minimum-info form to spin up a draft. After save we redirect to the
-   Edit page so the vendor can immediately attach photos and publish. */
+   Edit page so the vendor can immediately attach photos and publish.
+
+   master_category starts empty; the Add drawer pre-fills with the
+   vendor's first allowed slug on open so the name dropdown can light up
+   immediately. Edit drawer reads the existing slug from the row. */
 const EMPTY_FORM = {
-    name: '', vendor_tag_id: '', master_category: 'gold-plain',
+    name: '', vendor_tag_id: '', master_category: '',
     gross_weight: '', net_weight: '', diamond_carat: '', stock_pcs: '1',
     diamond_color: '', diamond_clarity: '', diamond_pcs: '',
     color_stones_carat: '', stone_weight: '',
@@ -885,7 +1544,7 @@ const validateForm = (form, photos) => {
     if (!form.gross_weight || !Number.isFinite(gw) || gw <= 0) errors.gross_weight = 'Positive number.';
     if (!form.net_weight   || !Number.isFinite(nw) || nw <= 0) errors.net_weight   = 'Positive number.';
     if (Number.isFinite(gw) && Number.isFinite(nw) && nw > gw) errors.net_weight   = 'Cannot exceed gross.';
-    if (form.master_category === 'diamond') {
+    if (form.master_category === 'diamond-jewellery') {
         const dc = Number(form.diamond_carat);
         if (!form.diamond_carat || !Number.isFinite(dc) || dc <= 0)
             errors.diamond_carat = 'Required for diamond.';
@@ -896,7 +1555,7 @@ const validateForm = (form, photos) => {
             if (!Number.isFinite(csc) || csc <= 0) errors.color_stones_carat = 'Positive number.';
         }
     }
-    if (form.master_category === 'antique' && form.stone_weight) {
+    if (form.master_category === 'pjws' && form.stone_weight) {
         const sw = Number(form.stone_weight);
         if (!Number.isFinite(sw) || sw <= 0) errors.stone_weight = 'Positive number.';
     }
@@ -907,22 +1566,33 @@ const validateForm = (form, photos) => {
     return errors;
 };
 
-const AddProductDrawer = ({ open, onClose, onCreated }) => {
+const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) => {
     const [form, setForm] = useState(EMPTY_FORM);
     const [touched, setTouched] = useState({});
     const [submitAttempted, setSubmitAttempted] = useState(false);
     const [saving, setSaving] = useState(false);
     const [photos, setPhotos] = useState([]);   // [{ file, previewUrl }]
+    /* Server-side validation surfaces inline below the relevant field. */
+    const [serverErrors, setServerErrors] = useState({});
+    /* slug -> string[] cache lives INSIDE MasterProductNameField (useRef);
+       lifting it to state here caused a fetch-loop re-render bug. */
 
     const errors = useMemo(() => validateForm(form, photos), [form, photos]);
     const showErr = (k) => (touched[k] || submitAttempted) ? errors[k] : undefined;
     const isValid = Object.keys(errors).length === 0;
 
+    /* When drawer opens, seed master_category with the vendor's first
+       allowed slug — saves the click for vendors who have only one
+       category assigned (the common case). */
     useEffect(() => {
         if (!open) {
             setForm(EMPTY_FORM); setTouched({}); setSubmitAttempted(false);
+            setServerErrors({});
             photos.forEach((p) => URL.revokeObjectURL(p.previewUrl));
             setPhotos([]);
+        } else {
+            const first = allowedCategories[0]?.value || '';
+            setForm((s) => ({ ...s, master_category: first }));
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open]);
@@ -956,8 +1626,8 @@ const AddProductDrawer = ({ open, onClose, onCreated }) => {
         e?.preventDefault?.();
         setSubmitAttempted(true);
         if (!isValid) return;
-        const isDiamond = form.master_category === 'diamond';
-        const isAntique = form.master_category === 'antique';
+        const isDiamond = form.master_category === 'diamond-jewellery';
+        const isPjws    = form.master_category === 'pjws';
         const payload = {
             name: form.name.trim(),
             vendor_tag_id: form.vendor_tag_id.trim(),
@@ -970,9 +1640,10 @@ const AddProductDrawer = ({ open, onClose, onCreated }) => {
             diamond_clarity:    isDiamond && form.diamond_clarity    ? form.diamond_clarity : null,
             diamond_pcs:        isDiamond && form.diamond_pcs        ? Number(form.diamond_pcs) : null,
             color_stones_carat: isDiamond && form.color_stones_carat ? Number(form.color_stones_carat) : null,
-            stone_weight:       isAntique && form.stone_weight       ? Number(form.stone_weight): null,
+            stone_weight:       isPjws    && form.stone_weight       ? Number(form.stone_weight): null,
         };
         setSaving(true);
+        setServerErrors({});
         try {
             const { data } = await vendorProductApi.create(payload);
             /* Upload photos right after create. If upload fails, we still
@@ -986,9 +1657,18 @@ const AddProductDrawer = ({ open, onClose, onCreated }) => {
             }
             onCreated?.(data.id);
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Save failed.'));
+            const msg = getApiErrorMessage(err, 'Save failed.');
+            const next = {};
+            if (/not in the master list/i.test(msg)) next.name = msg;
+            else if (/main category .* is not allowed/i.test(msg)) next.master_category = msg;
+            setServerErrors(next);
+            toast.error(msg);
         } finally { setSaving(false); }
     };
+
+    const isDiamond = form.master_category === 'diamond-jewellery';
+    const isPjws    = form.master_category === 'pjws';
+    const hasConditional = isDiamond || isPjws;
 
     return (
         <FormDrawer
@@ -996,7 +1676,7 @@ const AddProductDrawer = ({ open, onClose, onCreated }) => {
             onClose={() => !saving && onClose?.()}
             title="Add product"
             sub="Fill the details, attach photos, and save. Once you publish, managers can order this from the catalog."
-            width={520}
+            width={680}
             footer={(
                 <div className="entity-form-foot">
                     {submitAttempted && !isValid && (
@@ -1014,70 +1694,122 @@ const AddProductDrawer = ({ open, onClose, onCreated }) => {
             )}
         >
             <form onSubmit={onSubmit} className="drawer-form" noValidate>
-                <AppInput label="Product name" required value={form.name}
-                          onChange={setField('name')} onBlur={touchField('name')}
-                          error={showErr('name')} placeholder="e.g. 22K Gold Bangle 8g" autoComplete="off" />
-                <AppInput label="Design Code" required value={form.vendor_tag_id}
-                          onChange={setField('vendor_tag_id')} onBlur={touchField('vendor_tag_id')}
-                          error={showErr('vendor_tag_id')} hint="Unique within your account" placeholder="e.g. AG-1234" autoComplete="off" />
-                <AppDropdown label="Master Category" required value={form.master_category}
-                             onChange={(v) => { setField('master_category')(v); setTouched((s) => ({ ...s, master_category: true })); }}
-                             options={CATEGORY_OPTIONS} allowClear={false} error={showErr('master_category')} />
-                <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))' }}>
-                    <AppInput label="Gross (g)" required type="number" step="0.001" min="0"
-                              value={form.gross_weight} onChange={setField('gross_weight')} onBlur={touchField('gross_weight')}
-                              error={showErr('gross_weight')} placeholder="0.000" />
-                    <AppInput label="Net (g)" required type="number" step="0.001" min="0"
-                              value={form.net_weight} onChange={setField('net_weight')} onBlur={touchField('net_weight')}
-                              error={showErr('net_weight')} placeholder="0.000" />
-                    {form.master_category === 'diamond' && (
-                        <AppInput label="Diamond Carat" required type="number" step="0.001" min="0"
-                                  value={form.diamond_carat} onChange={setField('diamond_carat')} onBlur={touchField('diamond_carat')}
-                                  error={showErr('diamond_carat')} placeholder="0.000" />
-                    )}
-                    <AppInput label="Stock pieces" required type="number" step="1" min="1"
-                              value={form.stock_pcs} onChange={setField('stock_pcs')} onBlur={touchField('stock_pcs')}
-                              error={showErr('stock_pcs')} placeholder="1" />
+                {allowedCategories.length === 0 && (
+                    <div
+                        role="alert"
+                        style={{
+                            padding: '10px 12px', borderRadius: 8,
+                            background: 'var(--bg-warning-soft, rgba(200, 161, 90, 0.12))',
+                            border: '1px solid var(--gold, #c8a15a)',
+                            fontSize: 12, color: 'var(--text)',
+                            lineHeight: 1.5,
+                        }}
+                    >
+                        Your account doesn&apos;t have any product categories
+                        assigned yet. Contact your administrator before adding
+                        products.
+                    </div>
+                )}
+                {/* Section 1 — Identity */}
+                <div className="vp-form-section">
+                    <div className="vp-form-section__head">
+                        <span className="vp-form-section__title">Identity</span>
+                        <span className="vp-form-section__rule" aria-hidden />
+                    </div>
+                    <AppDropdown label="Main Category" required value={form.master_category}
+                                 onChange={(v) => {
+                                     /* Clear the name when category changes — master
+                                        list is per-category. */
+                                     setForm((s) => ({ ...s, master_category: v, name: '' }));
+                                     setTouched((s) => ({ ...s, master_category: true, name: false }));
+                                     setServerErrors({});
+                                 }}
+                                 options={allowedCategories}
+                                 allowClear={false}
+                                 placeholder={allowedCategories.length ? 'Choose category...' : 'No categories assigned'}
+                                 error={serverErrors.master_category || showErr('master_category')}
+                                 disabled={allowedCategories.length === 0} />
+                    <MasterProductNameField
+                        value={form.name}
+                        onChange={(v) => { setField('name')(v); setServerErrors((s) => ({ ...s, name: undefined })); }}
+                        onBlur={touchField('name')}
+                        categorySlug={form.master_category}
+                        error={serverErrors.name || showErr('name')}
+                    />
+                    <AppInput label="Design Code" required value={form.vendor_tag_id}
+                              onChange={setField('vendor_tag_id')} onBlur={touchField('vendor_tag_id')}
+                              error={showErr('vendor_tag_id')} hint="Unique within your account" placeholder="e.g. AG-1234" autoComplete="off" />
                 </div>
 
-                {/* Diamond-only: color / clarity / total diamond piece count
-                    + combined coloured-stone carat. All optional — vendor
-                    can skip what they don't know. */}
-                {form.master_category === 'diamond' && (
+                {/* Section 2 — Weight & Quantity */}
+                <div className="vp-form-section">
+                    <div className="vp-form-section__head">
+                        <span className="vp-form-section__title">Weight & Quantity</span>
+                        <span className="vp-form-section__rule" aria-hidden />
+                    </div>
                     <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))' }}>
-                        <AppDropdown label="Diamond Color" value={form.diamond_color}
-                                     onChange={setField('diamond_color')}
-                                     options={DIAMOND_COLOR_OPTIONS} placeholder="Optional" allowClear />
-                        <AppDropdown label="Diamond Clarity" value={form.diamond_clarity}
-                                     onChange={setField('diamond_clarity')}
-                                     options={DIAMOND_CLARITY_OPTIONS} placeholder="Optional" allowClear />
-                        <AppInput label="Diamond Pcs" type="number" step="1" min="1"
-                                  value={form.diamond_pcs} onChange={setField('diamond_pcs')} onBlur={touchField('diamond_pcs')}
-                                  error={showErr('diamond_pcs')} placeholder="e.g. 12" />
-                        <AppInput label="Color Stones (ct)" type="number" step="0.001" min="0"
-                                  value={form.color_stones_carat} onChange={setField('color_stones_carat')} onBlur={touchField('color_stones_carat')}
-                                  error={showErr('color_stones_carat')} placeholder="0.000" />
+                        <AppInput label="Gross (g)" required type="number" step="0.001" min="0"
+                                  value={form.gross_weight} onChange={setField('gross_weight')} onBlur={touchField('gross_weight')}
+                                  error={showErr('gross_weight')} placeholder="0.000" />
+                        <AppInput label="Net (g)" required type="number" step="0.001" min="0"
+                                  value={form.net_weight} onChange={setField('net_weight')} onBlur={touchField('net_weight')}
+                                  error={showErr('net_weight')} placeholder="0.000" />
+                        <AppInput label="Stock pieces" required type="number" step="1" min="1"
+                                  value={form.stock_pcs} onChange={setField('stock_pcs')} onBlur={touchField('stock_pcs')}
+                                  error={showErr('stock_pcs')} placeholder="1" />
                     </div>
-                )}
+                </div>
 
-                {/* PJWS (Antique) only: total stone weight in grams. */}
-                {form.master_category === 'antique' && (
-                    <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
-                        <AppInput label="Stone Weight (g)" type="number" step="0.001" min="0"
-                                  value={form.stone_weight} onChange={setField('stone_weight')} onBlur={touchField('stone_weight')}
-                                  error={showErr('stone_weight')} placeholder="0.000" />
-                    </div>
-                )}
-
-                {/* Photo upload section */}
-                <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
-                    <div>
-                        <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>
-                            Photos <span style={{ color: 'var(--color-danger, #a4302a)' }}>*</span>
-                        </label>
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-                            JPG / PNG / WEBP, max 20 MB each. Add as many as you like.
+                {/* Section 3 — Conditional (Diamond OR PJWS specifics) */}
+                {hasConditional && (
+                    <div className="vp-form-section">
+                        <div className="vp-form-section__head">
+                            <span className="vp-form-section__title">
+                                {isDiamond ? 'Diamond details' : 'Stone details'}
+                            </span>
+                            <span className="vp-form-section__rule" aria-hidden />
                         </div>
+                        {isDiamond && (
+                            <>
+                                <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))' }}>
+                                    <AppInput label="Diamond Carat" required type="number" step="0.001" min="0"
+                                              value={form.diamond_carat} onChange={setField('diamond_carat')} onBlur={touchField('diamond_carat')}
+                                              error={showErr('diamond_carat')} placeholder="0.000" />
+                                    <AppDropdown label="Diamond Color" value={form.diamond_color}
+                                                 onChange={setField('diamond_color')}
+                                                 options={DIAMOND_COLOR_OPTIONS} placeholder="Optional" allowClear />
+                                    <AppDropdown label="Diamond Clarity" value={form.diamond_clarity}
+                                                 onChange={setField('diamond_clarity')}
+                                                 options={DIAMOND_CLARITY_OPTIONS} placeholder="Optional" allowClear />
+                                    <AppInput label="Diamond Pcs" type="number" step="1" min="1"
+                                              value={form.diamond_pcs} onChange={setField('diamond_pcs')} onBlur={touchField('diamond_pcs')}
+                                              error={showErr('diamond_pcs')} placeholder="e.g. 12" />
+                                    <AppInput label="Color Stones (ct)" type="number" step="0.001" min="0"
+                                              value={form.color_stones_carat} onChange={setField('color_stones_carat')} onBlur={touchField('color_stones_carat')}
+                                              error={showErr('color_stones_carat')} placeholder="0.000" />
+                                </div>
+                            </>
+                        )}
+                        {isPjws && (
+                            <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
+                                <AppInput label="Stone Weight (g)" type="number" step="0.001" min="0"
+                                          value={form.stone_weight} onChange={setField('stone_weight')} onBlur={touchField('stone_weight')}
+                                          error={showErr('stone_weight')} placeholder="0.000" />
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {/* Section 4 — Photos */}
+                <div className="vp-form-section" style={{ marginTop: 4 }}>
+                    <div className="vp-form-section__head">
+                        <span className="vp-form-section__title">
+                            Photos <span style={{ color: 'var(--color-danger, #a4302a)' }}>*</span>
+                        </span>
+                        <span className="vp-form-section__rule" aria-hidden />
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: -4 }}>
+                        JPG / PNG / WEBP, max 20 MB each. Add as many as you like.
                     </div>
                     {photos.length > 0 && (
                         <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fill, minmax(90px, 1fr))' }}>
@@ -1124,15 +1856,16 @@ const AddProductDrawer = ({ open, onClose, onCreated }) => {
 /* ─── Bulk Upload modal ───────────────────────────────────────────────
    3-step inline flow inside the drawer: template download → file pick
    + preview → import. Closes on success, returns to list. */
-const BulkUploadDialog = ({ open, onClose, onImported }) => {
+const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported }) => {
     const inputRef = useState(null);
     const [file, setFile]       = useState(null);
     const [preview, setPreview] = useState(null);
     const [busy, setBusy]       = useState(false);
     const [importing, setImporting] = useState(false);
+    const [submitAfter, setSubmitAfter] = useState(false);
 
     useEffect(() => {
-        if (!open) { setFile(null); setPreview(null); }
+        if (!open) { setFile(null); setPreview(null); setSubmitAfter(false); }
     }, [open]);
 
     const onFileChange = (e) => {
@@ -1157,7 +1890,49 @@ const BulkUploadDialog = ({ open, onClose, onImported }) => {
         setImporting(true);
         try {
             const res = await vendorProductApi.bulkUpload(file, { dryRun: false });
-            toast.success(`${res.successRows} of ${res.totalRows} rows imported.`);
+            const importedN = res.successRows || 0;
+
+            if (!submitAfter) {
+                toast.success(
+                    `${importedN} of ${res.totalRows} rows imported as drafts.`,
+                );
+                onImported?.();
+                return;
+            }
+
+            /* "Submit after import" is checked — pull every current draft
+               for this vendor and bulk-submit them. submitBulk skips
+               anything without a photo, so this is safe. */
+            let draftIds = [];
+            try {
+                const drafts = await vendorProductApi.listMine({
+                    status: ['draft'], perPage: 500,
+                });
+                draftIds = (drafts?.data || []).map((d) => d.id);
+            } catch (e) {
+                console.warn('listMine drafts failed:', e);
+            }
+
+            if (!draftIds.length) {
+                toast.success(`${importedN} imported. Nothing to submit yet — add photos first.`);
+                onImported?.();
+                return;
+            }
+
+            try {
+                const submitRes = await vendorProductApi.submitBulk(draftIds);
+                const submittedN = (submitRes?.submitted || []).length;
+                const skippedN   = (submitRes?.skipped || []).length;
+                const skipReasonNote = skippedN
+                    ? ` ${skippedN} skipped (likely missing photos).`
+                    : '';
+                toast.success(
+                    `${importedN} imported, ${submittedN} submitted for approval.${skipReasonNote}`,
+                    { duration: 6000 },
+                );
+            } catch (sErr) {
+                toast.error(getApiErrorMessage(sErr, 'Imported but bulk submit failed.'));
+            }
             onImported?.();
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Import failed.'));
@@ -1183,15 +1958,45 @@ const BulkUploadDialog = ({ open, onClose, onImported }) => {
             sub="Download the template, fill in your products, then upload. We'll preview row-wise errors before importing."
             width={620}
             footer={(
-                <div className="entity-form-foot">
-                    <div className="entity-form-foot__actions">
+                <div className="entity-form-foot" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+                    {preview && preview.successRows > 0 && (
+                        <label
+                            className="vp-bulk-submit-toggle"
+                            style={{
+                                display: 'flex', alignItems: 'flex-start', gap: 8,
+                                fontSize: 12, color: 'var(--text-soft)',
+                                padding: '8px 10px',
+                                background: 'var(--bg-soft)',
+                                borderRadius: 8,
+                                cursor: importing ? 'not-allowed' : 'pointer',
+                            }}
+                        >
+                            <input
+                                type="checkbox"
+                                checked={submitAfter}
+                                onChange={(e) => setSubmitAfter(e.target.checked)}
+                                disabled={importing}
+                                style={{ marginTop: 2, flexShrink: 0 }}
+                            />
+                            <span>
+                                <strong style={{ color: 'var(--text)' }}>
+                                    Submit all uploaded products for approval immediately
+                                </strong>
+                                <br />
+                                <span>Otherwise they&apos;ll be saved as drafts — you can review and submit later from the Draft tab. Items without photos will stay as drafts either way.</span>
+                            </span>
+                        </label>
+                    )}
+                    <div className="entity-form-foot__actions" style={{ marginLeft: 'auto' }}>
                         <AppButton variant="ghost" size="md" onClick={onClose} disabled={importing}>
                             {preview ? 'Close' : 'Cancel'}
                         </AppButton>
                         {preview && preview.successRows > 0 && (
                             <AppButton variant="primary" size="md" icon={<IconCheck size={13} />}
                                        loading={importing} onClick={runImport}>
-                                Import {preview.successRows} row{preview.successRows === 1 ? '' : 's'}
+                                {submitAfter
+                                    ? `Import & submit ${preview.successRows}`
+                                    : `Import ${preview.successRows} row${preview.successRows === 1 ? '' : 's'}`}
                             </AppButton>
                         )}
                     </div>
@@ -1206,10 +2011,31 @@ const BulkUploadDialog = ({ open, onClose, onImported }) => {
                         Diamond rows: Diamond Carat (req) + optional Color (D–M), Clarity (FL–I3), Diamond Pcs, Color Stones Carat.
                         PJWS Jewellery rows: optional Stone Weight.
                     </p>
+                    <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--text-muted)' }}>
+                        The Excel template includes <strong>only your assigned
+                        categories</strong>
+                        {allowedCategories.length > 0 && (
+                            <> ({allowedCategories.map((c) => c.label).join(', ')})</>
+                        )}
+                        {' '}across three sheets — Products (data entry),
+                        Categories, and Product Names (reference lists).
+                    </p>
                     <AppButton variant="secondary" size="sm" icon={<IconDownload size={13} />}
-                               onClick={() => vendorProductApi.downloadTemplate()}>
-                        Download CSV template
+                               onClick={() => vendorProductApi.downloadTemplate()}
+                               disabled={allowedCategories.length === 0}>
+                        Download Excel template
                     </AppButton>
+                    <p style={{
+                        margin: '10px 0 0', fontSize: 11, color: 'var(--text-muted)',
+                        padding: '8px 10px', borderRadius: 8,
+                        background: 'var(--bg-soft)', lineHeight: 1.5,
+                    }}>
+                        <strong>Tip:</strong> use the <em>Categories</em> and{' '}
+                        <em>Product Names</em> sheets in the template to copy
+                        exact values into the Products sheet. Names are
+                        case-insensitive but must match the master list — typos
+                        will be rejected.
+                    </p>
                 </div>
 
                 <div className="ent-card" style={{ padding: 14 }}>

@@ -60,16 +60,37 @@ export const vendorProductApi = {
     update:          (id, body)    => api.put(`/vendor/products/${id}`, body).then((r) => r.data),
     updateStock:     (id, stock)   => api.patch(`/vendor/products/${id}/stock`, { stock_pcs: stock }).then((r) => r.data),
     cancel:          (id)          => api.delete(`/vendor/products/${id}`).then((r) => r.data),
-    publish:         (id)          => api.post(`/vendor/products/${id}/publish`,   {}).then((r) => r.data),
+
+    /* `publish` / `submit` are aliases — both call the submit-for-approval
+       handler. Phase 4 should prefer `submit` in new code. */
+    publish:         (id)          => api.post(`/vendor/products/${id}/publish`, {}).then((r) => r.data),
+    submit:          (id)          => api.post(`/vendor/products/${id}/submit`,  {}).then((r) => r.data),
+    submitBulk:      (productIds)  => api.post(`/vendor/products/submit-bulk`, { productIds }).then((r) => r.data),
     unpublish:       (id)          => api.post(`/vendor/products/${id}/unpublish`, {}).then((r) => r.data),
-    submit:          (id)          => api.post(`/vendor/products/${id}/publish`,   {}).then((r) => r.data),  // legacy alias
+
     uploadPhotos,
     bulkUpload,
     bulkPhotos,
     downloadTemplate,
     deletePhoto:     (photoId)     => api.delete(`/vendor/products/photos/${photoId}`).then((r) => r.data),
 
-    // ── Manager review (super_admin / admin / branch_manager / manager)
+    /* Audit trail — vendor route reads own products only, server enforces. */
+    getMyHistory:    (id)          => api.get(`/vendor/products/${id}/history`).then((r) => r.data),
+
+    // ── Staff review / approval (super_admin / admin / inventory / manager / branch_manager)
     listAll:         (params)      => api.get(`/vendors/products${qs(params)}`).then((r) => r.data),
     getOne:          (id)          => api.get(`/vendors/products/${id}`).then((r) => r.data),
+    getHistory:      (id)          => api.get(`/vendors/products/${id}/history`).then((r) => r.data),
+
+    /* Approval actions — APPROVAL_ROLES enforced server-side. */
+    approve:         (id)          => api.post(`/vendors/products/${id}/approve`, {}).then((r) => r.data),
+    approveBulk:     (productIds)  => api.post(`/vendors/products/approve-bulk`, { productIds }).then((r) => r.data),
+    reject:          (id, reason)  => api.post(`/vendors/products/${id}/reject`, { reason }).then((r) => r.data),
+    rejectBulk:      (productIds, reason) =>
+        api.post(`/vendors/products/reject-bulk`, { productIds, reason }).then((r) => r.data),
+
+    /* Admin-only soft delete (VENDOR_PRODUCT_DELETE_ROLES). */
+    deleteByStaff:   (id, reason)  => api.delete(`/vendors/products/${id}`, { data: { reason } }).then((r) => r.data),
+    deleteBulk:      (productIds, reason) =>
+        api.post(`/vendors/products/delete-bulk`, { productIds, reason }).then((r) => r.data),
 };

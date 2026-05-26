@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
@@ -7,13 +7,20 @@ import { vendorApi } from '../../api/vendor.api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import {
     AppButton, AppInput, AppPagination,
-    EntityActiveFilters, EntityCard, EntityEmptyState,
+    EntityActiveFilters, EntityEmptyState,
     EntityFilterPopover, EntitySkeletonList, EntityToolbar,
 } from '../../components/shared/index.js';
-import { IconSearch, IconRefresh } from '../../components/ui/Icons.jsx';
+import {
+    IconSearch, IconRefresh, IconBox,
+    IconClock, IconRotate, IconCheck, IconX,
+} from '../../components/ui/Icons.jsx';
+import { compactN, fullN } from '../../utils/numberFormat.js';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
+import { OrderPeekDrawer } from '../../components/vendor/OrderPeekDrawer.jsx';
+import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
 
 const PER_PAGE = 20;
 
@@ -63,9 +70,17 @@ export const VendorOrdersList = () => {
     const [dateTo, setDateTo]     = useState('');
     const [page, setPage]       = useState(1);
     const [perPage, setPerPage] = useState(PER_PAGE);
-    const [openIds, setOpenIds] = useState(() => new Set());
     const [vendors, setVendors] = useState([]);
     const [stats, setStats]     = useState({ counts: {}, total: 0 });
+    /* Peek drawer state — currently-selected order id, or null. */
+    const [peekId, setPeekId]   = useState(null);
+
+    /* Latest known vendor_id set, for filtering toast noise on vendor
+       events (defensive — backend already targets per-vendor channels,
+       but a stale tab could in theory receive an event for the other
+       side). */
+    const userIdRef = useRef(user?.id);
+    userIdRef.current = user?.id;
 
     useEffect(() => {
         if (canFilterVendors) vendorApi.list({ perPage: 200 }).then((r) => setVendors(r.data || [])).catch(() => {});
@@ -98,15 +113,78 @@ export const VendorOrdersList = () => {
     useEffect(() => { load(); /* eslint-disable-line */ }, [q, statusF, vendorF, dateFrom, dateTo, page, perPage]);
     useAutoRefresh(load);
 
+    /* ── Live order events ──────────────────────────────────────────────
+       The handler always silently re-fetches the list. We additionally
+       surface a short toast for events that matter to the current role:
+         - vendor: hears about new orders sent to them + cancellations
+         - staff:  hears about vendor confirm / reject decisions
+
+       Toasts are de-duped by relying on the SSE channel scoping — the
+       backend already pushes each event only to the relevant `vendor:<id>`
+       and `staff:orders` audiences, so we just need a soft role filter
+       here for the message wording.
+    */
+    const handleOrderEvent = useCallback((env) => {
+        const type    = env?.type;
+        const payload = env?.payload || {};
+        const orderNo = payload.order_no || `#${payload.order_id}`;
+
+        if (isVendor) {
+            const isMine = payload.vendor_id != null && payload.vendor_id === userIdRef.current;
+            if (!isMine) return; // defensive
+            if (type === 'order.sent_to_vendor') {
+                toast.success(`New order received — ${orderNo}`, {
+                    duration: 6000,
+                    icon: '✨',
+                });
+            } else if (type === 'order.cancelled_by_manager') {
+                toast(`Order ${orderNo} was cancelled — review the reason.`, {
+                    duration: 6000,
+                    icon: '⚠️',
+                });
+            }
+        } else {
+            if (type === 'order.confirmed_by_vendor') {
+                toast.success(`Vendor confirmed order ${orderNo}`, { duration: 5000 });
+            } else if (type === 'order.rejected_by_vendor') {
+                toast(`Vendor rejected order ${orderNo} — review the reason.`, {
+                    duration: 6000,
+                    icon: '⚠️',
+                });
+            }
+        }
+
+        /* Silent refresh — every status transition can affect counts
+           and ordering. The drawer manages its own refetch on the
+           same event when it's open. */
+        load();
+    }, [isVendor]); /* eslint-disable-line react-hooks/exhaustive-deps */
+
+    useRealTimeEvents(
+        [
+            'order.sent_to_vendor',
+            'order.confirmed_by_vendor',
+            'order.rejected_by_vendor',
+            'order.cancelled_by_manager',
+            'order.completed',
+        ],
+        handleOrderEvent,
+    );
+
     const toggleStatus = (value) => {
         setPage(1);
+        /* Synthetic "all" key clears the status filter outright; clicking
+           it when already-cleared is a no-op (stays cleared). For real
+           statuses, click-again-to-deselect is preserved. */
+        if (value === '__all__') {
+            setStatusF([]);
+            return;
+        }
         setStatusF((prev) => (prev.length === 1 && prev[0] === value ? [] : [value]));
     };
 
-    const toggleOpen = (id) => setOpenIds((prev) => {
-        const next = new Set(prev); next.has(id) ? next.delete(id) : next.add(id);
-        return next;
-    });
+    const openPeek = (id) => setPeekId(id);
+    const closePeek = () => setPeekId(null);
 
     const rows = data.data || [];
     const hasFilters = q.trim() || statusF.length || vendorF.length || dateFrom || dateTo;
@@ -131,41 +209,73 @@ export const VendorOrdersList = () => {
     const baseDetailPath = isVendor ? '/vendor/orders' : '/vendors/orders';
 
     const c = stats.counts || {};
+    /* Total across visible statuses for the "All" tile. Kept separate from
+       stats.total so the math stays transparent — what you see summed
+       across tiles always equals the All count. */
+    const allCount = isVendor
+        ? (Number(c.sent_to_vendor || 0) + Number(c.confirmed_by_vendor || 0)
+            + Number(c.completed || 0) + Number(c.rejected_by_vendor || 0))
+        : (Number(c.draft_cart || 0) + Number(c.sent_to_vendor || 0)
+            + Number(c.confirmed_by_vendor || 0) + Number(c.completed || 0));
+
+    /* Each tile = a KPI card with label, count, accent borderTop, icon
+       and a one-line hint. `key === '__all__'` clears the status filter. */
     const tiles = isVendor
         ? [
-            { key: 'sent_to_vendor',      label: 'New (Awaiting You)', tone: 'amber',   value: c.sent_to_vendor || 0 },
-            { key: 'confirmed_by_vendor', label: 'In Progress',        tone: 'blue',    value: c.confirmed_by_vendor || 0 },
-            { key: 'completed',           label: 'Completed',          tone: 'green',   value: c.completed || 0 },
-            { key: 'rejected_by_vendor',  label: 'Rejected',           tone: 'rose',    value: c.rejected_by_vendor || 0 },
+            { key: '__all__',             label: 'All Orders',         tone: 'muted', value: allCount,                   accent: 'var(--text-muted)', Icon: IconBox,    hint: 'Every order you have received' },
+            { key: 'sent_to_vendor',      label: 'New (Awaiting You)', tone: 'amber', value: c.sent_to_vendor || 0,      accent: 'var(--gold)',       Icon: IconClock,  hint: 'Confirm or reject these now' },
+            { key: 'confirmed_by_vendor', label: 'In Progress',        tone: 'blue',  value: c.confirmed_by_vendor || 0, accent: 'var(--sapphire)',   Icon: IconRotate, hint: 'Being fulfilled by you' },
+            { key: 'completed',           label: 'Completed',          tone: 'green', value: c.completed || 0,           accent: 'var(--success)',    Icon: IconCheck,  hint: 'Delivered and closed' },
+            { key: 'rejected_by_vendor',  label: 'Rejected',           tone: 'rose',  value: c.rejected_by_vendor || 0,  accent: 'var(--danger)',     Icon: IconX,      hint: 'Declined — reason on file' },
           ]
         : [
-            { key: 'draft_cart',          label: 'Draft Carts',        tone: 'slate',   value: c.draft_cart || 0 },
-            { key: 'sent_to_vendor',      label: 'Sent · Pending',     tone: 'amber',   value: c.sent_to_vendor || 0 },
-            { key: 'confirmed_by_vendor', label: 'Confirmed',          tone: 'blue',    value: c.confirmed_by_vendor || 0 },
-            { key: 'completed',           label: 'Completed',          tone: 'green',   value: c.completed || 0 },
+            { key: '__all__',             label: 'All Orders',         tone: 'muted', value: allCount,                   accent: 'var(--text-muted)', Icon: IconBox,    hint: 'Every order across vendors' },
+            { key: 'draft_cart',          label: 'Draft Carts',        tone: 'slate', value: c.draft_cart || 0,          accent: 'var(--text-muted)', Icon: IconBox,    hint: 'Being built — not sent yet' },
+            { key: 'sent_to_vendor',      label: 'Sent · Pending',     tone: 'amber', value: c.sent_to_vendor || 0,      accent: 'var(--gold)',       Icon: IconClock,  hint: 'Waiting on vendor action' },
+            { key: 'confirmed_by_vendor', label: 'Confirmed',          tone: 'blue',  value: c.confirmed_by_vendor || 0, accent: 'var(--sapphire)',   Icon: IconRotate, hint: 'Vendor in production' },
+            { key: 'completed',           label: 'Completed',          tone: 'green', value: c.completed || 0,           accent: 'var(--success)',    Icon: IconCheck,  hint: 'Fulfilled and closed' },
           ];
 
     return (
         <div className="page">
-            <div className="vo-stats" role="list">
+            {/* Status filter strip — KPI-card pattern. Active card gets a
+                gold tint + inset ring; everything else inherits the same
+                glass look the dashboards use. Clickable filter; the All
+                tile clears the status filter. */}
+            <section
+                className="kpi-grid kpi-filter-strip"
+                role="list"
+                aria-label="Filter by order status"
+            >
                 {tiles.map((t) => {
-                    const active = statusF.length === 1 && statusF[0] === t.key;
+                    const active = t.key === '__all__'
+                        ? statusF.length === 0
+                        : (statusF.length === 1 && statusF[0] === t.key);
+                    const Icon = t.Icon;
+                    const v = Number(t.value || 0);
                     return (
                         <button
                             key={t.key}
                             type="button"
                             role="listitem"
-                            className={`vo-stat ${active ? 'is-active' : ''}`}
-                            data-tone={t.tone}
+                            className={`kpi-card kpi-card--clickable${active ? ' is-active' : ''}`}
+                            style={t.accent ? { borderTop: `2px solid ${t.accent}` } : undefined}
                             onClick={() => toggleStatus(t.key)}
                             aria-pressed={active}
+                            aria-label={`${t.label}: ${v}. Click to ${active ? 'clear filter' : 'filter to this status'}.`}
                         >
-                            <span className="vo-stat__label">{t.label}</span>
-                            <span className="vo-stat__value">{t.value}</span>
+                            <div className="label">{t.label}</div>
+                            <div className="value" title={fullN(v)}>{compactN(v)}</div>
+                            <p className="hint">{t.hint}</p>
+                            {Icon && (
+                                <span className="sales-kpi-icon" aria-hidden>
+                                    <Icon />
+                                </span>
+                            )}
                         </button>
                     );
                 })}
-            </div>
+            </section>
 
             <EntityToolbar
                 search={(
@@ -227,42 +337,48 @@ export const VendorOrdersList = () => {
                 )}
 
                 {rows.length > 0 && (
-                    <div className={`entity-list${busy ? ' is-busy' : ''}`} role="list" aria-busy={busy || undefined}>
+                    <div className={`entity-list vol-list${busy ? ' is-busy' : ''}`}
+                         role="list" aria-busy={busy || undefined}>
                         {rows.map((row) => (
-                            <EntityCard
+                            <article
                                 key={row.id}
-                                id={row.id}
-                                isOpen={openIds.has(row.id)}
-                                onToggle={() => toggleOpen(row.id)}
-                                eyebrow={row.order_no}
-                                title={isVendor ? `${row.item_count} item${row.item_count === 1 ? '' : 's'}` : row.vendor_name}
-                                subtitle={isVendor
-                                    ? new Date(row.created_at).toLocaleString()
-                                    : `${row.item_count} item${row.item_count === 1 ? '' : 's'} · ${new Date(row.created_at).toLocaleString()}`}
-                                status={<span className={`pill ${STATUS_TONE[row.status] || 'pill-muted'}`}>{row.status_display}</span>}
-                                details={[
-                                    { label: 'Order #',  value: row.order_no },
-                                    { label: 'Vendor',   value: row.vendor_name },
-                                    ...(row.branch_code ? [{ label: 'Branch', value: `${row.branch_code} - ${row.branch_name || ''}`.trim() }] : []),
-                                    { label: 'Items',    value: row.item_count },
-                                    { label: 'Status',   value: <span className={`pill ${STATUS_TONE[row.status] || 'pill-muted'}`}>{row.status_display}</span> },
-                                    { label: 'Created',  value: new Date(row.created_at).toLocaleString() },
-                                    ...(row.sent_at      ? [{ label: 'Sent',      value: new Date(row.sent_at).toLocaleString() }] : []),
-                                    ...(row.confirmed_at ? [{ label: 'Confirmed', value: new Date(row.confirmed_at).toLocaleString() }] : []),
-                                    ...(row.rejected_at  ? [{ label: 'Rejected',  value: new Date(row.rejected_at).toLocaleString() }] : []),
-                                    ...(row.cancelled_at ? [{ label: 'Cancelled', value: new Date(row.cancelled_at).toLocaleString() }] : []),
-                                    ...(row.completed_at ? [{ label: 'Completed', value: new Date(row.completed_at).toLocaleString() }] : []),
-                                ]}
-                                actions={(
-                                    <AppButton
-                                        variant="secondary"
-                                        size="sm"
-                                        onClick={() => navigate(`${baseDetailPath}/${row.id}`)}
-                                    >
-                                        Open
-                                    </AppButton>
-                                )}
-                            />
+                                className="vol-card"
+                                role="listitem"
+                                tabIndex={0}
+                                onClick={() => openPeek(row.id)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        openPeek(row.id);
+                                    }
+                                }}
+                                aria-label={`Open peek for ${row.order_no}`}
+                            >
+                                <div className="vol-card__thumb" aria-hidden>
+                                    {row.cover_photo_url ? (
+                                        <SafeProductImg src={row.cover_photo_url} alt="" />
+                                    ) : (
+                                        <span className="vol-card__thumb-empty"><IconBox size={20} /></span>
+                                    )}
+                                </div>
+                                <div className="vol-card__body">
+                                    <div className="vol-card__eyebrow">
+                                        {row.order_no}
+                                        {!isVendor && row.vendor_name && <> · {row.vendor_name}</>}
+                                    </div>
+                                    <div className="vol-card__title">
+                                        {row.item_count} item{row.item_count === 1 ? '' : 's'}
+                                        {row.branch_code && <> · {row.branch_code}</>}
+                                    </div>
+                                    <div className="vol-card__meta">
+                                        <span>{new Date(row.created_at).toLocaleString()}</span>
+                                        {row.sent_at && (<><span>·</span><span>sent {new Date(row.sent_at).toLocaleDateString()}</span></>)}
+                                    </div>
+                                </div>
+                                <span className={`pill ${STATUS_TONE[row.status] || 'pill-muted'} vol-card__status`}>
+                                    {row.status_display}
+                                </span>
+                            </article>
                         ))}
                     </div>
                 )}
@@ -278,6 +394,92 @@ export const VendorOrdersList = () => {
                     />
                 )}
             </div>
+
+            <OrderPeekDrawer
+                orderId={peekId}
+                open={peekId != null}
+                onClose={closePeek}
+                onNavigateFull={(id) => {
+                    closePeek();
+                    if (id) navigate(`${baseDetailPath}/${id}`);
+                }}
+                onAfterMutation={() => load()}
+            />
+
+            <style>{`
+                .vol-list { display: flex; flex-direction: column; gap: var(--space-2); }
+                .vol-card {
+                    display: grid;
+                    grid-template-columns: 56px 1fr auto;
+                    align-items: center;
+                    gap: var(--space-3);
+                    padding: var(--space-2-5, 10px) var(--space-3);
+                    background: var(--surface);
+                    border: var(--app-border-width, 1px) solid var(--border);
+                    border-radius: var(--radius-md);
+                    cursor: pointer;
+                    transition: border-color 0.18s var(--ease-ios, ease),
+                                box-shadow 0.18s var(--ease-ios, ease),
+                                transform 0.18s var(--ease-ios, ease);
+                    text-align: left;
+                }
+                .vol-card:hover {
+                    border-color: var(--gold, #c5a572);
+                    box-shadow: 0 4px 14px -8px rgba(0,0,0,0.18);
+                }
+                .vol-card:focus-visible {
+                    outline: none;
+                    box-shadow: 0 0 0 2px var(--gold, #c5a572);
+                }
+                .vol-card__thumb {
+                    width: 56px; height: 56px;
+                    border-radius: var(--radius-xs, 6px);
+                    overflow: hidden;
+                    background: var(--bg-soft);
+                    border: 1px solid var(--border);
+                    display: flex; align-items: center; justify-content: center;
+                }
+                .vol-card__thumb img { width: 100%; height: 100%; object-fit: cover; }
+                .vol-card__thumb .safe-img--empty {
+                    width: 100%; height: 100%;
+                    display: flex; align-items: center; justify-content: center;
+                    font-size: 9px; color: var(--text-muted); text-align: center;
+                }
+                .vol-card__thumb-empty {
+                    color: var(--text-muted);
+                    display: inline-flex; align-items: center; justify-content: center;
+                }
+                .vol-card__body { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+                .vol-card__eyebrow {
+                    font-size: 11px; letter-spacing: 0.04em;
+                    color: var(--text-muted); font-weight: 600;
+                    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+                }
+                .vol-card__title {
+                    font-size: var(--fs-body, 14px);
+                    color: var(--text);
+                    line-height: 1.25;
+                    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+                }
+                .vol-card__meta {
+                    margin-top: 2px;
+                    font-size: 11px; color: var(--text-muted);
+                    display: flex; gap: 4px; flex-wrap: wrap; align-items: center;
+                }
+                .vol-card__status { white-space: nowrap; font-size: 11px; }
+
+                @media (max-width: 640px) {
+                    .vol-card {
+                        grid-template-columns: 48px 1fr;
+                        grid-template-rows: auto auto;
+                    }
+                    .vol-card__thumb { width: 48px; height: 48px; }
+                    .vol-card__status {
+                        grid-column: 1 / -1; grid-row: 2;
+                        justify-self: start;
+                    }
+                }
+            `}</style>
         </div>
     );
 };

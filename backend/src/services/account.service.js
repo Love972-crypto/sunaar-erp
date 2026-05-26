@@ -65,6 +65,11 @@ const VENDOR_SELECT = `
            NULL::text         AS emp_code,
            v.contact_person,
            v.mobile,
+           /* Phase B: surface main_categories on the vendor account so
+              login can stuff it into the JWT and /me can return it
+              without a second round-trip. NULL for non-vendor account
+              types so the SELECT union stays shape-compatible. */
+           COALESCE(v.main_categories, ARRAY[]::text[]) AS main_categories,
            'vendor'::text     AS account_type
       FROM vendors.accounts v`;
 

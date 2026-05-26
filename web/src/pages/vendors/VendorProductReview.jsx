@@ -6,6 +6,7 @@ import { vendorProductApi } from '../../api/vendorProduct.api.js';
 import { vendorApi } from '../../api/vendor.api.js';
 import { useCart } from '../../context/CartContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { usePendingApprovalCount } from '../../context/PendingApprovalProvider.jsx';
 import { VendorCartDrawer } from '../../components/vendor/VendorCartDrawer.jsx';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
 import {
@@ -16,33 +17,24 @@ import {
 import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
-import { IconSearch, IconRefresh, IconPlus, IconX } from '../../components/ui/Icons.jsx';
+import { IconSearch, IconRefresh, IconPlus, IconX, IconShield } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { CATEGORY_DISPLAY, catLabel } from '../../constants/categories.js';
 
 const PER_PAGE = 20;
 
-/* Catalog defaults to "Available" products only — that's what managers
-   browse and add to cart. There is no approval gate: vendors publish
-   directly, so submitted / under-review / rejected statuses are not
-   produced any more. Filter only exposes the live states. */
-const STATUS_OPTIONS = [
-    { value: 'approved',     label: 'Available' },
-    { value: 'ordered',      label: 'Ordered' },
-];
-
-const CATEGORY_OPTIONS = [
-    { value: 'gold-plain', label: 'Gold Plain'      },
-    { value: 'diamond',    label: 'Diamond'         },
-    { value: 'antique',    label: 'PJWS Jewellery'  },
-];
+/* Catalog only ever shows AVAILABLE products — that's the whole point of
+   the browse-and-order flow. "Ordered" items can't be reordered from
+   here, and there is no approval gate (vendors publish directly), so the
+   status filter is locked to ['approved'] and not exposed in the UI. */
 
 const STATUS_TONE = {
     approved:     'pill-success',
     ordered:      'pill-deep',
 };
 
-const catLabel = (v) => CATEGORY_OPTIONS.find((c) => c.value === v)?.label || v;
+const APPROVAL_ROLES = ['super_admin', 'admin', 'inventory'];
 
 export const VendorProductReview = () => {
     const navigate = useNavigate();
@@ -50,6 +42,11 @@ export const VendorProductReview = () => {
     const cart = useCart();
     const [cartOpen, setCartOpen] = useState(false);
     const canFilterVendors = ['super_admin', 'admin', 'branch_manager', 'inventory'].includes(user?.role);
+    const isApprover = APPROVAL_ROLES.includes(user?.role);
+    /* Live count of submitted products waiting on this user. The provider
+     * lives in AppShell so the value is shared with the sidebar badge —
+     * no duplicate request. */
+    const { count: pendingCount } = usePendingApprovalCount();
     usePageHeaderSet({
         label: 'Vendors',
         title: 'Vendor Catalog',
@@ -60,13 +57,18 @@ export const VendorProductReview = () => {
     const [busy, setBusy]       = useState(false);
     const [loadError, setLoadError] = useState('');
     const [q, setQ]             = useState('');
-    const [statusF, setStatusF] = useState(['approved']);
+    /* statusF is locked to ['approved'] — catalog is browse-and-order only. */
+    const [statusF]             = useState(['approved']);
     const [catF, setCatF]       = useState([]);
     const [vendorF, setVendorF] = useState([]);
     const [page, setPage]       = useState(1);
     const [perPage, setPerPage] = useState(PER_PAGE);
     const [openIds, setOpenIds] = useState(() => new Set());
     const [vendors, setVendors] = useState([]);
+    /* Categories actually represented by active vendors. Derived from the
+       union of vendors.main_categories — Phase C: only show category chips
+       for categories that at least one vendor is assigned to. */
+    const [activeCategorySlugs, setActiveCategorySlugs] = useState([]);
 
     const [lightbox, setLightbox] = useState(null);
     const [detailRow, setDetailRow] = useState(null);
@@ -80,9 +82,26 @@ export const VendorProductReview = () => {
     const removeFromCart = (id) => cart.removeItem(id);
     const setQty = (row, qty) => cart.updateQty(row.id, qty);
 
+    /* Load vendor list once — used both for the (admin-only) vendor filter
+       AND to derive the union of main_categories that any vendor covers.
+       The category derivation runs for every role so non-admins still see
+       a tight category filter. */
     useEffect(() => {
-        if (!canFilterVendors) return;
-        vendorApi.list({ perPage: 200 }).then((r) => setVendors(r.data || [])).catch(() => {});
+        vendorApi.list({ perPage: 500 }).then((r) => {
+            const rows = r.data || [];
+            if (canFilterVendors) setVendors(rows);
+            const slugs = new Set();
+            rows.forEach((v) => {
+                if (v.is_active === false) return;
+                (v.main_categories || []).forEach((s) => {
+                    if (CATEGORY_DISPLAY[s]) slugs.add(s);
+                });
+            });
+            setActiveCategorySlugs([...slugs]);
+        }).catch(() => {
+            /* Fallback: show all canonical categories if vendor fetch fails. */
+            setActiveCategorySlugs(Object.keys(CATEGORY_DISPLAY));
+        });
     }, [canFilterVendors]);
 
     const load = async () => {
@@ -111,20 +130,20 @@ export const VendorProductReview = () => {
     });
 
     const rows = data.data || [];
-    const hasFilters = q.trim() || statusF.length || catF.length || vendorF.length;
+    /* statusF is locked, so it doesn't count as a user filter. */
+    const hasFilters = q.trim() || catF.length || vendorF.length;
     const showSkeleton = busy && rows.length === 0 && !loadError;
     const showError = !!loadError && rows.length === 0;
     const showEmpty = !busy && !showError && rows.length === 0;
 
     const filterGroups = useMemo(() => [
         {
-            key: 'status', label: 'Status', shortLabel: 'Status',
-            options: STATUS_OPTIONS, selected: statusF,
-            onChange: (next) => { setPage(1); setStatusF(next); },
-        },
-        {
             key: 'master_category', label: 'Category', shortLabel: 'Category',
-            options: CATEGORY_OPTIONS, selected: catF,
+            options: activeCategorySlugs.map((slug) => ({
+                value: slug,
+                label: CATEGORY_DISPLAY[slug] || slug,
+            })),
+            selected: catF,
             onChange: (next) => { setPage(1); setCatF(next); },
         },
         ...(canFilterVendors ? [{
@@ -133,10 +152,54 @@ export const VendorProductReview = () => {
             selected: vendorF,
             onChange: (next) => { setPage(1); setVendorF(next); },
         }] : []),
-    ], [statusF, catF, vendorF, vendors, canFilterVendors]);
+    ], [catF, vendorF, vendors, canFilterVendors, activeCategorySlugs]);
 
     return (
         <div className="page">
+            {isApprover && pendingCount > 0 && (
+                <button
+                    type="button"
+                    onClick={() => navigate('/vendors/approval-queue')}
+                    style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 12,
+                        width: '100%',
+                        marginBottom: 'var(--space-3, 14px)',
+                        padding: '10px 14px',
+                        borderRadius: 10,
+                        border: '1px solid var(--glass-border)',
+                        background: 'linear-gradient(180deg, rgba(184, 138, 74, 0.10), rgba(184, 138, 74, 0.04))',
+                        color: 'var(--text)',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        font: 'inherit',
+                    }}
+                    aria-label={`${pendingCount} products waiting for your approval`}
+                >
+                    <span
+                        aria-hidden
+                        style={{
+                            display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                            width: 32, height: 32, borderRadius: 8,
+                            background: 'var(--accent, #b88a4a)', color: '#fff', flexShrink: 0,
+                        }}
+                    >
+                        <IconShield size={16} />
+                    </span>
+                    <span style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 0 }}>
+                        <span style={{ fontSize: 13, fontWeight: 600 }}>
+                            {pendingCount} product{pendingCount === 1 ? '' : 's'} waiting for your approval
+                        </span>
+                        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                            Open the approval queue to review and approve / reject.
+                        </span>
+                    </span>
+                    <span style={{ fontSize: 12, color: 'var(--accent, #b88a4a)', fontWeight: 600 }}>
+                        Open queue →
+                    </span>
+                </button>
+            )}
             <EntityToolbar
                 search={(
                     <AppInput
@@ -221,7 +284,7 @@ export const VendorProductReview = () => {
                                             <span>{catLabel(row.master_category)}</span>
                                             <span>·</span>
                                             <span>Net {Number(row.net_weight).toFixed(2)} g</span>
-                                            {row.master_category === 'diamond' && row.diamond_carat && (
+                                            {row.master_category === 'diamond-jewellery' && row.diamond_carat && (
                                                 <>
                                                     <span>·</span>
                                                     <span>{Number(row.diamond_carat).toFixed(2)} ct</span>
@@ -491,17 +554,17 @@ const ProductDetailDrawer = ({
                         ['Category',      catLabel(detail.master_category)],
                         ['Gross weight',  `${Number(detail.gross_weight).toFixed(3)} g`],
                         ['Net weight',    `${Number(detail.net_weight).toFixed(3)} g`],
-                        ...(detail.master_category === 'diamond' && detail.diamond_carat != null
+                        ...(detail.master_category === 'diamond-jewellery' && detail.diamond_carat != null
                             ? [['Diamond carat', `${Number(detail.diamond_carat).toFixed(3)} ct`]] : []),
-                        ...(detail.master_category === 'diamond' && detail.diamond_color
+                        ...(detail.master_category === 'diamond-jewellery' && detail.diamond_color
                             ? [['Diamond color', detail.diamond_color]] : []),
-                        ...(detail.master_category === 'diamond' && detail.diamond_clarity
+                        ...(detail.master_category === 'diamond-jewellery' && detail.diamond_clarity
                             ? [['Diamond clarity', detail.diamond_clarity]] : []),
-                        ...(detail.master_category === 'diamond' && detail.diamond_pcs != null
+                        ...(detail.master_category === 'diamond-jewellery' && detail.diamond_pcs != null
                             ? [['Diamond pieces', `${detail.diamond_pcs}`]] : []),
-                        ...(detail.master_category === 'diamond' && detail.color_stones_carat != null
+                        ...(detail.master_category === 'diamond-jewellery' && detail.color_stones_carat != null
                             ? [['Color stones (ct)', `${Number(detail.color_stones_carat).toFixed(3)} ct`]] : []),
-                        ...(detail.master_category === 'antique' && detail.stone_weight != null
+                        ...(detail.master_category === 'pjws' && detail.stone_weight != null
                             ? [['Stone weight', `${Number(detail.stone_weight).toFixed(3)} g`]] : []),
                         ['Stock pieces',  `${detail.stock_pcs ?? 1}`],
                     ]} title="Specifications" />

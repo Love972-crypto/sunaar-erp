@@ -1,0 +1,564 @@
+/* ───────────────────────────────────────────────────────────────────────
+   OrderPeekDrawer — side-drawer "peek" view for a single vendor order.
+
+   Opens from VendorOrdersList row clicks. Shows everything the user
+   needs to triage the order without leaving the list:
+     - Status banner with order # and big pill
+     - Vendor section (contact + email + mobile)
+     - Branch section (if assigned)
+     - Items summary (total count + scrollable list)
+     - Remarks (manager + vendor)
+     - Mini timeline of the last 5 status changes
+     - Actions (Confirm / Reject) — vendor only, when sent_to_vendor
+     - "Open full detail →" link to the dedicated page
+
+   Lives in sync with the SSE stream — when a status change event for
+   this order arrives we silently re-fetch so the drawer doesn't show
+   stale state.
+   ─────────────────────────────────────────────────────────────────── */
+
+import { useCallback, useEffect, useState } from 'react';
+import toast from 'react-hot-toast';
+
+import { vendorOrderApi } from '../../api/vendorOrder.api.js';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
+import { FormDrawer } from '../ui/FormDrawer.jsx';
+import { ConfirmDialog } from '../ui/ConfirmDialog.jsx';
+import { AppButton, EntityEmptyState, EntitySkeletonList } from '../shared/index.js';
+import { SafeProductImg } from './SafeProductImg.jsx';
+import {
+    IconArrowR, IconCheck, IconRefresh, IconX,
+} from '../ui/Icons.jsx';
+import { getApiErrorMessage } from '../../utils/errorText.js';
+
+const STATUS_TONE = {
+    draft_cart:           'pill-muted',
+    sent_to_vendor:       'pill-mid',
+    confirmed_by_vendor:  'pill-success',
+    rejected_by_vendor:   'pill-danger',
+    cancelled_by_manager: 'pill-muted',
+    completed:            'pill-deep',
+};
+
+const ORDER_EVENT_TYPES = [
+    'order.sent_to_vendor',
+    'order.confirmed_by_vendor',
+    'order.rejected_by_vendor',
+    'order.cancelled_by_manager',
+    'order.completed',
+];
+
+const fmtDateTime = (iso) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+};
+
+/* Tiny inline timeline (last 5). Re-uses the existing
+   .order-timeline CSS already shipped with VendorOrderDetail. */
+const MiniTimeline = ({ events }) => {
+    if (!events?.length) {
+        return (
+            <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 6 }}>
+                No events yet.
+            </div>
+        );
+    }
+    /* Show the most recent 5, newest at the top so the eye lands on
+       the latest transition first. The backend orders ASC so we
+       reverse here. */
+    const recent = events.slice(-5).reverse();
+    return (
+        <ol className="order-timeline" style={{ marginTop: 8 }}>
+            {recent.map((step) => (
+                <li key={step.id}>
+                    <span className="order-timeline__dot" aria-hidden />
+                    <div>
+                        <div style={{ fontSize: 13 }}>
+                            <strong>{step.to_status_display}</strong>
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                            {fmtDateTime(step.created_at)}
+                            {step.actor_name && <> · {step.actor_name}</>}
+                        </div>
+                        {step.remarks && (
+                            <div style={{
+                                fontSize: 12, marginTop: 4,
+                                padding: '6px 10px',
+                                background: 'var(--bg-soft)',
+                                borderRadius: 6,
+                            }}>
+                                {step.remarks}
+                            </div>
+                        )}
+                    </div>
+                </li>
+            ))}
+        </ol>
+    );
+};
+
+export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfterMutation }) => {
+    const { user } = useAuth();
+    const isVendor = user?.role === 'vendor';
+
+    const [order, setOrder]       = useState(null);
+    const [timeline, setTimeline] = useState([]);
+    const [loading, setLoading]   = useState(false);
+    const [loadError, setLoadError] = useState('');
+
+    const [actionModal, setActionModal] = useState({ open: false, kind: null });
+    const [actionRemarks, setActionRemarks] = useState('');
+    const [actionBusy, setActionBusy] = useState(false);
+
+    const load = useCallback(async (silent = false) => {
+        if (!orderId) return;
+        if (!silent) setLoading(true);
+        setLoadError('');
+        try {
+            const getFn  = isVendor ? vendorOrderApi.getMine      : vendorOrderApi.get;
+            const tFn    = isVendor ? vendorOrderApi.timelineMine : vendorOrderApi.timeline;
+            const [o, t] = await Promise.all([getFn(orderId), tFn(orderId)]);
+            setOrder(o?.data || null);
+            setTimeline(t?.data || []);
+        } catch (err) {
+            const m = getApiErrorMessage(err, 'Could not load order.');
+            setLoadError(m);
+            if (!silent) toast.error(m);
+        } finally {
+            if (!silent) setLoading(false);
+        }
+    }, [orderId, isVendor]);
+
+    /* Open / orderId change → load fresh. Closing leaves the data in
+       place so the slide-out animation doesn't show a flash of empty.
+       The next open will overwrite. */
+    useEffect(() => {
+        if (open && orderId) load(false);
+        /* eslint-disable-next-line react-hooks/exhaustive-deps */
+    }, [open, orderId]);
+
+    /* Live updates for the currently open order. Only refetch when
+       the event payload's order_id matches — otherwise we'd thrash
+       on every order across the whole tenant. */
+    useRealTimeEvents(ORDER_EVENT_TYPES, useCallback((envelope) => {
+        if (!open || !orderId) return;
+        const pid = Number(envelope?.payload?.order_id);
+        if (Number.isFinite(pid) && pid === Number(orderId)) {
+            load(true);
+        }
+    }, [open, orderId, load]));
+
+    const openAction = (kind) => {
+        setActionModal({ open: true, kind });
+        setActionRemarks('');
+    };
+
+    const onConfirmAction = async () => {
+        const kind = actionModal.kind;
+        if (!kind || !order) return;
+        if (kind === 'reject' && !actionRemarks.trim()) {
+            toast.error('Reject reason is required.');
+            return;
+        }
+        setActionBusy(true);
+        try {
+            const remarks = actionRemarks.trim() || null;
+            const map = {
+                send:     () => vendorOrderApi.send(order.id, remarks),
+                cancel:   () => vendorOrderApi.cancel(order.id, remarks),
+                complete: () => vendorOrderApi.complete(order.id, remarks),
+                confirm:  () => vendorOrderApi.confirmMine(order.id, remarks),
+                reject:   () => vendorOrderApi.rejectMine(order.id, actionRemarks.trim()),
+            };
+            await map[kind]();
+            toast.success('Order updated.');
+            setActionModal({ open: false, kind: null });
+            await load(true);
+            onAfterMutation?.();
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Action failed.'));
+        } finally {
+            setActionBusy(false);
+        }
+    };
+
+    /* Action availability — mirrors VendorOrderDetail.jsx exactly. */
+    const canSend     = order && !isVendor && order.status === 'draft_cart';
+    const canCancel   = order && !isVendor && ['draft_cart', 'sent_to_vendor'].includes(order.status);
+    const canComplete = order && !isVendor && order.status === 'confirmed_by_vendor';
+    const canConfirm  = order && isVendor  && order.status === 'sent_to_vendor';
+    const canReject   = order && isVendor  && order.status === 'sent_to_vendor';
+    const hasActions  = canSend || canCancel || canComplete || canConfirm || canReject;
+
+    const totalPcs = (order?.items || []).reduce((s, it) => s + (Number(it.quantity) || 1), 0);
+
+    const footer = (
+        <div className="opd-foot">
+            <AppButton
+                variant="ghost"
+                size="sm"
+                onClick={() => { onNavigateFull?.(order?.id); }}
+            >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    Open full detail <IconArrowR size={12} />
+                </span>
+            </AppButton>
+            <div style={{ display: 'flex', gap: 8 }}>
+                {canSend && (
+                    <AppButton variant="primary" size="sm" icon={<IconCheck size={13} />}
+                               onClick={() => openAction('send')}>
+                        Send to vendor
+                    </AppButton>
+                )}
+                {canComplete && (
+                    <AppButton variant="primary" size="sm" icon={<IconCheck size={13} />}
+                               onClick={() => openAction('complete')}>
+                        Mark completed
+                    </AppButton>
+                )}
+                {canConfirm && (
+                    <AppButton variant="primary" size="sm" icon={<IconCheck size={13} />}
+                               onClick={() => openAction('confirm')}>
+                        Confirm
+                    </AppButton>
+                )}
+                {canReject && (
+                    <AppButton variant="secondary" size="sm" icon={<IconX size={13} />}
+                               className="is-danger-subtle"
+                               onClick={() => openAction('reject')}>
+                        Reject
+                    </AppButton>
+                )}
+                {canCancel && !canConfirm && !canReject && (
+                    <AppButton variant="secondary" size="sm" icon={<IconX size={13} />}
+                               className="is-danger-subtle"
+                               onClick={() => openAction('cancel')}>
+                        Cancel
+                    </AppButton>
+                )}
+            </div>
+        </div>
+    );
+
+    return (
+        <>
+            <FormDrawer
+                open={open}
+                onClose={onClose}
+                title={order ? `Order ${order.order_no}` : 'Order'}
+                sub={order ? `Created ${fmtDateTime(order.created_at)}` : undefined}
+                width={540}
+                footer={hasActions ? footer : (
+                    <div className="opd-foot opd-foot--ghost">
+                        <AppButton
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => { onNavigateFull?.(order?.id); }}
+                        >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                Open full detail <IconArrowR size={12} />
+                            </span>
+                        </AppButton>
+                    </div>
+                )}
+            >
+                {loading && !order && (
+                    <div style={{ padding: '8px 0' }}>
+                        <EntitySkeletonList count={3} />
+                    </div>
+                )}
+
+                {!loading && loadError && !order && (
+                    <EntityEmptyState
+                        title="Could not load order"
+                        hint={loadError}
+                        action={(
+                            <AppButton variant="secondary" size="sm"
+                                       icon={<IconRefresh size={13} />}
+                                       onClick={() => load(false)}>
+                                Retry
+                            </AppButton>
+                        )}
+                    />
+                )}
+
+                {order && (
+                    <div className="opd-body">
+                        {/* ── Status banner ─────────────────────────────── */}
+                        <div className="opd-banner">
+                            <span className="opd-banner__eyebrow">Status</span>
+                            <span className={`pill ${STATUS_TONE[order.status] || 'pill-muted'} opd-banner__pill`}>
+                                {order.status_display}
+                            </span>
+                        </div>
+
+                        {/* ── Vendor ─────────────────────────────────────── */}
+                        <section className="opd-section">
+                            <h4 className="opd-section__title">Vendor</h4>
+                            <div className="opd-section__body">
+                                <div className="opd-row"><span>Name</span><strong>{order.vendor_name || '—'}</strong></div>
+                                {order.contact_person && (
+                                    <div className="opd-row"><span>Contact</span><span>{order.contact_person}</span></div>
+                                )}
+                                {order.vendor_email && (
+                                    <div className="opd-row"><span>Email</span><span>{order.vendor_email}</span></div>
+                                )}
+                                {order.vendor_mobile && (
+                                    <div className="opd-row"><span>Mobile</span><span>{order.vendor_mobile}</span></div>
+                                )}
+                            </div>
+                        </section>
+
+                        {/* ── Branch ─────────────────────────────────────── */}
+                        {order.branch_code && (
+                            <section className="opd-section">
+                                <h4 className="opd-section__title">Branch</h4>
+                                <div className="opd-section__body">
+                                    <div className="opd-row">
+                                        <span>Code</span>
+                                        <strong>{order.branch_code}</strong>
+                                    </div>
+                                    {order.branch_name && (
+                                        <div className="opd-row">
+                                            <span>Name</span>
+                                            <span>{order.branch_name}</span>
+                                        </div>
+                                    )}
+                                </div>
+                            </section>
+                        )}
+
+                        {/* ── Items ──────────────────────────────────────── */}
+                        <section className="opd-section">
+                            <div className="opd-section__head">
+                                <h4 className="opd-section__title">Items</h4>
+                                <span className="pill pill-mid">
+                                    {order.items?.length || 0} item{order.items?.length === 1 ? '' : 's'} · {totalPcs} pcs
+                                </span>
+                            </div>
+                            <ul className="opd-items">
+                                {(order.items || []).map((it) => (
+                                    <li key={it.id} className="opd-item">
+                                        <div className="opd-item__thumb">
+                                            <SafeProductImg src={it.primary_photo_url} alt={it.snapshot_name} />
+                                        </div>
+                                        <div className="opd-item__body">
+                                            <div className="opd-item__name" title={it.snapshot_name}>
+                                                {it.snapshot_name || '—'}
+                                            </div>
+                                            <div className="opd-item__meta">
+                                                <span>{it.snapshot_vendor_tag_id || '—'}</span>
+                                                {it.snapshot_net_weight != null && (
+                                                    <>
+                                                        <span>·</span>
+                                                        <span>{Number(it.snapshot_net_weight).toFixed(2)} g</span>
+                                                    </>
+                                                )}
+                                            </div>
+                                        </div>
+                                        <span className="pill pill-deep opd-item__qty">× {it.quantity || 1}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                        </section>
+
+                        {/* ── Remarks ────────────────────────────────────── */}
+                        {(order.manager_remarks || order.vendor_remarks) && (
+                            <section className="opd-section">
+                                <h4 className="opd-section__title">Remarks</h4>
+                                <div className="opd-section__body">
+                                    {order.manager_remarks && (
+                                        <div className="opd-remark">
+                                            <span className="opd-remark__from">Manager</span>
+                                            <p>{order.manager_remarks}</p>
+                                        </div>
+                                    )}
+                                    {order.vendor_remarks && (
+                                        <div className="opd-remark">
+                                            <span className="opd-remark__from">Vendor</span>
+                                            <p>{order.vendor_remarks}</p>
+                                        </div>
+                                    )}
+                                </div>
+                            </section>
+                        )}
+
+                        {/* ── Mini timeline ──────────────────────────────── */}
+                        <section className="opd-section">
+                            <div className="opd-section__head">
+                                <h4 className="opd-section__title">Recent activity</h4>
+                                <span className="opd-section__count">{timeline.length}</span>
+                            </div>
+                            <MiniTimeline events={timeline} />
+                        </section>
+                    </div>
+                )}
+            </FormDrawer>
+
+            <ConfirmDialog
+                open={actionModal.open}
+                busy={actionBusy}
+                tone={actionModal.kind === 'reject' || actionModal.kind === 'cancel' ? 'danger' : 'primary'}
+                title={
+                    actionModal.kind === 'send'     ? 'Send order to vendor?' :
+                    actionModal.kind === 'cancel'   ? 'Cancel this order?'    :
+                    actionModal.kind === 'complete' ? 'Mark order as completed?' :
+                    actionModal.kind === 'confirm'  ? 'Confirm this order?'   :
+                    actionModal.kind === 'reject'   ? 'Reject this order?'    : ''
+                }
+                message={(
+                    <span style={{ display: 'block' }}>
+                        <span style={{ display: 'block', marginBottom: 8 }}>
+                            {actionModal.kind === 'reject'
+                                ? 'Tell the manager why you are rejecting. They will see this reason.'
+                                : 'Add optional remarks (visible to the other side).'}
+                        </span>
+                        <textarea
+                            value={actionRemarks}
+                            onChange={(e) => setActionRemarks(e.target.value)}
+                            rows={3}
+                            placeholder={actionModal.kind === 'reject' ? 'Reason (required)' : 'Optional remarks'}
+                            style={{
+                                width: '100%', padding: 'var(--space-2, 12px)',
+                                fontFamily: 'inherit', fontSize: 13,
+                                border: '1px solid var(--glass-border)', borderRadius: 8,
+                                background: 'var(--surface)', resize: 'vertical', minHeight: 70,
+                            }}
+                        />
+                    </span>
+                )}
+                confirmLabel={
+                    actionModal.kind === 'reject'   ? 'Reject' :
+                    actionModal.kind === 'cancel'   ? 'Cancel order' :
+                    actionModal.kind === 'complete' ? 'Mark completed' :
+                    actionModal.kind === 'confirm'  ? 'Confirm' :
+                    actionModal.kind === 'send'     ? 'Send' : 'OK'
+                }
+                onCancel={() => !actionBusy && setActionModal({ open: false, kind: null })}
+                onConfirm={onConfirmAction}
+            />
+
+            {/* Inline styles — kept local so the drawer is portable.
+                Tokens only. */}
+            <style>{`
+                .opd-body { display: flex; flex-direction: column; gap: var(--space-3); }
+
+                .opd-banner {
+                    display: flex; align-items: center; justify-content: space-between;
+                    gap: var(--space-2);
+                    padding: var(--space-2-5, 10px) var(--space-3);
+                    background: var(--bg-soft);
+                    border: 1px solid var(--border);
+                    border-radius: var(--radius-md);
+                }
+                .opd-banner__eyebrow {
+                    font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+                    color: var(--text-muted); font-weight: 600;
+                }
+                .opd-banner__pill { font-size: 12px; padding: 4px 10px; }
+
+                .opd-section {
+                    border: 1px solid var(--border);
+                    border-radius: var(--radius-md);
+                    background: var(--surface);
+                    padding: var(--space-3);
+                }
+                .opd-section__head {
+                    display: flex; align-items: center; justify-content: space-between;
+                    gap: var(--space-2);
+                    margin-bottom: var(--space-2);
+                }
+                .opd-section__title {
+                    margin: 0 0 var(--space-2);
+                    font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+                    color: var(--text-muted); font-weight: 600;
+                }
+                .opd-section__head .opd-section__title { margin-bottom: 0; }
+                .opd-section__count {
+                    font-size: 11px; color: var(--text-muted);
+                    background: var(--bg-soft); padding: 2px 8px; border-radius: 999px;
+                }
+                .opd-section__body { display: flex; flex-direction: column; gap: 6px; }
+
+                .opd-row {
+                    display: grid;
+                    grid-template-columns: 80px 1fr;
+                    gap: var(--space-2);
+                    font-size: 13px;
+                    align-items: start;
+                }
+                .opd-row > span:first-child { color: var(--text-muted); font-size: 12px; }
+                .opd-row > strong, .opd-row > span:last-child {
+                    color: var(--text); word-break: break-word;
+                }
+
+                .opd-items {
+                    list-style: none; margin: 0; padding: 0;
+                    display: flex; flex-direction: column; gap: 8px;
+                    max-height: 320px; overflow-y: auto;
+                    margin-right: -8px; padding-right: 8px;
+                }
+                .opd-item {
+                    display: grid;
+                    grid-template-columns: 44px 1fr auto;
+                    gap: var(--space-2);
+                    align-items: center;
+                    padding: 8px;
+                    border: 1px solid var(--border);
+                    border-radius: var(--radius-sm, 8px);
+                    background: var(--bg-soft);
+                }
+                .opd-item__thumb {
+                    width: 44px; height: 44px; border-radius: var(--radius-xs);
+                    overflow: hidden; background: var(--surface);
+                    border: 1px solid var(--border);
+                }
+                .opd-item__thumb img { width: 100%; height: 100%; object-fit: cover; }
+                .opd-item__thumb .safe-img--empty {
+                    width: 100%; height: 100%;
+                    display: flex; align-items: center; justify-content: center;
+                    font-size: 9px; color: var(--text-muted); text-align: center;
+                }
+                .opd-item__body { min-width: 0; }
+                .opd-item__name {
+                    font-size: 13px; font-weight: 500; color: var(--text);
+                    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+                }
+                .opd-item__meta {
+                    margin-top: 2px;
+                    font-size: 11px; color: var(--text-muted);
+                    display: flex; gap: 4px; flex-wrap: wrap;
+                }
+                .opd-item__qty { font-size: 11px; white-space: nowrap; }
+
+                .opd-remark {
+                    padding: 8px 10px;
+                    background: var(--bg-soft);
+                    border-radius: var(--radius-xs);
+                    border-left: 3px solid var(--border);
+                }
+                .opd-remark__from {
+                    font-size: 10px; text-transform: uppercase;
+                    letter-spacing: 0.06em; color: var(--text-muted); font-weight: 600;
+                }
+                .opd-remark p { margin: 4px 0 0; font-size: 13px; color: var(--text); }
+
+                .opd-foot {
+                    display: flex; align-items: center; justify-content: space-between;
+                    gap: var(--space-2);
+                    flex-wrap: wrap;
+                }
+                .opd-foot--ghost { justify-content: flex-end; }
+
+                @media (max-width: 640px) {
+                    .opd-row { grid-template-columns: 70px 1fr; }
+                }
+            `}</style>
+        </>
+    );
+};
+
+export default OrderPeekDrawer;

@@ -9,6 +9,9 @@ import {
     usePageHeader,
 } from '../context/PageHeaderContext.jsx';
 import { IconLogout, IconMenu } from './ui/Icons.jsx';
+import { LiveEventsProvider } from '../realtime/LiveEventsProvider.jsx';
+import { GlobalEventNotifier } from '../realtime/GlobalEventNotifier.jsx';
+import { PendingApprovalProvider } from '../context/PendingApprovalProvider.jsx';
 
 const DESKTOP_BP = 1024;
 const isDesktop = () => typeof window !== 'undefined' && window.innerWidth > DESKTOP_BP;
@@ -113,9 +116,17 @@ const ShellLayout = () => {
     );
 };
 
+/* AppShell is only ever mounted inside a <ProtectedRoute> in App.jsx,
+   so by the time we reach this tree the user is authenticated — the
+   LiveEventsProvider can safely open its EventSource here. */
 export const AppShell = () => (
     <PageHeaderProvider>
-        <ShellLayout />
+        <LiveEventsProvider>
+            <PendingApprovalProvider>
+                <GlobalEventNotifier />
+                <ShellLayout />
+            </PendingApprovalProvider>
+        </LiveEventsProvider>
     </PageHeaderProvider>
 );
 

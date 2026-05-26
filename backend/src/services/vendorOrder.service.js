@@ -13,7 +13,32 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import { pool } from '../config/db.js';
-import { uploadFileExists, uploadUrlFor } from '../utils/imagePipeline.js';
+import { uploadUrlFor } from '../utils/imagePipeline.js';
+import { broadcastEvent } from '../realtime/eventBus.js';
+
+/* Wrap broadcastEvent so SSE plumbing failures (rare) never bubble up
+   and abort an API call that has already committed. The event is a
+   best-effort signal — if it drops we still rely on the next refetch /
+   refresh tick to heal client state. */
+const safeBroadcast = (channels, event) => {
+    try {
+        broadcastEvent(channels, event);
+    } catch (err) {
+        console.warn('[vendorOrder] broadcast failed:', err?.message || err);
+    }
+};
+
+/* Build a compact, stable payload for every order.* event. Lives at
+   module scope so we keep one shape across all transitions and the
+   frontend can read fields without optional chaining at every step. */
+const buildOrderEventPayload = (row) => ({
+    order_id:    row.id,
+    vendor_id:   row.vendor_id,
+    vendor_name: row.vendor_name || null,
+    order_no:    row.order_no || null,
+    status:      row.status || null,
+    ts:          new Date().toISOString(),
+});
 
 /* Cheap async existsSync alternative — checks if a relative upload path
    actually has a file behind it. Used to heal stale snapshot photos
@@ -241,7 +266,12 @@ export const sendOrderToVendor = async (id, { actor, remarks }) => {
             orderId: id, fromStatus: row.status, toStatus: 'sent_to_vendor', actor, remarks,
         });
         await client.query('COMMIT');
-        return await getOrder(id, { actor });
+        const fresh = await getOrder(id, { actor });
+        safeBroadcast(
+            [`vendor:${fresh.vendor_id}`, 'staff:orders'],
+            { type: 'order.sent_to_vendor', payload: buildOrderEventPayload(fresh) },
+        );
+        return fresh;
     } catch (err) {
         await client.query('ROLLBACK');
         throw err;
@@ -274,7 +304,12 @@ export const cancelOrder = async (id, { actor, remarks }) => {
             orderId: id, fromStatus: row.status, toStatus: 'cancelled_by_manager', actor, remarks,
         });
         await client.query('COMMIT');
-        return await getOrder(id, { actor });
+        const fresh = await getOrder(id, { actor });
+        safeBroadcast(
+            [`vendor:${fresh.vendor_id}`, 'staff:orders'],
+            { type: 'order.cancelled_by_manager', payload: buildOrderEventPayload(fresh) },
+        );
+        return fresh;
     } catch (err) {
         await client.query('ROLLBACK');
         throw err;
@@ -302,7 +337,12 @@ export const completeOrder = async (id, { actor, remarks }) => {
             orderId: id, fromStatus: row.status, toStatus: 'completed', actor, remarks,
         });
         await client.query('COMMIT');
-        return await getOrder(id, { actor });
+        const fresh = await getOrder(id, { actor });
+        safeBroadcast(
+            [`vendor:${fresh.vendor_id}`, 'staff:orders'],
+            { type: 'order.completed', payload: buildOrderEventPayload(fresh) },
+        );
+        return fresh;
     } catch (err) {
         await client.query('ROLLBACK');
         throw err;
@@ -336,7 +376,12 @@ export const vendorConfirmOrder = async (id, { actor, remarks }) => {
             orderId: id, fromStatus: row.status, toStatus: 'confirmed_by_vendor', actor, remarks,
         });
         await client.query('COMMIT');
-        return await getOrder(id, { vendorId: actor?.sub });
+        const fresh = await getOrder(id, { vendorId: actor?.sub });
+        safeBroadcast(
+            [`vendor:${fresh.vendor_id}`, 'staff:orders'],
+            { type: 'order.confirmed_by_vendor', payload: buildOrderEventPayload(fresh) },
+        );
+        return fresh;
     } catch (err) {
         await client.query('ROLLBACK');
         throw err;
@@ -372,7 +417,12 @@ export const vendorRejectOrder = async (id, { actor, remarks }) => {
             orderId: id, fromStatus: row.status, toStatus: 'rejected_by_vendor', actor, remarks,
         });
         await client.query('COMMIT');
-        return await getOrder(id, { vendorId: actor?.sub });
+        const fresh = await getOrder(id, { vendorId: actor?.sub });
+        safeBroadcast(
+            [`vendor:${fresh.vendor_id}`, 'staff:orders'],
+            { type: 'order.rejected_by_vendor', payload: buildOrderEventPayload(fresh) },
+        );
+        return fresh;
     } catch (err) {
         await client.query('ROLLBACK');
         throw err;
@@ -410,27 +460,32 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
         [id],
     );
 
-    /* Heal stale photo URLs: if the snapshot file no longer exists on
-       disk (vendor wiped, photo got moved, etc.), fall back to the
-       current product's primary photo so the UI still shows something
-       relevant. If even THAT is missing we null it out so the frontend
-       can render a "No photo" placeholder instead of a broken icon. */
+    /* Pick the best photo path: prefer the snapshot taken at order time
+       (so the buyer sees what they ordered), fall back to the product's
+       current primary photo if no snapshot was stored.
+
+       Snapshot path: stored as a string copy of file_path at order time
+       (no photo id captured). Continue to serve via legacy /api/uploads —
+       the /api/photos/:id route still falls back to disk for legacy paths,
+       but old snapshots predate the BYTEA migration and only ever existed
+       on the FS, so the existing static handler is the right fit.
+
+       Current-primary fallback: we DO know the photo id, so prefer the
+       id-based URL — that pulls bytes straight from BYTEA when present. */
     for (const it of items.rows) {
-        if (it.snapshot_primary_photo && await uploadFileExists(it.snapshot_primary_photo)) {
+        if (it.snapshot_primary_photo) {
             it.primary_photo_url = uploadUrlFor(it.snapshot_primary_photo);
             continue;
         }
         const cur = await pool.query(
-            `SELECT file_path FROM vendors.product_photos
+            `SELECT id, file_path FROM vendors.product_photos
               WHERE product_id = $1 ORDER BY sort_order, id LIMIT 1`,
             [it.product_id],
         );
-        const curPath = cur.rows[0]?.file_path || null;
-        if (curPath && await uploadFileExists(curPath)) {
-            it.primary_photo_url = uploadUrlFor(curPath);
-        } else {
-            it.primary_photo_url = null;
-        }
+        const photo = cur.rows[0];
+        it.primary_photo_url = photo
+            ? `/api/photos/${photo.id}`
+            : null;
     }
 
     return decorate(o.rows[0], items.rows);
@@ -474,7 +529,13 @@ export const listOrders = async ({
                o.branch_id, b.code AS branch_code, b.name AS branch_name,
                o.status, o.manager_remarks, o.vendor_remarks,
                o.created_at, o.sent_at, o.confirmed_at, o.rejected_at, o.cancelled_at, o.completed_at,
-               (SELECT COUNT(*)::int FROM vendors.order_items WHERE order_id = o.id) AS item_count
+               (SELECT COUNT(*)::int FROM vendors.order_items WHERE order_id = o.id) AS item_count,
+               (SELECT oi.snapshot_primary_photo
+                  FROM vendors.order_items oi
+                 WHERE oi.order_id = o.id
+                   AND oi.snapshot_primary_photo IS NOT NULL
+                 ORDER BY oi.id
+                 LIMIT 1) AS cover_photo_path
           FROM vendors.orders o
           JOIN vendors.accounts v ON v.id = o.vendor_id
      LEFT JOIN core.branches b ON b.id = o.branch_id
@@ -493,7 +554,15 @@ export const listOrders = async ({
     ]);
 
     return {
-        rows: r.rows.map((row) => ({ ...row, status_display: STATUS_DISPLAY[row.status] || row.status })),
+        rows: r.rows.map((row) => ({
+            ...row,
+            status_display: STATUS_DISPLAY[row.status] || row.status,
+            /* Cover thumb: best-effort. We skip the existsSync heal here
+               because filesystem stats per row would dominate query time
+               on long lists. SafeProductImg's onError already falls back
+               to the "No photo" placeholder when the file 404s. */
+            cover_photo_url: row.cover_photo_path ? uploadUrlFor(row.cover_photo_path) : null,
+        })),
         total: c.rows[0].total,
     };
 };
@@ -611,9 +680,13 @@ export const ordersAnalytics = async ({
         by_category: byCategory.rows.map((r) => ({
             ...r,
             category_display:
-                r.category === 'gold-plain' ? 'Gold Plain'
-                : r.category === 'diamond'  ? 'Diamond'
-                : r.category === 'antique'  ? 'PJWS Jewellery'
+                r.category === 'gold-plain'        ? 'Gold Plain'
+                : r.category === 'diamond-jewellery' ? 'Diamond Jewellery'
+                : r.category === 'pjws'              ? 'PJWS Jewellery'
+                : r.category === 'others'            ? 'Others'
+                /* Back-compat for any pre-migration aggregations: */
+                : r.category === 'diamond'           ? 'Diamond Jewellery'
+                : r.category === 'antique'           ? 'PJWS Jewellery'
                 : r.category,
         })),
         by_branch:    byBranch.rows,

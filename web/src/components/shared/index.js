@@ -18,3 +18,5 @@ export {
     EntitySkeletonList,
     EntityToolbar,
 } from './EntityList.jsx';
+export { SidebarNavBadge } from './SidebarNavBadge.jsx';
+export { BulkActionBar } from './BulkActionBar.jsx';

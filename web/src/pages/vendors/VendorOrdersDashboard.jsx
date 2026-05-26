@@ -19,18 +19,24 @@ import { vendorOrderApi } from '../../api/vendorOrder.api.js';
 import { vendorApi } from '../../api/vendor.api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { AppButton, AppDropdown } from '../../components/shared/index.js';
-import { IconDownload, IconRefresh, IconX } from '../../components/ui/Icons.jsx';
+import {
+    IconBox, IconCheck, IconClock, IconDownload, IconLayers,
+    IconRefresh, IconSend, IconShield, IconX,
+} from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
+import { compactN, fullN } from '../../utils/numberFormat.js';
 
+/* Status tile config — each entry drives a unified `kpi-card`. Accent
+   colour comes from tokens; icon is from the shared icon set. */
 const STATUS_TILES = [
-    { key: 'draft_cart',          label: 'Draft Carts',     tone: 'slate'  },
-    { key: 'sent_to_vendor',      label: 'Sent · Pending',  tone: 'amber'  },
-    { key: 'confirmed_by_vendor', label: 'Confirmed',       tone: 'blue'   },
-    { key: 'completed',           label: 'Completed',       tone: 'green'  },
-    { key: 'rejected_by_vendor',  label: 'Rejected',        tone: 'rose'   },
-    { key: 'cancelled_by_manager',label: 'Cancelled',       tone: 'slate'  },
+    { key: 'draft_cart',          label: 'Draft Carts',     tone: 'slate',  Icon: IconBox,     accent: null                    },
+    { key: 'sent_to_vendor',      label: 'Sent · Pending',  tone: 'amber',  Icon: IconSend,    accent: 'var(--gold)'           },
+    { key: 'confirmed_by_vendor', label: 'Confirmed',       tone: 'blue',   Icon: IconCheck,   accent: 'var(--color-info)'     },
+    { key: 'completed',           label: 'Completed',       tone: 'green',  Icon: IconLayers,  accent: 'var(--success)'        },
+    { key: 'rejected_by_vendor',  label: 'Rejected',        tone: 'rose',   Icon: IconShield,  accent: 'var(--danger)'         },
+    { key: 'cancelled_by_manager',label: 'Cancelled',       tone: 'slate',  Icon: IconClock,   accent: null                    },
 ];
 
 /* Vendor side never sees draft_cart (those exist only on the manager
@@ -253,15 +259,29 @@ export const VendorOrdersDashboard = () => {
                 {data?.total != null && <span> · {data.total} order{data.total === 1 ? '' : 's'}</span>}
             </div>
 
-            <div className="vo-stats" style={{ marginTop: 12 }}>
-                {tiles.map((t) => (
-                    <button key={t.key} type="button" className="vo-stat" data-tone={t.tone}
-                            onClick={() => navigate(`${ordersListPath}?status=${t.key}`)}>
-                        <span className="vo-stat__label">{t.label}</span>
-                        <span className="vo-stat__value">{busy ? '–' : (counts[t.key] || 0)}</span>
-                    </button>
-                ))}
-            </div>
+            {/* Status tiles — unified `kpi-card` pattern. Still clickable
+                for filter navigation; rendered as <button> for a11y. */}
+            <section className="kpi-grid vo-kpi-grid" style={{ marginTop: 12 }}>
+                {tiles.map((t) => {
+                    const v = Number(counts[t.key] || 0);
+                    const Icon = t.Icon;
+                    return (
+                        <button
+                            key={t.key}
+                            type="button"
+                            className="kpi-card vo-kpi"
+                            style={t.accent ? { borderTop: `var(--app-border-width) solid ${t.accent}` } : undefined}
+                            onClick={() => navigate(`${ordersListPath}?status=${t.key}`)}
+                            aria-label={`${t.label}: ${v} orders. Click to filter.`}
+                        >
+                            <div className="label">{t.label}</div>
+                            <div className="value" title={fullN(v)}>{busy ? '–' : compactN(v)}</div>
+                            <p className="hint">Click to filter orders.</p>
+                            {Icon && <span className="sales-kpi-icon" aria-hidden><Icon /></span>}
+                        </button>
+                    );
+                })}
+            </section>
 
             <div className="vod-grid">
                 <DashCard title={`Daily activity · ${rangeLabel}`} span={2}>
