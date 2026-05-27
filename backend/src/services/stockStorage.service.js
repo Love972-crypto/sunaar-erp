@@ -181,6 +181,19 @@ const recordRun = async ({ today, source, total, inserted, skipped, duration, er
 /**
  * Save a stock recordset to PostgreSQL.  Idempotent for the same day.
  *
+ * Mirrors the sales pipeline pattern:
+ *   1. Opens an inventory.sync_log row with status='running'.
+ *   2. Wraps all data-mutating work (INSERT chunks + branch_day_sync
+ *      refresh) inside ONE explicit BEGIN/COMMIT on a dedicated client.
+ *   3. Refreshes inventory.branch_day_sync atomically inside the same TX
+ *      so the per-(date, branch) snapshot can never diverge from the
+ *      stock_snapshots rows actually committed.
+ *   4. After all chunks insert, asserts inserted/normalised ratio. A
+ *      silent drop > 5% logs a warning + persists to sync_log.error
+ *      WITHOUT failing the run (the data is already committed).
+ *   5. Closes the sync_log row OUTSIDE the main TX so audit failure
+ *      never rolls back real data.
+ *
  * @param {Array<object>}     rows    MSSQL recordset.
  * @param {object}            opts
  * @param {'manual'|'cron'}   opts.source
@@ -222,7 +235,9 @@ export const saveStockSnapshot = async (rows, { source = 'manual' } = {}) => {
         types[nameMap[c]] = detectType(sample.map((r) => r[c]));
     }
 
-    // Ensure each SP col exists in PG.
+    // Ensure each SP col exists in PG.  DDL runs on the pool, BEFORE the
+    // transaction opens — PostgreSQL DDL is implicitly transactional and
+    // we don't want a long-held TX waiting on ALTER TABLE locks.
     await ensureColumns(validOrigCols.map((c) => nameMap[c]), types);
 
     // Load join maps:
@@ -247,62 +262,177 @@ export const saveStockSnapshot = async (rows, { source = 'manual' } = {}) => {
     const NUM_DATA   = dataCols.length;
     const PER_ROW    = NUM_FIXED + NUM_DATA;
 
-    // Insert in chunks.  Summary rows (Total / Grand Total) are dropped.
-    let inserted = 0;
-    let filtered = 0;
-    const CHUNK = 200;
-    for (let start = 0; start < rows.length; start += CHUNK) {
-        const slice  = rows.slice(start, start + CHUNK);
-        const values = [];
-        const params = [];
+    /* ─── Open sync_log row (status='running'). Done on the pool BEFORE
+     *    the main transaction so the audit row exists even if the TX
+     *    immediately errors. */
+    let logId = null;
+    try {
+        const startRes = await pool.query(
+            `INSERT INTO inventory.sync_log
+                 (target_date, sync_kind, source, sp_rows, status)
+             VALUES ($1, 'day', $2, $3, 'running')
+             RETURNING id`,
+            [today, source, rows.length],
+        );
+        logId = startRes.rows[0]?.id ?? null;
+    } catch (err) {
+        // sync_log is best-effort audit — never block the main work.
+        console.warn('[stock-store] could not open sync_log row:', err.message);
+    }
 
-        for (const row of slice) {
-            if (isSummaryRow(row, tagCol, catCol)) { filtered += 1; continue; }
+    // Insert in chunks inside ONE transaction.  Summary rows (Total /
+    // Grand Total) are dropped.  branch_day_sync is refreshed in the
+    // same TX so the completeness snapshot can never diverge from the
+    // stock rows actually committed.
+    let inserted   = 0;
+    let filtered   = 0;
+    let normalised = 0;        // rows that survived summary-filter and were attempted
+    const CHUNK    = 200;
 
-            const rawTag = row[tagCol];
-            const tagId  = String(rawTag).trim().slice(0, 120);
-            if (!tagId) { filtered += 1; continue; }
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
 
-            const branch = branchCol ? toShort(row[branchCol], 120) : null;
-            const cat    = catCol    ? toShort(row[catCol],    120) : null;
+        for (let start = 0; start < rows.length; start += CHUNK) {
+            const slice  = rows.slice(start, start + CHUNK);
+            const values = [];
+            const params = [];
 
-            // Resolve helpers from lookup maps.  For main_category we try
-            // an exact match first, then a fuzzy keyword fallback.
-            const branchId = branch ? branchByCode.get(branch.toUpperCase()) ?? null : null;
-            const mainCat  = cat
-                ? (mainByCat.get(cat.toUpperCase()) ?? fuzzyMain(cat))
-                : null;
+            for (const row of slice) {
+                if (isSummaryRow(row, tagCol, catCol)) { filtered += 1; continue; }
 
-            const rowParams = [today, source, tagId, branch, branchId, cat, mainCat];
-            for (const oc of validOrigCols) {
-                rowParams.push(coerceValue(row[oc], types[nameMap[oc]]));
+                const rawTag = row[tagCol];
+                const tagId  = String(rawTag).trim().slice(0, 120);
+                if (!tagId) { filtered += 1; continue; }
+
+                const branch = branchCol ? toShort(row[branchCol], 120) : null;
+                const cat    = catCol    ? toShort(row[catCol],    120) : null;
+
+                // Resolve helpers from lookup maps.  For main_category we try
+                // an exact match first, then a fuzzy keyword fallback.
+                const branchId = branch ? branchByCode.get(branch.toUpperCase()) ?? null : null;
+                const mainCat  = cat
+                    ? (mainByCat.get(cat.toUpperCase()) ?? fuzzyMain(cat))
+                    : null;
+
+                const rowParams = [today, source, tagId, branch, branchId, cat, mainCat];
+                for (const oc of validOrigCols) {
+                    rowParams.push(coerceValue(row[oc], types[nameMap[oc]]));
+                }
+
+                const offset = params.length;
+                const placeholders = Array.from({ length: PER_ROW },
+                                                (_, i) => `$${offset + i + 1}`);
+                values.push(`(${placeholders.join(', ')})`);
+                params.push(...rowParams);
+                normalised += 1;
             }
 
-            const offset = params.length;
-            const placeholders = Array.from({ length: PER_ROW },
-                                            (_, i) => `$${offset + i + 1}`);
-            values.push(`(${placeholders.join(', ')})`);
-            params.push(...rowParams);
+            if (!values.length) continue;
+
+            const result = await client.query(
+                `INSERT INTO stock_snapshots (${colList})
+                 VALUES ${values.join(', ')}
+                 ON CONFLICT (snapshot_date, _tag_id, _branch_id) DO NOTHING`,
+                params,
+            );
+            inserted += result.rowCount;
         }
 
-        if (!values.length) continue;
-
-        const result = await pool.query(
-            `INSERT INTO stock_snapshots (${colList})
-             VALUES ${values.join(', ')}
-             ON CONFLICT (snapshot_date, _tag_id) DO NOTHING`,
-            params,
+        /* Atomically refresh per-(snapshot_date, _branch_id) completeness
+         * snapshot. Inside the same TX so it can never diverge from the
+         * stock_snapshots rows actually committed. */
+        await client.query(
+            `DELETE FROM inventory.branch_day_sync WHERE snapshot_date = $1`,
+            [today],
         );
-        inserted += result.rowCount;
+        await client.query(`
+            INSERT INTO inventory.branch_day_sync
+                (snapshot_date, _branch_id, _branch_code, rows_count,
+                 distinct_tags, last_sync_at, last_source)
+            SELECT snapshot_date,
+                   _branch_id,
+                   _branch_code,
+                   COUNT(*)::int               AS rows_count,
+                   COUNT(DISTINCT _tag_id)::int AS distinct_tags,
+                   NOW()                       AS last_sync_at,
+                   $2                          AS last_source
+              FROM inventory.stock_snapshots
+             WHERE snapshot_date = $1
+               AND _branch_id IS NOT NULL
+             GROUP BY snapshot_date, _branch_id, _branch_code
+        `, [today, source]);
+
+        await client.query('COMMIT');
+    } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        if (logId !== null) {
+            await pool.query(
+                `UPDATE inventory.sync_log
+                    SET finished_at = NOW(),
+                        sp_rows     = $2,
+                        inserted    = $3,
+                        status      = 'failed',
+                        error       = $4
+                  WHERE id = $1`,
+                [logId, rows.length, inserted, err.message],
+            ).catch((auditErr) => {
+                console.warn('[stock-store] could not close sync_log row on failure:', auditErr.message);
+            });
+        }
+        await recordRun({
+            today, source, total: rows.length, inserted, skipped: rows.length - inserted,
+            duration: Date.now() - startedAt, error: err.message,
+        });
+        client.release();
+        throw err;
     }
+    client.release();
 
     const duration = Date.now() - startedAt;
     // "skipped" = rows we didn't write.  Includes both summary rows we
     // filtered AND dedup-conflicts already in the table for today.
     const skipped  = rows.length - inserted;
 
+    /* ─── Row-count assertion. If we attempted to insert N rows but only
+     *    landed < 95% of them, something silent went wrong (likely an
+     *    on-conflict storm we didn't expect). Log a warning + persist to
+     *    sync_log.error but DO NOT throw — the data is already
+     *    committed. */
+    let driftWarning = null;
+    /* Skip the drift check entirely on a no-op rerun: when inserted === 0,
+     * every row hit ON CONFLICT DO NOTHING (same-day re-fetch) — that's
+     * expected, not a silent drop. Only warn when we did write something
+     * but lost >5% of the normalised rows. */
+    if (inserted > 0 && normalised > 0) {
+        const ratio = inserted / normalised;
+        if (ratio < 0.95) {
+            driftWarning = `[stock-store] silent drop > 5%: inserted ${inserted}/${normalised} rows (${(ratio * 100).toFixed(1)}%) — likely on-conflict storm. snapshot_date=${today} source=${source}`;
+            console.warn(driftWarning);
+        }
+    }
+
+    /* Close sync_log row OUTSIDE the main TX so audit-write failure
+     * never rolls back the data we already committed. */
+    if (logId !== null) {
+        try {
+            await pool.query(
+                `UPDATE inventory.sync_log
+                    SET finished_at = NOW(),
+                        sp_rows     = $2,
+                        inserted    = $3,
+                        status      = 'success',
+                        error       = $4
+                  WHERE id = $1`,
+                [logId, rows.length, inserted, driftWarning],
+            );
+        } catch (err) {
+            console.warn('[stock-store] could not close sync_log row:', err.message);
+        }
+    }
+
     const runId = await recordRun({ today, source, total: rows.length, inserted, skipped,
-                                    duration, error: null });
+                                    duration, error: driftWarning });
 
     /* New stock written → invalidate norm discovery cache so the next
        grid load picks up any new Product / MFG-Type values. */
@@ -312,7 +442,8 @@ export const saveStockSnapshot = async (rows, { source = 'manual' } = {}) => {
     } catch { /* norm service not loadable in this context — ignore */ }
 
     return {
-        inserted, skipped, filtered, total: rows.length, source, durationMs: duration, runId,
+        inserted, skipped, filtered, total: rows.length, source, durationMs: duration, runId, logId,
+        normalised, driftWarning,
         columnsTracked: dataCols.length,
         detectedColumns: { tag: tagCol, branch: branchCol, category: catCol },
     };

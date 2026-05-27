@@ -9,6 +9,7 @@ import compression from 'compression';
 import authRoutes    from './src/routes/auth.routes.js';
 import reportsRoutes from './src/routes/reports.routes.js';
 import stockRoutes   from './src/routes/stock.routes.js';
+import ledgerRoutes  from './src/routes/ledger.routes.js';
 import orgRoutes     from './src/routes/org.routes.js';
 import salesRoutes   from './src/routes/sales.routes.js';
 import paymentsRoutes from './src/routes/payments.routes.js';
@@ -23,12 +24,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { UPLOAD_ROOT, normalizeUploadPath } from './src/utils/imagePipeline.js';
 import { startStockCron }        from './src/cron/stockDaily.js';
+import { startStockHealingCron } from './src/cron/stockHealing.js';
 import { startSalesCron }        from './src/cron/salesDaily.js';
 import { startSalesHealingCron } from './src/cron/salesHealing.js';
 import { startPaymentsCron }        from './src/cron/paymentsDaily.js';
 import { startPaymentsHealingCron } from './src/cron/paymentsHealing.js';
 import { startCrmCron }              from './src/cron/crmDaily.js';
 import { startCrmHealingCron }       from './src/cron/crmHealing.js';
+import { startLedgerCron }           from './src/cron/ledgerDaily.js';
+import { startLedgerHealingCron }    from './src/cron/ledgerHealing.js';
 // DISABLED 2026-05-26: drafts now persist until vendor acts (new approval workflow).
 // import { startVendorDraftCleanupCron } from './src/cron/vendorDraftCleanup.js';
 
@@ -118,6 +122,10 @@ app.use('/api/uploads', express.static(UPLOAD_ROOT, uploadStaticOptions), upload
 
 app.use('/api/auth',    authRoutes);
 app.use('/api/reports', reportsRoutes);
+/* /daily-ledger MUST be mounted BEFORE /api/stock — Express resolves
+   mounts in order, and the parent /api/stock router doesn't carry the
+   ledger paths, so /api/stock/daily-ledger would otherwise 404. */
+app.use('/api/stock/daily-ledger', ledgerRoutes);
 app.use('/api/stock',   stockRoutes);
 app.use('/api/org',     orgRoutes);
 app.use('/api/sales',   salesRoutes);
@@ -218,6 +226,11 @@ const startBackgroundJobs = () => {
 
     // Start the daily stock snapshot cron (00:00 Asia/Kolkata).
     startStockCron();
+    // Start stock auto-heal: every 15 min, detects (snapshot_date, _branch_id)
+    // cells with rows_count=0 while peers have data, queues a re-fetch.
+    // Historical cells go straight to 'stuck' because SP_StockReportsAllBranchsInHo
+    // has no date param.
+    if (process.env.DISABLE_STOCK_HEAL_CRON !== '1') startStockHealingCron();
     // Start sales sync: midnight month refresh + 10-minute intraday refresh.
     startSalesCron();
     // Start auto-heal: every 5 min, detect + retry missing per-branch cells.
@@ -230,6 +243,13 @@ const startBackgroundJobs = () => {
     startCrmCron();
     // CRM auto-heal — every 15 min, detect missing (month, branch) cells + retry.
     if (process.env.DISABLE_CRM_HEAL_CRON !== '1') startCrmHealingCron();
+    // Daily Stock Movement Ledger — 00:35 IST cron, 35 min grace after midnight
+    // for upstream stock + sales retries. Builds analytics.daily_stock_ledger
+    // by diffing yesterday's vs today's snapshot + matching to sales.
+    if (process.env.DISABLE_LEDGER_CRON !== '1') startLedgerCron();
+    // Ledger auto-heal — every 30 min, picks up missing ledger dates and
+    // re-runs computeLedgerForDate. Today is guarded (daily cron owns it).
+    if (process.env.DISABLE_LEDGER_HEAL_CRON !== '1') startLedgerHealingCron();
     // DISABLED 2026-05-26: drafts now persist until vendor acts (new approval workflow).
     // The cleanup logic still lives in src/cron/vendorDraftCleanup.js in case we
     // need to re-enable later — just uncomment the import and the line below.

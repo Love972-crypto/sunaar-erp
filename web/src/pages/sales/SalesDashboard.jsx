@@ -20,6 +20,7 @@ import {
 } from '../../components/sales/SalesTrendDrillPanel.jsx';
 import { SalesTrendMatrix } from '../../components/sales/SalesTrendMatrix.jsx';
 import { SalesSortControl } from '../../components/sales/SalesSortControl.jsx';
+import { SalesShowroomRangeSection } from './SalesShowroomRangeSection.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { resolveGridMonths } from '../../utils/salesMonths.js';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -2015,6 +2016,9 @@ export const SalesDashboard = () => {
                     </>
                 );
             })()}
+
+            {/* ───── SHOWROOM PERFORMANCE (date-range filtered) ─────────────── */}
+            <SalesShowroomRangeSection from={from} to={to} />
 
             {/* ═══════════════════════════════════════════════════════════ */}
             {/* 2.  YESTERDAY + TODAY snapshot with main-cat ratio          */}

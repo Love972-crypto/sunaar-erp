@@ -9,6 +9,7 @@ import { CartProvider } from './context/CartContext.jsx';
 import './styles/globals.css';
 import './styles/responsive-system.css';
 import './components/shared/shared.css';
+import './styles/daily-ledger.css';
 
 ReactDOM.createRoot(document.getElementById('root')).render(
     <React.StrictMode>

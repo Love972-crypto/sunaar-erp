@@ -199,6 +199,70 @@ export const getBranchesList = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
+// ─── GET /api/sales/showrooms-range ──────────────────────────────────
+//     Paginated per-showroom performance for the Sales Overview
+//     "Showroom Performance" panel. Mirrors getBranchesList but always
+//     attaches the 4-slug category breakdown + a window-wide rangeTotal
+//     so the UI can render ratio bars and a totals footer without a
+//     second round-trip. from + to are REQUIRED (YYYY-MM-DD).
+const SHOWROOM_RANGE_SORT_SET = new Set([
+    'value_desc', 'value_asc', 'name_asc',
+    'bills_desc', 'pieces_desc', 'ratio_desc',
+]);
+export const getShowroomsByRange = async (req, res) => {
+    try {
+        const from = safeYmd(req.query.from);
+        const to   = safeYmd(req.query.to);
+        if (!from || !to) {
+            return res.status(400).json({
+                error: 'from and to are required (YYYY-MM-DD)',
+            });
+        }
+        const cap = isAdminRole(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER;
+        const sortByRaw = String(req.query.sortBy || '').trim();
+        await maybeRefreshLiveRange(from, to);
+        const data = await insights.showroomsByRange({
+            user:    req.user,
+            from,
+            to,
+            page:    Math.max(1, Number(req.query.page) || 1),
+            perPage: Math.min(Math.max(1, Number(req.query.perPage) || 20), cap),
+            q:       (req.query.q || '').trim(),
+            sortBy:  SHOWROOM_RANGE_SORT_SET.has(sortByRaw) ? sortByRaw : 'value_desc',
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── GET /api/sales/showrooms-range/export.xlsx ──────────────────────
+//     Multi-sheet workbook (Overall + By Category) for the showroom
+//     performance panel. Pulls ALL matching showrooms (no pagination)
+//     and returns a binary .xlsx blob. Same filters as showrooms-range.
+export const exportShowroomsByRangeXlsx = async (req, res) => {
+    try {
+        const from = safeYmd(req.query.from);
+        const to   = safeYmd(req.query.to);
+        if (!from || !to) {
+            return res.status(400).json({
+                error: 'from and to are required (YYYY-MM-DD)',
+            });
+        }
+        const sortByRaw = String(req.query.sortBy || '').trim();
+        await maybeRefreshLiveRange(from, to);
+        const { buffer, filename, contentType } = await insights.showroomsByRangeExportXlsx({
+            user:   req.user,
+            from,
+            to,
+            q:      (req.query.q || '').trim(),
+            sortBy: SHOWROOM_RANGE_SORT_SET.has(sortByRaw) ? sortByRaw : 'value_desc',
+        });
+        res.setHeader('Content-Type', contentType);
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        res.setHeader('Content-Length', buffer.length);
+        return res.end(buffer);
+    } catch (err) { fail(res, err); }
+};
+
 // ─── GET /api/sales/pulse?asOf=YYYY-MM-DD&from=YYYY-MM-DD&to=YYYY-MM-DD&cat=…
 //     Default: MTD vs same-MTD last month vs same-MTD last year.
 //     When from+to are passed, those become "this window" and LM/LY shift

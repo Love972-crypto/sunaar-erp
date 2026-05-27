@@ -40,6 +40,7 @@ const NAV = [
         match: '/stock',
         children: [
             { type: 'item', to: '/stock/dashboard', label: 'Stock Dashboard', icon: IconLayers },
+            { type: 'item', to: '/stock/daily-ledger', label: 'Daily Ledger', icon: IconLayers, rolesOnly: ['super_admin'] },
             {
                 type: 'group',
                 label: 'Gold Plain',
@@ -194,6 +195,7 @@ const INVENTORY_NAV = [
         match: '/stock',
         children: [
             { type: 'item', to: '/stock/dashboard', label: 'Stock Dashboard', icon: IconLayers },
+            { type: 'item', to: '/stock/daily-ledger', label: 'Daily Ledger', icon: IconLayers, rolesOnly: ['super_admin'] },
             {
                 type: 'group',
                 label: 'Gold Plain',

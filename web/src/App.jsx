@@ -10,6 +10,7 @@ import StockDashboard      from './pages/stock/StockDashboard.jsx';
 import StockCategory       from './pages/stock/StockCategory.jsx';
 import StockNorms          from './pages/stock/StockNorms.jsx';
 import StockCategoryNorms  from './pages/stock/StockCategoryNorms.jsx';
+import DailyLedgerDashboard from './pages/stock/DailyLedgerDashboard.jsx';
 
 import SalesDashboard      from './pages/sales/SalesDashboard.jsx';
 import SalesCategory       from './pages/sales/SalesCategory.jsx';
@@ -46,6 +47,7 @@ const CORE_STAFF_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', '
 const INVENTORY_ROLE = 'inventory';
 const STAFF_ROLES  = [...CORE_STAFF_ROLES, INVENTORY_ROLE]; // vendors are explicitly OUT
 const STOCK_VIEW_ROLES = [...CORE_STAFF_ROLES, INVENTORY_ROLE];
+const SUPER_ADMIN_ONLY = ['super_admin'];
 const PRIV_ROLES   = ['super_admin', 'admin'];
 const VENDOR_MANAGE_ROLES = ['super_admin', 'admin', 'branch_manager', INVENTORY_ROLE];
 const VENDOR_ORDER_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', INVENTORY_ROLE];
@@ -86,6 +88,11 @@ export default function App() {
                 <Route path="/stock/cat-norms"        element={<Navigate to="/stock/cat-norms/gold-plain" replace />} />
                 <Route path="/stock/cat-norms/:main"  element={
                     <ProtectedRoute roles={STOCK_VIEW_ROLES}><StockCategoryNorms /></ProtectedRoute>
+                }/>
+                {/* Daily Ledger must come BEFORE /stock/:cat or it gets eaten by the catchall.
+                   WIP — locked to super_admin until rollout. */}
+                <Route path="/stock/daily-ledger" element={
+                    <ProtectedRoute roles={SUPER_ADMIN_ONLY}><DailyLedgerDashboard /></ProtectedRoute>
                 }/>
                 <Route path="/stock/:cat"       element={
                     <ProtectedRoute roles={STOCK_VIEW_ROLES}><StockCategory /></ProtectedRoute>

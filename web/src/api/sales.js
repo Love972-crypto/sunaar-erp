@@ -96,6 +96,17 @@ export const salesApi = {
                 })}`,
                 { responseType: 'blob', timeout: 120_000 }).then(r => r.data),
 
+    /* Showrooms-by-range — paginated branch list with totals for any date
+     * window. Used by the Sales Overview showroom grid. */
+    showroomsByRange: ({ from, to, page, perPage, q, sortBy } = {}) =>
+        api.get(`/sales/showrooms-range${buildQS({ from, to, page, perPage, q, sortBy })}`,
+                { timeout: 60_000 }).then(r => r.data),
+
+    /* XLSX export for the showrooms-by-range grid — returns a Blob. */
+    showroomsByRangeExportXlsx: ({ from, to, q, sortBy } = {}) =>
+        api.get(`/sales/showrooms-range/export.xlsx${buildQS({ from, to, q, sortBy })}`,
+                { responseType: 'blob', timeout: 120_000 }).then(r => r.data),
+
     rsoAudit: ({ from, to, page, perPage, q, rso, sale_date, invno, tagid } = {}) =>
         api.get(`/sales/rso-audit${buildQS({ from, to, page, perPage, q, rso, sale_date, invno, tagid })}`,
                 { timeout: 60_000 }).then(r => r.data),

@@ -28,6 +28,8 @@ router.get('/rso/:name',        allowRead, ctrl.getRsoDetail);
 router.get('/branch/:code',     allowRead, ctrl.getBranchDetail);
 router.get('/rsos',             allowRead, ctrl.getRsos);
 router.get('/branches',         allowRead, ctrl.getBranchesList);
+router.get('/showrooms-range/export.xlsx', allowRead, ctrl.exportShowroomsByRangeXlsx);
+router.get('/showrooms-range',  allowRead, ctrl.getShowroomsByRange);
 router.get('/products',         allowRead, ctrl.getProducts);
 router.get('/vendors',          allowRead, ctrl.getVendors);
 router.get('/vendor-turn/export.xlsx', allowRead, ctrl.exportVendorTurnXlsx);

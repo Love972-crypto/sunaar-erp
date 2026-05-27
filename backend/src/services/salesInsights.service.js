@@ -2609,3 +2609,406 @@ export const transactionsList = async ({
         rows: rowsRes.rows,
     };
 };
+
+/* ═══════════════════════════════════════════════════════════════════════
+   SHOWROOMS BY RANGE — paginated per-branch performance for the Sales
+   Overview "Showroom Performance" panel.
+
+   Returns one row per showroom in the selected from/to window with:
+     - value   = SUM(finalsalepricewithtax)
+     - bills   = COUNT(DISTINCT invno)
+     - pieces  = COUNT(*)
+     - avg_ticket = value / bills
+     - ratio_pct  = row.value / rangeTotal.value × 100   (computed in JS)
+     - by_category[]  = always 4 entries (gold-plain, diamond-jewellery,
+                        pjws, others) — zero-stuffed when missing — with
+                        value, pieces, and per-row pct (slug / row total).
+
+   `rangeTotal` is the headline sum across ALL matching showrooms (not
+   just the visible page); `total` is the matching-showroom count. So
+   the frontend can show "Page 1 of N • Total ₹X across M showrooms"
+   without a second round-trip.
+
+   Sort options:
+     value_desc  (default) | value_asc | name_asc
+     bills_desc | pieces_desc | ratio_desc
+   ratio_desc is just value_desc since ratio is monotonic in value
+   within a single date range.
+
+   Branch scope: super_admin/admin see ALL; others limited to
+   user.branch_ids. Search `q` matches showroom code OR name (UPPER
+   case-insensitive).
+   ═══════════════════════════════════════════════════════════════════════ */
+const SHOWROOM_RANGE_SORTS = {
+    value_desc:  'value DESC, branch_code',
+    value_asc:   'value ASC, branch_code',
+    name_asc:    'branch_name ASC, branch_code',
+    bills_desc:  'bills DESC, value DESC',
+    pieces_desc: 'pieces DESC, value DESC',
+    ratio_desc:  'value DESC, branch_code', /* ratio is monotonic in value */
+};
+
+/* `rangeTotal` semantics — IMPORTANT:
+ *
+ * The returned `rangeTotal` is the GRAND total across every showroom the
+ * user is allowed to see (respecting date range + branchScope), NOT just
+ * the showrooms matching the active search `q`. This keeps `ratio_pct` a
+ * stable "share of total network" — e.g. if the user searches a single
+ * branch, that branch should still show its real ~3% share, not 100%.
+ *
+ * `total` (paginated row count) still reflects the search filter, so the
+ * pagination + row count UI behaves naturally. Two summary queries run
+ * in parallel: one with the search filter (for `total`) and one without
+ * (for `rangeTotal`, the ratio denominator).
+ */
+export const showroomsByRange = async ({
+    user, from, to,
+    page = 1, perPage = 20, q = '', sortBy = 'value_desc',
+} = {}) => {
+    const range = dateRangeBounds(from, to);
+
+    /* Param layout for the rows + count query:
+     *   $1 = from
+     *   $2 = to
+     *   $3..$N = branchScope (when applicable)
+     *   $(N+1) = search %q% (only if q is non-empty)
+     *   trailing 2 params on the rows query = LIMIT, OFFSET */
+    const params = [range.from, range.to];
+    let idx = 3;
+    const bs = branchScope(user, idx, 'ss.');
+    params.push(...bs.params);
+    idx = bs.nextIdx;
+
+    /* Params for the UNFILTERED-by-search grand-summary query — same as
+     * `params` BEFORE the search %q% gets pushed. Used to compute the
+     * denominator for ratio_pct so the "share of network" stays honest
+     * even when the user is searching a single branch. */
+    const grandParams = params.slice();
+
+    let searchSql = '';
+    const trimmedQ = String(q || '').trim();
+    if (trimmedQ) {
+        searchSql = ` AND (UPPER(COALESCE(b.code, ss.code, '')) LIKE UPPER($${idx})
+                        OR UPPER(COALESCE(b.name, '')) LIKE UPPER($${idx}))`;
+        params.push(`%${trimmedQ}%`);
+        idx += 1;
+    }
+
+    const orderClause = SHOWROOM_RANGE_SORTS[sortBy] || SHOWROOM_RANGE_SORTS.value_desc;
+
+    /* Aggregated per-branch CTE — single source of truth for both the
+     * count/rangeTotal query and the paginated rows query. Includes the
+     * active search filter so paginated rows reflect what the user
+     * searched for. */
+    const baseCte = `
+        WITH per_branch AS (
+            SELECT
+                ss._branch_id                                        AS _branch_id,
+                COALESCE(b.code, ss.code, '—')                       AS branch_code,
+                COALESCE(b.name, '')                                 AS branch_name,
+                COALESCE(SUM(ss.finalsalepricewithtax), 0)::float    AS value,
+                COUNT(DISTINCT ss.invno)::int                        AS bills,
+                COUNT(*)::int                                        AS pieces,
+                CASE WHEN COUNT(DISTINCT ss.invno) > 0
+                     THEN COALESCE(SUM(ss.finalsalepricewithtax), 0)
+                          / COUNT(DISTINCT ss.invno)
+                     ELSE 0 END::float                                AS avg_ticket
+              FROM sales.transactions ss
+         LEFT JOIN branches b ON b.id = ss._branch_id
+             WHERE ss.sale_date >= $1 AND ss.sale_date <= $2
+               ${bs.sql}
+               ${searchSql}
+             GROUP BY ss._branch_id, b.code, ss.code, b.name
+        )`;
+
+    /* Searched summary — `total` is "# of showrooms matching the search". */
+    const searchedSummarySql = `
+        ${baseCte}
+        SELECT
+            COUNT(*)::int                       AS total,
+            COALESCE(SUM(value),  0)::float     AS total_value,
+            COALESCE(SUM(bills),  0)::int       AS total_bills,
+            COALESCE(SUM(pieces), 0)::int       AS total_pieces
+          FROM per_branch`;
+
+    /* Grand summary — identical CTE but with no searchSql appended.
+     * Drives `rangeTotal` so ratio_pct denominators stay stable across
+     * search-narrowed views. Uses `grandParams` (search %q% not pushed). */
+    const grandCte = `
+        WITH per_branch AS (
+            SELECT
+                ss._branch_id                                        AS _branch_id,
+                COALESCE(SUM(ss.finalsalepricewithtax), 0)::float    AS value,
+                COUNT(DISTINCT ss.invno)::int                        AS bills,
+                COUNT(*)::int                                        AS pieces
+              FROM sales.transactions ss
+         LEFT JOIN branches b ON b.id = ss._branch_id
+             WHERE ss.sale_date >= $1 AND ss.sale_date <= $2
+               ${bs.sql}
+             GROUP BY ss._branch_id
+        )`;
+    const grandSummarySql = `
+        ${grandCte}
+        SELECT
+            COALESCE(SUM(value),  0)::float     AS total_value,
+            COALESCE(SUM(bills),  0)::int       AS total_bills,
+            COALESCE(SUM(pieces), 0)::int       AS total_pieces
+          FROM per_branch`;
+
+    /* Visible page only. */
+    const offset = Math.max(0, (Number(page) - 1) * Number(perPage));
+    const rowsSql = `
+        ${baseCte}
+        SELECT *
+          FROM per_branch
+         ORDER BY ${orderClause}
+         LIMIT $${idx} OFFSET $${idx + 1}`;
+
+    const [searchedSummaryRes, grandSummaryRes, rowsRes] = await Promise.all([
+        pool.query(searchedSummarySql, params),
+        pool.query(grandSummarySql, grandParams),
+        pool.query(rowsSql, [...params, Number(perPage), offset]),
+    ]);
+
+    const searchedSummary = searchedSummaryRes.rows[0] || {};
+    const grandSummary    = grandSummaryRes.rows[0]    || {};
+    /* rangeTotal uses GRAND values so ratio_pct = "share of the whole
+     * network the user can see", not "share of the search result". */
+    const rangeTotalValue  = Number(grandSummary.total_value)  || 0;
+    const rangeTotalBills  = Number(grandSummary.total_bills)  || 0;
+    const rangeTotalPieces = Number(grandSummary.total_pieces) || 0;
+
+    /* Per-branch × main_category breakdown — only fetched for the
+     * visible page's branch IDs to keep the second query cheap. */
+    const branchIds = rowsRes.rows
+        .map((r) => Number(r._branch_id))
+        .filter((id) => Number.isFinite(id));
+
+    const catByBranch = new Map();
+    if (branchIds.length > 0) {
+        /* Re-use the same date + search filters so the per-branch slice
+         * mirrors the visible row exactly. branchScope is irrelevant
+         * here because we're already constraining to specific IDs from
+         * the already-scoped page. */
+        const catParams = [range.from, range.to, branchIds];
+        let cIdx = 4;
+        let catSearchSql = '';
+        if (trimmedQ) {
+            catSearchSql = ` AND (UPPER(COALESCE(b.code, ss.code, '')) LIKE UPPER($${cIdx})
+                                OR UPPER(COALESCE(b.name, '')) LIKE UPPER($${cIdx}))`;
+            catParams.push(`%${trimmedQ}%`);
+            cIdx += 1;
+        }
+        const catSql = `
+            SELECT
+                ss._branch_id                                        AS _branch_id,
+                COALESCE(ss._main_category, 'others')                AS slug,
+                COALESCE(SUM(ss.finalsalepricewithtax), 0)::float    AS value,
+                COUNT(*)::int                                        AS pieces
+              FROM sales.transactions ss
+         LEFT JOIN branches b ON b.id = ss._branch_id
+             WHERE ss.sale_date >= $1 AND ss.sale_date <= $2
+               AND ss._branch_id = ANY($3::int[])
+               ${catSearchSql}
+             GROUP BY ss._branch_id, COALESCE(ss._main_category, 'others')`;
+        const catRes = await pool.query(catSql, catParams);
+        for (const r of catRes.rows) {
+            const bid = Number(r._branch_id);
+            if (!catByBranch.has(bid)) catByBranch.set(bid, {});
+            catByBranch.get(bid)[r.slug] = {
+                value:  Number(r.value)  || 0,
+                pieces: Number(r.pieces) || 0,
+            };
+        }
+    }
+
+    const round1 = (n) => Number((n).toFixed(1));
+
+    const rows = rowsRes.rows.map((r) => {
+        const value = Number(r.value) || 0;
+        const bid   = Number(r._branch_id);
+        const catMap = catByBranch.get(bid) || {};
+        /* Always emit all 4 canonical slugs in the canonical order so
+         * the frontend can render stacked bars / pie wedges without
+         * defensive checks. Zero-stuffed for branches that have no
+         * activity in a given category. */
+        const byCategory = CATEGORY_SLUGS.map((slug) => {
+            const v = catMap[slug]?.value  || 0;
+            const p = catMap[slug]?.pieces || 0;
+            return {
+                slug,
+                value:  v,
+                pieces: p,
+                pct:    value > 0 ? round1((v / value) * 100) : 0,
+            };
+        });
+        return {
+            _branch_id: Number.isFinite(bid) ? bid : null,
+            branch_code: r.branch_code,
+            branch_name: r.branch_name,
+            value,
+            bills:      Number(r.bills)  || 0,
+            pieces:     Number(r.pieces) || 0,
+            avg_ticket: Math.round(Number(r.avg_ticket) || 0),
+            ratio_pct:  rangeTotalValue > 0
+                ? round1((value / rangeTotalValue) * 100) : 0,
+            by_category: byCategory,
+        };
+    });
+
+    return {
+        total:   Number(searchedSummary.total) || 0, /* matching-rows count (after search) */
+        page:    Number(page),
+        perPage: Number(perPage),
+        rangeTotal: {                                /* grand totals — NOT filtered by search; ratio denominator */
+            value:  rangeTotalValue,
+            bills:  rangeTotalBills,
+            pieces: rangeTotalPieces,
+        },
+        rows,                                        /* matched rows (ratio_pct already computed) */
+    };
+};
+
+/* ═══════════════════════════════════════════════════════════════════════
+   SHOWROOM-BY-RANGE — multi-sheet XLSX export.
+
+   Re-uses showroomsByRange with a single huge page so every matching
+   showroom lands on the workbook (sales has at most a few hundred
+   branches — 999999 is well above any realistic count).
+
+   Sheets:
+     - Overall      One row per showroom, totals + per-category split
+     - By Category  Same showrooms, one row each per main_category
+                    (gold-plain, diamond-jewellery, pjws, others)
+
+   Returns { buffer, filename, contentType } so the controller can pipe
+   the binary straight to the client.
+   ═══════════════════════════════════════════════════════════════════════ */
+export const showroomsByRangeExportXlsx = async ({
+    user, from, to, q = '', sortBy = 'value_desc',
+} = {}) => {
+    /* One page big enough to swallow every matching showroom. Showrooms
+     * are at most in the hundreds — 999999 ≫ any realistic count. */
+    const PER_PAGE = 999999;
+
+    const data = await showroomsByRange({
+        user, from, to, q, sortBy,
+        page: 1, perPage: PER_PAGE,
+    });
+
+    const rows = data.rows || [];
+
+    /* Canonical slug → friendly label for the per-category columns. */
+    const CAT_LABEL = {
+        'gold-plain':        'Gold',
+        'diamond-jewellery': 'Diamond',
+        'pjws':              'PJWS',
+        'others':            'Others',
+    };
+
+    /* Helper — pull the per-category value for a row by canonical slug. */
+    const catValue = (r, slug) => {
+        const hit = (r.by_category || []).find((c) => c.slug === slug);
+        return hit ? Number(hit.value) || 0 : 0;
+    };
+    const catPieces = (r, slug) => {
+        const hit = (r.by_category || []).find((c) => c.slug === slug);
+        return hit ? Number(hit.pieces) || 0 : 0;
+    };
+
+    const workbook = XLSX.utils.book_new();
+
+    /* ── Sheet 1: Overall ─────────────────────────────────────────────
+       Full showroom list with totals + per-category value columns. */
+    const overallHeaders = [
+        'Code', 'Name', 'Total ₹', 'Bills', 'Pieces',
+        'Avg Ticket ₹', 'Share %',
+        'Gold ₹', 'Diamond ₹', 'PJWS ₹', 'Others ₹',
+    ];
+
+    const overallRows = rows.map((r) => [
+        r.branch_code,
+        r.branch_name,
+        Number(r.value)      || 0,
+        Number(r.bills)      || 0,
+        Number(r.pieces)     || 0,
+        Number(r.avg_ticket) || 0,
+        Number(r.ratio_pct)  || 0,
+        catValue(r, 'gold-plain'),
+        catValue(r, 'diamond-jewellery'),
+        catValue(r, 'pjws'),
+        catValue(r, 'others'),
+    ]);
+
+    const overallAoa = [overallHeaders, ...overallRows];
+    if (overallRows.length === 0) {
+        overallAoa.push(['No showrooms in this range for the current filters.']);
+    }
+
+    const wsOverall = XLSX.utils.aoa_to_sheet(overallAoa);
+    wsOverall['!cols'] = [
+        { wch: 12 },  // Code
+        { wch: 36 },  // Name
+        { wch: 18 },  // Total
+        { wch: 10 },  // Bills
+        { wch: 10 },  // Pieces
+        { wch: 16 },  // Avg Ticket
+        { wch: 10 },  // Share %
+        { wch: 16 },  // Gold
+        { wch: 16 },  // Diamond
+        { wch: 16 },  // PJWS
+        { wch: 16 },  // Others
+    ];
+    XLSX.utils.book_append_sheet(workbook, wsOverall, 'Overall');
+
+    /* ── Sheet 2: By Category ─────────────────────────────────────────
+       Same showroom list, but each branch contributes one row per main
+       category. Lets the user slice by category in Excel. */
+    const byCatHeaders = [
+        'Code', 'Name', 'Category', 'Value ₹', 'Pieces', 'Share of Showroom %',
+    ];
+
+    const byCatRows = [];
+    for (const r of rows) {
+        const totalValue = Number(r.value) || 0;
+        for (const slug of CATEGORY_SLUGS) {
+            const v = catValue(r, slug);
+            const p = catPieces(r, slug);
+            byCatRows.push([
+                r.branch_code,
+                r.branch_name,
+                CAT_LABEL[slug] || slug,
+                v,
+                p,
+                totalValue > 0 ? Number(((v / totalValue) * 100).toFixed(1)) : 0,
+            ]);
+        }
+    }
+
+    const byCatAoa = [byCatHeaders, ...byCatRows];
+    if (byCatRows.length === 0) {
+        byCatAoa.push(['No showrooms in this range for the current filters.']);
+    }
+
+    const wsByCat = XLSX.utils.aoa_to_sheet(byCatAoa);
+    wsByCat['!cols'] = [
+        { wch: 12 },  // Code
+        { wch: 36 },  // Name
+        { wch: 14 },  // Category
+        { wch: 18 },  // Value
+        { wch: 10 },  // Pieces
+        { wch: 22 },  // Share of Showroom %
+    ];
+    XLSX.utils.book_append_sheet(workbook, wsByCat, 'By Category');
+
+    const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
+    const fromTag = from || 'all';
+    const toTag   = to   || 'now';
+    const filename = `sales-showrooms-${fromTag}-to-${toTag}.xlsx`;
+
+    return {
+        buffer,
+        filename,
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    };
+};
