@@ -7409,13 +7409,62 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     height: 38px !important;
 }
 
-/* Sort trigger from SalesSortControl — match height + chrome of the
- * adjacent app-button so the row reads as one strip. */
-.sales-page .showroom-range-toolbar .ss-trigger,
-.sales-page .showroom-range-toolbar [class*="sort-trigger"],
-.sales-page .showroom-range-toolbar .sales-sort-trigger {
+/* Sort trigger from SalesSortControl — match Branches FILTERS button
+ * exactly so the strip reads as one cohesive control row. Overrides
+ * the page-level .sales-sort-filter rules (line ~6201) which give the
+ * sort an always-active gold gradient — wrong here because "current
+ * sort" is not the same as "filter engaged". */
+.sales-page .showroom-range-toolbar .sales-sort-filter .entity-filter__trigger,
+.sales-page .showroom-range-toolbar .entity-filter__trigger {
     min-height: 38px;
     height: 38px;
+    min-width: 0;
+    padding: 0 14px;
+    background: var(--bg-soft);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--r-control);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: var(--text-soft);
+    text-transform: none;
+}
+
+.sales-page .showroom-range-toolbar .sales-sort-filter .entity-filter__trigger:hover,
+.sales-page .showroom-range-toolbar .entity-filter__trigger:hover {
+    background: var(--bg-soft);
+    border-color: var(--glass-border-hi);
+    color: var(--text);
+}
+
+.sales-page .showroom-range-toolbar .sales-sort-filter .entity-filter__trigger:focus-visible,
+.sales-page .showroom-range-toolbar .entity-filter__trigger:focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 2px;
+}
+
+/* Only paint gold when the popover is OPEN (aria-expanded) — not when a
+ * default sort value happens to be selected. Matches Branches behaviour. */
+.sales-page .showroom-range-toolbar .sales-sort-filter .entity-filter__trigger.is-active:not([aria-expanded="true"]),
+.sales-page .showroom-range-toolbar .entity-filter__trigger.is-active:not([aria-expanded="true"]) {
+    background: var(--bg-soft);
+    border-color: var(--glass-border);
+    color: var(--text-soft);
+}
+
+.sales-page .showroom-range-toolbar .sales-sort-filter .entity-filter__trigger[aria-expanded="true"],
+.sales-page .showroom-range-toolbar .entity-filter__trigger[aria-expanded="true"] {
+    background: var(--gold-soft);
+    border-color: var(--glass-border-hi);
+    color: var(--gold-deep);
+}
+
+/* Hide the "1" count badge for the sort — count of selected sort
+ * values is trivially always 1; the badge adds noise. Matches the
+ * Branches FILTERS button which only shows a badge when ≥1 dimension
+ * has a non-default value. */
+.sales-page .showroom-range-toolbar .sales-sort-filter .entity-filter__badge {
+    display: none;
 }
 
 .sales-page .showroom-range-toolbar-actions {
