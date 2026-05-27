@@ -5,6 +5,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import compression from 'compression';
+import multer from 'multer';
 
 import authRoutes    from './src/routes/auth.routes.js';
 import reportsRoutes from './src/routes/reports.routes.js';
@@ -169,6 +170,26 @@ const TRANSIENT_DB_CODES = new Set([
 ]);
 app.use((err, _req, res, _next) => {
     const code = err?.code;
+    if (err instanceof multer.MulterError) {
+        const limitMessages = {
+            LIMIT_FILE_SIZE: 'One image is larger than the 20 MB limit.',
+            LIMIT_FILE_COUNT: 'Too many files in one batch. Try fewer images at a time.',
+            LIMIT_UNEXPECTED_FILE: 'Too many files in one batch. Try fewer images at a time.',
+            LIMIT_PART_COUNT: 'Upload batch is too large. Try fewer images at a time.',
+            LIMIT_FIELD_VALUE: 'Upload batch is too large. Try fewer images at a time.',
+        };
+        const status = code?.startsWith('LIMIT_') ? 413 : 422;
+        return res.status(status).json({
+            message: limitMessages[code] || 'Upload could not be processed. Check the selected files and try again.',
+            code,
+        });
+    }
+    if (err?.type === 'entity.too.large' || err?.status === 413) {
+        return res.status(413).json({
+            message: 'Upload is too large. Try fewer files at a time.',
+            code: code || 'PAYLOAD_TOO_LARGE',
+        });
+    }
     if (code && TRANSIENT_DB_CODES.has(code)) {
         console.warn(`[server] DB transient ${code}: ${err.message}`);
         return res.status(503).json({

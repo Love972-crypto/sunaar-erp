@@ -104,6 +104,22 @@ const photoUrlForRow = (photoRow) => {
     return null;
 };
 
+const BULK_PHOTO_MATCH_SEPARATORS = new Set(['.', '-', '_', ' ']);
+
+const findBulkPhotoProductMatch = (baseName, productsByTag) => {
+    const exact = productsByTag.get(baseName);
+    if (exact) return exact;
+
+    for (let i = baseName.length - 1; i > 0; i--) {
+        if (!BULK_PHOTO_MATCH_SEPARATORS.has(baseName[i])) continue;
+        const candidate = baseName.slice(0, i);
+        const match = productsByTag.get(candidate);
+        if (match) return match;
+    }
+
+    return null;
+};
+
 const validateProductInput = (data) => {
     const errors = [];
     if (!data.name || !String(data.name).trim())
@@ -1388,9 +1404,11 @@ export const bulkUploadPhotos = async (files, { vendorId }) => {
         [vendorId],
     );
 
-    const tagIndex = products
-        .map((p) => ({ ...p, tag_lc: String(p.vendor_tag_id).toLowerCase() }))
-        .sort((a, b) => b.tag_lc.length - a.tag_lc.length);
+    const productsByTag = new Map();
+    for (const product of products) {
+        const tagLc = String(product.vendor_tag_id || '').toLowerCase().trim();
+        if (tagLc && !productsByTag.has(tagLc)) productsByTag.set(tagLc, product);
+    }
 
     const liveCounts = new Map(products.map((p) => [p.id, p.photo_count]));
 
@@ -1405,10 +1423,7 @@ export const bulkUploadPhotos = async (files, { vendorId }) => {
             continue;
         }
 
-        const match = tagIndex.find((p) => base === p.tag_lc || base.startsWith(`${p.tag_lc}.`)
-            || base.startsWith(`${p.tag_lc}-`)
-            || base.startsWith(`${p.tag_lc}_`)
-            || base.startsWith(`${p.tag_lc} `));
+        const match = findBulkPhotoProductMatch(base, productsByTag);
 
         if (!match) {
             result.skipped += 1;

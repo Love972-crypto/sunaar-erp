@@ -2617,6 +2617,272 @@
     margin-left: auto;
 }
 
+/* Vendor bulk photo upload drawer: chunked upload progress + dense file
+   preview. Kept page-scoped because this is vendor-product specific. */
+.vp-bulk-photo {
+    display: grid;
+    gap: var(--space-3);
+}
+
+.vp-bulk-photo__card {
+    padding: var(--card-pad-sm);
+}
+
+.vp-bulk-photo__title {
+    margin: 0;
+    color: var(--text);
+    font-family: var(--font);
+    font-size: var(--fs-body-sm);
+    font-weight: var(--fw-card-title);
+    line-height: var(--lh-ui);
+}
+
+.vp-bulk-photo__rules {
+    margin: var(--space-2) 0 0;
+    padding-left: var(--space-5);
+    color: var(--text-muted);
+    font-size: var(--fs-caption);
+    line-height: var(--lh-body);
+}
+
+.vp-bulk-photo__pick-head,
+.vp-bulk-photo__skipped-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+
+.vp-bulk-photo__hint {
+    margin: var(--space-1) 0 0;
+    color: var(--text-muted);
+    font-size: var(--fs-caption);
+    line-height: var(--lh-body);
+}
+
+.vp-bulk-photo__picker {
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.vp-bulk-photo__picker.is-disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+
+.vp-bulk-photo__input {
+    display: none;
+}
+
+.vp-bulk-photo__summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-top: var(--space-3);
+}
+
+.vp-bulk-photo__summary span {
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-pill);
+    padding: var(--space-1) var(--space-3);
+    background: var(--bg-soft);
+    color: var(--text-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--fw-label);
+    line-height: var(--lh-ui);
+}
+
+.vp-bulk-photo__progress {
+    display: grid;
+    gap: var(--space-2);
+    margin-top: var(--space-3);
+    padding: var(--space-3);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-card);
+    background: var(--glass-fill-soft);
+}
+
+.vp-bulk-photo__progress-head {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-3);
+    color: var(--text-soft);
+    font-size: var(--fs-caption);
+    line-height: var(--lh-ui);
+}
+
+.vp-bulk-photo__bar {
+    height: var(--space-2);
+    overflow: hidden;
+    border-radius: var(--r-pill);
+    background: var(--bg-deep);
+}
+
+.vp-bulk-photo__bar-fill {
+    display: block;
+    width: var(--vp-bulk-progress, 0%);
+    height: 100%;
+    border-radius: inherit;
+    background: var(--gold);
+    transition: width 150ms var(--ease-ios);
+}
+
+.vp-bulk-photo__file-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(calc(var(--control-height-lg) * 2.5), 1fr));
+    gap: var(--space-2);
+    max-height: calc(var(--control-height-lg) * 6);
+    margin-top: var(--space-3);
+    overflow-y: auto;
+    padding-right: var(--space-1);
+}
+
+.vp-bulk-photo__file {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-2);
+    align-items: center;
+    padding: var(--space-2);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-card);
+    background: var(--bg-soft);
+}
+
+.vp-bulk-photo__file-name {
+    grid-column: 1 / -1;
+    min-width: 0;
+    max-height: calc(var(--fs-caption) * 2.7);
+    overflow: hidden;
+    color: var(--text);
+    font-size: var(--fs-caption);
+    line-height: var(--lh-ui);
+    overflow-wrap: anywhere;
+}
+
+.vp-bulk-photo__file-size {
+    color: var(--text-muted);
+    font-size: var(--fs-label);
+    line-height: var(--lh-ui);
+}
+
+.vp-bulk-photo__remove {
+    min-height: var(--control-height-sm);
+    padding-inline: var(--space-2);
+}
+
+.vp-bulk-photo__stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(calc(var(--control-height-lg) * 2.2), 1fr));
+    gap: var(--space-2);
+    margin-top: var(--space-3);
+}
+
+.vp-stat {
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--r-card);
+    background: var(--bg-soft);
+}
+
+.vp-stat__label {
+    color: var(--text-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--fw-label);
+    letter-spacing: var(--ls-label);
+    line-height: var(--lh-ui);
+    text-transform: uppercase;
+}
+
+.vp-stat__row {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+}
+
+.vp-stat__value {
+    color: var(--text);
+    font-size: var(--fs-card-title);
+    font-weight: var(--fw-card-title);
+    line-height: var(--lh-title);
+}
+
+.vp-stat__row .pill {
+    margin-left: auto;
+    font-size: var(--fs-label);
+}
+
+.vp-bulk-photo__attached,
+.vp-bulk-photo__skipped {
+    margin-top: var(--space-3);
+}
+
+.vp-bulk-photo__section-label {
+    color: var(--text);
+    font-size: var(--fs-caption);
+    font-weight: var(--fw-label);
+    line-height: var(--lh-ui);
+}
+
+.vp-bulk-photo__tag-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    max-height: calc(var(--control-height-lg) * 3);
+    margin-top: var(--space-2);
+    overflow-y: auto;
+}
+
+.vp-bulk-photo__skipped {
+    padding: var(--space-3);
+    border-radius: var(--r-card);
+    background: var(--bg-soft);
+}
+
+.vp-bulk-photo__skipped-list {
+    max-height: calc(var(--control-height-lg) * 4.5);
+    margin-top: var(--space-2);
+    overflow: auto;
+    font-size: var(--fs-caption);
+}
+
+.vp-bulk-photo__skipped-row {
+    display: grid;
+    grid-template-columns: minmax(calc(var(--control-height-lg) * 3.5), 1fr) minmax(0, 1.4fr);
+    gap: var(--space-2);
+    padding: var(--space-1) 0;
+    border-bottom: var(--app-border-width) solid var(--glass-border);
+}
+
+.vp-bulk-photo__skipped-row span:first-child {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text-muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vp-bulk-photo__more {
+    padding: var(--space-2) 0 var(--space-1);
+    color: var(--text-muted);
+}
+
+@media (max-width: 767px) {
+    .vp-bulk-photo__pick-head,
+    .vp-bulk-photo__skipped-head,
+    .vp-bulk-photo__progress-head {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .vp-bulk-photo__picker,
+    .vp-bulk-photo__skipped-head .app-button {
+        width: 100%;
+    }
+
+    .vp-bulk-photo__skipped-row {
+        grid-template-columns: 1fr;
+    }
+}
+
 /* ─── Vendor card category strip ────────────────────────────────────
    Used by VendorsList.jsx in the EntityCard `subtitle` slot. The
    parent .entity-card__main applies nowrap/ellipsis to bare <span>

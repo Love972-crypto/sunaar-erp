@@ -2157,47 +2157,217 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
    different vendors does NOT collide). Filename rules surfaced inline
    so vendors know how to name their files. */
 const BULK_PHOTO_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+const BULK_PHOTO_MAX_FILE_BYTES = 20 * 1024 * 1024;
+const BULK_PHOTO_BATCH_MAX_BYTES = 20 * 1024 * 1024;
+const BULK_PHOTO_BATCH_MAX_FILES = 25;
+const BULK_PHOTO_PREVIEW_LIMIT = 100;
+
+const bulkPhotoFileKey = (file) => `${file.name}::${file.size}::${file.lastModified}`;
+
+const formatFileSize = (bytes) => {
+    const units = ['B', 'KB', 'MB', 'GB'];
+    let value = Number(bytes) || 0;
+    let unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+        value /= 1024;
+        unit += 1;
+    }
+    return `${new Intl.NumberFormat('en-IN', { maximumFractionDigits: value >= 10 ? 0 : 1 }).format(value)} ${units[unit]}`;
+};
+
+const buildBulkPhotoBatches = (files) => {
+    const batches = [];
+    let batch = [];
+    let batchBytes = 0;
+
+    for (const file of files) {
+        const fileBytes = Number(file.size) || 0;
+        const hitsFileCap = batch.length >= BULK_PHOTO_BATCH_MAX_FILES;
+        const hitsByteCap = batch.length > 0 && batchBytes + fileBytes > BULK_PHOTO_BATCH_MAX_BYTES;
+        if (hitsFileCap || hitsByteCap) {
+            batches.push(batch);
+            batch = [];
+            batchBytes = 0;
+        }
+        batch.push(file);
+        batchBytes += fileBytes;
+    }
+
+    if (batch.length) batches.push(batch);
+    return batches;
+};
+
+const emptyBulkPhotoResult = (totalFiles) => ({
+    totalFiles,
+    attached: 0,
+    skipped: 0,
+    failed: 0,
+    unmatched: [],
+    attachedByTag: {},
+});
+
+const mergeBulkPhotoResult = (target, next) => {
+    target.attached += Number(next?.attached) || 0;
+    target.skipped += Number(next?.skipped) || 0;
+    target.unmatched.push(...(next?.unmatched || []));
+    for (const [tag, count] of Object.entries(next?.attachedByTag || {})) {
+        target.attachedByTag[tag] = (target.attachedByTag[tag] || 0) + count;
+    }
+};
 
 const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
     const [files, setFiles]   = useState([]);
     const [busy, setBusy]     = useState(false);
     const [result, setResult] = useState(null);
+    const [progress, setProgress] = useState(null);
+    const [failedFiles, setFailedFiles] = useState([]);
+    const uploadAbortRef = useRef(null);
+
+    const totalBytes = useMemo(
+        () => files.reduce((sum, file) => sum + (Number(file.size) || 0), 0),
+        [files],
+    );
+    const plannedBatches = useMemo(() => buildBulkPhotoBatches(files), [files]);
+    const visibleFiles = files.slice(0, BULK_PHOTO_PREVIEW_LIMIT);
 
     useEffect(() => {
-        if (!open) { setFiles([]); setResult(null); }
+        if (!open) {
+            setFiles([]);
+            setResult(null);
+            setProgress(null);
+            setFailedFiles([]);
+            uploadAbortRef.current?.abort();
+            uploadAbortRef.current = null;
+        }
     }, [open]);
 
     const onPick = (e) => {
+        if (busy) return;
         const picked = Array.from(e.target.files || []);
-        const valid  = picked.filter((f) => BULK_PHOTO_TYPES.includes(f.type));
-        const dropped = picked.length - valid.length;
+        const seen = new Set(files.map(bulkPhotoFileKey));
+        const valid = [];
+        let dropped = 0;
+
+        for (const file of picked) {
+            if (!BULK_PHOTO_TYPES.includes(file.type)) {
+                dropped += 1;
+                continue;
+            }
+            if (!file.size || file.size > BULK_PHOTO_MAX_FILE_BYTES) {
+                dropped += 1;
+                continue;
+            }
+            const key = bulkPhotoFileKey(file);
+            if (seen.has(key)) {
+                dropped += 1;
+                continue;
+            }
+            seen.add(key);
+            valid.push(file);
+        }
         if (!valid.length) {
-            toast.error('Only JPG / PNG / WEBP images are accepted.');
+            toast.error('Choose JPG, PNG, or WEBP images up to 20 MB each.');
         } else {
             setFiles((cur) => [...cur, ...valid]);
-            if (dropped > 0) toast(`${dropped} file${dropped === 1 ? '' : 's'} skipped — not an image.`);
+            setResult(null);
+            setFailedFiles([]);
+            if (dropped > 0) {
+                toast(`${dropped} file${dropped === 1 ? '' : 's'} skipped. Use JPG, PNG, or WEBP under 20 MB.`);
+            }
         }
         e.target.value = '';
     };
 
-    const removeFile = (idx) => setFiles((cur) => cur.filter((_, i) => i !== idx));
+    const removeFile = (idx) => {
+        if (busy) return;
+        setFiles((cur) => cur.filter((_, i) => i !== idx));
+    };
 
-    const runUpload = async () => {
-        if (!files.length) return;
+    const stopUpload = () => {
+        uploadAbortRef.current?.abort();
+    };
+
+    const runUpload = async (uploadFiles = files) => {
+        if (!uploadFiles.length || busy) return;
+        const batches = buildBulkPhotoBatches(uploadFiles);
+        const uploadBytes = uploadFiles.reduce((sum, file) => sum + (Number(file.size) || 0), 0);
+        const aggregate = emptyBulkPhotoResult(uploadFiles.length);
+        const controller = new AbortController();
+        let completedFiles = 0;
+        let completedBytes = 0;
+
+        setFiles(uploadFiles);
         setBusy(true);
+        setResult(null);
+        setFailedFiles([]);
+        uploadAbortRef.current = controller;
+
         try {
-            const res = await vendorProductApi.bulkPhotos(files);
-            setResult(res);
-            if (res.attached > 0) {
-                toast.success(`${res.attached} photo${res.attached === 1 ? '' : 's'} attached.`);
+            for (let i = 0; i < batches.length; i++) {
+                const batch = batches[i];
+                const batchBytes = batch.reduce((sum, file) => sum + (Number(file.size) || 0), 0);
+                setProgress({
+                    batchIndex: i + 1,
+                    batchCount: batches.length,
+                    completedFiles,
+                    completedBytes,
+                    currentFiles: batch.length,
+                    currentLoadedBytes: 0,
+                    totalFiles: uploadFiles.length,
+                    totalBytes: uploadBytes,
+                });
+
+                try {
+                    const res = await vendorProductApi.bulkPhotos(batch, {
+                        signal: controller.signal,
+                        onUploadProgress: (evt) => {
+                            const loaded = Math.min(Number(evt.loaded) || 0, batchBytes);
+                            setProgress((cur) => cur ? { ...cur, currentLoadedBytes: loaded } : cur);
+                        },
+                    });
+                    mergeBulkPhotoResult(aggregate, res);
+                    completedFiles += batch.length;
+                    completedBytes += batchBytes;
+                } catch (err) {
+                    const remaining = uploadFiles.slice(completedFiles);
+                    const stopped = controller.signal.aborted;
+                    const reason = stopped
+                        ? 'Upload stopped before this file was sent.'
+                        : getApiErrorMessage(err, 'Batch upload failed. Try again.');
+
+                    aggregate.failed += remaining.length;
+                    aggregate.unmatched.push(...remaining.map((file) => ({
+                        filename: file.name,
+                        reason,
+                    })));
+                    setFiles(remaining);
+                    setFailedFiles(remaining);
+                    setResult(aggregate);
+                    if (aggregate.attached > 0) onUploaded?.();
+                    toast.error(stopped
+                        ? 'Upload stopped. Remaining files were not sent.'
+                        : `${remaining.length} file${remaining.length === 1 ? '' : 's'} not uploaded. Try remaining files again.`);
+                    return;
+                }
+            }
+
+            setResult(aggregate);
+            if (aggregate.attached > 0) {
+                toast.success(`${aggregate.attached} photo${aggregate.attached === 1 ? '' : 's'} attached.`);
                 onUploaded?.();
             }
-            if (res.skipped > 0 && res.attached === 0) {
-                toast.error(`${res.skipped} file${res.skipped === 1 ? '' : 's'} skipped — no matches.`);
+            if (aggregate.skipped > 0 && aggregate.attached === 0) {
+                toast.error(`${aggregate.skipped} file${aggregate.skipped === 1 ? '' : 's'} skipped. No matches found.`);
+            } else if (aggregate.skipped > 0) {
+                toast(`${aggregate.skipped} file${aggregate.skipped === 1 ? '' : 's'} skipped. Download the report for details.`);
             }
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Upload failed.'));
-        } finally { setBusy(false); }
+        } finally {
+            setBusy(false);
+            setProgress(null);
+            uploadAbortRef.current = null;
+        }
     };
 
     const downloadErrorReport = () => {
@@ -2222,101 +2392,130 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
             footer={(
                 <div className="entity-form-foot">
                     <div className="entity-form-foot__actions">
-                        <AppButton variant="ghost" size="md" onClick={onClose} disabled={busy}>
-                            {result ? 'Close' : 'Cancel'}
+                        <AppButton variant="ghost" size="md" onClick={busy ? stopUpload : onClose}>
+                            {busy ? 'Stop upload' : (result ? 'Close' : 'Cancel')}
                         </AppButton>
+                        {result && failedFiles.length > 0 && (
+                            <AppButton variant="secondary" size="md" icon={<IconRotate size={13} />}
+                                       loading={busy} onClick={() => runUpload(failedFiles)}>
+                                Retry remaining
+                            </AppButton>
+                        )}
                         {!result && files.length > 0 && (
                             <AppButton variant="primary" size="md" icon={<IconUpload size={13} />}
-                                       loading={busy} onClick={runUpload}>
-                                Upload {files.length} file{files.length === 1 ? '' : 's'}
+                                        loading={busy} onClick={() => runUpload()}>
+                                {busy
+                                    ? `Uploading ${progress?.completedFiles || 0} / ${progress?.totalFiles || files.length}`
+                                    : `Upload ${files.length} file${files.length === 1 ? '' : 's'}`}
                             </AppButton>
                         )}
                     </div>
                 </div>
             )}
         >
-            <div style={{ display: 'grid', gap: 'var(--space-3, 16px)' }}>
-                <div className="ent-card" style={{ padding: 14 }}>
-                    <h4 style={{ margin: 0, fontSize: 14 }}>How matching works</h4>
-                    <ul style={{ margin: '6px 0 0', paddingLeft: 20, fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.55 }}>
-                        <li>Filename (without extension) must equal — or start with — the product's Design Code.</li>
+            <div className="vp-bulk-photo">
+                <div className="ent-card vp-bulk-photo__card">
+                    <h4 className="vp-bulk-photo__title">How Matching Works</h4>
+                    <ul className="vp-bulk-photo__rules">
+                        <li>Filename without extension must equal, or start with, the product's Design Code.</li>
                         <li>Case doesn't matter: <code>ag-001.jpg</code> matches Design Code <code>AG-001</code>.</li>
                         <li>For multiple photos per product, suffix with separator + number: <code>AG-001-2.jpg</code>, <code>AG-001_alt.png</code>, or <code>AG-001 (2).webp</code>.</li>
-                        <li>No cap on photos per product — every match attaches.</li>
-                        <li>Same Design Code across different vendors is fine — matching only looks at YOUR products.</li>
+                        <li>No cap on photos per product. Every match attaches.</li>
+                        <li>Same Design Code across different vendors is fine. Matching only looks at your products.</li>
                     </ul>
                 </div>
 
                 {!result && (
-                    <div className="ent-card" style={{ padding: 14 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                            <h4 style={{ margin: 0, fontSize: 14 }}>Pick images (max 20 MB each)</h4>
-                            <label className="app-button app-button--secondary app-button--sm"
-                                   style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <div className="ent-card vp-bulk-photo__card">
+                        <div className="vp-bulk-photo__pick-head">
+                            <div>
+                                <h4 className="vp-bulk-photo__title">Pick Images</h4>
+                                <p className="vp-bulk-photo__hint">JPG / PNG / WEBP, max 20 MB each. Large selections upload in safe batches.</p>
+                            </div>
+                            <label className={`app-button app-button--secondary app-button--sm vp-bulk-photo__picker${busy ? ' is-disabled' : ''}`}>
                                 <IconUpload size={13} />
                                 <span>{files.length ? 'Add more' : 'Choose images'}</span>
                                 <input type="file" multiple
                                        accept={BULK_PHOTO_TYPES.join(',')}
-                                       onChange={onPick} style={{ display: 'none' }} />
+                                       onChange={onPick}
+                                       disabled={busy}
+                                       className="vp-bulk-photo__input" />
                             </label>
                         </div>
 
                         {files.length > 0 && (
-                            <div style={{
-                                marginTop: 12, display: 'grid', gap: 8,
-                                gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))',
-                                maxHeight: 280, overflowY: 'auto', paddingRight: 4,
-                            }}>
-                                {files.map((f, i) => (
-                                    <div key={`${f.name}-${i}`} style={{
-                                        position: 'relative', display: 'grid', gap: 4,
-                                        padding: 8, background: 'var(--bg-soft)',
-                                        borderRadius: 8, border: '1px solid var(--glass-border)',
-                                    }}>
-                                        <div style={{
-                                            fontSize: 11, lineHeight: 1.3, color: 'var(--text)',
-                                            wordBreak: 'break-all', maxHeight: 32, overflow: 'hidden',
-                                        }}>{f.name}</div>
-                                        <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-                                            {Math.round(f.size / 1024)} KB
+                            <>
+                                <div className="vp-bulk-photo__summary" aria-live="polite">
+                                    <span>{files.length} selected</span>
+                                    <span>{formatFileSize(totalBytes)}</span>
+                                    <span>{plannedBatches.length} batch{plannedBatches.length === 1 ? '' : 'es'}</span>
+                                </div>
+
+                                {progress && (
+                                    <div className="vp-bulk-photo__progress" role="status" aria-live="polite" aria-busy="true">
+                                        <div className="vp-bulk-photo__progress-head">
+                                            <span>Batch {progress.batchIndex} / {progress.batchCount}</span>
+                                            <span>{progress.completedFiles} / {progress.totalFiles} files sent</span>
                                         </div>
-                                        <button type="button" onClick={() => removeFile(i)}
-                                                aria-label="Remove" title="Remove from upload"
+                                        <div className="vp-bulk-photo__bar" aria-hidden>
+                                            <span
+                                                className="vp-bulk-photo__bar-fill"
                                                 style={{
-                                                    position: 'absolute', top: 2, right: 2,
-                                                    background: 'rgba(20,19,17,0.78)', color: '#fff',
-                                                    border: 0, borderRadius: 999,
-                                                    width: 18, height: 18, cursor: 'pointer',
-                                                    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                                                }}>
-                                            <IconX size={10} />
-                                        </button>
+                                                    '--vp-bulk-progress': `${Math.min(100, Math.round(((progress.completedBytes + progress.currentLoadedBytes) / Math.max(progress.totalBytes, 1)) * 100))}%`,
+                                                }}
+                                            />
+                                        </div>
                                     </div>
-                                ))}
-                            </div>
+                                )}
+
+                                <div className="vp-bulk-photo__file-list" role="list">
+                                    {visibleFiles.map((f, i) => (
+                                        <div key={`${f.name}-${i}`} className="vp-bulk-photo__file" role="listitem">
+                                            <div className="vp-bulk-photo__file-name" title={f.name}>{f.name}</div>
+                                            <div className="vp-bulk-photo__file-size">{formatFileSize(f.size)}</div>
+                                            <AppButton
+                                                variant="ghost"
+                                                size="sm"
+                                                className="vp-bulk-photo__remove"
+                                                icon={<IconX size={10} />}
+                                                onClick={() => removeFile(i)}
+                                                disabled={busy}
+                                                aria-label={`Remove ${f.name}`}
+                                                title="Remove from upload"
+                                            >
+                                                Remove
+                                            </AppButton>
+                                        </div>
+                                    ))}
+                                </div>
+
+                                {files.length > BULK_PHOTO_PREVIEW_LIMIT && (
+                                    <p className="vp-bulk-photo__hint">
+                                        Showing first {BULK_PHOTO_PREVIEW_LIMIT}. All {files.length} selected files will upload.
+                                    </p>
+                                )}
+                            </>
                         )}
                     </div>
                 )}
 
                 {result && (
-                    <div className="ent-card" style={{ padding: 14 }}>
-                        <h4 style={{ margin: 0, fontSize: 14 }}>Result</h4>
-                        <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(3, 1fr)', marginTop: 10 }}>
+                    <div className="ent-card vp-bulk-photo__card">
+                        <h4 className="vp-bulk-photo__title">Result</h4>
+                        <div className="vp-bulk-photo__stats">
                             <Stat label="Files" value={result.totalFiles} tone="pill-muted" />
                             <Stat label="Attached" value={result.attached} tone={result.attached ? 'pill-success' : 'pill-muted'} />
                             <Stat label="Skipped" value={result.skipped} tone={result.skipped ? 'pill-danger' : 'pill-muted'} />
+                            <Stat label="Not Sent" value={result.failed || 0} tone={result.failed ? 'pill-danger' : 'pill-muted'} />
                         </div>
 
                         {Object.keys(result.attachedByTag || {}).length > 0 && (
-                            <div style={{ marginTop: 12 }}>
-                                <strong style={{ fontSize: 12 }}>Attached by tag</strong>
-                                <div style={{
-                                    marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap',
-                                    maxHeight: 120, overflowY: 'auto',
-                                }}>
+                            <div className="vp-bulk-photo__attached">
+                                <strong className="vp-bulk-photo__section-label">Attached By Tag</strong>
+                                <div className="vp-bulk-photo__tag-list">
                                     {Object.entries(result.attachedByTag).map(([tag, n]) => (
-                                        <span key={tag} className="pill pill-success" style={{ fontSize: 11 }}>
-                                            {tag} · {n}
+                                        <span key={tag} className="pill pill-success">
+                                            {tag} - {n}
                                         </span>
                                     ))}
                                 </div>
@@ -2324,29 +2523,23 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
                         )}
 
                         {result.unmatched?.length > 0 && (
-                            <div style={{ marginTop: 12, padding: 10, background: 'var(--bg-soft)', borderRadius: 8 }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                                    <strong style={{ fontSize: 12 }}>Skipped ({result.unmatched.length})</strong>
+                            <div className="vp-bulk-photo__skipped">
+                                <div className="vp-bulk-photo__skipped-head">
+                                    <strong className="vp-bulk-photo__section-label">Skipped / Not Sent ({result.unmatched.length})</strong>
                                     <AppButton variant="ghost" size="sm" icon={<IconDownload size={12} />} onClick={downloadErrorReport}>
                                         Download report
                                     </AppButton>
                                 </div>
-                                <div style={{ maxHeight: 200, overflow: 'auto', fontSize: 11 }}>
+                                <div className="vp-bulk-photo__skipped-list">
                                     {result.unmatched.slice(0, 30).map((e, i) => (
-                                        <div key={i} style={{
-                                            display: 'grid', gridTemplateColumns: '180px 1fr', gap: 8,
-                                            padding: '3px 0', borderBottom: '1px solid var(--glass-border)',
-                                        }}>
-                                            <span style={{
-                                                color: 'var(--text-muted)',
-                                                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                                            }} title={e.filename}>{e.filename}</span>
+                                        <div key={i} className="vp-bulk-photo__skipped-row">
+                                            <span title={e.filename}>{e.filename}</span>
                                             <span>{e.reason}</span>
                                         </div>
                                     ))}
                                     {result.unmatched.length > 30 && (
-                                        <div style={{ padding: '6px 0', color: 'var(--text-muted)' }}>
-                                            … {result.unmatched.length - 30} more in the report.
+                                        <div className="vp-bulk-photo__more">
+                                            ... {result.unmatched.length - 30} more in the report.
                                         </div>
                                     )}
                                 </div>
@@ -2360,11 +2553,11 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
 };
 
 const Stat = ({ label, value, tone }) => (
-    <div style={{ padding: '8px 10px', background: 'var(--bg-soft)', borderRadius: 8 }}>
-        <div style={{ fontSize: 10, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>{label}</div>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-            <div style={{ fontSize: 18 }}>{value}</div>
-            <span className={`pill ${tone}`} style={{ fontSize: 9, marginLeft: 'auto' }}>{label}</span>
+    <div className="vp-stat">
+        <div className="vp-stat__label">{label}</div>
+        <div className="vp-stat__row">
+            <div className="vp-stat__value">{value}</div>
+            <span className={`pill ${tone}`}>{label}</span>
         </div>
     </div>
 );

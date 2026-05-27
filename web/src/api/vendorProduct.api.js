@@ -33,12 +33,14 @@ const bulkUpload = (file, { dryRun = false } = {}) => {
 
 /* Bulk photo upload — filenames are matched to vendor_tag_id values
    server-side (longest-prefix match, scoped to the calling vendor). */
-const bulkPhotos = (files) => {
+const bulkPhotos = (files, options = {}) => {
+    const { signal, onUploadProgress, timeout = 180_000 } = options;
     const fd = new FormData();
     for (const f of files) fd.append('photos', f);
     return api.post(`/vendor/products/bulk/photos`, fd, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-        timeout: 300_000,
+        timeout,
+        signal,
+        onUploadProgress,
     }).then((r) => r.data);
 };
 
