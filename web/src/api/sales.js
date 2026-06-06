@@ -96,6 +96,36 @@ export const salesApi = {
                 })}`,
                 { responseType: 'blob', timeout: 120_000 }).then(r => r.data),
 
+    /* === Vendor Turn 2 (VBI) === Peer-normalized 0-100 score + action labels.
+     * Lives at /sales/vendor-turn-2. See docs/vbi/ for full design. */
+    vendorTurn2: ({ page, perPage, q, sortBy, minPieces, confidenceMin, actions, mainCategories } = {}) =>
+        api.get(`/sales/vendor-turn-2${buildQS({
+                    page, perPage, q, sortBy, minPieces, confidenceMin,
+                    actions: Array.isArray(actions) && actions.length > 0
+                              ? actions.join(',') : undefined,
+                    mainCategories: Array.isArray(mainCategories) && mainCategories.length > 0
+                              ? mainCategories.join(',') : undefined,
+                })}`,
+                { timeout: 90_000 }).then((r) => r.data),
+
+    vendorTurn2Breakdown: ({ canonicalVendorId } = {}) =>
+        api.get(`/sales/vendor-turn-2/breakdown${buildQS({ canonicalVendorId })}`,
+                { timeout: 60_000 }).then((r) => r.data),
+
+    vendorTurn2ExportXlsx: ({ q, sortBy, minPieces, confidenceMin, actions, mainCategories } = {}) =>
+        api.get(`/sales/vendor-turn-2/export.xlsx${buildQS({
+                    q, sortBy, minPieces, confidenceMin,
+                    actions: Array.isArray(actions) && actions.length > 0
+                              ? actions.join(',') : undefined,
+                    mainCategories: Array.isArray(mainCategories) && mainCategories.length > 0
+                              ? mainCategories.join(',') : undefined,
+                })}`,
+                { responseType: 'blob', timeout: 120_000 }).then((r) => r.data),
+
+    vendorTurn2Health:  () => api.get('/sales/vendor-turn-2/health').then((r) => r.data),
+    vendorTurn2Refresh: ({ force } = {}) =>
+        api.post('/sales/vendor-turn-2/refresh', { force: !!force }, { timeout: 300_000 }).then((r) => r.data),
+
     /* Showrooms-by-range — paginated branch list with totals for any date
      * window. Used by the Sales Overview showroom grid. */
     showroomsByRange: ({ from, to, page, perPage, q, sortBy } = {}) =>

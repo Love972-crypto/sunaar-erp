@@ -99,6 +99,7 @@ const NAV = [
             { type: 'item', to: '/sales/pjws',        label: 'PJWS Sales',       icon: IconCircle  },
             { type: 'item', to: '/sales/other',       label: 'Other Sales',      icon: IconBox     },
             { type: 'item', to: '/sales/vendor-turn', label: 'Vendor Turn',      icon: IconReports },
+            { type: 'item', to: '/sales/vendor-turn-2', label: 'Vendor Turn 2',  icon: IconBox     },
             { type: 'item', to: '/sales/audit',       label: 'Audit Log',        icon: IconShield,
               rolesOnly: ['super_admin', 'admin'] },
         ],

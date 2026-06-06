@@ -19,6 +19,7 @@ import SalesAudit          from './pages/sales/SalesAudit.jsx';
 import SalesRsoDetail      from './pages/sales/SalesRsoDetail.jsx';
 import SalesBranchDetail   from './pages/sales/SalesBranchDetail.jsx';
 import VendorTurnDashboard from './pages/sales/VendorTurnDashboard.jsx';
+import VendorTurn2Dashboard from './pages/sales/VendorTurn2Dashboard.jsx';
 
 import OrgDashboard    from './pages/org/OrgDashboard.jsx';
 import BranchesList    from './pages/org/BranchesList.jsx';
@@ -115,6 +116,9 @@ export default function App() {
                 {/* Vendor Turn must come BEFORE /sales/:cat or it gets eaten by the catchall. */}
                 <Route path="/sales/vendor-turn" element={
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><VendorTurnDashboard /></ProtectedRoute>
+                }/>
+                <Route path="/sales/vendor-turn-2" element={
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><VendorTurn2Dashboard /></ProtectedRoute>
                 }/>
                 <Route path="/sales/:cat"      element={
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><SalesCategory /></ProtectedRoute>

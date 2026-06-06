@@ -35,6 +35,14 @@ router.get('/vendors',          allowRead, ctrl.getVendors);
 router.get('/vendor-turn/export.xlsx', allowRead, ctrl.exportVendorTurnXlsx);
 router.get('/vendor-turn/breakdown',   allowRead, ctrl.getVendorTurnBreakdown);
 router.get('/vendor-turn',      allowRead, ctrl.getVendorTurn);
+
+/* === Vendor Turn 2 (VBI) — runs in parallel with vendor-turn during shadow === */
+router.get ('/vendor-turn-2/export.xlsx', allowRead,  ctrl.exportVendorTurn2Xlsx);
+router.get ('/vendor-turn-2/breakdown',   allowRead,  ctrl.getVendorTurn2Breakdown);
+router.get ('/vendor-turn-2/health',      allowRead,  ctrl.getVendorTurn2Health);
+router.post('/vendor-turn-2/refresh',     allowAdmin, ctrl.postVendorTurn2Refresh);
+router.get ('/vendor-turn-2',             allowRead,  ctrl.getVendorTurn2);
+
 router.get('/transactions',     allowRead, ctrl.getTransactions);
 router.get('/rso-audit',         allowRead,  ctrl.getRsoAudit);
 router.get('/rso-audit/summary', allowRead,  ctrl.getRsoAuditSummary);

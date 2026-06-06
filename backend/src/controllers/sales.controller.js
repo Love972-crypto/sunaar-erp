@@ -9,6 +9,7 @@ import { pool } from '../config/db.js';
 import * as insights from '../services/salesInsights.service.js';
 import * as heal     from '../services/salesHealing.service.js';
 import { runHealingNow } from '../cron/salesHealing.js';
+import * as vbi from '../services/vendorBuyIndex.service.js';
 
 const ok   = (res, body) => res.json(body);
 const fail = (res, err, status = 500) => {
@@ -465,6 +466,80 @@ export const exportVendorTurnXlsx = async (req, res) => {
         res.setHeader('Content-Length', buffer.length);
         return res.end(buffer);
     } catch (err) { fail(res, err); }
+};
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Vendor Turn 2 (VBI) — phase-7 new endpoints. Live in parallel with VT1
+   for 30-day shadow run. See docs/vbi/ for full design. Same role scope
+   as VT1 (CORE_STAFF_ROLES). Branch scoping applied server-side.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+// ─── GET /api/sales/vendor-turn-2 ────────────────────────────────────
+export const getVendorTurn2 = async (req, res) => {
+    try {
+        const cap = isAdminRole(req) ? 100 : 50;
+        const sortByRaw = String(req.query.sortBy || '').trim();
+        const data = await vbi.vendorTurn2List({
+            user:           req.user,
+            page:           Math.max(1, Number(req.query.page) || 1),
+            perPage:        Math.min(Math.max(1, Number(req.query.perPage) || 25), cap),
+            q:              (req.query.q || '').trim(),
+            sortBy:         vbi.VBI_PARSERS.SORTS.has(sortByRaw) ? sortByRaw : 'vbi_desc',
+            minPieces:      Math.max(0, Number(req.query.minPieces) || 5),
+            confidenceMin:  Math.min(1, Math.max(0, Number(req.query.confidenceMin) || 0)),
+            actions:        vbi.VBI_PARSERS.parseActions(req.query.actions),
+            mainCategories: vbi.VBI_PARSERS.parseMainCategories(req.query.mainCategories),
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err, err.status || 500); }
+};
+
+// ─── GET /api/sales/vendor-turn-2/breakdown ──────────────────────────
+export const getVendorTurn2Breakdown = async (req, res) => {
+    try {
+        const data = await vbi.vendorTurn2Breakdown({
+            user:              req.user,
+            canonicalVendorId: String(req.query.canonicalVendorId || '').trim().toLowerCase(),
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err, err.status || 500); }
+};
+
+// ─── GET /api/sales/vendor-turn-2/export.xlsx ────────────────────────
+export const exportVendorTurn2Xlsx = async (req, res) => {
+    try {
+        const sortByRaw = String(req.query.sortBy || '').trim();
+        const { buffer, filename, contentType } = await vbi.vendorTurn2ExportXlsx({
+            user:           req.user,
+            q:              (req.query.q || '').trim(),
+            sortBy:         vbi.VBI_PARSERS.SORTS.has(sortByRaw) ? sortByRaw : 'vbi_desc',
+            minPieces:      Math.max(0, Number(req.query.minPieces) || 5),
+            confidenceMin:  Math.min(1, Math.max(0, Number(req.query.confidenceMin) || 0)),
+            actions:        vbi.VBI_PARSERS.parseActions(req.query.actions),
+            mainCategories: vbi.VBI_PARSERS.parseMainCategories(req.query.mainCategories),
+        });
+        res.setHeader('Content-Type', contentType);
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        res.setHeader('Content-Length', buffer.length);
+        return res.end(buffer);
+    } catch (err) { fail(res, err, err.status || 500); }
+};
+
+// ─── GET /api/sales/vendor-turn-2/health ─────────────────────────────
+export const getVendorTurn2Health = async (_req, res) => {
+    try { ok(res, await vbi.vendorTurn2Health()); }
+    catch (err) { fail(res, err, err.status || 500); }
+};
+
+// ─── POST /api/sales/vendor-turn-2/refresh ───────────────────────────
+//     Admin-only manual refresh of all VBI materialized views.
+export const postVendorTurn2Refresh = async (req, res) => {
+    try {
+        const data = await vbi.vendorTurn2Refresh({
+            force: Boolean(req.body?.force),
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err, err.status || 500); }
 };
 
 // ─── GET /api/sales/rso-audit ────────────────────────────────────────
