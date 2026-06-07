@@ -48,25 +48,47 @@ export const AuthProvider = ({ children }) => {
     useEffect(() => {
         const token = localStorage.getItem('sunaar.token');
         if (!token) { setLoading(false); return; }
-        /* Snapshot the cached user BEFORE the /me round-trip so we can
-           compare against the freshly-fetched user and detect any drift. */
-        const cached = readUser();
-        authApi.me()
-            .then(({ user: fresh }) => {
-                if (isHostileRoleSwitch(cached, fresh)) {
-                    hardReset(`role/account_type drift: ${cached?.account_type}/${cached?.role} → ${fresh?.account_type}/${fresh?.role}`);
-                    setUser(null);
-                    return;
-                }
-                setUser(fresh);
-                localStorage.setItem('sunaar.user', JSON.stringify(fresh));
-            })
-            .catch(() => {
-                localStorage.removeItem('sunaar.token');
-                localStorage.removeItem('sunaar.user');
-                setUser(null);
-            })
-            .finally(() => setLoading(false));
+        let alive = true;
+
+        /* Re-validate the session against the server. /me 401s when the JWT
+           drifts from the DB (role / account_type / branch / emp code changed
+           by an admin) — the axios interceptor then clears the token and
+           redirects to /login. We run this on mount, on a 90s interval, and
+           whenever the tab regains focus, so a user whose showroom is changed
+           is signed out automatically (no manual reload needed). */
+        const validate = (isInitial) => {
+            const cached = readUser();
+            return authApi.me()
+                .then(({ user: fresh }) => {
+                    if (!alive) return;
+                    if (isHostileRoleSwitch(cached, fresh)) {
+                        hardReset(`role/account_type drift: ${cached?.account_type}/${cached?.role} → ${fresh?.account_type}/${fresh?.role}`);
+                        setUser(null);
+                        return;
+                    }
+                    setUser(fresh);
+                    localStorage.setItem('sunaar.user', JSON.stringify(fresh));
+                })
+                .catch(() => {
+                    /* 401 (stale session) is handled globally by the axios
+                       interceptor (clears token + → /login). Only force a
+                       local clear on the INITIAL load; ignore transient
+                       errors (503 / network) on periodic re-checks so a
+                       Hostinger blip doesn't sign everyone out. */
+                    if (isInitial && alive) {
+                        localStorage.removeItem('sunaar.token');
+                        localStorage.removeItem('sunaar.user');
+                        setUser(null);
+                    }
+                })
+                .finally(() => { if (isInitial && alive) setLoading(false); });
+        };
+
+        validate(true);
+        const tick = () => { if (document.visibilityState === 'visible') validate(false); };
+        const timer = setInterval(tick, 90_000);
+        document.addEventListener('visibilitychange', tick);
+        return () => { alive = false; clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
     }, []);
 
     const login = useCallback(async (credentials) => {

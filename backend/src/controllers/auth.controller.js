@@ -232,13 +232,20 @@ export const me = async (req, res, next) => {
         const account = await findAccountById(req.user.account_type, req.user.sub);
         if (!account) return res.status(404).json({ message: 'Account not found.' });
 
-        if (account.account_type !== req.user.account_type || account.role !== req.user.role) {
+        /* Force re-login when the signed JWT no longer matches the DB:
+         * role / account_type drift, OR the admin changed this user's
+         * branch (showroom) or emp code. The stale token carries old
+         * branch_ids/emp_code → scoping would be wrong, so we 401 and the
+         * frontend signs them out to pick up a fresh token. */
+        const sortedIds = (v) => (Array.isArray(v) ? v.map(Number).filter(Number.isFinite).sort((a, b) => a - b).join(',') : '');
+        const branchesChanged = sortedIds(account.branch_ids) !== sortedIds(req.user.branch_ids);
+        const empChanged       = String(account.emp_code || '') !== String(req.user.emp_code || '');
+        if (account.account_type !== req.user.account_type || account.role !== req.user.role
+            || branchesChanged || empChanged) {
             console.warn('[auth /me] account/JWT drift detected — refusing response.', {
-                jwt_account_type: req.user.account_type,
-                jwt_role:         req.user.role,
-                db_account_type:  account.account_type,
-                db_role:          account.role,
-                sub:              req.user.sub,
+                jwt_account_type: req.user.account_type, jwt_role: req.user.role,
+                db_account_type:  account.account_type,  db_role:  account.role,
+                branchesChanged, empChanged, sub: req.user.sub,
             });
             return res.status(401).json({ message: 'Session is stale. Please sign in again.' });
         }

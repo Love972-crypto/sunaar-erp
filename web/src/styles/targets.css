@@ -116,11 +116,17 @@
 .tva-card__title { font-size: var(--fs-section-title); font-weight: var(--font-weight-heading); margin: 0; }
 .tva-card__hint  { font-size: var(--fs-helper); color: var(--color-neutral-500); }
 
-/* Search box — comfortable fixed width on desktop, full-width on mobile. */
-.tva-search { width: 18rem; max-width: 100%; text-align: left; }
+/* Search box — wide & responsive on every screen. Higher specificity than
+   the base .tva-input (width:7rem) so it actually takes effect. */
+.tva-card__head .tva-search {
+    flex: 1 1 auto;
+    width: 100%;
+    max-width: 28rem;
+    text-align: left;
+}
 @media (max-width: 640px) {
     .tva-card__head { justify-content: stretch; }
-    .tva-search { width: 100%; }
+    .tva-card__head .tva-search { max-width: 100%; }
 }
 
 .tva-table-wrap { overflow-x: auto; }
