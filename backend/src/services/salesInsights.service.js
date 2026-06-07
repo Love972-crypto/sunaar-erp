@@ -36,6 +36,8 @@ const unitFor      = (slug) => slug === 'diamond-jewellery' ? 'ct' : 'g';
 
 /** Branch scope filter for non-admin users.
  *  super_admin/admin → no filter; others → _branch_id ∈ user.branch_ids. */
+const empDigits = (u) => { const m = String(u?.emp_code ?? '').match(/\d+/); return m ? m[0] : null; };
+
 const branchScope = (user, startIdx, columnPrefix = '') => {
     if (!user || ['super_admin', 'admin'].includes(user.role)) {
         return { sql: '', params: [], nextIdx: startIdx };
@@ -49,11 +51,19 @@ const branchScope = (user, startIdx, columnPrefix = '') => {
      * has multiple FROM tables (e.g. 'ss.' when sales.transactions is
      * aliased and joined to branches b). Default '' is correct for bare
      * `FROM sales.transactions` queries. */
-    return {
-        sql: `AND ${columnPrefix}_branch_id = ANY($${startIdx}::int[])`,
-        params: [ids],
-        nextIdx: startIdx + 1,
-    };
+    let sql = `AND ${columnPrefix}_branch_id = ANY($${startIdx}::int[])`;
+    const params = [ids];
+    let idx = startIdx + 1;
+    /* 'user' role → ONLY their own sales, matched by emp code parsed from the
+     * trailing digits of rsoname (e.g. "VIPIN-153" → 153). No emp code → nothing. */
+    if (user.role === 'user') {
+        const emp = empDigits(user);
+        if (!emp) return { sql: 'AND 1=0', params: [], nextIdx: startIdx };
+        sql += ` AND substring(${columnPrefix}rsoname from '([0-9]+)[[:space:]]*$') = $${idx}`;
+        params.push(emp);
+        idx += 1;
+    }
+    return { sql, params, nextIdx: idx };
 };
 
 /** Date-range filter (inclusive). Defaults to current month. */

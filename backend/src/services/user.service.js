@@ -265,39 +265,64 @@ const validateBulkUserInput = (data) => {
 
 /**
  * Bulk insert from CSV/Excel.
- * Slim template — Employee Code, Name, Email, Password only.
- * Imported users land as `role='user'`, `is_active=false`, no branch —
- * admin assigns role + branch + activates via the Edit form.
+ * Template — Employee Code, Branch Code, Name, Email, Password.
+ * Imported users land as `role='user'`, ACTIVE, in the given branch (so they
+ * show up immediately in RSO Targets, matched by emp code). Per-row savepoints
+ * isolate failures; duplicate emp_code / unknown branch are reported per row.
  */
 export const bulkInsertUsers = async (rows) => {
-    const result = { inserted: 0, errors: [] };
+    const result = { inserted: 0, skipped: 0, errors: [] };
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
+
+        /* Branch Code → branches.id (employees.branch_id is NOT NULL + FK). */
+        const br = await client.query(`SELECT id, code FROM branches`);
+        const branchByCode = new Map();
+        for (const b of br.rows) if (b.code) branchByCode.set(String(b.code).toUpperCase().trim(), b.id);
+
         for (let i = 0; i < rows.length; i++) {
             const r = rows[i];
             const data = {
-                full_name: String(r.name ?? r.full_name ?? '').trim(),
-                email:     String(r.email ?? '').trim(),
-                password:  String(r.password ?? '').trim(),
-                emp_code:  String(r.employee_code ?? r.emp_code ?? '').trim(),
+                full_name:   String(r.name ?? r.full_name ?? '').trim(),
+                email:       String(r.email ?? '').trim(),
+                password:    String(r.password ?? '').trim(),
+                emp_code:    String(r.employee_code ?? r.emp_code ?? '').trim(),
+                branch_code: String(r.branch_code ?? r.branch ?? '').trim(),
             };
 
-            try {
-                const errs = validateBulkUserInput(data);
-                if (errs.length) throw new Error(errs.join(' '));
+            const errs = validateBulkUserInput(data);
+            if (errs.length) { result.errors.push({ row: i + 2, message: errs.join(' ') }); continue; }
+            if (!data.branch_code) { result.errors.push({ row: i + 2, message: 'Branch Code is required.' }); continue; }
+            const branchId = branchByCode.get(data.branch_code.toUpperCase());
+            if (!branchId) { result.errors.push({ row: i + 2, message: `Branch code "${data.branch_code}" not found.` }); continue; }
 
+            /* Per-row SAVEPOINT so one bad row (e.g. duplicate emp_code) does
+             * NOT abort the whole transaction and cascade into every later row. */
+            await client.query('SAVEPOINT sp');
+            try {
                 const hash = await bcrypt.hash(data.password, 12);
-                await client.query(
+                const res = await client.query(
                     `INSERT INTO employees
                          (emp_code, full_name, email, password_hash, role, branch_id, branch_ids, is_active)
-                     VALUES (UPPER($1), $2, LOWER($3), $4, 'user', 1, '{1}'::int[], FALSE)
+                     VALUES (UPPER($1), $2, LOWER($3), $4, 'user', $5, ARRAY[$5]::int[], TRUE)
                      ON CONFLICT (email) DO NOTHING`,
-                    [data.emp_code, data.full_name, data.email, hash],
+                    [data.emp_code, data.full_name, data.email, hash, branchId],
                 );
-                result.inserted += 1;
+                await client.query('RELEASE SAVEPOINT sp');
+                if (res.rowCount === 0) {
+                    result.skipped += 1;
+                    result.errors.push({ row: i + 2, message: `Email "${data.email}" already exists — skipped.` });
+                } else {
+                    result.inserted += 1;
+                }
             } catch (err) {
-                result.errors.push({ row: i + 2, message: err.message });
+                await client.query('ROLLBACK TO SAVEPOINT sp');
+                const dup = err.code === '23505' || /emp_code/i.test(err.message || '');
+                result.errors.push({
+                    row: i + 2,
+                    message: dup ? `Employee code "${data.emp_code}" already exists.` : (err.message || 'Insert failed.'),
+                });
             }
         }
         await client.query('COMMIT');

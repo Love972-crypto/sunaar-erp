@@ -38,6 +38,7 @@ const NAV = [
         label: 'Stock',
         icon: IconBox,
         match: '/stock',
+        rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager'],   // not 'user'
         children: [
             { type: 'item', to: '/stock/dashboard', label: 'Stock Dashboard', icon: IconLayers },
             { type: 'item', to: '/stock/daily-ledger', label: 'Daily Ledger', icon: IconLayers, rolesOnly: ['super_admin'] },
@@ -98,9 +99,24 @@ const NAV = [
             { type: 'item', to: '/sales/diamond',     label: 'Diamond Sales',    icon: IconGem     },
             { type: 'item', to: '/sales/pjws',        label: 'PJWS Sales',       icon: IconCircle  },
             { type: 'item', to: '/sales/other',       label: 'Other Sales',      icon: IconBox     },
-            { type: 'item', to: '/sales/vendor-turn', label: 'Vendor Turn',      icon: IconReports },
-            { type: 'item', to: '/sales/vendor-turn-2', label: 'Vendor Turn 2',  icon: IconBox     },
+            { type: 'item', to: '/sales/vendor-turn', label: 'Vendor Turn',      icon: IconReports,
+              rolesOnly: ['super_admin', 'admin'] },
+            { type: 'item', to: '/sales/vendor-turn-2', label: 'Vendor Turn 2',  icon: IconBox,
+              rolesOnly: ['super_admin', 'admin'] },
             { type: 'item', to: '/sales/audit',       label: 'Audit Log',        icon: IconShield,
+              rolesOnly: ['super_admin', 'admin'] },
+        ],
+    },
+    {
+        type: 'group',
+        label: 'Target vs Achievement',
+        icon: IconReports,
+        match: '/targets',
+        children: [
+            { type: 'item', to: '/targets',              label: 'Dashboard',         icon: IconLayers },
+            { type: 'item', to: '/targets/set/showroom', label: 'Set Showroom Targets', icon: IconCircle,
+              rolesOnly: ['super_admin', 'admin'] },
+            { type: 'item', to: '/targets/set/rso',      label: 'Set RSO Targets',   icon: IconRing,
               rolesOnly: ['super_admin', 'admin'] },
         ],
     },
@@ -145,7 +161,7 @@ const NAV = [
         label: 'Vendors',
         icon: IconBox,
         match: '/vendors',
-        rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager'],
+        rolesOnly: ['super_admin', 'admin'],   // not branch_manager / manager
         children: [
             { type: 'item', to: '/vendors/dashboard', label: 'Dashboard',       icon: IconGrid },
             { type: 'item', to: '/vendors/list',      label: 'Vendor List',     icon: IconLayers,

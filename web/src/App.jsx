@@ -26,6 +26,10 @@ import BranchesList    from './pages/org/BranchesList.jsx';
 import UsersList       from './pages/org/UsersList.jsx';
 import CategoriesList  from './pages/org/CategoriesList.jsx';
 
+import TargetDashboard      from './pages/targets/TargetDashboard.jsx';
+import SetShowroomTargets   from './pages/targets/SetShowroomTargets.jsx';
+import SetRsoTargets        from './pages/targets/SetRsoTargets.jsx';
+
 import CrmDashboard     from './pages/crm/CrmDashboard.jsx';
 import CrmConversion    from './pages/crm/CrmConversion.jsx';
 import CrmNonConversion from './pages/crm/CrmNonConversion.jsx';
@@ -47,11 +51,12 @@ import { ProtectedRoute } from './components/ProtectedRoute.jsx';
 const CORE_STAFF_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', 'user'];
 const INVENTORY_ROLE = 'inventory';
 const STAFF_ROLES  = [...CORE_STAFF_ROLES, INVENTORY_ROLE]; // vendors are explicitly OUT
-const STOCK_VIEW_ROLES = [...CORE_STAFF_ROLES, INVENTORY_ROLE];
+const STOCK_VIEW_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', INVENTORY_ROLE]; // not 'user'
 const SUPER_ADMIN_ONLY = ['super_admin'];
 const PRIV_ROLES   = ['super_admin', 'admin'];
-const VENDOR_MANAGE_ROLES = ['super_admin', 'admin', 'branch_manager', INVENTORY_ROLE];
-const VENDOR_ORDER_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', INVENTORY_ROLE];
+const TARGET_SET_ROLES = ['super_admin', 'admin'];   // BM/manager/user are view-only
+const VENDOR_MANAGE_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];          // not branch_manager / manager
+const VENDOR_ORDER_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];           // not branch_manager / manager
 const VENDOR_APPROVAL_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];
 const VENDOR_ONLY  = ['vendor'];
 
@@ -115,13 +120,26 @@ export default function App() {
                 }/>
                 {/* Vendor Turn must come BEFORE /sales/:cat or it gets eaten by the catchall. */}
                 <Route path="/sales/vendor-turn" element={
-                    <ProtectedRoute roles={CORE_STAFF_ROLES}><VendorTurnDashboard /></ProtectedRoute>
+                    <ProtectedRoute roles={PRIV_ROLES}><VendorTurnDashboard /></ProtectedRoute>
                 }/>
                 <Route path="/sales/vendor-turn-2" element={
-                    <ProtectedRoute roles={CORE_STAFF_ROLES}><VendorTurn2Dashboard /></ProtectedRoute>
+                    <ProtectedRoute roles={PRIV_ROLES}><VendorTurn2Dashboard /></ProtectedRoute>
                 }/>
                 <Route path="/sales/:cat"      element={
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><SalesCategory /></ProtectedRoute>
+                }/>
+
+                {/* Target vs Achievement — view: all core staff (branch/own-scoped
+                   server-side). Set: admin + branch/area managers. */}
+                <Route path="/targets"     element={
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><TargetDashboard /></ProtectedRoute>
+                }/>
+                <Route path="/targets/set" element={<Navigate to="/targets/set/showroom" replace />} />
+                <Route path="/targets/set/showroom" element={
+                    <ProtectedRoute roles={TARGET_SET_ROLES}><SetShowroomTargets /></ProtectedRoute>
+                }/>
+                <Route path="/targets/set/rso" element={
+                    <ProtectedRoute roles={TARGET_SET_ROLES}><SetRsoTargets /></ProtectedRoute>
                 }/>
 
                 {/* Organisation — Super Admin + Admin only */}
@@ -162,10 +180,10 @@ export default function App() {
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><Customer360 /></ProtectedRoute>
                 }/>
 
-                {/* Payment Method — placeholder pages; data pipeline TBD. */}
+                {/* Payment Method — super admin only. */}
                 <Route path="/payments"            element={<Navigate to="/payments/dashboard" replace />}/>
                 <Route path="/payments/:view"      element={
-                    <ProtectedRoute roles={CORE_STAFF_ROLES}><PaymentMethodPage /></ProtectedRoute>
+                    <ProtectedRoute roles={SUPER_ADMIN_ONLY}><PaymentMethodPage /></ProtectedRoute>
                 }/>
 
                 {/* Vendors — Super Admin / Admin / Branch Manager only. */}

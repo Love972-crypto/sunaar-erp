@@ -32,6 +32,8 @@ CREATE SCHEMA IF NOT EXISTS audit;
 CREATE SCHEMA IF NOT EXISTS inventory;
 CREATE SCHEMA IF NOT EXISTS crm;
 CREATE SCHEMA IF NOT EXISTS vendors;
+CREATE SCHEMA IF NOT EXISTS targets;
+CREATE SCHEMA IF NOT EXISTS collections;
 
 /* Move tables out of `public` exactly once. Guard each ALTER with a
    look-up so re-runs after the move are no-ops (and so fresh installs

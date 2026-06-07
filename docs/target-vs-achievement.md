@@ -1,0 +1,231 @@
+# Target vs Achievement — Design & Build Plan
+
+> Status: **DESIGN (Phase 1 not yet started)** · Kickoff 2026-06-06 · Spec captured 2026-06-07
+> Related: [[AGENTS.md]] schema governance · `sales.transactions` is the achievement source.
+
+---
+
+## 0. Phasing (locked)
+
+| Phase | Scope | Builds on |
+|------|-------|-----------|
+| **Phase 1** | Sidebar group + **Targets** (store + RSO, all heads, Excel upload + in-app grid + copy-last-month) + **Achievement dashboard** (target vs actual, %) | — |
+| **Phase 2** | **Incentive engine** — slab rules + modifiers, per-staff payout calculation | Phase 1 targets |
+| **Phase 3** | **Scoring** | Phase 1 + 2 |
+
+Target input method = **BOTH** Excel/CSV upload (bulk) **and** in-app inline grid with "copy last month".
+
+---
+
+## 1. Core problem & the solution
+
+The owner's note: *"har mahine target, target dene ka pattern, incentive slab, aur scoring — sab badalta hai."*
+If any of these are hardcoded, every month needs a developer. So:
+
+### Solution A — "Monthly Scheme" (versioned config per month)
+Each month = one self-contained **Scheme** record bundling **{targets + incentive rules + scoring rules}**.
+Admin **copies last month → tweaks → Locks**. Dashboard / payout / scoring all read the *locked scheme for the
+selected month*. Next month's changes = data edits, **zero code**. Each month's snapshot = built-in audit/history.
+
+### Solution B — separate the 3 layers (the key modeling insight)
+The spec mixes three different things. Keep them as **independent layers** so each can change on its own:
+
+| Layer | What it is | Changes how often | Phase |
+|-------|-----------|-------------------|-------|
+| **1. Targets** | the numbers (per store, per RSO, per head) | every month (values + *method*) | 1 |
+| **2. Achievement** | the actuals, computed from data | continuously (live) | 1 |
+| **3. Incentive** | slab rules → payout per staff | every month (slabs + modifiers) | 2 |
+
+Achievement % = `actual / target`. Incentive reads achievement + slab rules. Clean seams = manageable monthly churn.
+
+---
+
+## 2. Target "heads" (the streams we set targets on)
+
+These are **not** the canonical category slugs — they are business heads:
+
+| Head | Achievement source | Category mapping | Notes |
+|------|-------------------|------------------|-------|
+| **Sale** (total) | `sales.transactions` | ALL categories | `SUM(qty * finalsalepricewithtax)`; target is **₹ only** |
+| **Diamond** | `sales.transactions` | `_main_category = 'diamond-jewellery'` ✅ | ₹ or % of total sale; multiple tiers allowed |
+| **Antique / PJWS** | `sales.transactions` | `_main_category = 'pjws'` ✅ (owner: "Antique hi PJWS hain") | ₹ or % of total sale; multiple tiers allowed |
+| **Kitty** (saving scheme collection) | ⚠️ **source TBD** | not a sale category | target enterable now; achievement pending owner's source |
+
+> **Owner refinement (2026-06-07):** Sale target = **₹ only**. Diamond / Antique-PJWS / Kitty targets can each be **₹ OR % of total sale**, and a head may carry **multiple entries (tiers)** — e.g. Diamond 9% / 10% / 12.5%. Incentive (the ₹/% payout at each tier) is a **separate** layer (Phase 2) — not captured during target-setting. `targets.store_targets` therefore has a `tier` column and UNIQUE (scheme, branch, head, **tier**).
+
+Heads kept in a small config table so new heads (e.g. gold-plain target) can be added without code.
+
+---
+
+## 3. Layer 1 — Targets
+
+### 3a. Definition *methods* (this is "the pattern that changes")
+A target row stores **method + param → resolved value**:
+
+| Method | Example | Used by |
+|--------|---------|---------|
+| `absolute` | ₹16 CR | Store Sale, Store Kitty |
+| `ratio_of_total_sale` | Diamond ≥ 9% of total sale | Store Diamond, Store Antique |
+| `salary_multiple` | salary × 6 | RSO Sale / Diamond / Antique |
+
+### 3b. STORE targets — **this month** (example captured from owner)
+
+**Sale target (absolute):**
+
+| Store | Sale target |
+|-------|------------|
+| Sector 22 | ₹16 CR |
+| Manimajra | ₹8 CR |
+| Lajpat | ₹8 CR |
+| Pittampura | ₹8 CR |
+| Rajouri | ₹8 CR |
+
+**Kitty target (absolute):**
+
+| Store | Kitty target |
+|-------|------------|
+| Sector 22 | ₹35 lac |
+| Manimajra | ₹15 lac |
+| Lajpat | ₹10 lac |
+| Pittampura | ₹15 lac |
+| Rajouri | ₹15 lac |
+
+**Diamond / Antique (ratio of total sale)** — these are measured as a % of the store's total sale
+(slab thresholds live in the incentive layer, §5).
+
+### 3c. RSO targets — formulas (salary-driven)
+
+| Head | Formula | Per-store multiple |
+|------|---------|--------------------|
+| **Sale** | salary × 6 | same for all stores |
+| **Diamond** | salary × M | S22=60 · MMK=54 · Lajpat=33 · Pittampura=25 · Rajouri=24 |
+| **Antique** | salary × M | S22=167 · MMK=152 · Lajpat=76 · Pittampura=68 · Rajouri=67 |
+| **Kitty collection** | (target value TBD) | achievement slabs only given (90%→1000, 100%→1500) |
+
+> **Salary gap:** `hr.employees` has **no salary** column. Recommended (Open Q-1): capture **monthly RSO salary
+> inside the RSO-target grid** (columns: RSO · salary · sale-mult · diamond-mult · antique-mult → auto-computes
+> targets). Avoids payroll integration and keeps the salary *used that month* pinned to the scheme.
+
+---
+
+## 4. Layer 2 — Achievement (data + formulas)
+
+| Metric | Formula (from `sales.transactions`) |
+|--------|-------------------------------------|
+| Store/RSO **Sale** | `SUM(qty * finalsalepricewithtax)` over scope + month |
+| **Diamond** | same, filtered `_main_category='diamond-jewellery'` |
+| **Antique** | same, filtered by antique rule (Open Q-2) |
+| **Diamond/Antique mix %** (store) | diamond(or antique) sale ÷ total sale |
+| **tag < 40000** (for RSO bonus) | per-line-item: rows where `finalsalepricewithtax < 40000` |
+| **Kitty collection** | from kitty source (Open Q-3) |
+
+Scope filters reuse `salesInsights.service.js` → `buildWhere(user, from, to, cat)` / `branchScope()`.
+RSO identity = `rsoname` + emp_code parser regex `(?:[\s,/_\-]+|^)(\d+)\s*$`.
+
+---
+
+## 5. Layer 3 — Incentive engine (Phase 2 — captured now so nothing is lost)
+
+### 5a. Staff "role classes"
+`sale_staff` (RSO) · `other_staff` (non-sale) · `floor_manager` · `store_manager`.
+Floor/store multipliers **differ per head** — so they live in config, never hardcoded.
+
+### 5b. SHOWROOM incentive slabs (this month)
+
+**Sale — other_staff** (flat ₹): 80%→1000 · 100%→2000 · 125%→3000. **Floor mgr = 1.5×** · **Store mgr = 2×**.
+
+**Diamond — measured as % of total sale:**
+- other_staff (flat ₹): 9%→1000 · 10%→2000 · 12.5%→3000
+- store_manager (% of diamond value): 9%→0.025% · 10%→0.05% · 11%→0.10% · 12.5%→0.20%
+- floor_manager = ½ of store_manager
+- **Modifier:** if store *total sale* achievement < 80% → **one slab down** in diamond incentive
+
+**Antique — measured as % of total sale:**
+- other_staff (flat ₹): 27%→700 · 28.5%→1000 · 30%→2000
+- store_manager (% of antique value): 27%→0.015% · 28.5%→0.025% · 30%→0.05% · 33%→0.10%
+- floor_manager = ½ of store_manager
+- **Modifier:** if store total sale achievement < 80% → **one slab down** in antique incentive
+
+**Kitty — other_staff** (flat ₹) + store_manager (% of collection):
+- 80%→1000 (store mgr 0.25%) · 100%→2000 (0.50%) · 125%→3000 (0.75%) · 150%→3500 (1%)
+- floor_manager = 1.5×
+
+### 5c. RSO incentive
+
+**Kitty incentive (% of collection):** below→3% · 100%→5% · 150%→8% · 350%→9% · 500%→10%
+- if kitty achievement < 80% of store kitty target → **one slab down**
+- if 75% collection target not achieved → **one slab down**
+- after premature → incentive on net value at current slab
+- base = net value after refund, all saving schemes, from 6th instalment
+
+**Diamond (% of diamond sale value):** < target→0.25% · 50%→0.50% · 100%→1%
+- **+0.50%** extra if tag < 40000
+- if store total sale achievement < 80% → one slab down
+
+**Antique (% of antique sale value):** < target→0.10% · 50%→0.20% · 100%→0.35% · 150%→0.50%
+- **+0.25%** extra (each tier) if tag < 40000
+- if store total sale achievement < 80% → one slab down
+
+**Kitty collection (flat ₹):** 90%→1000 · 100%→1500
+
+### 5d. Modifier types the engine must support
+1. `slab_down_if` — gate on another metric (store sale <80%, kitty <80% of store, collection <75%)
+2. `tag_value_bonus` — extra % when line-item value < threshold (40000)
+3. `role_multiplier` — floor=1.5× / store=2× / floor=½×store (per head)
+4. `premature_handling` — net-value at current slab
+
+> Incentive calc is **two-pass**: pass 1 computes all achievements + the store-sale gate; pass 2 applies slab + modifiers.
+
+---
+
+## 6. Layer / Phase 3 — Scoring
+Placeholder — definition pending. Will be per-month config (weights × metrics) read from the scheme.
+
+---
+
+## 7. Database — new `targets` schema (Phase 1 tables)
+
+> Not server-fed (it's user-entered) → the 7-table pipeline-parity pattern is **not** needed here.
+
+- `targets.schemes` — one row per (month, …); `status` draft|locked; copy-from source.
+- `targets.heads` — sale | diamond | antique | kitty + how achievement is measured.
+- `targets.store_targets` — (scheme_id, branch_id, head, method, param, resolved_value).
+- `targets.rso_targets` — (scheme_id, branch_id, rso_key, salary, head, multiple, resolved_value).
+- *(Phase 2)* `targets.incentive_slabs`, `targets.incentive_modifiers`, `targets.payouts`.
+
+All in `targets` schema (never `public`). DDL → `backend/db/targets-schema.sql` (added to `db/migrate.js` list + `00-schemas.sql` + db.js `search_path`), so `npm run migrate` applies it idempotently.
+
+---
+
+## 8. Permissions (locked earlier)
+- **SET:** admin/super_admin → all · branch_manager/manager → own branch(es) · user → no · vendor → no
+- **VIEW:** admin → all · branch_manager → whole branch · user → only own · vendor → no
+- Reuse `requireRole`, `seesAllBranches()`, `user.branch_ids[]`, `ProtectedRoute`, Sidebar `rolesOnly`.
+
+---
+
+## 9. UI / pages
+- Sidebar group **"Target vs Achievement"**: Dashboard · **Set Showroom Targets** · **Set RSO Targets** (split, owner request) · Incentive (P2) · Scoring (P3).
+- **Set Showroom Targets**: per-branch blocks — Sale (₹) + Diamond/Antique-PJWS/Kitty multi-tier (₹/% toggle, auto ₹) · copy-last-month · lock · **Excel template + import**.
+- **Set RSO Targets**: **employee-driven, paginated** grid (RSO · emp code · branch · salary · Sale/Diamond/Antique ×, Kitty ₹) · ⚠️ **missing-emp-code alert** (sales RSOs without a code) · copy-last-month · lock · **Excel template + import**.
+- **Dashboard**: store (multi-tier) + RSO, per head, target vs actual + achievement % (role-scoped). iOS-glass, Oswald, tokens only.
+
+### RSO identity & tracking (owner-locked 2026-06-07)
+- **Identity = emp code** (digits in `NAME-EMPCODE`, parser handles `- / _ space ,`). `targets.rso_salary`/`rso_targets` keyed by `rso_key='E:<code>'`, UNIQUE per scheme (NOT per branch).
+- **Branch comes from the employee/user record** (`hr.employees.branch_id`) — RSO shown only under their assigned branch; the Set-RSO grid is driven by `hr.employees` (created users), not sales names.
+- **Achievement is summed by emp code across ALL branches** (RSO may move showroom mid-month) — `rsoAchievement` is not branch-scoped; row visibility is enforced by the assigned branch.
+- **No emp code → can't track.** Such sales RSOs are surfaced in the missing-emp-code alert so ops fixes the POS name.
+- Excel: backend (`xlsx` dep) generates templates + parses uploads (`multer` memory) → routes through the same `saveStoreTargets`/`saveRsoTargets` validators.
+
+---
+
+## 10. Open questions — RESOLVED (2026-06-07)
+- **Q-1 RSO salary source** → ✅ **enter in the monthly RSO-target grid.** No payroll integration; salary is pinned per scheme. `targets.rso_salary(scheme_id, branch_id, rso_key, rso_name, salary)`.
+- **Q-2 Antique identification** → ✅ **Antique = PJWS** (owner). Counted via `_main_category = 'pjws'` (config `targets.heads.category_filter = {"_main_category":"pjws"}`). (Superseded the earlier mastercat guess.)
+- **Q-3 Kitty collection source** → ⏳ **owner will provide later.** Phase 1 still lets kitty **targets** be entered; kitty **achievement** stays "pending source" (manual/Excel) until the feed is defined. Sale / Diamond / Antique are fully live from `sales.transactions`.
+
+## 11. Phase 1 task list (after Q-1..3 answered)
+1. Migration `2026_06_07_targets.sql` (schemes, heads, store_targets, rso_targets).
+2. Backend: `targets.service.js` + routes (CRUD, copy-last-month, Excel parse, achievement compute).
+3. Frontend: Sidebar group; Set-Targets page (grids + upload + lock); Dashboard.
+4. Verify against AGENTS.md checklist + design-system docs.

@@ -1,0 +1,56 @@
+/* ───────────────────────────────────────────────────────────────────────
+   Target vs Achievement — routes (Phase 1)
+
+   Permissions (locked, see /docs/target-vs-achievement.md §8):
+     · VIEW : super_admin/admin (all) · branch_manager/manager (own branch)
+              · user (own only). vendor → no access.
+     · SET  : super_admin/admin · branch_manager/manager (own branch).
+              user / vendor → cannot set.
+     · LOCK / copy across the month → admin only (global action).
+   Branch & user-own scoping is applied server-side in the service.
+   ─────────────────────────────────────────────────────────────────── */
+
+import { Router } from 'express';
+import multer from 'multer';
+import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
+import * as ctrl from '../controllers/targets.controller.js';
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
+
+const router = Router();
+router.use(requireAuth);
+
+const allowView = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
+const allowSet  = requireRole('super_admin', 'admin', 'branch_manager', 'manager');
+const allowAdmin = requireRole('super_admin', 'admin');
+
+/* meta */
+router.get('/heads',    allowView, ctrl.getHeads);
+router.get('/branches', allowView, ctrl.getBranches);
+router.get('/schemes',  allowView, ctrl.getSchemes);
+
+/* dashboard (target vs achievement) */
+router.get('/dashboard', allowView, ctrl.getDashboard);
+
+/* store targets — VIEW for all set-roles; EDIT (write) is admin-only. */
+router.get ('/store',          allowView,  ctrl.getStore);
+router.put ('/store',          allowAdmin, ctrl.saveStore);
+router.get ('/store/template', allowSet,   ctrl.storeTemplate);
+router.post('/store/import',   allowAdmin, upload.single('file'), ctrl.storeImport);
+router.post('/store/clear',    allowAdmin, ctrl.clearStore);
+
+/* rso targets — grid is employee-driven + paginated; identity = emp code */
+router.get ('/rso',          allowView,  ctrl.getRso);
+router.put ('/rso',          allowAdmin, ctrl.saveRso);
+router.get ('/rso/template', allowSet,   ctrl.rsoTemplate);
+router.post('/rso/import',   allowAdmin, upload.single('file'), ctrl.rsoImport);
+router.post('/rso/clear',    allowAdmin, ctrl.clearRso);
+router.get ('/rso-missing',     allowSet, ctrl.getMissingEmpCode);   // RSOs (sales) without emp code
+router.get ('/rso-untargeted',  allowSet, ctrl.getUntargeted);      // RSOs with sales but no target set
+
+/* scheme actions — admin only */
+router.post('/copy',   allowAdmin, ctrl.copy);
+router.post('/lock',   allowAdmin, ctrl.lock);
+router.post('/unlock', allowAdmin, ctrl.unlock);
+
+export default router;

@@ -521,12 +521,12 @@ export const bulkUsers = async (req, res) => {
 };
 
 export const userTemplate = (_req, res) => {
-    // Slim template — only the core identity fields.  Role + Branch are
-    // assigned later by editing each user (they land Inactive on import).
+    // Branch Code maps to an existing showroom (e.g. CHK, MMK). Imported users
+    // land as role 'user', ACTIVE, in that branch.
     const csv =
-        `Employee Code,Name,Email,Password\r\n` +
-        `EMP010,Rohit Kumar,rohit@example.com,***REDACTED***\r\n` +
-        `EMP011,Priya Sharma,priya@example.com,***REDACTED***\r\n`;
+        `Employee Code,Branch Code,Name,Email,Password\r\n` +
+        `250,CHK,Rohit Kumar,rohit@example.com,***REDACTED***\r\n` +
+        `251,MMK,Priya Sharma,priya@example.com,***REDACTED***\r\n`;
     sendCsv(res, 'users-template.csv', csv);
 };
 

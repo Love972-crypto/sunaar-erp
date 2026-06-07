@@ -1,0 +1,337 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams, Link } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
+import toast from 'react-hot-toast';
+
+import { targetsApi, downloadBlob } from '../../api/targets.js';
+import { PageContainer, AppButton, AppPagination } from '../../components/shared/index.js';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
+import { IconChevR, IconChevD } from '../../components/ui/Icons.jsx';
+import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { compactRs, prettyMonth } from '../../utils/numberFormat.js';
+import { getApiErrorMessage } from '../../utils/errorText.js';
+import '../../styles/targets.css';
+
+const ADMIN_ROLES = ['super_admin', 'admin'];
+/* × (salary-multiple) heads + a ₹ Collection head. antique = PJWS. */
+const MULT_HEADS = [
+    { slug: 'sale',    label: 'Sale' },
+    { slug: 'diamond', label: 'Diamond' },
+    { slug: 'antique', label: 'Antique / PJWS' },
+    { slug: 'kitty',   label: 'Kitty' },
+];
+
+const currentMonth = () =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
+const prevMonth = (yyyyMM) => {
+    const [y, m] = yyyyMM.split('-').map(Number);
+    const d = m === 1 ? { y: y - 1, m: 12 } : { y, m: m - 1 };
+    return `${d.y}-${String(d.m).padStart(2, '0')}`;
+};
+
+export default function SetRsoTargets() {
+    const { user } = useAuth();
+    const isAdmin = ADMIN_ROLES.includes(user?.role);
+    const [params, setParams] = useSearchParams();
+    const month = params.get('month') || currentMonth();
+    const fileRef = useRef(null);
+
+    usePageHeaderSet({
+        label: 'Performance', title: 'Set RSO Targets',
+        tag: 'Tracked by emp code. Branch from the user record. Tap a row to set targets.',
+    });
+
+    const [scheme, setScheme] = useState(null);
+    const [rows, setRows]     = useState([]);
+    const [total, setTotal]   = useState(0);
+    const [page, setPage]     = useState(1);
+    const [perPage, setPerPage] = useState(50);
+    const [q, setQ]   = useState('');
+    const [dq, setDq] = useState('');
+    const [missing, setMissing] = useState([]);
+    const [showMissing, setShowMissing] = useState(false);
+    const [untargeted, setUntargeted] = useState([]);
+    const [showUntargeted, setShowUntargeted] = useState(false);
+    const [openKeys, setOpenKeys] = useState(() => new Set());
+    const [loading, setLoading] = useState(true);
+    const [saving, setSaving]   = useState(false);
+    const [confirmClear, setConfirmClear] = useState(false);
+    const [clearing, setClearing] = useState(false);
+    const [importing, setImporting] = useState(false);
+    const [editing, setEditing] = useState(false);
+    const canEdit = isAdmin;   // only super_admin/admin may edit targets
+
+    const load = useCallback(async () => {
+        setLoading(true);
+        setEditing(false);     // always land in read-only after a (re)load
+        try {
+            const [grid, miss, untgt] = await Promise.all([
+                targetsApi.rso(month, page, perPage, dq),
+                targetsApi.rsoMissing(month).catch(() => []),
+                targetsApi.rsoUntargeted(month).catch(() => []),
+            ]);
+            setScheme(grid.scheme || null);
+            setTotal(grid.total || 0);
+            setUntargeted(Array.isArray(untgt) ? untgt : []);
+            setRows((grid.rows || []).map((r) => ({
+                emp_code: r.emp_code, rso_key: r.rso_key, user_exists: r.user_exists,
+                rso_name: r.rso_name, branch_code: r.branch_code,
+                salary: r.salary ?? '',
+                sale: r.heads?.sale?.multiple ?? '', diamond: r.heads?.diamond?.multiple ?? '',
+                antique: r.heads?.antique?.multiple ?? '', kitty: r.heads?.kitty?.multiple ?? '',
+                collection: r.heads?.collection?.param ?? '',
+            })));
+            setMissing(Array.isArray(miss) ? miss : []);
+        } catch (e) { toast.error(getApiErrorMessage(e)); }
+        finally { setLoading(false); }
+    }, [month, page, perPage, dq]);
+    useEffect(() => { load(); }, [load]);
+    /* debounce the search box → dq, and jump back to page 1 on a new query */
+    useEffect(() => { const t = setTimeout(() => { setDq(q.trim()); setPage(1); }, 300); return () => clearTimeout(t); }, [q]);
+
+    const setCell = (idx, patch) => setRows((rs) => rs.map((r, i) => i === idx ? { ...r, ...patch } : r));
+    const toggle = (key) => setOpenKeys((s) => { const n = new Set(s); n.has(key) ? n.delete(key) : n.add(key); return n; });
+
+    const saveRso = async () => {
+        setSaving(true);
+        try {
+            const payload = rows.map((r) => {
+                const heads = [];
+                for (const h of MULT_HEADS)
+                    if (r[h.slug] !== '' && r[h.slug] != null)
+                        heads.push({ head_slug: h.slug, method: 'salary_multiple', multiple: Number(r[h.slug]) });
+                if (r.collection !== '' && r.collection != null)
+                    heads.push({ head_slug: 'collection', method: 'absolute', param: Number(r.collection) });
+                return { emp_code: r.emp_code, rso_name: r.rso_name, branch_id: null,
+                    salary: r.salary === '' ? 0 : Number(r.salary), heads };
+            });
+            await targetsApi.saveRso(month, payload);
+            toast.success('RSO targets saved');
+            await load();
+        } catch (e) { toast.error(getApiErrorMessage(e)); }
+        finally { setSaving(false); }
+    };
+
+    const copyLastMonth = async () => {
+        try { await targetsApi.copy(prevMonth(month), month); toast.success(`Copied from ${prettyMonth(prevMonth(month))}`); await load(); }
+        catch (e) { toast.error(getApiErrorMessage(e)); }
+    };
+    const toggleLock = async () => {
+        try {
+            if (scheme?.status === 'locked') { await targetsApi.unlock(month); toast.success('Unlocked'); }
+            else                            { await targetsApi.lock(month);   toast.success('Locked'); }
+            await load();
+        } catch (e) { toast.error(getApiErrorMessage(e)); }
+    };
+    const doClear = async () => {
+        setClearing(true);
+        try { const r = await targetsApi.clearRso(month); toast.success(`Cleared ${r.cleared} row(s)`); setConfirmClear(false); await load(); }
+        catch (e) { toast.error(getApiErrorMessage(e)); }
+        finally { setClearing(false); }
+    };
+    const downloadTemplate = async () => {
+        try { downloadBlob(await targetsApi.rsoTemplate(month), 'rso-targets-template.xlsx'); }
+        catch (e) { toast.error(getApiErrorMessage(e)); }
+    };
+    const onImportFile = async (e) => {
+        const file = e.target.files?.[0]; e.target.value = '';
+        if (!file) return;
+        setImporting(true);
+        const tid = toast.loading('Uploading & importing…');
+        try { const r = await targetsApi.rsoImport(month, file); toast.success(`Imported ${r.imported} row(s)`, { id: tid }); await load(); }
+        catch (err) { toast.error(getApiErrorMessage(err), { id: tid }); }
+        finally { setImporting(false); }
+    };
+
+    const totalPages = Math.max(1, Math.ceil(total / perPage));
+
+    return (
+        <PageContainer>
+            <div className="tva-toolbar">
+                <input type="month" className="tva-input" style={{ width: 'auto' }}
+                    value={month} onChange={(e) => { setPage(1); setParams({ month: e.target.value }); }} aria-label="Select month" />
+                {scheme && <span className={`tva-status tva-status--${scheme.status}`}>{scheme.status === 'locked' ? 'Locked' : 'Draft'} · {prettyMonth(month)}</span>}
+                <span className="tva-toolbar__spacer" />
+                <Link to={`/targets?month=${month}`}><AppButton variant="ghost" size="sm">Dashboard</AppButton></Link>
+                <Link to={`/targets/set/showroom?month=${month}`}><AppButton variant="ghost" size="sm">Showroom targets</AppButton></Link>
+                {isAdmin && <AppButton variant="secondary" size="sm" onClick={copyLastMonth}>Copy {prettyMonth(prevMonth(month))}</AppButton>}
+                {isAdmin && <AppButton variant={scheme?.status === 'locked' ? 'secondary' : 'primary'} size="sm" onClick={toggleLock}>{scheme?.status === 'locked' ? 'Unlock' : 'Lock month'}</AppButton>}
+            </div>
+
+            {missing.length > 0 && (
+                <div className="tva-card tva-alert">
+                    <div className="tva-card__head" style={{ marginBottom: showMissing ? 'var(--space-3)' : 0 }}>
+                        <h2 className="tva-card__title" style={{ color: 'var(--color-amber-600)' }}>
+                            ⚠️ {missing.length} RSO{missing.length === 1 ? '' : 's'} in sales without an emp code
+                        </h2>
+                        <AppButton variant="ghost" size="sm" onClick={() => setShowMissing((v) => !v)}>{showMissing ? 'Hide' : 'Show'}</AppButton>
+                    </div>
+                    {showMissing && (
+                        <div className="tva-table-wrap">
+                            <table className="tva-table">
+                                <thead><tr><th>RSO name (as in sales)</th><th>Sale this month</th></tr></thead>
+                                <tbody>{missing.map((m, i) => <tr key={i}><td>{m.rsoname}</td><td>{compactRs(m.value)}</td></tr>)}</tbody>
+                            </table>
+                            <p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>
+                                Inko sahi karwao — sales/POS mein RSO ka naam emp code ke saath ho (jaise VIPIN-310), tabhi track hoga.
+                            </p>
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {untargeted.length > 0 && (
+                <div className="tva-card tva-alert tva-alert--info">
+                    <div className="tva-card__head" style={{ marginBottom: showUntargeted ? 'var(--space-3)' : 0 }}>
+                        <h2 className="tva-card__title" style={{ color: 'var(--color-blue-600)' }}>
+                            ℹ️ {untargeted.length} RSO{untargeted.length === 1 ? '' : 's'} sold this month but have no target set
+                        </h2>
+                        <AppButton variant="ghost" size="sm" onClick={() => setShowUntargeted((v) => !v)}>{showUntargeted ? 'Hide' : 'Show'}</AppButton>
+                    </div>
+                    {showUntargeted && (
+                        <div className="tva-table-wrap">
+                            <table className="tva-table">
+                                <thead><tr><th>RSO</th><th>Emp code</th><th>Sale this month</th></tr></thead>
+                                <tbody>{untargeted.map((u) => (
+                                    <tr key={u.rso_key}><td>{u.name}</td><td>{u.rso_key.replace(/^E:/, '')}</td><td>{compactRs(u.value)}</td></tr>
+                                ))}</tbody>
+                            </table>
+                            <p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>
+                                Inke targets set karo (Excel se ya user banake). Emp code se match ho jayega.
+                            </p>
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {scheme?.status === 'locked' && (
+                <div className="tva-card" style={{ padding: 'var(--space-3) var(--space-5)' }}>
+                    This month is <strong>locked</strong>. {isAdmin ? 'You can still amend targets as an admin.' : 'Ask an admin to unlock to edit.'}
+                </div>
+            )}
+
+            <section className="tva-card">
+                <div className="tva-card__head">
+                    <h2 className="tva-card__title">RSO targets</h2>
+                    <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap', alignItems: 'center' }}>
+                        <input type="search" className="tva-input" placeholder="Search name / emp code…"
+                            value={q} onChange={(e) => setQ(e.target.value)} style={{ width: '13rem', textAlign: 'left' }} />
+                        <AppButton variant="ghost" size="sm" onClick={downloadTemplate}>Excel template</AppButton>
+                        <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={onImportFile} />
+                        {!editing && canEdit && <AppButton variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>}
+                        {editing && (
+                            <>
+                                {isAdmin && <AppButton variant="ghost" size="sm" onClick={() => setConfirmClear(true)}>Clear all</AppButton>}
+                                <AppButton variant="ghost" size="sm" loading={importing} onClick={() => fileRef.current?.click()} disabled={importing}>Import Excel</AppButton>
+                                <AppButton variant="ghost" size="sm" onClick={() => { setEditing(false); load(); }}>Cancel</AppButton>
+                                <AppButton variant="primary" size="sm" loading={saving} onClick={saveRso}>Save this page</AppButton>
+                            </>
+                        )}
+                    </div>
+                </div>
+
+                {loading ? <div className="tva-empty">Loading…</div>
+                : rows.length === 0 ? (
+                    dq ? (
+                        <div className="tva-empty">No RSO matches “{dq}”.</div>
+                    ) : (
+                        <div className="tva-empty">
+                            No RSOs yet. Either <Link to="/org/users">add users (role User)</Link> with an emp code &amp; branch,
+                            or download the Excel template, fill emp codes + targets (branch can stay blank) and import — they’ll
+                            auto-map by emp code when you add the user later.
+                        </div>
+                    )
+                ) : (
+                    <>
+                        <div className="tva-rso-list">
+                            {rows.map((r, idx) => {
+                                const open = openKeys.has(r.rso_key);
+                                const sal = Number(r.salary || 0);
+                                const setCount = MULT_HEADS.filter((h) => r[h.slug] !== '' && r[h.slug] != null).length
+                                    + (r.collection !== '' && r.collection != null ? 1 : 0);
+                                const disabled = !editing;
+                                return (
+                                    <div className={`tva-rso-card ${open ? 'is-open' : ''}`} key={r.rso_key || `na-${idx}`}>
+                                        <button type="button" className="tva-rso-head" onClick={() => toggle(r.rso_key)} aria-expanded={open}>
+                                            <span className="tva-rso-emp">{r.emp_code}</span>
+                                            <span className="tva-rso-name">
+                                                <span className="tva-rso-name__text">{r.rso_name || '—'}</span>
+                                                {!r.user_exists && <span className="tva-pill tva-pill--mid tva-rso-name__flag">user not added</span>}
+                                            </span>
+                                            <span className="tva-rso-branch">{r.branch_code || '—'}</span>
+                                            <span className="tva-rso-sum">{setCount ? `${setCount} target${setCount > 1 ? 's' : ''}${sal ? ` · ₹${compactRs(sal).slice(1)} sal` : ''}` : 'no targets yet'}</span>
+                                            <span className="tva-rso-chev">{open ? <IconChevD size={16} /> : <IconChevR size={16} />}</span>
+                                        </button>
+                                        <AnimatePresence initial={false}>
+                                            {open && (
+                                                <motion.div
+                                                    key="body" className="tva-rso-body"
+                                                    initial={{ height: 0, opacity: 0 }}
+                                                    animate={{ height: 'auto', opacity: 1 }}
+                                                    exit={{ height: 0, opacity: 0 }}
+                                                    transition={{ duration: 0.22, ease: [0.4, 0, 0.2, 1] }}
+                                                >
+                                                    <div className="tva-field-grid">
+                                                        <label className="tva-field">
+                                                            <span className="tva-field__label">Salary (₹)</span>
+                                                            <input type="number" className="tva-input" value={r.salary} disabled={disabled}
+                                                                onChange={(e) => setCell(idx, { salary: e.target.value })} />
+                                                        </label>
+                                                        {MULT_HEADS.map((h) => (
+                                                            <label className="tva-field" key={h.slug}>
+                                                                <span className="tva-field__label">{h.label} ×</span>
+                                                                <input type="number" className="tva-input" value={r[h.slug]} disabled={disabled}
+                                                                    placeholder="× of salary" onChange={(e) => setCell(idx, { [h.slug]: e.target.value })} />
+                                                            </label>
+                                                        ))}
+                                                        <label className="tva-field">
+                                                            <span className="tva-field__label">Collection (₹)</span>
+                                                            <input type="number" className="tva-input" value={r.collection} disabled={disabled}
+                                                                placeholder="₹ value" onChange={(e) => setCell(idx, { collection: e.target.value })} />
+                                                        </label>
+                                                    </div>
+                                                    <div className="tva-chips">
+                                                        {MULT_HEADS.filter((h) => r[h.slug] !== '' && r[h.slug] != null).map((h) => (
+                                                            <span className="tva-chip" key={h.slug}>{h.label}: <strong>{compactRs(sal * Number(r[h.slug]))}</strong></span>
+                                                        ))}
+                                                        {r.collection !== '' && r.collection != null && (
+                                                            <span className="tva-chip">Collection: <strong>{compactRs(Number(r.collection))}</strong></span>
+                                                        )}
+                                                        {setCount === 0 && <span className="tva-resolved">Salary × multiple = target. Collection is a ₹ value.</span>}
+                                                    </div>
+                                                </motion.div>
+                                            )}
+                                        </AnimatePresence>
+                                    </div>
+                                );
+                            })}
+                        </div>
+
+                        <AppPagination
+                            currentPage={page} totalPages={totalPages} totalItems={total} pageSize={perPage}
+                            onPageChange={(p) => setPage(p)}
+                            onPageSizeChange={(n) => { setPerPage(n); setPage(1); }}
+                            pageSizeOptions={[25, 50, 100]}
+                        />
+                        <p className="tva-card__hint" style={{ marginTop: 'var(--space-3)' }}>
+                            Row pe tap karke target set karo. Branch user record se aati hai; calculation emp code se chalti hai.
+                            Page change se pehle <strong>Save this page</strong> daba dena.
+                        </p>
+                    </>
+                )}
+            </section>
+
+            <ConfirmDialog
+                open={confirmClear}
+                title={`Clear all RSO targets — ${prettyMonth(month)}`}
+                message="This permanently deletes every RSO salary & target for this month. This cannot be undone."
+                confirmLabel="Clear all"
+                tone="danger"
+                busy={clearing}
+                onConfirm={doClear}
+                onCancel={() => setConfirmClear(false)}
+            />
+        </PageContainer>
+    );
+}

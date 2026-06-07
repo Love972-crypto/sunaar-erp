@@ -15,6 +15,8 @@ import orgRoutes     from './src/routes/org.routes.js';
 import salesRoutes   from './src/routes/sales.routes.js';
 import paymentsRoutes from './src/routes/payments.routes.js';
 import crmRoutes     from './src/routes/crm.routes.js';
+import targetsRoutes from './src/routes/targets.routes.js';
+import collectionsRoutes from './src/routes/collections.routes.js';
 import vendorRoutes  from './src/routes/vendor.routes.js';
 import { vendorSelfRouter, vendorProductReviewRouter } from './src/routes/vendorProduct.routes.js';
 import { managerOrdersRouter, vendorOrdersRouter }     from './src/routes/vendorOrder.routes.js';
@@ -34,6 +36,8 @@ import { startCrmCron }              from './src/cron/crmDaily.js';
 import { startCrmHealingCron }       from './src/cron/crmHealing.js';
 import { startLedgerCron }           from './src/cron/ledgerDaily.js';
 import { startLedgerHealingCron }    from './src/cron/ledgerHealing.js';
+import { startCollectionsCron }        from './src/cron/collectionsDaily.js';
+import { startCollectionsHealingCron } from './src/cron/collectionsHealing.js';
 // DISABLED 2026-05-26: drafts now persist until vendor acts (new approval workflow).
 // import { startVendorDraftCleanupCron } from './src/cron/vendorDraftCleanup.js';
 
@@ -132,6 +136,8 @@ app.use('/api/org',     orgRoutes);
 app.use('/api/sales',   salesRoutes);
 app.use('/api/payments', paymentsRoutes);
 app.use('/api/crm',     crmRoutes);
+app.use('/api/targets', targetsRoutes);
+app.use('/api/collections', collectionsRoutes);
 /* More-specific paths must be mounted BEFORE the catch-all /api/vendors
    router — Express resolves in mount order. Otherwise `/api/vendors/products`
    would be swallowed by the `/api/vendors/:id` GET route in vendorRoutes. */
@@ -271,6 +277,10 @@ const startBackgroundJobs = () => {
     // Ledger auto-heal — every 30 min, picks up missing ledger dates and
     // re-runs computeLedgerForDate. Today is guarded (daily cron owns it).
     if (process.env.DISABLE_LEDGER_HEAL_CRON !== '1') startLedgerHealingCron();
+    // Collections (RSO daily-performance COLLECTION) — current-month re-sync
+    // (midnight 00:10 + every 30 min) mirroring sales, feeds the Collection target head.
+    startCollectionsCron();
+    if (process.env.DISABLE_COLLECTIONS_HEAL_CRON !== '1') startCollectionsHealingCron();
     // DISABLED 2026-05-26: drafts now persist until vendor acts (new approval workflow).
     // The cleanup logic still lives in src/cron/vendorDraftCleanup.js in case we
     // need to re-enable later — just uncomment the import and the line below.

@@ -15,6 +15,8 @@ const run = async () => {
         'payments-views.sql',
         'crm-schema.sql',
         'vendors-schema.sql',       // vendor module: accounts, products, orders, audit
+        'targets-schema.sql',       // Target vs Achievement: schemes, heads, store/rso targets
+        'collections-schema.sql',   // RSO collection pipeline (SP_RSO_Daily_Performance)
     ];
     for (const f of files) {
         const fullPath = path.join(__dirname, f);

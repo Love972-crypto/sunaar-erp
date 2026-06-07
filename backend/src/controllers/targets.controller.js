@@ -1,0 +1,117 @@
+/* ───────────────────────────────────────────────────────────────────────
+   Target vs Achievement — controller (Phase 1)
+   Thin wrappers over targets.service.js. Branch/role scoping is enforced
+   in the service from req.user. See /docs/target-vs-achievement.md
+   ─────────────────────────────────────────────────────────────────── */
+
+import * as svc from '../services/targets.service.js';
+import { syncRecentWindowIfStale } from '../services/sales.service.js';
+
+const ok   = (res, body) => res.json(body);
+const fail = (res, err) => {
+    const status = err.status || 500;
+    if (status >= 500) console.error('targets controller error:', err);   // full stack to server log
+    res.status(status).json({
+        message: err.message || 'Targets operation failed.',              // surface the real reason
+        detail: err.message,
+    });
+};
+
+/** Current month 'YYYY-MM' in IST, used when the client omits ?month. */
+const currentMonth = () => {
+    const ist = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    return ist.slice(0, 7);
+};
+const monthOf = (req) => req.query.month || req.body?.month || currentMonth();
+
+/* ─── meta ─────────────────────────────────────────────────────────── */
+export const getHeads    = async (_req, res) => { try { ok(res, await svc.listHeads()); } catch (e) { fail(res, e); } };
+export const getBranches = async (req, res)  => { try { ok(res, await svc.listBranches(req.user)); } catch (e) { fail(res, e); } };
+export const getSchemes  = async (_req, res) => { try { ok(res, await svc.listSchemes()); } catch (e) { fail(res, e); } };
+
+/* ─── dashboard (view) ─────────────────────────────────────────────── */
+export const getDashboard = async (req, res) => {
+    try {
+        const month = monthOf(req);
+        /* Match the Sales dashboard EXACTLY: when viewing the live (current)
+         * month, refresh the same recent 3-day window from MSSQL first
+         * (coalesced + only-if-stale) so achievement = the same live numbers. */
+        if (month === currentMonth()) {
+            try { await syncRecentWindowIfStale({ source: 'targets-refresh' }); }
+            catch (e) { console.warn('[targets-live-refresh] skipped:', e.message); }
+        }
+        ok(res, await svc.getDashboard({ month, user: req.user }));
+    } catch (e) { fail(res, e); }
+};
+
+/* ─── store targets ────────────────────────────────────────────────── */
+export const getStore = async (req, res) => {
+    try { ok(res, await svc.getStoreTargets({ month: monthOf(req), user: req.user })); }
+    catch (e) { fail(res, e); }
+};
+export const saveStore = async (req, res) => {
+    try { ok(res, await svc.saveStoreTargets({ month: monthOf(req), rows: req.body?.rows, user: req.user })); }
+    catch (e) { fail(res, e); }
+};
+
+/* ─── rso targets ──────────────────────────────────────────────────── */
+export const getRso = async (req, res) => {
+    try {
+        ok(res, await svc.getRsoGrid({
+            month: monthOf(req), user: req.user,
+            page: req.query.page, perPage: req.query.perPage, q: req.query.q,
+        }));
+    } catch (e) { fail(res, e); }
+};
+export const saveRso = async (req, res) => {
+    try { ok(res, await svc.saveRsoTargets({ month: monthOf(req), rows: req.body?.rows, user: req.user })); }
+    catch (e) { fail(res, e); }
+};
+export const getMissingEmpCode = async (req, res) => {
+    try { ok(res, await svc.listRsosMissingEmpCode({ month: monthOf(req), user: req.user })); }
+    catch (e) { fail(res, e); }
+};
+export const getUntargeted = async (req, res) => {
+    try { ok(res, await svc.listRsosSalesNoTarget({ month: monthOf(req), user: req.user })); }
+    catch (e) { fail(res, e); }
+};
+
+/* ─── Excel template + import ───────────────────────────────────────── */
+const sendXlsx = (res, buf, filename) => {
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buf);
+};
+export const storeTemplate = async (req, res) => {
+    try { sendXlsx(res, await svc.buildStoreTemplate(req.user), 'showroom-targets-template.xlsx'); }
+    catch (e) { fail(res, e); }
+};
+export const rsoTemplate = async (req, res) => {
+    try { sendXlsx(res, await svc.buildRsoTemplate({ month: monthOf(req), user: req.user }), 'rso-targets-template.xlsx'); }
+    catch (e) { fail(res, e); }
+};
+export const storeImport = async (req, res) => {
+    try {
+        if (!req.file) throw Object.assign(new Error('Excel file required.'), { status: 400 });
+        ok(res, await svc.importStoreTemplate({ month: monthOf(req), buffer: req.file.buffer, user: req.user }));
+    } catch (e) { fail(res, e); }
+};
+export const rsoImport = async (req, res) => {
+    try {
+        if (!req.file) throw Object.assign(new Error('Excel file required.'), { status: 400 });
+        ok(res, await svc.importRsoTemplate({ month: monthOf(req), buffer: req.file.buffer, user: req.user }));
+    } catch (e) { fail(res, e); }
+};
+
+/* ─── scheme actions ───────────────────────────────────────────────── */
+export const copy = async (req, res) => {
+    try {
+        const { from_month, to_month } = req.body || {};
+        if (!from_month || !to_month) throw Object.assign(new Error('from_month and to_month required.'), { status: 400 });
+        ok(res, await svc.copyScheme({ fromMonth: from_month, toMonth: to_month, user: req.user }));
+    } catch (e) { fail(res, e); }
+};
+export const lock   = async (req, res) => { try { ok(res, await svc.setLock(monthOf(req), true,  req.user)); } catch (e) { fail(res, e); } };
+export const unlock = async (req, res) => { try { ok(res, await svc.setLock(monthOf(req), false, req.user)); } catch (e) { fail(res, e); } };
+export const clearStore = async (req, res) => { try { ok(res, await svc.clearTargets({ month: monthOf(req), scope: 'store', user: req.user })); } catch (e) { fail(res, e); } };
+export const clearRso   = async (req, res) => { try { ok(res, await svc.clearTargets({ month: monthOf(req), scope: 'rso',   user: req.user })); } catch (e) { fail(res, e); } };

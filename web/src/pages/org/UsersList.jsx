@@ -323,9 +323,19 @@ export const UsersList = () => {
     const onBulkUpload = async (file) => {
         try {
             const result = await orgApi.usersBulk(file);
-            toast.success(`Inserted ${result.inserted}${result.errors?.length ? ', Errors ' + result.errors.length : ''}`);
-            if (result.errors?.length) console.warn('Bulk errors:', result.errors);
-            setBulkOpen(false);
+            const errs = result.errors || [];
+            if (result.inserted > 0) toast.success(`Inserted ${result.inserted} user(s).`);
+            if (errs.length) {
+                console.warn('Bulk errors:', errs);
+                const preview = errs.slice(0, 5).map((e) => `Row ${e.row}: ${e.message}`).join('\n');
+                toast.error(
+                    <span style={{ whiteSpace: 'pre-line' }}>
+                        {`${errs.length} row(s) not added:\n${preview}${errs.length > 5 ? '\n…' : ''}`}
+                    </span>,
+                    { duration: 10000 },
+                );
+            }
+            if (result.inserted > 0) setBulkOpen(false);
             load();
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Upload failed.'));
@@ -647,8 +657,8 @@ export const UsersList = () => {
             <BulkUploadDialog
                 open={bulkOpen}
                 title="Bulk Upload - Users"
-                templateNote="Only 4 columns are required. Imported users are created as inactive. Edit each user to set role, branch and activation status."
-                acceptedColumns={['Employee Code', 'Name', 'Email', 'Password']}
+                templateNote="5 columns. Branch Code must match an existing showroom (e.g. CHK, MMK). Imported users are created as role 'user', Active, in that branch."
+                acceptedColumns={['Employee Code', 'Branch Code', 'Name', 'Email', 'Password']}
                 onClose={() => setBulkOpen(false)}
                 onDownloadTemplate={() => orgApi.usersTemplate()}
                 onUpload={onBulkUpload}

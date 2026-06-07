@@ -72,6 +72,7 @@ export const login = async (req, res, next) => {
          * branches, the user re-logs in to refresh. */
         full_name:    account.full_name || null,
         email:        account.email     || null,
+        emp_code:     account.emp_code  || null,   // 'user' role → own-sales scoping (by emp code)
         branch_ids:   Array.isArray(account.branch_ids) ? account.branch_ids : [],
         /* Phase B: vendors need their allowed main_categories to filter
          * the product-create UI client-side without a second fetch.

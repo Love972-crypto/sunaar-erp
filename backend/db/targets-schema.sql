@@ -1,0 +1,191 @@
+/* ───────────────────────────────────────────────────────────────────────
+   targets schema — Target vs Achievement (Phase 1)
+
+   Design: see /docs/target-vs-achievement.md
+     · A "Monthly Scheme" (targets.schemes) is the per-month container.
+       Admin copies last month → tweaks → Locks. Everything reads the
+       locked scheme for the selected month, so monthly pattern/slab
+       changes never need code.
+     · 3 layers kept separate: TARGETS (this file, Phase 1),
+       ACHIEVEMENT (computed live from sales.transactions), INCENTIVE
+       (Phase 2) and SCORING (Phase 3) — added later, in this schema.
+
+   `public` stays empty (AGENTS.md governance). All objects in `targets`.
+   Idempotent (IF NOT EXISTS / ON CONFLICT) — safe to re-run via
+   `npm run migrate` (db/migrate.js applies this on every boot-migrate).
+   ─────────────────────────────────────────────────────────────────── */
+
+CREATE SCHEMA IF NOT EXISTS targets;
+
+-- ─── 1. Monthly scheme (the per-month container) ───────────────────────
+CREATE TABLE IF NOT EXISTS targets.schemes (
+    id           SERIAL PRIMARY KEY,
+    period_month DATE        NOT NULL,            -- always first-of-month (e.g. 2026-06-01)
+    title        TEXT,
+    status       TEXT        NOT NULL DEFAULT 'draft'
+                 CHECK (status IN ('draft', 'locked')),
+    copied_from  INTEGER     REFERENCES targets.schemes(id) ON DELETE SET NULL,
+    locked_at    TIMESTAMPTZ,
+    locked_by    TEXT,
+    created_by   TEXT,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (period_month)
+);
+CREATE INDEX IF NOT EXISTS idx_targets_schemes_month  ON targets.schemes (period_month);
+CREATE INDEX IF NOT EXISTS idx_targets_schemes_status ON targets.schemes (status);
+
+-- ─── 2. Heads (the streams we set targets on) — config ─────────────────
+--   Achievement source + category mapping live here so "antique" (which is
+--   NOT a category slug) and future heads are adjustable without code.
+--   category_filter shapes (JSONB):
+--     null                                  → all categories (total Sale)
+--     {"_main_category":"diamond-jewellery"}→ exact slug match
+--     {"mastercat_ilike":"antique"}         → mastercat ILIKE '%antique%'
+CREATE TABLE IF NOT EXISTS targets.heads (
+    slug            TEXT PRIMARY KEY,
+    label           TEXT    NOT NULL,
+    source          TEXT    NOT NULL DEFAULT 'sales_transactions'
+                    CHECK (source IN ('sales_transactions', 'external')),
+    category_filter JSONB,
+    value_basis     TEXT    NOT NULL DEFAULT 'net_sale'
+                    CHECK (value_basis IN ('net_sale', 'collection')),
+    sort_order      INTEGER NOT NULL DEFAULT 0,
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+--   antique == PJWS (owner: "Antique hi PJWS hain") → counted via _main_category='pjws'.
+INSERT INTO targets.heads (slug, label, source, category_filter, value_basis, sort_order) VALUES
+    ('sale',       'Sale',           'sales_transactions', NULL,                                            'net_sale',   1),
+    ('diamond',    'Diamond',        'sales_transactions', '{"_main_category":"diamond-jewellery"}'::jsonb, 'net_sale',   2),
+    ('antique',    'Antique / PJWS', 'sales_transactions', '{"_main_category":"pjws"}'::jsonb,              'net_sale',   3),
+    ('kitty',      'Kitty',          'external',           NULL,                                            'collection', 4),
+    ('collection', 'Collection',     'external',           NULL,                                            'collection', 5)
+ON CONFLICT (slug) DO UPDATE
+    SET label           = EXCLUDED.label,
+        source          = EXCLUDED.source,
+        category_filter = EXCLUDED.category_filter,
+        value_basis     = EXCLUDED.value_basis,
+        sort_order      = EXCLUDED.sort_order;
+
+-- ─── 3. Store (showroom) targets ───────────────────────────────────────
+--   Sale = single ₹ (absolute). Diamond / Antique-PJWS / Kitty may carry
+--   MULTIPLE entries (tiers), each ₹ OR % of total sale — e.g. diamond 9%,
+--   10%, 12.5%. `tier` distinguishes them. (Incentive is NOT here — Phase 2.)
+--   method:
+--     absolute             → param is the ₹ target (resolved_value = param)
+--     ratio_of_total_sale  → param is a % of the store's Sale target
+CREATE TABLE IF NOT EXISTS targets.store_targets (
+    id             SERIAL PRIMARY KEY,
+    scheme_id      INTEGER  NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
+    branch_id      INTEGER  NOT NULL REFERENCES core.branches(id),
+    head_slug      TEXT     NOT NULL REFERENCES targets.heads(slug),
+    tier           SMALLINT NOT NULL DEFAULT 1,         -- 1..n entries per head
+    method         TEXT     NOT NULL DEFAULT 'absolute'
+                   CHECK (method IN ('absolute', 'ratio_of_total_sale')),
+    param          NUMERIC(16,4) NOT NULL DEFAULT 0,    -- ₹ amount OR ratio %
+    resolved_value NUMERIC(16,2),                        -- target in ₹
+    note           TEXT,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (scheme_id, branch_id, head_slug, tier)
+);
+CREATE INDEX IF NOT EXISTS idx_targets_store_scheme ON targets.store_targets (scheme_id);
+CREATE INDEX IF NOT EXISTS idx_targets_store_branch ON targets.store_targets (branch_id);
+
+/* If an earlier (single-tier) version of this table was already deployed,
+   add `tier` and swap the unique constraint idempotently. */
+ALTER TABLE targets.store_targets ADD COLUMN IF NOT EXISTS tier SMALLINT NOT NULL DEFAULT 1;
+ALTER TABLE targets.store_targets DROP CONSTRAINT IF EXISTS store_targets_scheme_id_branch_id_head_slug_key;
+DO $store_uniq$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conrelid = 'targets.store_targets'::regclass
+           AND conname  = 'store_targets_scheme_id_branch_id_head_slug_tier_key'
+    ) THEN
+        ALTER TABLE targets.store_targets
+            ADD CONSTRAINT store_targets_scheme_id_branch_id_head_slug_tier_key
+            UNIQUE (scheme_id, branch_id, head_slug, tier);
+    END IF;
+END
+$store_uniq$;
+
+-- ─── 4. RSO salary (entered per month, drives salary_multiple targets) ──
+--   Salary lives in the scheme (NOT hr.employees) so the value used that
+--   month is pinned to history and no payroll integration is needed.
+--   IDENTITY = emp_code (rso_key = 'E:<code>'). branch_id = the RSO's
+--   ASSIGNED branch (taken from hr.employees / user record), used only for
+--   display + branch-manager scoping. ACHIEVEMENT is matched by emp_code
+--   across ALL branches (owner: an RSO may move showroom mid-month).
+CREATE TABLE IF NOT EXISTS targets.rso_salary (
+    id         SERIAL PRIMARY KEY,
+    scheme_id  INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
+    branch_id  INTEGER REFERENCES core.branches(id),  -- assigned branch (from employee record); NULL = unassigned
+    rso_key    TEXT    NOT NULL,            -- 'E:<emp_code>' (emp_code is the stable identity)
+    rso_name   TEXT    NOT NULL,
+    emp_code   TEXT,                        -- the employee code
+    salary     NUMERIC(14,2) NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (scheme_id, rso_key)
+);
+CREATE INDEX IF NOT EXISTS idx_targets_rso_salary_scheme ON targets.rso_salary (scheme_id);
+CREATE INDEX IF NOT EXISTS idx_targets_rso_salary_branch ON targets.rso_salary (branch_id);
+
+/* Migrate an earlier (scheme,branch,rso_key) unique → (scheme,rso_key). */
+ALTER TABLE targets.rso_salary DROP CONSTRAINT IF EXISTS rso_salary_scheme_id_branch_id_rso_key_key;
+ALTER TABLE targets.rso_salary ALTER COLUMN branch_id DROP NOT NULL;
+DO $rso_sal_uniq$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conrelid = 'targets.rso_salary'::regclass
+           AND conname  = 'rso_salary_scheme_id_rso_key_key'
+    ) THEN
+        ALTER TABLE targets.rso_salary
+            ADD CONSTRAINT rso_salary_scheme_id_rso_key_key UNIQUE (scheme_id, rso_key);
+    END IF;
+END
+$rso_sal_uniq$;
+
+-- ─── 5. RSO targets ────────────────────────────────────────────────────
+--   method:
+--     salary_multiple → resolved_value = (that RSO's salary) × multiple
+--     absolute        → resolved_value = param
+CREATE TABLE IF NOT EXISTS targets.rso_targets (
+    id             SERIAL PRIMARY KEY,
+    scheme_id      INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
+    rso_key        TEXT    NOT NULL,                    -- 'E:<emp_code>'
+    head_slug      TEXT    NOT NULL REFERENCES targets.heads(slug),
+    method         TEXT    NOT NULL DEFAULT 'salary_multiple'
+                   CHECK (method IN ('salary_multiple', 'absolute')),
+    multiple       NUMERIC(12,4),                       -- for salary_multiple (e.g. 6, 60, 167)
+    param          NUMERIC(16,4),                       -- for absolute
+    resolved_value NUMERIC(16,2),
+    note           TEXT,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (scheme_id, rso_key, head_slug)
+);
+CREATE INDEX IF NOT EXISTS idx_targets_rso_scheme ON targets.rso_targets (scheme_id);
+
+/* Migrate an earlier (scheme,branch,rso_key,head) unique → (scheme,rso_key,head). */
+ALTER TABLE targets.rso_targets DROP CONSTRAINT IF EXISTS rso_targets_scheme_id_branch_id_rso_key_head_slug_key;
+ALTER TABLE targets.rso_targets DROP COLUMN IF EXISTS branch_id;
+DO $rso_tgt_uniq$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conrelid = 'targets.rso_targets'::regclass
+           AND conname  = 'rso_targets_scheme_id_rso_key_head_slug_key'
+    ) THEN
+        ALTER TABLE targets.rso_targets
+            ADD CONSTRAINT rso_targets_scheme_id_rso_key_head_slug_key UNIQUE (scheme_id, rso_key, head_slug);
+    END IF;
+END
+$rso_tgt_uniq$;
+
+/* ─── Phase 2 (incentive: targets.incentive_slabs / _modifiers / payouts)
+       and Phase 3 (scoring) tables will be added below in later migrations.
+   ─────────────────────────────────────────────────────────────────── */
