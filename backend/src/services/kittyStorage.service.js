@@ -286,6 +286,8 @@ export const replaceMonth = async (yyyyMM, serviceRows = [], { source = 'manual'
         await client.query('COMMIT');
         await pool.query(`UPDATE kitty.sync_log SET finished_at=NOW(), inserted=$2, deleted=$3, status='success' WHERE id=$1`,
             [logId, inserted, delRes.rowCount]);
+        // keep the log lean — retain only the latest 20 rows
+        await pool.query(`DELETE FROM kitty.sync_log WHERE id NOT IN (SELECT id FROM kitty.sync_log ORDER BY started_at DESC LIMIT 20)`).catch(() => {});
         return { yyyyMM, partition: partitionName, spCalls, spRows, normalised: normalised.length, deleted: delRes.rowCount, inserted, success: true };
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});

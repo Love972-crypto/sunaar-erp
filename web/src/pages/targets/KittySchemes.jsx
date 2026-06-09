@@ -188,7 +188,7 @@ export default function KittySchemes() {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {status.syncLog.slice(0, 12).map((r) => (
+                                        {status.syncLog.slice(0, 20).map((r) => (
                                             <tr key={r.id}>
                                                 <td>{r.month_key}</td>
                                                 <td>{fmtTs(r.started_at)}</td>

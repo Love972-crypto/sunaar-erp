@@ -113,8 +113,10 @@ const indexRows = (recordset, colIdx) => {
     return map;
 };
 
+const _syncing = new Set();   // in-process guard: never run two syncs for the same month at once
+
 /** Sync one month: resolve cutoffs → run SP per distinct cutoff → stitch → replace. */
-export const syncMonth = async (yyyyMM, { source = 'manual' } = {}) => {
+const _syncMonthImpl = async (yyyyMM, { source = 'manual' } = {}) => {
     await ensureSchema();
     const { fromDate, toDate } = monthBounds(yyyyMM);
     const cfg = await getSchemeCutoffs(yyyyMM);          // { default, perScheme }
@@ -124,6 +126,12 @@ export const syncMonth = async (yyyyMM, { source = 'manual' } = {}) => {
     // 1) default run — establishes the (store,rso) universe + NEW columns + columns.
     console.log(`[kitty-sync] ${yyyyMM}  SP ${fromDate} → ${toDate}  cutoff=${defaultCutoff}`);
     const baseRS = await runSP(fromDate, toDate, defaultCutoff);
+    if (!baseRS || baseRS.length === 0) {
+        // Empty SP response (usually transient) — do NOT wipe the month's existing
+        // data. Skip the replace entirely (no DELETE, no misleading 0-row log).
+        console.warn(`[kitty-sync] ${yyyyMM}  SP returned 0 rows — skipping replace (existing data kept).`);
+        return { yyyyMM, skipped: true, reason: 'sp-empty', inserted: 0, deleted: 0, schemes: [], cutoffs: { default: defaultCutoff, perScheme: cfg.perScheme } };
+    }
     const colIdx = buildColumnIndex(baseRS);
     if (!colIdx.boKey || !colIdx.rsoKey) {
         console.warn(`[kitty-sync] ${yyyyMM}  could not find BO_CODE / RSO_NAME columns — got keys: ${Object.keys(baseRS[0] || {}).join(', ')}`);
@@ -183,6 +191,18 @@ export const syncMonth = async (yyyyMM, { source = 'manual' } = {}) => {
     const result = await replaceMonth(yyyyMM, serviceRows, { source, spCalls, spRows });
     console.log(`[kitty-sync] ${yyyyMM}  deleted=${result.deleted} inserted=${result.inserted}`);
     return { ...result, schemes: schemeNames, cutoffs: { default: defaultCutoff, perScheme: cfg.perScheme } };
+};
+
+/** Public entry — guards against two concurrent syncs for the same month
+ *  (cron overlap / manual + cron). A concurrent call is skipped, not queued. */
+export const syncMonth = async (yyyyMM, opts = {}) => {
+    if (_syncing.has(yyyyMM)) {
+        console.warn(`[kitty-sync] ${yyyyMM} already syncing — skipping concurrent run.`);
+        return { yyyyMM, skipped: true, reason: 'in-progress', inserted: 0, deleted: 0 };
+    }
+    _syncing.add(yyyyMM);
+    try { return await _syncMonthImpl(yyyyMM, opts); }
+    finally { _syncing.delete(yyyyMM); }
 };
 
 /** Re-sync the current calendar month. */
