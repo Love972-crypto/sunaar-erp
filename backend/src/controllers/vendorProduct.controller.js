@@ -10,7 +10,7 @@
 
 import multer from 'multer';
 import { pagination } from '../utils/pagination.js';
-import { photoUploader } from '../utils/imagePipeline.js';
+import { isAcceptedImageUpload, photoUploader } from '../utils/imagePipeline.js';
 import { parseSheet } from '../services/bulkImport.service.js';
 import * as svc from '../services/vendorProduct.service.js';
 import { pool } from '../config/db.js';
@@ -24,12 +24,11 @@ export const bulkUploader = multer({
 });
 
 /* Multer for bulk PHOTOS. */
-const ACCEPTED_PHOTO_MIME = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
 export const bulkPhotosUploader = multer({
     storage: multer.memoryStorage(),
     limits:  { fileSize: 20 * 1024 * 1024, files: 10000 },
     fileFilter: (_req, file, cb) => {
-        if (!ACCEPTED_PHOTO_MIME.has(String(file.mimetype || '').toLowerCase())) {
+        if (!isAcceptedImageUpload(file)) {
             return cb(Object.assign(
                 new Error(`"${file.originalname}" is not a JPG, PNG or WEBP image.`),
                 { status: 422 },

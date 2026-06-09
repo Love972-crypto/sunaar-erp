@@ -1045,15 +1045,16 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
 
     const onUploadPhotos = async (files) => {
         if (!files?.length) return;
-        const valid = Array.from(files).filter((f) => ACCEPTED_PHOTO_TYPES.includes(f.type));
+        const { valid, dropped } = splitValidPhotos(files);
         if (!valid.length) {
-            toast.error('Only JPG, PNG or WEBP images are allowed.');
+            toast.error(PHOTO_TYPE_HELP);
             return;
         }
         setUploading(true);
         try {
             await vendorProductApi.uploadPhotos(row.id, valid);
             toast.success(`${valid.length} photo${valid.length > 1 ? 's' : ''} added.`);
+            if (dropped > 0) toast(`${dropped} file${dropped === 1 ? '' : 's'} skipped. ${PHOTO_TYPE_HELP}`);
             await reload();
             onSaved?.();
         } catch (err) {
@@ -1226,7 +1227,7 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                                             color: 'var(--text-muted)',
                                         }}>
                                         <IconUpload size={14} />
-                                        <input type="file" multiple accept={ACCEPTED_PHOTO_TYPES.join(',')}
+                                        <input type="file" multiple accept={PHOTO_INPUT_ACCEPT}
                                                style={{ display: 'none' }}
                                                onChange={(e) => { onUploadPhotos(e.target.files); e.target.value = ''; }}
                                                disabled={uploading} />
@@ -1248,7 +1249,7 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                                            style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                                         <IconUpload size={12} />
                                         <span>{uploading ? 'Uploading…' : 'Choose photos'}</span>
-                                        <input type="file" multiple accept={ACCEPTED_PHOTO_TYPES.join(',')}
+                                        <input type="file" multiple accept={PHOTO_INPUT_ACCEPT}
                                                style={{ display: 'none' }}
                                                onChange={(e) => { onUploadPhotos(e.target.files); e.target.value = ''; }}
                                                disabled={uploading} />
@@ -1585,6 +1586,37 @@ const EMPTY_FORM = {
 };
 
 const ACCEPTED_PHOTO_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+const ACCEPTED_PHOTO_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'];
+const PHOTO_MAX_FILE_BYTES = 20 * 1024 * 1024;
+const PHOTO_TYPE_HELP = 'Choose JPG, PNG, or WEBP images up to 20 MB each.';
+const PHOTO_INPUT_ACCEPT = [...ACCEPTED_PHOTO_TYPES, ...ACCEPTED_PHOTO_EXTENSIONS].join(',');
+
+const photoExt = (file) => {
+    const name = String(file?.name || '').toLowerCase();
+    const dot = name.lastIndexOf('.');
+    return dot >= 0 ? name.slice(dot) : '';
+};
+
+const isAcceptedPhotoFile = (file) =>
+    ACCEPTED_PHOTO_TYPES.includes(file?.type) || ACCEPTED_PHOTO_EXTENSIONS.includes(photoExt(file));
+
+const isAllowedPhotoSize = (file) => {
+    const size = Number(file?.size) || 0;
+    return size > 0 && size <= PHOTO_MAX_FILE_BYTES;
+};
+
+const splitValidPhotos = (picked) => {
+    const valid = [];
+    let dropped = 0;
+    for (const file of Array.from(picked || [])) {
+        if (!isAcceptedPhotoFile(file) || !isAllowedPhotoSize(file)) {
+            dropped += 1;
+            continue;
+        }
+        valid.push(file);
+    }
+    return { valid, dropped };
+};
 
 const validateForm = (form, photos) => {
     const errors = {};
@@ -1653,16 +1685,15 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
     const touchField = (k) => () => setTouched((s) => s[k] ? s : { ...s, [k]: true });
 
     const onPickPhotos = (e) => {
-        const picked  = Array.from(e.target.files || []);
-        const valid   = picked.filter((f) => ACCEPTED_PHOTO_TYPES.includes(f.type));
-        const dropped = picked.length - valid.length;
+        const { valid, dropped } = splitValidPhotos(e.target.files);
         if (!valid.length) {
-            toast.error('Only JPG, PNG or WEBP images are allowed.');
+            toast.error(PHOTO_TYPE_HELP);
+            e.target.value = '';
             return;
         }
         const next = valid.map((file) => ({ file, previewUrl: URL.createObjectURL(file) }));
         setPhotos((cur) => [...cur, ...next]);
-        if (dropped > 0) toast(`${dropped} file${dropped === 1 ? '' : 's'} skipped — not a supported image.`);
+        if (dropped > 0) toast(`${dropped} file${dropped === 1 ? '' : 's'} skipped. ${PHOTO_TYPE_HELP}`);
         // Reset input so same file can be re-picked if removed
         e.target.value = '';
     };
@@ -1891,7 +1922,7 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
                                     alignItems: 'center', gap: 6, justifySelf: 'start' }}>
                         <IconUpload size={13} />
                         <span>{photos.length ? 'Add more photos' : 'Choose photos'}</span>
-                        <input type="file" multiple accept={ACCEPTED_PHOTO_TYPES.join(',')}
+                        <input type="file" multiple accept={PHOTO_INPUT_ACCEPT}
                                style={{ display: 'none' }} onChange={onPickPhotos} />
                     </label>
                     {showErr('photos') && (
@@ -2156,11 +2187,13 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
    product's vendor_tag_id (scoped to THIS vendor — same tag across
    different vendors does NOT collide). Filename rules surfaced inline
    so vendors know how to name their files. */
-const BULK_PHOTO_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
-const BULK_PHOTO_MAX_FILE_BYTES = 20 * 1024 * 1024;
-const BULK_PHOTO_BATCH_MAX_BYTES = 20 * 1024 * 1024;
-const BULK_PHOTO_BATCH_MAX_FILES = 25;
+const BULK_PHOTO_BATCH_MAX_BYTES = 16 * 1024 * 1024;
+const BULK_PHOTO_BATCH_MAX_FILES = 12;
 const BULK_PHOTO_PREVIEW_LIMIT = 100;
+const BULK_PHOTO_ATTACHED_TAG_LIMIT = 80;
+const BULK_PHOTO_AUTO_RETRIES = 2;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const bulkPhotoFileKey = (file) => `${file.name}::${file.size}::${file.lastModified}`;
 
@@ -2173,6 +2206,14 @@ const formatFileSize = (bytes) => {
         unit += 1;
     }
     return `${new Intl.NumberFormat('en-IN', { maximumFractionDigits: value >= 10 ? 0 : 1 }).format(value)} ${units[unit]}`;
+};
+
+const isRetryableBulkPhotoError = (err) => {
+    if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return false;
+    const status = Number(err?.response?.status);
+    if (!status) return true;
+    if ([408, 429, 500, 502, 503, 504].includes(status)) return true;
+    return false;
 };
 
 const buildBulkPhotoBatches = (files) => {
@@ -2200,6 +2241,7 @@ const buildBulkPhotoBatches = (files) => {
 const emptyBulkPhotoResult = (totalFiles) => ({
     totalFiles,
     attached: 0,
+    alreadyAttached: 0,
     skipped: 0,
     failed: 0,
     unmatched: [],
@@ -2208,6 +2250,7 @@ const emptyBulkPhotoResult = (totalFiles) => ({
 
 const mergeBulkPhotoResult = (target, next) => {
     target.attached += Number(next?.attached) || 0;
+    target.alreadyAttached += Number(next?.alreadyAttached) || 0;
     target.skipped += Number(next?.skipped) || 0;
     target.unmatched.push(...(next?.unmatched || []));
     for (const [tag, count] of Object.entries(next?.attachedByTag || {})) {
@@ -2249,11 +2292,11 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
         let dropped = 0;
 
         for (const file of picked) {
-            if (!BULK_PHOTO_TYPES.includes(file.type)) {
+            if (!isAcceptedPhotoFile(file)) {
                 dropped += 1;
                 continue;
             }
-            if (!file.size || file.size > BULK_PHOTO_MAX_FILE_BYTES) {
+            if (!isAllowedPhotoSize(file)) {
                 dropped += 1;
                 continue;
             }
@@ -2266,13 +2309,13 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
             valid.push(file);
         }
         if (!valid.length) {
-            toast.error('Choose JPG, PNG, or WEBP images up to 20 MB each.');
+            toast.error(PHOTO_TYPE_HELP);
         } else {
             setFiles((cur) => [...cur, ...valid]);
             setResult(null);
             setFailedFiles([]);
             if (dropped > 0) {
-                toast(`${dropped} file${dropped === 1 ? '' : 's'} skipped. Use JPG, PNG, or WEBP under 20 MB.`);
+                toast(`${dropped} file${dropped === 1 ? '' : 's'} skipped. ${PHOTO_TYPE_HELP}`);
             }
         }
         e.target.value = '';
@@ -2317,18 +2360,42 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
                     totalBytes: uploadBytes,
                 });
 
-                try {
-                    const res = await vendorProductApi.bulkPhotos(batch, {
-                        signal: controller.signal,
-                        onUploadProgress: (evt) => {
-                            const loaded = Math.min(Number(evt.loaded) || 0, batchBytes);
-                            setProgress((cur) => cur ? { ...cur, currentLoadedBytes: loaded } : cur);
-                        },
-                    });
-                    mergeBulkPhotoResult(aggregate, res);
-                    completedFiles += batch.length;
-                    completedBytes += batchBytes;
-                } catch (err) {
+                let batchDone = false;
+                let batchError = null;
+                for (let attempt = 0; attempt <= BULK_PHOTO_AUTO_RETRIES; attempt += 1) {
+                    setProgress((cur) => cur ? {
+                        ...cur,
+                        retryAttempt: attempt,
+                        currentLoadedBytes: 0,
+                    } : cur);
+                    try {
+                        const res = await vendorProductApi.bulkPhotos(batch, {
+                            signal: controller.signal,
+                            onUploadProgress: (evt) => {
+                                const loaded = Math.min(Number(evt.loaded) || 0, batchBytes);
+                                setProgress((cur) => cur ? { ...cur, currentLoadedBytes: loaded } : cur);
+                            },
+                        });
+                        mergeBulkPhotoResult(aggregate, res);
+                        completedFiles += batch.length;
+                        completedBytes += batchBytes;
+                        batchDone = true;
+                        break;
+                    } catch (err) {
+                        batchError = err;
+                        if (
+                            controller.signal.aborted ||
+                            !isRetryableBulkPhotoError(err) ||
+                            attempt >= BULK_PHOTO_AUTO_RETRIES
+                        ) {
+                            break;
+                        }
+                        await sleep(1200 * (attempt + 1));
+                    }
+                }
+
+                if (!batchDone) {
+                    const err = batchError;
                     const remaining = uploadFiles.slice(completedFiles);
                     const stopped = controller.signal.aborted;
                     const reason = stopped
@@ -2343,7 +2410,7 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
                     setFiles(remaining);
                     setFailedFiles(remaining);
                     setResult(aggregate);
-                    if (aggregate.attached > 0) onUploaded?.();
+                    if (aggregate.attached > 0 || aggregate.alreadyAttached > 0) onUploaded?.();
                     toast.error(stopped
                         ? 'Upload stopped. Remaining files were not sent.'
                         : `${remaining.length} file${remaining.length === 1 ? '' : 's'} not uploaded. Try remaining files again.`);
@@ -2352,11 +2419,12 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
             }
 
             setResult(aggregate);
-            if (aggregate.attached > 0) {
-                toast.success(`${aggregate.attached} photo${aggregate.attached === 1 ? '' : 's'} attached.`);
+            const savedCount = aggregate.attached + aggregate.alreadyAttached;
+            if (savedCount > 0) {
+                toast.success(`${savedCount} photo${savedCount === 1 ? '' : 's'} saved.`);
                 onUploaded?.();
             }
-            if (aggregate.skipped > 0 && aggregate.attached === 0) {
+            if (aggregate.skipped > 0 && savedCount === 0) {
                 toast.error(`${aggregate.skipped} file${aggregate.skipped === 1 ? '' : 's'} skipped. No matches found.`);
             } else if (aggregate.skipped > 0) {
                 toast(`${aggregate.skipped} file${aggregate.skipped === 1 ? '' : 's'} skipped. Download the report for details.`);
@@ -2381,6 +2449,9 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 100);
     };
+
+    const attachedTagEntries = Object.entries(result?.attachedByTag || {});
+    const visibleAttachedTags = attachedTagEntries.slice(0, BULK_PHOTO_ATTACHED_TAG_LIMIT);
 
     return (
         <FormDrawer
@@ -2436,7 +2507,7 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
                                 <IconUpload size={13} />
                                 <span>{files.length ? 'Add more' : 'Choose images'}</span>
                                 <input type="file" multiple
-                                       accept={BULK_PHOTO_TYPES.join(',')}
+                                       accept={PHOTO_INPUT_ACCEPT}
                                        onChange={onPick}
                                        disabled={busy}
                                        className="vp-bulk-photo__input" />
@@ -2455,7 +2526,11 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
                                     <div className="vp-bulk-photo__progress" role="status" aria-live="polite" aria-busy="true">
                                         <div className="vp-bulk-photo__progress-head">
                                             <span>Batch {progress.batchIndex} / {progress.batchCount}</span>
-                                            <span>{progress.completedFiles} / {progress.totalFiles} files sent</span>
+                                            <span>
+                                                {progress.retryAttempt > 0
+                                                    ? `Retry ${progress.retryAttempt} / ${BULK_PHOTO_AUTO_RETRIES}`
+                                                    : `${progress.completedFiles} / ${progress.totalFiles} files sent`}
+                                            </span>
                                         </div>
                                         <div className="vp-bulk-photo__bar" aria-hidden>
                                             <span
@@ -2505,19 +2580,25 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
                         <div className="vp-bulk-photo__stats">
                             <Stat label="Files" value={result.totalFiles} tone="pill-muted" />
                             <Stat label="Attached" value={result.attached} tone={result.attached ? 'pill-success' : 'pill-muted'} />
+                            <Stat label="Already saved" value={result.alreadyAttached || 0} tone={result.alreadyAttached ? 'pill-info' : 'pill-muted'} />
                             <Stat label="Skipped" value={result.skipped} tone={result.skipped ? 'pill-danger' : 'pill-muted'} />
                             <Stat label="Not Sent" value={result.failed || 0} tone={result.failed ? 'pill-danger' : 'pill-muted'} />
                         </div>
 
-                        {Object.keys(result.attachedByTag || {}).length > 0 && (
+                        {attachedTagEntries.length > 0 && (
                             <div className="vp-bulk-photo__attached">
                                 <strong className="vp-bulk-photo__section-label">Attached By Tag</strong>
                                 <div className="vp-bulk-photo__tag-list">
-                                    {Object.entries(result.attachedByTag).map(([tag, n]) => (
+                                    {visibleAttachedTags.map(([tag, n]) => (
                                         <span key={tag} className="pill pill-success">
                                             {tag} - {n}
                                         </span>
                                     ))}
+                                    {attachedTagEntries.length > BULK_PHOTO_ATTACHED_TAG_LIMIT && (
+                                        <span className="pill pill-muted">
+                                            +{attachedTagEntries.length - BULK_PHOTO_ATTACHED_TAG_LIMIT} more
+                                        </span>
+                                    )}
                                 </div>
                             </div>
                         )}

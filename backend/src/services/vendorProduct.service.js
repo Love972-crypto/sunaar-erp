@@ -1348,7 +1348,50 @@ export const cancelVendorProduct = async (id, { vendorId }) => {
 
 /* ─── PHOTOS ────────────────────────────────────────────────────────── */
 
-/** Save uploaded photo buffers to disk + insert rows. Returns photo records. */
+/** Insert a DB-backed photo row once, even when overlapping retries arrive. */
+const insertVendorProductPhotoRow = async ({ productId, saved, sortOrder }) => {
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        await client.query(
+            `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`,
+            [`vendor_photo:${productId}:${saved.relPath}`],
+        );
+
+        const existing = await client.query(
+            `SELECT id, file_path, mime_type, file_size, sort_order
+               FROM vendors.product_photos
+              WHERE product_id = $1
+                AND file_path = $2
+              LIMIT 1`,
+            [productId, saved.relPath],
+        );
+        if (existing.rowCount) {
+            await client.query('COMMIT');
+            return { row: existing.rows[0], duplicate: true };
+        }
+
+        const { rows } = await client.query(
+            `INSERT INTO vendors.product_photos
+                 (product_id, file_path, mime_type, file_size,
+                  sort_order, file_data, file_size_bytes)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+          RETURNING id, file_path, mime_type, file_size, sort_order`,
+            [
+                productId, saved.relPath, saved.mimeType, saved.sizeBytes,
+                sortOrder, saved.buffer, saved.sizeBytes,
+            ],
+        );
+        await client.query('COMMIT');
+        return { row: rows[0], duplicate: false };
+    } catch (err) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        throw err;
+    } finally {
+        client.release();
+    }
+};
+
 export const addVendorProductPhotos = async (productId, files, { vendorId }) => {
     const existing = await getVendorProduct(productId, { vendorId });
     if (!existing) throw fail(404, 'Product not found.');
@@ -1357,6 +1400,7 @@ export const addVendorProductPhotos = async (productId, files, { vendorId }) => 
 
     const already = existing.photos.length;
     const out = [];
+    let nextSort = already;
     for (let i = 0; i < files.length; i++) {
         const saved = await saveVendorProductPhoto({
             buffer:    files[i].buffer,
@@ -1364,21 +1408,15 @@ export const addVendorProductPhotos = async (productId, files, { vendorId }) => 
             productId,
             index:     Date.now() + i,
         });
-        /* Photos-to-DB: file_data carries the BYTEA payload; file_size +
-           file_size_bytes both store the byte length (file_size stays for
-           back-compat with anything still reading the legacy column). */
-        const { rows } = await pool.query(
-            `INSERT INTO vendors.product_photos
-                 (product_id, file_path, mime_type, file_size,
-                  sort_order, file_data, file_size_bytes)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
-          RETURNING id, file_path, mime_type, file_size, sort_order`,
-            [
-                productId, saved.relPath, saved.mimeType, saved.sizeBytes,
-                already + i, saved.buffer, saved.sizeBytes,
-            ],
-        );
-        out.push({ ...rows[0], url: photoUrlForRow(rows[0]) });
+        /* Retry-safe insert: the logical path is based on the source image
+           hash, so a client timeout + retry does not create duplicates. */
+        const { row, duplicate } = await insertVendorProductPhotoRow({
+            productId,
+            saved,
+            sortOrder: nextSort,
+        });
+        if (!duplicate) nextSort += 1;
+        out.push({ ...row, url: photoUrlForRow(row), duplicate });
     }
     return out;
 };
@@ -1390,6 +1428,7 @@ export const bulkUploadPhotos = async (files, { vendorId }) => {
     const result = {
         totalFiles:  files.length,
         attached:    0,
+        alreadyAttached: 0,
         skipped:     0,
         unmatched:   [],
         attachedByTag: {},
@@ -1450,18 +1489,17 @@ export const bulkUploadPhotos = async (files, { vendorId }) => {
                 productId: match.id,
                 index:     Date.now() + result.attached,
             });
-            await pool.query(
-                `INSERT INTO vendors.product_photos
-                     (product_id, file_path, mime_type, file_size,
-                      sort_order, file_data, file_size_bytes)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-                [
-                    match.id, saved.relPath, saved.mimeType, saved.sizeBytes,
-                    have, saved.buffer, saved.sizeBytes,
-                ],
-            );
-            liveCounts.set(match.id, have + 1);
-            result.attached += 1;
+            const { duplicate } = await insertVendorProductPhotoRow({
+                productId: match.id,
+                saved,
+                sortOrder: have,
+            });
+            if (duplicate) {
+                result.alreadyAttached += 1;
+            } else {
+                liveCounts.set(match.id, have + 1);
+                result.attached += 1;
+            }
             result.attachedByTag[match.vendor_tag_id] = (result.attachedByTag[match.vendor_tag_id] || 0) + 1;
         } catch (err) {
             result.skipped += 1;

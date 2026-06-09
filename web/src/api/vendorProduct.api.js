@@ -13,20 +13,41 @@ const qs = (obj) => {
     return s ? `?${s}` : '';
 };
 
-const uploadPhotos = (productId, files) => {
+const PHOTO_UPLOAD_CHUNK_FILES = 6;
+const PHOTO_UPLOAD_TIMEOUT_MS = 300_000;
+const BULK_PHOTO_UPLOAD_TIMEOUT_MS = 300_000;
+
+const chunkFiles = (files, maxFiles) => {
+    const list = Array.from(files || []);
+    const chunks = [];
+    for (let i = 0; i < list.length; i += maxFiles) chunks.push(list.slice(i, i + maxFiles));
+    return chunks;
+};
+
+const postPhotoBatch = (productId, files, options = {}) => {
     const fd = new FormData();
     for (const file of files) fd.append('photos', file);
     return api.post(`/vendor/products/${productId}/photos`, fd, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-        timeout: 120_000,
+        timeout: options.timeout || PHOTO_UPLOAD_TIMEOUT_MS,
+        signal: options.signal,
+        onUploadProgress: options.onUploadProgress,
     }).then((r) => r.data);
+};
+
+const uploadPhotos = async (productId, files, options = {}) => {
+    const batches = chunkFiles(files, PHOTO_UPLOAD_CHUNK_FILES);
+    const merged = [];
+    for (const batch of batches) {
+        const res = await postPhotoBatch(productId, batch, options);
+        merged.push(...(res?.data || []));
+    }
+    return { data: merged };
 };
 
 const bulkUpload = (file, { dryRun = false } = {}) => {
     const fd = new FormData();
     fd.append('file', file);
     return api.post(`/vendor/products/bulk?dryRun=${dryRun}`, fd, {
-        headers: { 'Content-Type': 'multipart/form-data' },
         timeout: 180_000,
     }).then((r) => r.data);
 };
@@ -34,7 +55,7 @@ const bulkUpload = (file, { dryRun = false } = {}) => {
 /* Bulk photo upload — filenames are matched to vendor_tag_id values
    server-side (longest-prefix match, scoped to the calling vendor). */
 const bulkPhotos = (files, options = {}) => {
-    const { signal, onUploadProgress, timeout = 180_000 } = options;
+    const { signal, onUploadProgress, timeout = BULK_PHOTO_UPLOAD_TIMEOUT_MS } = options;
     const fd = new FormData();
     for (const f of files) fd.append('photos', f);
     return api.post(`/vendor/products/bulk/photos`, fd, {

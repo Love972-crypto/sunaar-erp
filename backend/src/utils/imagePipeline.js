@@ -25,6 +25,7 @@ import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import crypto from 'node:crypto';
 import multer from 'multer';
 import sharp from 'sharp';
 
@@ -84,9 +85,24 @@ export const uploadFileExists = async (relPath) => {
     }
 };
 
-const ACCEPTED_MIME = new Set([
+export const ACCEPTED_IMAGE_MIME_TYPES = new Set([
     'image/jpeg', 'image/jpg', 'image/png', 'image/webp',
 ]);
+export const ACCEPTED_IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+
+export const isAcceptedImageUpload = (file) => {
+    const mimetype = String(file?.mimetype || file?.type || '').toLowerCase();
+    if (ACCEPTED_IMAGE_MIME_TYPES.has(mimetype)) return true;
+
+    /* Some browsers/mobile pickers send valid images with a blank or
+       application/octet-stream MIME. Let the extension through; sharp
+       still verifies the actual bytes before anything is stored. */
+    const ext = path.extname(String(file?.originalname || file?.name || '')).toLowerCase();
+    return ACCEPTED_IMAGE_EXTENSIONS.has(ext);
+};
+
+const sourceHashFor = (buffer) =>
+    crypto.createHash('sha256').update(buffer).digest('hex').slice(0, 24);
 
 /** Multer config — in-memory buffer, 20 MB per file. No file-count cap
    (vendor can upload as many as they want in one request; sanity ceiling
@@ -95,7 +111,7 @@ export const photoUploader = multer({
     storage: multer.memoryStorage(),
     limits:  { fileSize: 20 * 1024 * 1024, files: 10000 },
     fileFilter: (_req, file, cb) => {
-        if (!ACCEPTED_MIME.has(String(file.mimetype || '').toLowerCase())) {
+        if (!isAcceptedImageUpload(file)) {
             return cb(Object.assign(new Error('Only JPG, PNG or WEBP images are allowed.'), { status: 422 }));
         }
         cb(null, true);
@@ -108,8 +124,8 @@ export const photoUploader = multer({
    NOT a real disk path — the `db/` prefix is what marks a row as
    "lives in BYTEA, do not stat the filesystem". The backfill script
    uses the same prefix check to skip rows that are already DB-native. */
-export const buildLogicalPath = (vendorId, productId, index) =>
-    path.posix.join('db', String(vendorId), String(productId), `img-${index}.webp`);
+export const buildLogicalPath = (vendorId, productId, key) =>
+    path.posix.join('db', String(vendorId), String(productId), `img-${key}.webp`);
 
 /**
  * Sharp-transform one in-memory upload into a WebP buffer suitable for
@@ -124,6 +140,7 @@ export const buildLogicalPath = (vendorId, productId, index) =>
  * jewellery photography (chains/diamonds — detail-heavy).
  */
 export const saveVendorProductPhoto = async ({ buffer, vendorId, productId, index }) => {
+    const sourceHash = sourceHashFor(buffer);
     const out = await sharp(buffer)
         .rotate() // honour EXIF orientation
         .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
@@ -131,7 +148,8 @@ export const saveVendorProductPhoto = async ({ buffer, vendorId, productId, inde
         .toBuffer({ resolveWithObject: true });
 
     return {
-        relPath:    buildLogicalPath(vendorId, productId, index),
+        relPath:    buildLogicalPath(vendorId, productId, sourceHash || index),
+        sourceHash,
         buffer:     out.data,           // BYTEA payload
         mimeType:   'image/webp',
         sizeBytes:  out.data.length,
