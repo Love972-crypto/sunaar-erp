@@ -17,9 +17,10 @@ export const reportsApi = {
     tagWiseSaleDetailsHo:      (body, signal) => api.post('/reports/tag-wise-sale-details-ho',     body, cfg(signal)).then(r => r.data),
     saleSummaryPrevFY:         (body, signal) => api.post('/reports/sale-summary-prev-fy',         body, cfg(signal)).then(r => r.data),
     newCustomerCreateDateWise: (body, signal) => api.post('/reports/new-customer-create-datewise', body, cfg(signal)).then(r => r.data),
+    rsoWiseNewPrematured:      (body, signal) => api.post('/reports/rso-wise-new-prematured',      body, cfg(signal)).then(r => r.data),
 };
 
-export const runReport = (key, { fromDate, toDate, fresh, signal } = {}) => {
+export const runReport = (key, { fromDate, toDate, fresh, prematuredInstNo, signal } = {}) => {
     switch (key) {
         case 'stock-all-branches':           return reportsApi.stockAllBranches(fresh, signal);
         case 'payment-wise-collection':      return reportsApi.paymentWiseCollection({ fromDate, toDate }, signal);
@@ -27,6 +28,7 @@ export const runReport = (key, { fromDate, toDate, fresh, signal } = {}) => {
         case 'tag-wise-sale-details-ho':     return reportsApi.tagWiseSaleDetailsHo({ fromDate, toDate }, signal);
         case 'sale-summary-prev-fy':         return reportsApi.saleSummaryPrevFY({ fromDate, toDate }, signal);
         case 'new-customer-create-datewise': return reportsApi.newCustomerCreateDateWise({ fromDate, toDate }, signal);
+        case 'rso-wise-new-prematured':      return reportsApi.rsoWiseNewPrematured({ fromDate, toDate, prematuredInstNo }, signal);
         default: return Promise.reject(new Error(`Unknown report: ${key}`));
     }
 };

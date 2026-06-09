@@ -208,7 +208,28 @@ export const newCustomerCreateDateWise = async ({ fromDate, toDate, autoStore = 
     return result;
 };
 
-// ─── 7) temp_sp — old-gold purchase ledger (GEP issued vouchers) ──
+// ─── 7) SP_RSO-Wise-New-AND-PreMatured-Reports_HO  (Kitty report) ─────
+/* RSO-wise NEW kitty enrolments + PRE-MATURED schemes for a date range.
+ * Signature on SQL Server:
+ *     @FromDateInpuT    varchar  (DD/MM/YYYY)
+ *     @ToDateInput      varchar  (DD/MM/YYYY)
+ *     @PreMaturedINSTNO int      (instalment-count cutoff; example default 6)
+ *
+ * NOTE on the proc name: it contains hyphens. node-mssql's request.execute()
+ * runs over the tedious RPC path (callProcedure) — the name is sent verbatim
+ * as the RPC procedure name, NOT parsed as T-SQL — so no bracket-quoting is
+ * needed here (and adding brackets would break the RPC name match).
+ *
+ * Pure live runner — no PostgreSQL persistence (this is a report to view,
+ * not a pipeline). */
+export const rsoWiseNewPrematured = ({ fromDate, toDate, prematuredInstNo = 6 }) =>
+    exec('SP_RSO-Wise-New-AND-PreMatured-Reports_HO', {
+        FromDateInpuT:    { type: sql.VarChar(20), value: fromDate },
+        ToDateInput:      { type: sql.VarChar(20), value: toDate   },
+        PreMaturedINSTNO: { type: sql.Int,         value: prematuredInstNo },
+    });
+
+// ─── 8) temp_sp — old-gold purchase ledger (GEP issued vouchers) ──
 /* This is the source the legacy Revenue Report uses for its
  * "GEP Exempted Purchase through C/N" deduction line. Each row =
  * one old-gold receipt (showroom bought old gold from a customer

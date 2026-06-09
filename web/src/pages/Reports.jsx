@@ -45,6 +45,7 @@ export const Reports = () => {
     const [activeKey, setActiveKey] = useState(null);
     const [from, setFrom]           = useState('');
     const [to,   setTo]             = useState('');
+    const [instNo, setInstNo]       = useState(6);
     const [busy, setBusy]           = useState(false);
     const [elapsed, setElapsed]     = useState(0);
     const [result, setResult]       = useState(null);
@@ -74,9 +75,10 @@ export const Reports = () => {
         if (active.datesOptional) { setFrom(''); setTo(''); }
         else if (active.needsDates) { setFrom(todayYMD()); setTo(todayYMD()); }
         else { setFrom(''); setTo(''); }
+        if (active.needsPrematuredInstNo) setInstNo(active.prematuredInstNoDefault ?? 6);
         setResult(null);
         setError(null);
-    }, [activeKey, active?.datesOptional, active?.needsDates]);
+    }, [activeKey, active?.datesOptional, active?.needsDates, active?.needsPrematuredInstNo]);
 
     // Cleanup on unmount: abort any in-flight request + clear timer.
     useEffect(() => () => {
@@ -127,6 +129,7 @@ export const Reports = () => {
             const data = await runReport(active.key, {
                 fromDate: from || null,
                 toDate:   to   || null,
+                prematuredInstNo: active.needsPrematuredInstNo ? instNo : undefined,
                 signal:   controller.signal,
                 ...opts,
             });
@@ -193,6 +196,23 @@ export const Reports = () => {
                                         <DateDisplayField label="From" value={from} onChange={setFrom} disabled={busy} />
                                         <DateDisplayField label="To" value={to} onChange={setTo} disabled={busy} />
                                     </>
+                                )}
+                                {active.needsPrematuredInstNo && (
+                                    <label className="date-field num-field">
+                                        <span>Pre-matured inst. no.</span>
+                                        <input
+                                            type="number"
+                                            min={1}
+                                            step={1}
+                                            value={instNo}
+                                            disabled={busy}
+                                            onChange={(e) => {
+                                                const v = e.target.value;
+                                                setInstNo(v === '' ? '' : Math.max(1, parseInt(v, 10) || 1));
+                                            }}
+                                            aria-label="Pre-matured instalment number"
+                                        />
+                                    </label>
                                 )}
                                 {active.cached && !busy && (
                                     <button className="btn btn-ghost"

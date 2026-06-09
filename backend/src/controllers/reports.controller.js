@@ -117,6 +117,19 @@ export const newCustomerCreateDateWise = handle(async (req) => {
     return svc.newCustomerCreateDateWise({ fromDate, toDate });
 });
 
+// ─── 7) /rso-wise-new-prematured  (POST { fromDate, toDate, prematuredInstNo }) ─
+export const rsoWiseNewPrematured = handle(async (req) => {
+    const fromDate = dateParam(req.body.fromDate);
+    const toDate   = dateParam(req.body.toDate);
+    if (!fromDate || !toDate) {
+        const e = new Error('fromDate and toDate are required.');
+        e.status = 400; throw e;
+    }
+    let prematuredInstNo = Number.parseInt(req.body.prematuredInstNo, 10);
+    if (!Number.isFinite(prematuredInstNo) || prematuredInstNo < 1) prematuredInstNo = 6;
+    return svc.rsoWiseNewPrematured({ fromDate, toDate, prematuredInstNo });
+});
+
 // ─── /catalog  — frontend reads this to render the report list ────────
 export const catalog = (req, res) => {
     res.json({
@@ -170,6 +183,16 @@ export const catalog = (req, res) => {
                 method: 'POST',
                 path:   '/api/reports/new-customer-create-datewise',
                 needsDates: true,
+            },
+            {
+                key:    'rso-wise-new-prematured',
+                name:   'RSO-Wise New & Pre-Matured (Kitty, HO)',
+                desc:   'RSO-wise new kitty enrolments and pre-matured schemes for the selected range. "Pre-matured inst. no." is the instalment-count cutoff (default 6).',
+                method: 'POST',
+                path:   '/api/reports/rso-wise-new-prematured',
+                needsDates: true,
+                needsPrematuredInstNo: true,
+                prematuredInstNoDefault: 6,
             },
         ],
     });
