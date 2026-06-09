@@ -186,6 +186,94 @@ BEGIN
 END
 $rso_tgt_uniq$;
 
-/* ─── Phase 2 (incentive: targets.incentive_slabs / _modifiers / payouts)
-       and Phase 3 (scoring) tables will be added below in later migrations.
+-- ─── 6. RSO active/inactive status ─────────────────────────────────────
+--   Lets an admin dismiss an RSO from the "sold/kitty but no target set"
+--   alert. Keyed by emp-code rso_key, independent of any scheme — works even
+--   for RSOs that have no salary/target row yet. is_active=false → hidden
+--   from the alert.
+CREATE TABLE IF NOT EXISTS targets.rso_status (
+    rso_key    TEXT PRIMARY KEY,             -- 'E:<emp_code>'
+    is_active  BOOLEAN NOT NULL DEFAULT TRUE,
+    rso_name   TEXT,
+    updated_by TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+/* ═══════════════════════════════════════════════════════════════════════
+   PHASE 2 — INCENTIVE CONFIG (RSO). Per Monthly Scheme, edit/lock/save.
+   Slabs, tag bonuses, gates and base settings all CHANGE monthly → stored as
+   data, never hardcoded. staff_class defaults 'rso' (extensible to showroom
+   staff later). Payout COMPUTATION is a separate later step. See
+   /docs/target-vs-achievement.md §5.
    ─────────────────────────────────────────────────────────────────── */
+
+-- Slab ladders per head (kitty / diamond / antique / collection)
+CREATE TABLE IF NOT EXISTS targets.incentive_slabs (
+    id            SERIAL PRIMARY KEY,
+    scheme_id     INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
+    head_slug     TEXT     NOT NULL,                      -- kitty | diamond | antique | collection
+    staff_class   TEXT     NOT NULL DEFAULT 'rso',
+    tier          SMALLINT NOT NULL,                      -- order 1..n (ascending threshold)
+    threshold_pct NUMERIC(8,2)  NOT NULL,                 -- achievement % at/above which this slab applies (0 = below-target floor)
+    rate          NUMERIC(12,4) NOT NULL,                 -- the % (5 = 5%) OR flat ₹ amount
+    rate_type     TEXT     NOT NULL DEFAULT 'pct' CHECK (rate_type IN ('pct','flat')),
+    note          TEXT,
+    UNIQUE (scheme_id, head_slug, staff_class, tier)
+);
+CREATE INDEX IF NOT EXISTS idx_inc_slabs_scheme ON targets.incentive_slabs (scheme_id);
+
+-- Tag-value bonus: extra rate when a line item's tag value < threshold
+CREATE TABLE IF NOT EXISTS targets.incentive_tag_bonuses (
+    id            SERIAL PRIMARY KEY,
+    scheme_id     INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
+    head_slug     TEXT     NOT NULL,                      -- diamond | antique | ...
+    staff_class   TEXT     NOT NULL DEFAULT 'rso',
+    main_category TEXT,                                   -- optional: restrict to a _main_category slug
+    tag_threshold NUMERIC(14,2) NOT NULL,                 -- e.g. 40000
+    bonus_pct     NUMERIC(8,4)  NOT NULL,                 -- extra % (e.g. 0.50)
+    min_tier      SMALLINT NOT NULL DEFAULT 1,            -- applies from this slab tier upward
+    note          TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_inc_tagbonus_scheme ON targets.incentive_tag_bonuses (scheme_id);
+
+-- Gates / modifiers: drop N slabs when a metric misses its threshold
+CREATE TABLE IF NOT EXISTS targets.incentive_gates (
+    id            SERIAL PRIMARY KEY,
+    scheme_id     INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
+    head_slug     TEXT     NOT NULL,                      -- head whose incentive is reduced
+    staff_class   TEXT     NOT NULL DEFAULT 'rso',
+    gate_metric   TEXT     NOT NULL,                      -- store_total_sale | store_category_sale | kitty_vs_store_kitty | collection
+    gate_category TEXT,                                   -- for store_category_sale
+    threshold_pct NUMERIC(8,2)  NOT NULL,                 -- e.g. 80, 75
+    slabs_down    SMALLINT NOT NULL DEFAULT 1,
+    note          TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_inc_gates_scheme ON targets.incentive_gates (scheme_id);
+
+-- Scheme-level incentive base settings (kitty net/instalment/premature)
+CREATE TABLE IF NOT EXISTS targets.incentive_settings (
+    scheme_id             INTEGER PRIMARY KEY REFERENCES targets.schemes(id) ON DELETE CASCADE,
+    kitty_basis           TEXT    NOT NULL DEFAULT 'net_after_refund' CHECK (kitty_basis IN ('net_after_refund','gross')),
+    kitty_from_instalment SMALLINT NOT NULL DEFAULT 6,
+    premature_on_net      BOOLEAN NOT NULL DEFAULT TRUE,
+    kitty_negative_deduct_pct NUMERIC(8,4) NOT NULL DEFAULT 0,  -- if net (new−pre) < 0, deduct this % of |net| from incentive
+    updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by            TEXT
+);
+
+-- Special-tag incentives: specific (main_category, tag_id) line items that
+-- earn their OWN rate INSTEAD of the head slab (CSV-uploaded; change monthly).
+CREATE TABLE IF NOT EXISTS targets.incentive_special_tags (
+    id            SERIAL PRIMARY KEY,
+    scheme_id     INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
+    staff_class   TEXT     NOT NULL DEFAULT 'rso',
+    main_category TEXT,                                    -- canonical slug (pjws = antique); optional
+    tag_id        TEXT     NOT NULL,                       -- matches sales.transactions.tagid
+    rate          NUMERIC(12,4) NOT NULL,                  -- % OR flat ₹
+    rate_type     TEXT     NOT NULL DEFAULT 'pct' CHECK (rate_type IN ('pct','flat')),
+    note          TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_inc_special_scheme ON targets.incentive_special_tags (scheme_id);
+CREATE INDEX IF NOT EXISTS idx_inc_special_tag    ON targets.incentive_special_tags (scheme_id, tag_id);
+
+/* ─── Phase 3 (scoring) tables will be added in a later migration. ─── */

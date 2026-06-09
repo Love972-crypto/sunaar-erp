@@ -34,6 +34,7 @@ CREATE SCHEMA IF NOT EXISTS crm;
 CREATE SCHEMA IF NOT EXISTS vendors;
 CREATE SCHEMA IF NOT EXISTS targets;
 CREATE SCHEMA IF NOT EXISTS collections;
+CREATE SCHEMA IF NOT EXISTS kitty;
 
 /* Move tables out of `public` exactly once. Guard each ALTER with a
    look-up so re-runs after the move are no-ops (and so fresh installs

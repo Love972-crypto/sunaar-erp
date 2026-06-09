@@ -29,6 +29,9 @@ import CategoriesList  from './pages/org/CategoriesList.jsx';
 import TargetDashboard      from './pages/targets/TargetDashboard.jsx';
 import SetShowroomTargets   from './pages/targets/SetShowroomTargets.jsx';
 import SetRsoTargets        from './pages/targets/SetRsoTargets.jsx';
+import KittySchemes         from './pages/targets/KittySchemes.jsx';
+import SetRsoIncentive       from './pages/targets/SetRsoIncentive.jsx';
+import RsoIncentivePayout     from './pages/targets/RsoIncentivePayout.jsx';
 
 import CrmDashboard     from './pages/crm/CrmDashboard.jsx';
 import CrmConversion    from './pages/crm/CrmConversion.jsx';
@@ -140,6 +143,15 @@ export default function App() {
                 }/>
                 <Route path="/targets/set/rso" element={
                     <ProtectedRoute roles={TARGET_SET_ROLES}><SetRsoTargets /></ProtectedRoute>
+                }/>
+                <Route path="/targets/kitty" element={
+                    <ProtectedRoute roles={TARGET_SET_ROLES}><KittySchemes /></ProtectedRoute>
+                }/>
+                <Route path="/targets/incentive" element={
+                    <ProtectedRoute roles={TARGET_SET_ROLES}><SetRsoIncentive /></ProtectedRoute>
+                }/>
+                <Route path="/targets/incentive-payout" element={
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><RsoIncentivePayout /></ProtectedRoute>
                 }/>
 
                 {/* Organisation — Super Admin + Admin only */}

@@ -51,8 +51,9 @@ export default function SetRsoTargets() {
     const [dq, setDq] = useState('');
     const [missing, setMissing] = useState([]);
     const [showMissing, setShowMissing] = useState(false);
-    const [untargeted, setUntargeted] = useState([]);
+    const [untargeted, setUntargeted] = useState({ rows: [], inactive: [] });
     const [showUntargeted, setShowUntargeted] = useState(false);
+    const [showInactive, setShowInactive] = useState(false);
     const [openKeys, setOpenKeys] = useState(() => new Set());
     const [loading, setLoading] = useState(true);
     const [saving, setSaving]   = useState(false);
@@ -73,7 +74,7 @@ export default function SetRsoTargets() {
             ]);
             setScheme(grid.scheme || null);
             setTotal(grid.total || 0);
-            setUntargeted(Array.isArray(untgt) ? untgt : []);
+            setUntargeted(untgt && Array.isArray(untgt.rows) ? untgt : { rows: [], inactive: [] });
             setRows((grid.rows || []).map((r) => ({
                 emp_code: r.emp_code, rso_key: r.rso_key, user_exists: r.user_exists,
                 rso_name: r.rso_name, branch_code: r.branch_code,
@@ -87,6 +88,25 @@ export default function SetRsoTargets() {
         finally { setLoading(false); }
     }, [month, page, perPage, dq]);
     useEffect(() => { load(); }, [load]);
+
+    const setActive = async (u, isActive) => {
+        try {
+            await targetsApi.setRsoActive(u.rso_key, isActive, u.name);
+            toast.success(isActive ? `${u.name} restored` : `${u.name} marked inactive`);
+            load();
+        } catch (e) { toast.error(getApiErrorMessage(e)); }
+    };
+
+    /* Add an untargeted RSO to the RSO targets list (creates a salary row by
+       emp code; no user/showroom yet) → it appears in RSO targets + incentive,
+       and leaves this alert. Set their actual targets via the grid below. */
+    const addToTargets = async (u) => {
+        try {
+            await targetsApi.saveRso(month, [{ emp_code: u.rso_key.replace(/^E:/, ''), rso_name: u.name, salary: '', heads: [] }]);
+            toast.success(`${u.name} added — ab iske targets set karo neeche`);
+            load();
+        } catch (e) { toast.error(getApiErrorMessage(e)); }
+    };
     /* debounce the search box → dq, and jump back to page 1 on a new query */
     useEffect(() => { const t = setTimeout(() => { setDq(q.trim()); setPage(1); }, 300); return () => clearTimeout(t); }, [q]);
 
@@ -165,7 +185,7 @@ export default function SetRsoTargets() {
                         <h2 className="tva-card__title" style={{ color: 'var(--color-amber-600)' }}>
                             ⚠️ {missing.length} RSO{missing.length === 1 ? '' : 's'} in sales without an emp code
                         </h2>
-                        <AppButton variant="ghost" size="sm" onClick={() => setShowMissing((v) => !v)}>{showMissing ? 'Hide' : 'Show'}</AppButton>
+                        <button type="button" className="tva-linkbtn" onClick={() => setShowMissing((v) => !v)}>{showMissing ? 'Hide' : 'Show'}</button>
                     </div>
                     {showMissing && (
                         <div className="tva-table-wrap">
@@ -181,25 +201,60 @@ export default function SetRsoTargets() {
                 </div>
             )}
 
-            {untargeted.length > 0 && (
+            {(untargeted.rows.length > 0 || untargeted.inactive.length > 0) && (
                 <div className="tva-card tva-alert tva-alert--info">
                     <div className="tva-card__head" style={{ marginBottom: showUntargeted ? 'var(--space-3)' : 0 }}>
                         <h2 className="tva-card__title" style={{ color: 'var(--color-blue-600)' }}>
-                            ℹ️ {untargeted.length} RSO{untargeted.length === 1 ? '' : 's'} sold this month but have no target set
+                            {untargeted.rows.length > 0
+                                ? `ℹ️ ${untargeted.rows.length} RSO${untargeted.rows.length === 1 ? '' : 's'} with sales/kitty this month but no target set`
+                                : `ℹ️ ${untargeted.inactive.length} RSO${untargeted.inactive.length === 1 ? '' : 's'} dismissed (no target)`}
                         </h2>
-                        <AppButton variant="ghost" size="sm" onClick={() => setShowUntargeted((v) => !v)}>{showUntargeted ? 'Hide' : 'Show'}</AppButton>
+                        <button type="button" className="tva-linkbtn" onClick={() => setShowUntargeted((v) => !v)}>{showUntargeted ? 'Hide' : 'Show'}</button>
                     </div>
                     {showUntargeted && (
                         <div className="tva-table-wrap">
-                            <table className="tva-table">
-                                <thead><tr><th>RSO</th><th>Emp code</th><th>Sale this month</th></tr></thead>
-                                <tbody>{untargeted.map((u) => (
-                                    <tr key={u.rso_key}><td>{u.name}</td><td>{u.rso_key.replace(/^E:/, '')}</td><td>{compactRs(u.value)}</td></tr>
-                                ))}</tbody>
-                            </table>
+                            {untargeted.rows.length > 0 && (
+                                <table className="tva-table">
+                                    <thead><tr><th>RSO</th><th>Emp code</th><th>Showroom</th><th>Sale</th><th>Kitty</th><th aria-label="action" /></tr></thead>
+                                    <tbody>{untargeted.rows.map((u) => (
+                                        <tr key={u.rso_key}>
+                                            <td>{u.name}</td><td>{u.rso_key.replace(/^E:/, '')}</td>
+                                            <td>{(u.branch_codes || []).join(', ') || '—'}</td>
+                                            <td>{compactRs(u.value)}</td><td>{compactRs(u.kitty)}</td>
+                                            <td>{canEdit && (
+                                                <span style={{ display: 'inline-flex', gap: 'var(--space-3)' }}>
+                                                    <button type="button" className="tva-linkbtn" onClick={() => addToTargets(u)}>Add</button>
+                                                    <button type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => setActive(u, false)}>Mark inactive</button>
+                                                </span>
+                                            )}</td>
+                                        </tr>
+                                    ))}</tbody>
+                                </table>
+                            )}
                             <p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>
                                 Inke targets set karo (Excel se ya user banake). Emp code se match ho jayega.
+                                {canEdit && ' Jo RSO track nahi karne, unhe “Mark inactive” karo — phir yaha nahi dikhenge.'}
                             </p>
+                            {untargeted.inactive.length > 0 && (
+                                <div style={{ marginTop: 'var(--space-3)' }}>
+                                    <button type="button" className="tva-linkbtn" onClick={() => setShowInactive((v) => !v)}>
+                                        {showInactive ? 'Hide' : 'Show'} {untargeted.inactive.length} inactive
+                                    </button>
+                                    {showInactive && (
+                                        <table className="tva-table" style={{ marginTop: 'var(--space-2)' }}>
+                                            <thead><tr><th>RSO</th><th>Emp code</th><th>Showroom</th><th>Sale</th><th>Kitty</th><th aria-label="action" /></tr></thead>
+                                            <tbody>{untargeted.inactive.map((u) => (
+                                                <tr key={u.rso_key}>
+                                                    <td>{u.name}</td><td>{u.rso_key.replace(/^E:/, '')}</td>
+                                                    <td>{(u.branch_codes || []).join(', ') || '—'}</td>
+                                                    <td>{compactRs(u.value)}</td><td>{compactRs(u.kitty)}</td>
+                                                    <td>{canEdit && <button type="button" className="tva-linkbtn" onClick={() => setActive(u, true)}>Restore</button>}</td>
+                                                </tr>
+                                            ))}</tbody>
+                                        </table>
+                                    )}
+                                </div>
+                            )}
                         </div>
                     )}
                 </div>
@@ -214,7 +269,7 @@ export default function SetRsoTargets() {
             <section className="tva-card">
                 <div className="tva-card__head">
                     <h2 className="tva-card__title">RSO targets</h2>
-                    <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <div className="tva-card__actions">
                         <input type="search" className="tva-input" placeholder="Search name / emp code…"
                             value={q} onChange={(e) => setQ(e.target.value)} style={{ width: '13rem', textAlign: 'left' }} />
                         <AppButton variant="ghost" size="sm" onClick={downloadTemplate}>Excel template</AppButton>

@@ -75,6 +75,56 @@ export const getUntargeted = async (req, res) => {
     try { ok(res, await svc.listRsosSalesNoTarget({ month: monthOf(req), user: req.user })); }
     catch (e) { fail(res, e); }
 };
+export const setRsoActive = async (req, res) => {
+    try {
+        ok(res, await svc.setRsoStatus({
+            rso_key:  req.body?.rso_key,
+            is_active: req.body?.is_active,
+            rso_name: req.body?.rso_name,
+            user:     req.user,
+        }));
+    } catch (e) { fail(res, e); }
+};
+
+/* ─── incentive config (Phase 2) ───────────────────────────────────── */
+export const getIncentive = async (req, res) => {
+    try { ok(res, await svc.getIncentiveConfig({ month: monthOf(req), user: req.user })); }
+    catch (e) { fail(res, e); }
+};
+export const saveIncentive = async (req, res) => {
+    try { ok(res, await svc.saveIncentiveConfig({ month: monthOf(req), payload: req.body?.config || req.body, user: req.user })); }
+    catch (e) { fail(res, e); }
+};
+export const getIncentivePayout = async (req, res) => {
+    try {
+        const month = monthOf(req);
+        const live = req.query.live === '1';
+        /* Live freshness (current month): pull the recent sales window from
+           MSSQL first (coalesced + only-if-stale). Skipped for a finalized
+           month being shown from its saved snapshot. */
+        if (month === currentMonth()) {
+            try { await syncRecentWindowIfStale({ source: 'incentive-refresh' }); }
+            catch (e) { console.warn('[incentive-live-refresh] skipped:', e.message); }
+        }
+        ok(res, await svc.loadIncentivePayout({ month, user: req.user, live }));
+    } catch (e) { fail(res, e); }
+};
+export const finalizeIncentive = async (req, res) => {
+    try { ok(res, await svc.finalizeIncentive({ month: monthOf(req), user: req.user })); }
+    catch (e) { fail(res, e); }
+};
+export const incentiveSpecialTemplate = (_req, res) => {
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="special-tags-template.csv"');
+    res.send('﻿' + svc.specialTagsTemplateCsv());     // BOM so Excel reads ₹ correctly
+};
+export const incentiveSpecialImport = async (req, res) => {
+    try {
+        if (!req.file) throw Object.assign(new Error('No file uploaded.'), { status: 400 });
+        const rows = svc.parseSpecialTags(req.file.buffer);
+        ok(res, { rows, count: rows.length });
+    } catch (e) { fail(res, e); }
+};
 
 /* ─── Excel template + import ───────────────────────────────────────── */
 const sendXlsx = (res, buf, filename) => {

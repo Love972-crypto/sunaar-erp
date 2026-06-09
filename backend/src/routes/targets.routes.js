@@ -46,7 +46,16 @@ router.get ('/rso/template', allowSet,   ctrl.rsoTemplate);
 router.post('/rso/import',   allowAdmin, upload.single('file'), ctrl.rsoImport);
 router.post('/rso/clear',    allowAdmin, ctrl.clearRso);
 router.get ('/rso-missing',     allowSet, ctrl.getMissingEmpCode);   // RSOs (sales) without emp code
-router.get ('/rso-untargeted',  allowSet, ctrl.getUntargeted);      // RSOs with sales but no target set
+router.get ('/rso-untargeted',  allowSet, ctrl.getUntargeted);      // RSOs with sales/kitty but no target set
+router.post('/rso-status',      allowSet, ctrl.setRsoActive);      // mark an RSO active/inactive (alert dismiss)
+
+/* incentive config (Phase 2) — VIEW for set-roles; EDIT admin-only */
+router.get ('/incentive', allowView,  ctrl.getIncentive);
+router.put ('/incentive', allowAdmin, ctrl.saveIncentive);
+router.get ('/incentive-payout',  allowView,  ctrl.getIncentivePayout);
+router.post('/incentive-finalize', allowAdmin, ctrl.finalizeIncentive);   // snapshot the month's payout
+router.get ('/incentive/special-template', allowSet,  ctrl.incentiveSpecialTemplate);
+router.post('/incentive/special-import',   allowAdmin, upload.single('file'), ctrl.incentiveSpecialImport);
 
 /* scheme actions — admin only */
 router.post('/copy',   allowAdmin, ctrl.copy);

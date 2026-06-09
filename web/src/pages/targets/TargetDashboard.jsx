@@ -74,6 +74,20 @@ const HeadMini = ({ label, head }) => {
                 <span className={`tva-pill ${pctClass(pct)}`}>{headline}</span>
             </div>
             <div className="tva-mini__sub">{sub}</div>
+            {head.tiers && head.tiers.length > 1 && (
+                <div className="tva-tierline">
+                    {head.tiers.map((t) => {
+                        const met = t.target > 0 && Number(head.actual || 0) >= t.target;
+                        const active = t.tier === head.active_tier;
+                        const lbl = t.is_ratio ? `${t.param}%` : compactRs(t.target);
+                        return (
+                            <span key={t.tier} className={`tva-tierbadge ${met ? 'is-met' : ''} ${active ? 'is-active' : ''}`}>
+                                {lbl}
+                            </span>
+                        );
+                    })}
+                </div>
+            )}
             {!pending && <Bar pct={pct} />}
         </div>
     );

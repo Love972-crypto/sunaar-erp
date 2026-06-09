@@ -50,7 +50,12 @@
 .tva-perf-head:hover { background: var(--color-row-alt); }
 .tva-perf-id     { font-family: var(--font-data); font-weight: var(--font-weight-control); color: var(--color-neutral-900); }
 .tva-perf-name   { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-weight: var(--font-weight-control); color: var(--color-neutral-900); }
-.tva-perf-branch { font-size: var(--fs-label); color: var(--color-neutral-500); }
+.tva-perf-branch {
+    font-size: var(--fs-small); color: var(--color-neutral-600);
+    background: var(--color-canvas-subtle); border: 1px solid var(--color-border);
+    padding: 0 var(--space-2); border-radius: var(--radius-pill);
+    line-height: 1.7; white-space: nowrap; flex: 0 0 auto; margin-left: var(--space-2);
+}
 .tva-perf-metric { display: flex; align-items: center; gap: var(--space-2); justify-content: flex-end; }
 .tva-perf-metric__val { font-size: var(--fs-helper); color: var(--color-neutral-500); white-space: nowrap; }
 .tva-perf-bar    { min-width: 6rem; }
@@ -113,8 +118,25 @@
     gap: var(--space-3);
     margin-bottom: var(--space-4);
 }
-.tva-card__title { font-size: var(--fs-section-title); font-weight: var(--font-weight-heading); margin: 0; }
+/* margin-right:auto keeps the title left-aligned and pushes all actions to the
+   right in every card head — including alert heads that have no flex-growing
+   search box (otherwise justify-content:flex-end shoved the title rightward). */
+.tva-card__title { font-size: var(--fs-section-title); font-weight: var(--font-weight-heading); margin: 0 auto 0 0; }
 .tva-card__hint  { font-size: var(--fs-helper); color: var(--color-neutral-500); }
+/* right-side action cluster in a card head (consistent gap, wraps on mobile) */
+.tva-card__actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+
+/* inline info / status note above a section (source pre-fill, locked, etc.) */
+.tva-note {
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--color-canvas-subtle);
+    color: var(--color-neutral-600);
+    font-size: var(--fs-helper);
+    margin-bottom: var(--space-4);
+}
+.tva-note--info { border-color: var(--color-blue-500); background: var(--color-blue-50); }
 
 /* Search box — wide & responsive on every screen. Higher specificity than
    the base .tva-input (width:7rem) so it actually takes effect. */
@@ -155,6 +177,11 @@
 .tva-table tbody tr:hover { background: var(--color-row-alt); }
 .tva-table tfoot td { font-weight: var(--font-weight-heading); border-top: 1px solid var(--color-border-strong); }
 
+/* Alert tables sit on a tinted card → drop the sticky white first-column fill
+   (otherwise the RSO column shows as a white block on the blue/amber alert). */
+.tva-alert .tva-table th:first-child,
+.tva-alert .tva-table td:first-child { background: transparent; }
+
 .tva-head-group { text-align: center !important; border-left: 1px solid var(--color-border); }
 .tva-cell-target { color: var(--color-neutral-500); }
 .tva-cell-actual { font-weight: var(--font-weight-control); }
@@ -171,6 +198,31 @@
 .tva-pill--good { background: var(--color-emerald-50); color: var(--color-emerald-700); }
 .tva-pill--mid  { background: var(--color-amber-50);   color: var(--color-amber-600); }
 .tva-pill--bad  { background: var(--color-red-50);     color: var(--color-red-600); }
+
+/* Multi-tier target ladder (e.g. Diamond 9 → 10 → 11 → 12.5%). Met tiers get
+   a ✓; the active tier (lowest not-yet-met, or highest once all met) is ringed. */
+.tva-tierline { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
+.tva-tierbadge {
+    font-size: var(--fs-small);
+    font-weight: var(--font-weight-label);
+    line-height: 1.7;
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--color-border);
+    background: var(--color-canvas-subtle);
+    color: var(--color-neutral-500);
+}
+.tva-tierbadge.is-met {
+    background: var(--color-emerald-50);
+    border-color: var(--color-emerald-500);
+    color: var(--color-emerald-700);
+}
+.tva-tierbadge.is-met::before { content: "✓ "; }
+.tva-tierbadge.is-active {
+    border-color: var(--color-accent);
+    color: var(--color-accent);
+    font-weight: var(--font-weight-heading);
+}
 .tva-pill--na   { background: var(--color-canvas-subtle); color: var(--color-neutral-400); }
 
 /* editable grid inputs */
@@ -188,6 +240,15 @@
 .tva-input:focus { outline: 2px solid var(--color-focus-ring); border-color: var(--color-accent); }
 .tva-input:disabled { background: var(--color-canvas-subtle); color: var(--color-neutral-400); }
 .tva-input--sm { width: 4.5rem; }
+/* native <select>: size to its option text (not a fixed 4.5rem that clips
+   "diamond"/"antique") and leave room for the dropdown arrow. Base-settings
+   selects stay full-width — `.tva-head-box > .tva-input` is more specific. */
+select.tva-input { width: auto; min-width: 5rem; max-width: 16rem; padding-right: 1.5rem; }
+select.tva-input--sm { min-width: 3.5rem; }
+/* Form-style tables (incentive config) read left-to-right, not right-aligned. */
+.tva-table--left th,
+.tva-table--left td { text-align: left; }
+.tva-table--left .tva-input { text-align: left; }
 .tva-resolved { font-size: var(--fs-helper); color: var(--color-neutral-500); display: block; margin-top: var(--space-0); }
 
 .tva-empty {
@@ -320,7 +381,12 @@
 .tva-rso-name   { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-weight: var(--font-weight-control); color: var(--color-neutral-900); }
 .tva-rso-name__text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tva-rso-name__flag { margin-left: auto; flex: none; }   /* push the badge to the far right, off the name */
-.tva-rso-branch { font-size: var(--fs-label); color: var(--color-neutral-600); }
+.tva-rso-branch {
+    font-size: var(--fs-small); color: var(--color-neutral-600);
+    background: var(--color-canvas-subtle); border: 1px solid var(--color-border);
+    padding: 0 var(--space-2); border-radius: var(--radius-pill);
+    line-height: 1.7; white-space: nowrap; flex: 0 0 auto; margin-left: var(--space-2);
+}
 .tva-rso-sum    { font-size: var(--fs-helper); color: var(--color-neutral-500); text-align: right; }
 .tva-rso-chev   { color: var(--color-neutral-400); display: inline-flex; justify-content: flex-end; }
 

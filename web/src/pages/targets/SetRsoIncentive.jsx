@@ -1,0 +1,323 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams, Link } from 'react-router-dom';
+import toast from 'react-hot-toast';
+
+import { targetsApi, downloadBlob } from '../../api/targets.js';
+import { PageContainer, AppButton } from '../../components/shared/index.js';
+import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { prettyMonth } from '../../utils/numberFormat.js';
+import { getApiErrorMessage } from '../../utils/errorText.js';
+import '../../styles/targets.css';
+
+const ADMIN_ROLES = ['super_admin', 'admin'];
+const currentMonth = () =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
+
+/* Heads that carry slab ladders. unit drives the default rate type (% vs ₹). */
+const SLAB_HEADS = [
+    { slug: 'kitty',      label: 'Kitty (net value)',     unit: '%' },
+    { slug: 'diamond',    label: 'Diamond (% of sale)',   unit: '%' },
+    { slug: 'antique',    label: 'Antique / PJWS (% of sale)', unit: '%' },
+    { slug: 'collection', label: 'Kitty Collection (flat ₹)',  unit: '₹' },
+];
+const BONUS_HEADS = ['gold-plain', 'diamond', 'antique', 'others', 'kitty', 'collection'];
+const GATE_HEADS  = ['gold-plain', 'diamond', 'antique', 'others', 'kitty', 'collection'];
+const GATE_METRICS = [
+    { v: 'store_total_sale',     label: 'Store total sale' },
+    { v: 'store_category_sale',  label: 'Store category sale' },
+    { v: 'kitty_vs_store_kitty', label: 'Kitty vs store kitty target' },
+    { v: 'collection',           label: 'Collection target' },
+];
+/* Friendly head labels — Antique IS PJWS (one and the same). */
+const HEAD_LABEL = { 'gold-plain': 'Gold Plain', diamond: 'Diamond', antique: 'Antique / PJWS', others: 'Others', kitty: 'Kitty', collection: 'Kitty Collection' };
+/* Canonical main categories. There is NO separate "antique" category — it is
+   pjws. */
+const MAIN_CATS = [
+    { v: '',                  label: '(all categories)' },
+    { v: 'gold-plain',        label: 'Gold Plain' },
+    { v: 'diamond-jewellery', label: 'Diamond' },
+    { v: 'pjws',              label: 'Antique / PJWS' },
+    { v: 'others',            label: 'Others' },
+];
+
+const blankSlab  = (head) => ({ threshold_pct: '', rate: '', rate_type: head === 'collection' ? 'flat' : 'pct' });
+const blankBonus = () => ({ head_slug: 'diamond', main_category: '', tag_threshold: 40000, bonus_pct: '', min_tier: 2 });
+const blankGate  = () => ({ head_slug: 'diamond', gate_metric: 'store_total_sale', gate_category: '', threshold_pct: 80, slabs_down: 1 });
+
+export default function SetRsoIncentive() {
+    const { user } = useAuth();
+    const isAdmin = ADMIN_ROLES.includes(user?.role);
+    const [params, setParams] = useSearchParams();
+    const month = params.get('month') || currentMonth();
+
+    usePageHeaderSet({
+        label: 'Performance', title: 'Set RSO Incentive',
+        tag: 'Kitty / Diamond / Antique / Collection slabs + tag bonus + gates. Edit, save, lock per month.',
+    });
+
+    const [cfg, setCfg]       = useState(null);     // { settings, slabs:{head:[...]}, tagBonuses:[], gates:[] }
+    const [scheme, setScheme] = useState(null);
+    const [source, setSource] = useState('default');
+    const [loading, setLoading] = useState(true);
+    const [saving, setSaving]   = useState(false);
+    const [editing, setEditing] = useState(false);
+    const fileRef = useRef(null);
+    const isLocked = scheme?.status === 'locked';
+
+    const load = useCallback(async () => {
+        setLoading(true); setEditing(false);
+        try {
+            const d = await targetsApi.incentive(month);
+            setScheme(d.scheme || null);
+            setSource(d.source || 'saved');
+            setCfg({
+                settings: d.settings || {},
+                slabs: SLAB_HEADS.reduce((acc, h) => { acc[h.slug] = (d.slabs?.[h.slug] || []).map((r) => ({ ...r })); return acc; }, {}),
+                tagBonuses: (d.tagBonuses || []).map((b) => ({ ...b, main_category: b.main_category || '' })),
+                gates: (d.gates || []).map((g) => ({ ...g, gate_category: g.gate_category || '' })),
+                specialTags: (d.specialTags || []).map((t) => ({ ...t, main_category: t.main_category || '' })),
+            });
+        } catch (e) { toast.error(getApiErrorMessage(e, 'Could not load incentive config.')); }
+        finally { setLoading(false); }
+    }, [month]);
+    useEffect(() => { load(); }, [load]);
+
+    /* ── mutators ── */
+    const upd = (fn) => setCfg((c) => { const n = structuredClone(c); fn(n); return n; });
+    const setSetting = (patch) => upd((n) => { n.settings = { ...n.settings, ...patch }; });
+    const setSlab    = (head, i, patch) => upd((n) => { n.slabs[head][i] = { ...n.slabs[head][i], ...patch }; });
+    const addSlab    = (head) => upd((n) => { n.slabs[head].push(blankSlab(head)); });
+    const rmSlab     = (head, i) => upd((n) => { n.slabs[head].splice(i, 1); });
+    const setBonus   = (i, patch) => upd((n) => { n.tagBonuses[i] = { ...n.tagBonuses[i], ...patch }; });
+    const addBonus   = () => upd((n) => { n.tagBonuses.push(blankBonus()); });
+    const rmBonus    = (i) => upd((n) => { n.tagBonuses.splice(i, 1); });
+    const setGate    = (i, patch) => upd((n) => { n.gates[i] = { ...n.gates[i], ...patch }; });
+    const addGate    = () => upd((n) => { n.gates.push(blankGate()); });
+    const rmGate     = (i) => upd((n) => { n.gates.splice(i, 1); });
+    const setSpecial = (i, patch) => upd((n) => { n.specialTags[i] = { ...n.specialTags[i], ...patch }; });
+    const addSpecial = () => upd((n) => { n.specialTags.push({ main_category: '', tag_id: '', rate: '', rate_type: 'pct' }); });
+    const rmSpecial  = (i) => upd((n) => { n.specialTags.splice(i, 1); });
+
+    const dlTemplate = async () => {
+        try { downloadBlob(await targetsApi.incentiveSpecialTemplate(), 'special-tags-template.csv'); }
+        catch (e) { toast.error(getApiErrorMessage(e)); }
+    };
+    const dlCurrent = () => {
+        const csv = 'Main Category,Tag ID,Rate,Type\n'
+            + (cfg.specialTags || []).map((t) => `${t.main_category || ''},${t.tag_id},${t.rate},${t.rate_type === 'flat' ? '₹' : '%'}`).join('\n') + '\n';
+        downloadBlob(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }), `special-tags-${month}.csv`);
+    };
+    const onUploadSpecial = async (e) => {
+        const file = e.target.files?.[0]; e.target.value = '';
+        if (!file) return;
+        const tid = toast.loading('Parsing CSV…');
+        try {
+            const r = await targetsApi.incentiveSpecialImport(file);
+            upd((n) => { n.specialTags = (r.rows || []).map((t) => ({ ...t, main_category: t.main_category || '' })); });
+            toast.success(`${r.count} special tag(s) loaded — review & Save`, { id: tid });
+        } catch (err) { toast.error(getApiErrorMessage(err), { id: tid }); }
+    };
+
+    const onSave = async () => {
+        setSaving(true);
+        try {
+            await targetsApi.saveIncentive(month, cfg);
+            toast.success('Incentive config saved');
+            await load();
+        } catch (e) { toast.error(getApiErrorMessage(e, 'Could not save incentive.')); }
+        finally { setSaving(false); }
+    };
+    const toggleLock = async () => {
+        try {
+            if (isLocked) { await targetsApi.unlock(month); toast.success('Unlocked'); }
+            else          { await targetsApi.lock(month);   toast.success('Locked'); }
+            await load();
+        } catch (e) { toast.error(getApiErrorMessage(e)); }
+    };
+
+    const ro = !editing;   // read-only unless editing
+    const sourceLabel = source === 'saved' ? null
+        : source === 'last_month' ? `Pre-filled from ${prettyMonth(month)}'s previous month — review & Save`
+            : 'Default template (owner spec) — review & Save';
+
+    return (
+        <PageContainer>
+            <div className="tva-toolbar">
+                <input type="month" className="tva-input" style={{ width: 'auto' }} value={month} max={currentMonth()}
+                    onChange={(e) => setParams({ month: e.target.value || currentMonth() })} aria-label="Select month" />
+                {scheme && <span className={`tva-status tva-status--${scheme.status}`}>{isLocked ? 'Locked' : 'Draft'} · {prettyMonth(month)}</span>}
+                {source !== 'saved' && <span className="tva-status tva-status--draft">{source === 'last_month' ? 'from last month' : 'template'}</span>}
+                <span className="tva-toolbar__spacer" />
+                <Link to={`/targets?month=${month}`}><AppButton variant="ghost" size="sm">Dashboard</AppButton></Link>
+                <Link to={`/targets/set/rso?month=${month}`}><AppButton variant="ghost" size="sm">RSO targets</AppButton></Link>
+                {isAdmin && !editing && <AppButton variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>}
+                {isAdmin && editing && (
+                    <>
+                        <AppButton variant="ghost" size="sm" onClick={load}>Cancel</AppButton>
+                        <AppButton variant="primary" size="sm" loading={saving} onClick={onSave}>Save incentive</AppButton>
+                    </>
+                )}
+                {isAdmin && !editing && <AppButton variant={isLocked ? 'secondary' : 'ghost'} size="sm" onClick={toggleLock}>{isLocked ? 'Unlock' : 'Lock month'}</AppButton>}
+            </div>
+
+            {sourceLabel && !loading && (
+                <div className="tva-note tva-note--info">{sourceLabel}</div>
+            )}
+            {isLocked && !loading && (
+                <div className="tva-note">
+                    This month is <strong>locked</strong>. {isAdmin ? 'You can still amend as an admin (Edit).' : 'Ask an admin to unlock.'}
+                </div>
+            )}
+
+            {loading || !cfg ? <div className="tva-empty">Loading…</div> : (
+                <>
+                    {/* Kitty negative-value cut */}
+                    <section className="tva-card">
+                        <div className="tva-card__head"><h2 className="tva-card__title">Kitty — negative value cut</h2></div>
+                        <div className="tva-store-grid">
+                            <label className="tva-head-box">
+                                <div className="tva-head-box__title">Deduct % of negative (new − pre-matured)</div>
+                                <input type="number" step="0.01" min={0} className="tva-input" value={cfg.settings.kitty_negative_deduct_pct ?? 0} disabled={ro}
+                                    onChange={(e) => setSetting({ kitty_negative_deduct_pct: e.target.value })} />
+                            </label>
+                        </div>
+                        <p className="tva-card__hint" style={{ marginTop: 'var(--space-3)' }}>
+                            Agar kisi RSO ki kitty net value (new − pre-matured) <strong>negative</strong> aaye, to us negative value ka itna % uske incentive se kaat liya jayega. (har mahine badal sakta hai — 10, 2, …)
+                        </p>
+                    </section>
+
+                    {/* Slab ladders */}
+                    <section className="tva-card">
+                        <div className="tva-card__head"><h2 className="tva-card__title">Incentive slabs</h2></div>
+                        <div className="tva-store-grid">
+                            {SLAB_HEADS.map((h) => (
+                                <div className="tva-head-box" key={h.slug}>
+                                    <div className="tva-head-box__title">
+                                        {h.label}
+                                        {!ro && <button type="button" className="tva-linkbtn" onClick={() => addSlab(h.slug)}>+ slab</button>}
+                                    </div>
+                                    {(cfg.slabs[h.slug] || []).length === 0 && <div className="tva-resolved">No slabs</div>}
+                                    {(cfg.slabs[h.slug] || []).map((r, i) => (
+                                        <div className="tva-tier-row" key={i}>
+                                            <span className="tva-resolved" style={{ minWidth: '1.6rem' }}>≥</span>
+                                            <input type="number" className="tva-input tva-input--sm" placeholder="%" value={r.threshold_pct} disabled={ro}
+                                                onChange={(e) => setSlab(h.slug, i, { threshold_pct: e.target.value })} title="Achievement % threshold" />
+                                            <span className="tva-resolved">→</span>
+                                            <input type="number" step="0.01" className="tva-input tva-input--sm" placeholder={r.rate_type === 'flat' ? '₹' : '%'} value={r.rate} disabled={ro}
+                                                onChange={(e) => setSlab(h.slug, i, { rate: e.target.value })} title="Incentive rate" />
+                                            <select className="tva-input tva-input--sm" value={r.rate_type} disabled={ro}
+                                                onChange={(e) => setSlab(h.slug, i, { rate_type: e.target.value })}>
+                                                <option value="pct">%</option>
+                                                <option value="flat">₹</option>
+                                            </select>
+                                            {!ro && <button type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmSlab(h.slug, i)} aria-label="Remove">✕</button>}
+                                        </div>
+                                    ))}
+                                </div>
+                            ))}
+                        </div>
+                        <p className="tva-card__hint" style={{ marginTop: 'var(--space-3)' }}>
+                            “≥ X% → Y” = at/above X% achievement, pay Y (% of value, or flat ₹). Lowest row (≥0%) is the below-target floor.
+                        </p>
+                    </section>
+
+                    {/* Tag bonuses */}
+                    <section className="tva-card">
+                        <div className="tva-card__head">
+                            <h2 className="tva-card__title">Tag-value bonus</h2>
+                            {!ro && <AppButton variant="ghost" size="sm" onClick={addBonus}>+ bonus</AppButton>}
+                        </div>
+                        {cfg.tagBonuses.length === 0 ? <div className="tva-empty">No tag bonuses.</div> : (
+                            <div className="tva-table-wrap">
+                                <table className="tva-table tva-table--left">
+                                    <thead><tr><th>Head</th><th>Main category</th><th>Tag &lt; ₹</th><th>Bonus %</th><th>From slab #</th><th aria-label="action" /></tr></thead>
+                                    <tbody>{cfg.tagBonuses.map((b, i) => (
+                                        <tr key={i}>
+                                            <td><select className="tva-input" value={b.head_slug} disabled={ro} onChange={(e) => setBonus(i, { head_slug: e.target.value })}>{BONUS_HEADS.map((h) => <option key={h} value={h}>{HEAD_LABEL[h]}</option>)}</select></td>
+                                            <td><select className="tva-input" value={b.main_category || ''} disabled={ro} onChange={(e) => setBonus(i, { main_category: e.target.value })}>{MAIN_CATS.map((c) => <option key={c.v} value={c.v}>{c.label}</option>)}</select></td>
+                                            <td><input type="number" className="tva-input tva-input--sm" value={b.tag_threshold} disabled={ro} onChange={(e) => setBonus(i, { tag_threshold: e.target.value })} /></td>
+                                            <td><input type="number" step="0.01" className="tva-input tva-input--sm" value={b.bonus_pct} disabled={ro} onChange={(e) => setBonus(i, { bonus_pct: e.target.value })} /></td>
+                                            <td><input type="number" className="tva-input tva-input--sm" value={b.min_tier} disabled={ro} onChange={(e) => setBonus(i, { min_tier: e.target.value })} /></td>
+                                            <td>{!ro && <button type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmBonus(i)}>✕</button>}</td>
+                                        </tr>
+                                    ))}</tbody>
+                                </table>
+                            </div>
+                        )}
+                        <p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>Extra % when a line-item tag value is below the threshold (e.g. Diamond +0.50% if tag &lt; ₹40000), applied from the given slab upward.</p>
+                    </section>
+
+                    {/* Gates */}
+                    <section className="tva-card">
+                        <div className="tva-card__head">
+                            <h2 className="tva-card__title">Gates (slab-down rules)</h2>
+                            {!ro && <AppButton variant="ghost" size="sm" onClick={addGate}>+ gate</AppButton>}
+                        </div>
+                        {cfg.gates.length === 0 ? <div className="tva-empty">No gates.</div> : (
+                            <div className="tva-table-wrap">
+                                <table className="tva-table tva-table--left">
+                                    <thead><tr><th>Head</th><th>If metric</th><th>Category</th><th>&lt; %</th><th>Slabs down</th><th aria-label="action" /></tr></thead>
+                                    <tbody>{cfg.gates.map((g, i) => (
+                                        <tr key={i}>
+                                            <td><select className="tva-input" value={g.head_slug} disabled={ro} onChange={(e) => setGate(i, { head_slug: e.target.value })}>{GATE_HEADS.map((h) => <option key={h} value={h}>{HEAD_LABEL[h]}</option>)}</select></td>
+                                            <td><select className="tva-input" value={g.gate_metric} disabled={ro} onChange={(e) => setGate(i, { gate_metric: e.target.value })}>{GATE_METRICS.map((m) => <option key={m.v} value={m.v}>{m.label}</option>)}</select></td>
+                                            <td><select className="tva-input" value={g.gate_category || ''} disabled={ro || g.gate_metric !== 'store_category_sale'} onChange={(e) => setGate(i, { gate_category: e.target.value })}>{MAIN_CATS.map((c) => <option key={c.v} value={c.v}>{c.label}</option>)}</select></td>
+                                            <td><input type="number" className="tva-input tva-input--sm" value={g.threshold_pct} disabled={ro} onChange={(e) => setGate(i, { threshold_pct: e.target.value })} /></td>
+                                            <td><input type="number" min={1} className="tva-input tva-input--sm" value={g.slabs_down} disabled={ro} onChange={(e) => setGate(i, { slabs_down: e.target.value })} /></td>
+                                            <td>{!ro && <button type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmGate(i)}>✕</button>}</td>
+                                        </tr>
+                                    ))}</tbody>
+                                </table>
+                            </div>
+                        )}
+                        <p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>
+                            Har row padhein: “agar <strong>metric</strong> apne <strong>%</strong> se neeche ho → us <strong>head</strong> ka incentive utne slab neeche.”
+                            Misal: store total sale &lt; 80% → Diamond &amp; Antique/PJWS dono ek-ek slab neeche; Kitty &lt; store-kitty ka 80% (ya Collection &lt; 75%) → Kitty ek slab neeche.
+                        </p>
+                    </section>
+
+                    {/* Special tag incentives (CSV) */}
+                    <section className="tva-card">
+                        <div className="tva-card__head">
+                            <h2 className="tva-card__title">Special tag incentives ({cfg.specialTags.length})</h2>
+                            <div className="tva-card__actions">
+                                <AppButton variant="ghost" size="sm" onClick={dlTemplate}>CSV template</AppButton>
+                                {cfg.specialTags.length > 0 && <AppButton variant="ghost" size="sm" onClick={dlCurrent}>Download current</AppButton>}
+                                {!ro && (
+                                    <>
+                                        <input ref={fileRef} type="file" accept=".csv,.xlsx,.xls" hidden onChange={onUploadSpecial} />
+                                        <AppButton variant="ghost" size="sm" onClick={() => fileRef.current?.click()}>Upload CSV</AppButton>
+                                        <AppButton variant="ghost" size="sm" onClick={addSpecial}>+ row</AppButton>
+                                        {cfg.specialTags.length > 0 && <AppButton variant="ghost" size="sm" onClick={() => upd((n) => { n.specialTags = []; })}>Clear all</AppButton>}
+                                    </>
+                                )}
+                            </div>
+                        </div>
+                        {cfg.specialTags.length === 0 ? (
+                            <div className="tva-empty">No special tags. Upload a CSV (Main Category, Tag ID, Rate, Type) — or it auto-loads from last month if unchanged.</div>
+                        ) : (
+                            <div className="tva-table-wrap">
+                                <table className="tva-table tva-table--left">
+                                    <thead><tr><th>Main category</th><th>Tag ID</th><th>Rate</th><th>Type</th><th aria-label="action" /></tr></thead>
+                                    <tbody>{cfg.specialTags.map((t, i) => (
+                                        <tr key={i}>
+                                            <td><select className="tva-input" value={t.main_category || ''} disabled={ro} onChange={(e) => setSpecial(i, { main_category: e.target.value })}>{MAIN_CATS.map((c) => <option key={c.v} value={c.v}>{c.label}</option>)}</select></td>
+                                            <td><input className="tva-input" value={t.tag_id} disabled={ro} onChange={(e) => setSpecial(i, { tag_id: e.target.value })} /></td>
+                                            <td><input type="number" step="0.01" className="tva-input tva-input--sm" value={t.rate} disabled={ro} onChange={(e) => setSpecial(i, { rate: e.target.value })} /></td>
+                                            <td><select className="tva-input tva-input--sm" value={t.rate_type} disabled={ro} onChange={(e) => setSpecial(i, { rate_type: e.target.value })}><option value="pct">%</option><option value="flat">₹</option></select></td>
+                                            <td>{!ro && <button type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmSpecial(i)}>✕</button>}</td>
+                                        </tr>
+                                    ))}</tbody>
+                                </table>
+                            </div>
+                        )}
+                        <p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>
+                            In tags ko slab se <strong>alag</strong> incentive milega (slab base se hata kar). Misal: PJWS ₹10 lac me se ₹2 lac special tags → ₹8 lac pe normal slab, ₹2 lac pe special rate. CSV mahino same rahe to apne-aap last month se aa jata hai; naya chahiye to Upload CSV.
+                        </p>
+                    </section>
+                </>
+            )}
+        </PageContainer>
+    );
+}

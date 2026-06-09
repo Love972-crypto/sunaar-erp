@@ -118,6 +118,12 @@ const NAV = [
               rolesOnly: ['super_admin', 'admin'] },
             { type: 'item', to: '/targets/set/rso',      label: 'Set RSO Targets',   icon: IconRing,
               rolesOnly: ['super_admin', 'admin'] },
+            { type: 'item', to: '/targets/kitty',        label: 'Kitty Schemes',     icon: IconBox,
+              rolesOnly: ['super_admin', 'admin'] },
+            { type: 'item', to: '/targets/incentive',    label: 'Set RSO Incentive', icon: IconReports,
+              rolesOnly: ['super_admin', 'admin'] },
+            { type: 'item', to: '/targets/incentive-payout', label: 'RSO Incentive (₹)', icon: IconReports,
+              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'] },
         ],
     },
     {

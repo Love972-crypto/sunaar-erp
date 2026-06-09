@@ -17,6 +17,7 @@ import paymentsRoutes from './src/routes/payments.routes.js';
 import crmRoutes     from './src/routes/crm.routes.js';
 import targetsRoutes from './src/routes/targets.routes.js';
 import collectionsRoutes from './src/routes/collections.routes.js';
+import kittyRoutes   from './src/routes/kitty.routes.js';
 import vendorRoutes  from './src/routes/vendor.routes.js';
 import { vendorSelfRouter, vendorProductReviewRouter } from './src/routes/vendorProduct.routes.js';
 import { managerOrdersRouter, vendorOrdersRouter }     from './src/routes/vendorOrder.routes.js';
@@ -38,6 +39,8 @@ import { startLedgerCron }           from './src/cron/ledgerDaily.js';
 import { startLedgerHealingCron }    from './src/cron/ledgerHealing.js';
 import { startCollectionsCron }        from './src/cron/collectionsDaily.js';
 import { startCollectionsHealingCron } from './src/cron/collectionsHealing.js';
+import { startKittyCron }        from './src/cron/kittyDaily.js';
+import { startKittyHealingCron } from './src/cron/kittyHealing.js';
 // DISABLED 2026-05-26: drafts now persist until vendor acts (new approval workflow).
 // import { startVendorDraftCleanupCron } from './src/cron/vendorDraftCleanup.js';
 
@@ -138,6 +141,7 @@ app.use('/api/payments', paymentsRoutes);
 app.use('/api/crm',     crmRoutes);
 app.use('/api/targets', targetsRoutes);
 app.use('/api/collections', collectionsRoutes);
+app.use('/api/kitty',       kittyRoutes);
 /* More-specific paths must be mounted BEFORE the catch-all /api/vendors
    router — Express resolves in mount order. Otherwise `/api/vendors/products`
    would be swallowed by the `/api/vendors/:id` GET route in vendorRoutes. */
@@ -281,6 +285,10 @@ const startBackgroundJobs = () => {
     // (midnight 00:10 + every 30 min) mirroring sales, feeds the Collection target head.
     startCollectionsCron();
     if (process.env.DISABLE_COLLECTIONS_HEAL_CRON !== '1') startCollectionsHealingCron();
+    // Kitty (RSO-wise New + Pre-matured saving schemes) — current-month re-sync
+    // (midnight 00:15 + every 10 min) mirroring sales, feeds the Kitty target head.
+    if (process.env.DISABLE_KITTY_CRON !== '1') startKittyCron();
+    if (process.env.DISABLE_KITTY_HEAL_CRON !== '1') startKittyHealingCron();
     // DISABLED 2026-05-26: drafts now persist until vendor acts (new approval workflow).
     // The cleanup logic still lives in src/cron/vendorDraftCleanup.js in case we
     // need to re-enable later — just uncomment the import and the line below.

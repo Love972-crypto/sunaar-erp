@@ -8,6 +8,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { pool } from '../config/db.js';
+import { parseRso } from '../utils/rso.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_SQL_PATH = path.join(__dirname, '..', '..', 'db', 'collections-schema.sql');
@@ -42,17 +43,7 @@ const resolveBranchId = (storeCode) => {
     return branchByCode.get(norm) || branchByCode.get(String(storeCode || '').toUpperCase().trim()) || null;
 };
 
-/* ─── RSO name parser (mirrors crm/sales): "AARZOO-153" → {name, emp_code} */
-const parseRso = (raw) => {
-    if (raw == null) return { name: null, emp_code: null };
-    const s = String(raw).trim();
-    if (!s) return { name: null, emp_code: null };
-    let m = s.match(/^(.+?)[\s,/_\-]+(\d+)\s*$/);
-    if (m) return { name: m[1].trim() || null, emp_code: Number(m[2]) };
-    m = s.match(/^(\d+)[\s,/_\-]+(.+)$/);
-    if (m) return { name: m[2].trim() || null, emp_code: Number(m[1]) };
-    return { name: s, emp_code: null };
-};
+/* RSO name parser → shared canonical rule (../utils/rso.js). */
 
 /* ─── value coercion ─── */
 const toNum = (v) => {

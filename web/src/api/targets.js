@@ -24,6 +24,18 @@ export const targetsApi = {
     saveRso:   (month, rows)  => api.put('/targets/rso', { month, rows }).then(r => r.data),
     rsoMissing:   (month)     => api.get(`/targets/rso-missing${qs({ month })}`).then(r => r.data),
     rsoUntargeted:(month)     => api.get(`/targets/rso-untargeted${qs({ month })}`).then(r => r.data),
+    setRsoActive: (rso_key, is_active, rso_name) =>
+        api.post('/targets/rso-status', { rso_key, is_active, rso_name }).then(r => r.data),
+
+    incentivePayout: (month, live) => api.get(`/targets/incentive-payout${qs({ month, live: live ? 1 : undefined })}`, { timeout: 60_000 }).then(r => r.data),
+    finalizeIncentive: (month) => api.post('/targets/incentive-finalize', { month }, { timeout: 60_000 }).then(r => r.data),
+    incentive:     (month)         => api.get(`/targets/incentive${qs({ month })}`).then(r => r.data),
+    saveIncentive: (month, config) => api.put('/targets/incentive', { month, config }).then(r => r.data),
+    incentiveSpecialTemplate: () => api.get('/targets/incentive/special-template', { responseType: 'blob' }).then(r => r.data),
+    incentiveSpecialImport:   (file) => {
+        const fd = new FormData(); fd.append('file', file);
+        return api.post('/targets/incentive/special-import', fd, { timeout: 60_000 }).then(r => r.data);
+    },
 
     copy:   (fromMonth, toMonth) => api.post('/targets/copy', { from_month: fromMonth, to_month: toMonth }).then(r => r.data),
     lock:   (month) => api.post('/targets/lock',   { month }).then(r => r.data),

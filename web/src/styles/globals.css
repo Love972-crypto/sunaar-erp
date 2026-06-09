@@ -1099,7 +1099,7 @@ a:hover { color: var(--gold); }
     filter: invert(0.25);
 }
 
-/* Numeric control inside report toolbar — mirrors the date field. */
+/* Numeric control inside the report toolbar — mirrors the date field. */
 .date-field input[type="number"] {
     background: rgba(255,255,255,0.6);
     border: 1px solid rgba(255,255,255,0.85);

@@ -210,9 +210,11 @@ SELECT
     p.cut_name                                              AS customer_name,
     p.cut_name,                                             -- legacy alias kept for back-compat
     p.rso_name,
-    /* Parsed RSO emp code from rso_name. Matches every common separator:
-       "Vipin-09" / "Vipin 09" / "Vipin,09" / "Vipin/09" / "Vipin_09". */
-    NULLIF((regexp_match(p.rso_name, '(?:[\s,/_\-]+|^)(\d+)\s*$'))[1], '')::INTEGER
+    /* Parsed RSO emp code from rso_name — canonical rule (matches utils/rso.js):
+       trailing digit run with ANY separator OR none ("Vipin-09"/"Vipin09"/
+       "Vipin$09"), else a leading digit run ("09-Vipin"). ::INTEGER drops
+       leading zeros so "007" = "7". */
+    NULLIF(COALESCE((regexp_match(p.rso_name, '(\d+)\s*$'))[1], (regexp_match(p.rso_name, '^\s*(\d+)'))[1]), '')::INTEGER
                                                             AS rso_emp_code,
     p.invoice_amt,
     p.app, p.cash, p.cc, p.cheque, p.cn, p.credit, p.neft, p.upi,
@@ -428,8 +430,9 @@ SELECT
     s.taxamount, s.totaldiscount,
     s.rsoname,                                              -- legacy alias kept for back-compat
     s.rsoname                              AS rso_name,
-    /* Parsed RSO emp code — same regex used in payments.v_collections. */
-    NULLIF((regexp_match(s.rsoname, '(?:[\s,/_\-]+|^)(\d+)\s*$'))[1], '')::INTEGER
+    /* Parsed RSO emp code — canonical rule (matches utils/rso.js): trailing
+       digit run with any/no separator, else leading digit run; ::INTEGER. */
+    NULLIF(COALESCE((regexp_match(s.rsoname, '(\d+)\s*$'))[1], (regexp_match(s.rsoname, '^\s*(\d+)'))[1]), '')::INTEGER
                                            AS rso_emp_code,
     s.vendorname,
     s.sourcename,

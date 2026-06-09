@@ -17,6 +17,7 @@ const run = async () => {
         'vendors-schema.sql',       // vendor module: accounts, products, orders, audit
         'targets-schema.sql',       // Target vs Achievement: schemes, heads, store/rso targets
         'collections-schema.sql',   // RSO collection pipeline (SP_RSO_Daily_Performance)
+        'kitty-schema.sql',         // Kitty saving-scheme pipeline (SP_RSO-Wise-New-AND-PreMatured-Reports_HO)
     ];
     for (const f of files) {
         const fullPath = path.join(__dirname, f);

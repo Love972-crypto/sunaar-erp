@@ -1285,14 +1285,16 @@ const SalesShowroomCadenceRow = ({ row, isOpen, onToggle, onOpenBranch }) => {
  *  expansion shows category mix + a CTA to the 13-month RSO profile. */
 const SalesRsoPulseRow = ({ row, isOpen, onToggle, onOpenRso }) => {
     const name = row?.name || '(UNASSIGNED)';
-    const detailId = `sales-rso-row-${name.replace(/[^a-z0-9]+/gi, '_')}-detail`;
+    const empCode = row?.emp_code || null;
+    const drillId = empCode || name;            // drill by emp code → merges all spellings/showrooms
+    const detailId = `sales-rso-row-${String(row?.key || name).replace(/[^a-z0-9]+/gi, '_')}-detail`;
     const value  = Number(row.value)  || 0;
     const bills  = Number(row.bills)  || 0;
     const pieces = Number(row.pieces) || 0;
     const clickable = name && name !== '(UNASSIGNED)';
-    /* Initials badge — first two letters of the first word so two RSOs
-     * named "Ram K." and "Ram S." still read distinctly. */
-    const badge = String(name).trim().split(/\s+/)[0].slice(0, 3).toUpperCase() || 'RSO';
+    /* Left chip = the EMP CODE (RSO's stable identity, shown separate from the
+     * name); falls back to name initials when there's no emp code. */
+    const badge = empCode || (String(name).trim().split(/\s+/)[0].slice(0, 3).toUpperCase() || 'RSO');
 
     return (
         <motion.article
@@ -1344,7 +1346,7 @@ const SalesRsoPulseRow = ({ row, isOpen, onToggle, onOpenRso }) => {
                                     <AppButton
                                         variant="secondary"
                                         size="sm"
-                                        onClick={() => onOpenRso?.(name)}
+                                        onClick={() => onOpenRso?.(drillId)}
                                     >
                                         Open 13-month RSO profile
                                     </AppButton>
@@ -2469,10 +2471,10 @@ export const SalesDashboard = () => {
                         >
                             {(rs.rows || []).map((r, i) => (
                                 <SalesRsoPulseRow
-                                    key={`${r.name || '_'}-${i}`}
+                                    key={r.key || `${r.name || '_'}-${i}`}
                                     row={r}
-                                    isOpen={!!openRsos[r.name || `__${i}`]}
-                                    onToggle={() => toggleRso(r.name || `__${i}`)}
+                                    isOpen={!!openRsos[r.key || `__${i}`]}
+                                    onToggle={() => toggleRso(r.key || `__${i}`)}
                                     onOpenRso={openRsoDetail}
                                 />
                             ))}

@@ -18,6 +18,7 @@
 import * as XLSX from 'xlsx';
 import { pool } from '../config/db.js';
 import { ensureSchema as ensureSalesSchema } from './salesStorage.service.js';
+import { parseRso } from '../utils/rso.js';
 
 /* ─── Constants ─────────────────────────────────────────────────────── */
 const CATEGORY_SLUGS = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
@@ -59,8 +60,8 @@ const branchScope = (user, startIdx, columnPrefix = '') => {
     if (user.role === 'user') {
         const emp = empDigits(user);
         if (!emp) return { sql: 'AND 1=0', params: [], nextIdx: startIdx };
-        sql += ` AND substring(${columnPrefix}rsoname from '([0-9]+)[[:space:]]*$') = $${idx}`;
-        params.push(emp);
+        sql += ` AND COALESCE(substring(${columnPrefix}rsoname from '([0-9]+)[[:space:]]*$'), substring(${columnPrefix}rsoname from '^[[:space:]]*([0-9]+)'))::int = $${idx}::int`;
+        params.push(Number(emp));
         idx += 1;
     }
     return { sql, params, nextIdx: idx };
@@ -1024,7 +1025,7 @@ export const branchTrendGrid = async ({ user, monthsBack = 12, from, to, cat = n
  *  recent branch (useful for RSO leaderboards). */
 const paginatedList = async ({
     user, from, to, cat = null,
-    groupExpr, displayName,
+    groupExpr, displayName, nameAgg = null,
     page = 1, perPage = 20, q = '', sortBy = 'value',
     searchExprs = [],
     includeCategoryMix = false,
@@ -1079,7 +1080,7 @@ const paginatedList = async ({
 
     const rowsRes = await pool.query(
         `SELECT ${groupExpr}                                         AS group_key,
-                ${displayName}                                       AS name,
+                ${nameAgg || displayName}                            AS name,
                 COUNT(*)::int                                        AS pieces,
                 COUNT(DISTINCT ss.invno)::int                        AS bills,
                 COALESCE(SUM(ss.finalsalepricewithtax), 0)::float    AS value,
@@ -1092,7 +1093,7 @@ const paginatedList = async ({
            FROM sales.transactions ss
       LEFT JOIN branches b ON b.id = ss._branch_id
           ${where}
-          GROUP BY ${groupExpr}, ${displayName}
+          GROUP BY ${nameAgg ? groupExpr : `${groupExpr}, ${displayName}`}
           ORDER BY ${orderClause}
           LIMIT $${idx} OFFSET $${idx + 1}`,
         [...args, perPage, offset],
@@ -1198,12 +1199,27 @@ const paginatedList = async ({
     };
 };
 
-export const rsoList = (args = {}) => paginatedList({
-    ...args,
-    groupExpr:   `COALESCE(NULLIF(TRIM(rsoname), ''), '(UNASSIGNED)')`,
-    displayName: `COALESCE(NULLIF(TRIM(rsoname), ''), '(UNASSIGNED)')`,
-    searchExprs: [`COALESCE(rsoname, '')`],
-});
+export const rsoList = async (args = {}) => {
+    /* Group by EMP CODE — merges an RSO's name spellings AND showrooms into
+       one row (owner rule: RSO performance follows the emp code, they move
+       showrooms). Falls back to the raw name when there's no emp code.
+       nameAgg = the most common raw spelling; we then split it into a clean
+       `name` + separate `emp_code` for display, and `key` ('E:<code>') drives
+       the drill-through. See ../utils/rso.js. */
+    const res = await paginatedList({
+        ...args,
+        groupExpr:   `COALESCE('E:' || NULLIF(COALESCE((regexp_match(rsoname, '(\\d+)\\s*$'))[1], (regexp_match(rsoname, '^\\s*(\\d+)'))[1]), ''), NULLIF(TRIM(rsoname), ''), '(UNASSIGNED)')`,
+        displayName: `COALESCE(NULLIF(TRIM(rsoname), ''), '(UNASSIGNED)')`,
+        nameAgg:     `COALESCE(mode() WITHIN GROUP (ORDER BY NULLIF(TRIM(rsoname), '')), '(UNASSIGNED)')`,
+        searchExprs: [`COALESCE(rsoname, '')`],
+    });
+    res.rows = res.rows.map((r) => {
+        const m = /^E:(\d+)$/.exec(r.key || '');
+        if (!m) return { ...r, emp_code: null };           // no emp code → leave raw name
+        return { ...r, name: parseRso(r.name).name || r.name, emp_code: m[1] };
+    });
+    return res;
+};
 
 export const branchList = (args = {}) => paginatedList({
     ...args,
@@ -1858,11 +1874,22 @@ export const rsoDetail = async ({ user, name, from, to } = {}) => {
     const range  = dateRangeBounds(from, to);
     const rsoTrim = String(name).trim();
 
-    /* WHERE for the selected range, scoped to this RSO name (case-insensitive). */
-    const baseParams = [range.from, range.to, rsoTrim];
+    /* Identity = EMP CODE (owner rule). Extract it from whatever the caller
+       passed — "153" / "E:153" / "AARZOO-153" — so the drill MERGES every
+       name spelling AND showroom for that person. No emp code in the value →
+       fall back to an exact-name match (unmergeable). */
+    const empCode = parseRso(rsoTrim).emp_code;
+    const empExpr = (col) => `NULLIF(COALESCE((regexp_match(${col}, '(\\d+)\\s*$'))[1], (regexp_match(${col}, '^\\s*(\\d+)'))[1]), '')::int`;
+    const rsoMatch = (col = 'rsoname') => empCode != null
+        ? `${empExpr(col)} = $3::int`
+        : `COALESCE(NULLIF(TRIM(${col}), ''), '(UNASSIGNED)') = $3`;
+    const rsoParam = empCode != null ? empCode : rsoTrim;
+
+    /* WHERE for the selected range, scoped to this RSO (emp code or name). */
+    const baseParams = [range.from, range.to, rsoParam];
     let idx = 4;
     let where = `WHERE sale_date >= $1 AND sale_date <= $2
-                 AND COALESCE(NULLIF(TRIM(rsoname), ''), '(UNASSIGNED)') = $3`;
+                 AND ${rsoMatch()}`;
     const bs = branchScope(user, idx);
     if (bs.sql) { where += ` ${bs.sql}`; idx = bs.nextIdx; }
     const params = [...baseParams, ...bs.params];
@@ -1903,14 +1930,14 @@ export const rsoDetail = async ({ user, name, from, to } = {}) => {
           FROM sales.transactions ss
      LEFT JOIN branches b ON b.id = ss._branch_id
          WHERE ss.sale_date >= $1 AND ss.sale_date <= $2
-           AND COALESCE(NULLIF(TRIM(ss.rsoname), ''), '(UNASSIGNED)') = $3
+           AND ${rsoMatch('ss.rsoname')}
            ${bs.sql.replace(/_branch_id/g, 'ss._branch_id')}
          GROUP BY ss._branch_id, b.code, ss.code, b.name
          ORDER BY value DESC
     `, params);
 
     /* 13-month trend + main-category mix per month for this RSO. */
-    const trendParams = [range.from, range.to, rsoTrim, ...bs.params];
+    const trendParams = [range.from, range.to, rsoParam, ...bs.params];
     const trendRes = await pool.query(`
         SELECT
             to_char(date_trunc('month', sale_date), 'YYYY-MM') AS month,
@@ -1920,7 +1947,7 @@ export const rsoDetail = async ({ user, name, from, to } = {}) => {
           FROM sales.transactions
          WHERE sale_date >= (DATE_TRUNC('month', $1::date) - INTERVAL '12 months')
            AND sale_date <= $2::date
-           AND COALESCE(NULLIF(TRIM(rsoname), ''), '(UNASSIGNED)') = $3
+           AND ${rsoMatch()}
            ${bs.sql}
          GROUP BY 1 ORDER BY 1
     `, trendParams);
@@ -1934,7 +1961,7 @@ export const rsoDetail = async ({ user, name, from, to } = {}) => {
           FROM sales.transactions
          WHERE sale_date >= (DATE_TRUNC('month', $1::date) - INTERVAL '12 months')
            AND sale_date <= $2::date
-           AND COALESCE(NULLIF(TRIM(rsoname), ''), '(UNASSIGNED)') = $3
+           AND ${rsoMatch()}
            ${bs.sql}
          GROUP BY 1, 2
     `, trendParams);
@@ -1958,14 +1985,17 @@ export const rsoDetail = async ({ user, name, from, to } = {}) => {
      * not range-bounded — gives a true "where are they now" answer even
      * if range filters slice them out). */
     const cbBs = branchScope(user, 2);
-    const cbParams = [rsoTrim, ...cbBs.params];
+    const cbMatch = empCode != null
+        ? `${empExpr('ss.rsoname')} = $1::int`
+        : `COALESCE(NULLIF(TRIM(ss.rsoname), ''), '(UNASSIGNED)') = $1`;
+    const cbParams = [rsoParam, ...cbBs.params];
     const cbRes = await pool.query(`
         SELECT COALESCE(b.code, ss.code, '—')   AS code,
                COALESCE(b.name, '')             AS name,
                ss.sale_date                     AS last_sale_date
           FROM sales.transactions ss
      LEFT JOIN branches b ON b.id = ss._branch_id
-         WHERE COALESCE(NULLIF(TRIM(ss.rsoname), ''), '(UNASSIGNED)') = $1
+         WHERE ${cbMatch}
          ${cbBs.sql ? cbBs.sql.replace(/_branch_id/g, 'ss._branch_id') : ''}
          ORDER BY ss.sale_date DESC
          LIMIT 1
@@ -2002,8 +2032,21 @@ export const rsoDetail = async ({ user, name, from, to } = {}) => {
         };
     });
 
+    /* Representative display name when drilled by emp code: the most common
+       raw spelling for that emp, stripped to the clean name. */
+    let displayName = rsoTrim;
+    if (empCode != null) {
+        const nmRes = await pool.query(
+            `SELECT mode() WITHIN GROUP (ORDER BY NULLIF(TRIM(rsoname), '')) AS nm
+               FROM sales.transactions WHERE ${empExpr('rsoname')} = $1::int`,
+            [empCode]);
+        const raw = nmRes.rows[0]?.nm;
+        if (raw) displayName = parseRso(raw).name || raw;
+    }
+
     return {
-        name: rsoTrim,
+        name: displayName,
+        emp_code: empCode ?? null,
         range,
         currentBranch,
         totals: {

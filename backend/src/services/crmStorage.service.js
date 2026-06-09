@@ -34,6 +34,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { pool } from '../config/db.js';
+import { parseRso as parseRsoCore } from '../utils/rso.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_SQL_PATH = path.join(__dirname, '..', '..', 'db', 'crm-schema.sql');
@@ -165,25 +166,12 @@ const yesNoToBool = (raw) => {
  *    "ADMIN"            "SHILPA"
  *
  *  Returns { name, emp_code, raw } — raw is the trimmed original. */
+/* Shared canonical parser (../utils/rso.js), wrapped to also keep the raw
+   trimmed string in crm's {name, emp_code, raw} contract. */
 const parseRso = (raw) => {
-    if (raw === null || raw === undefined) return { name: null, emp_code: null, raw: null };
-    const s = String(raw).trim();
-    if (!s) return { name: null, emp_code: null, raw: null };
-
-    /* Trailing numeric suffix preceded by any separator (most common). */
-    let m = s.match(/^(.+?)[\s,/_\-]+(\d+)\s*$/);
-    if (m) {
-        const name = m[1].trim();
-        return { name: name || null, emp_code: Number(m[2]), raw: s };
-    }
-    /* Leading numeric prefix followed by separator + name. */
-    m = s.match(/^(\d+)[\s,/_\-]+(.+)$/);
-    if (m) {
-        const name = m[2].trim();
-        return { name: name || null, emp_code: Number(m[1]), raw: s };
-    }
-    /* No emp code — just a name (e.g. "ADMIN"). */
-    return { name: s, emp_code: null, raw: s };
+    const core = parseRsoCore(raw);
+    const s = raw == null ? null : (String(raw).trim() || null);
+    return { ...core, raw: s };
 };
 
 /** Drop SP subtotal rows. BRANCH='Total' (case-insensitive) is the
