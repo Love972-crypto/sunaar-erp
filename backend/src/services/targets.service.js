@@ -294,11 +294,14 @@ export const getRsoSaved = async ({ month, user, scheme: schemeArg }) => {
 
     const salaries = [];
     for (const r of sal.rows) {
-        const branchId = empByKey.get(r.rso_key)?.branch_id ?? r.branch_id ?? null;
+        const emp = empByKey.get(r.rso_key);
+        const branchId = emp?.branch_id ?? r.branch_id ?? null;          // scoping branch (assigned ?? import)
         if (allow !== null && (branchId == null || !allow.includes(Number(branchId)))) continue;
-        const br = branchId != null ? branchById.get(Number(branchId)) : null;
-        salaries.push({ branch_id: branchId, branch_code: br?.code ?? null, branch_name: br?.name ?? null,
-            rso_key: r.rso_key, rso_name: empByKey.get(r.rso_key)?.full_name ?? r.rso_name, emp_code: r.emp_code, salary: r.salary });
+        // DISPLAY showroom = only the created user's assigned branch (Org→Users); "—" otherwise
+        const dispBr = emp?.branch_id != null ? branchById.get(Number(emp.branch_id)) : null;
+        salaries.push({ branch_id: branchId, branch_code: dispBr?.code ?? null, branch_name: dispBr?.name ?? null,
+            user_exists: !!emp,
+            rso_key: r.rso_key, rso_name: emp?.full_name ?? r.rso_name, emp_code: r.emp_code, salary: r.salary });
     }
     const kept = new Set(salaries.map((s) => s.rso_key));
     return { scheme, salaries, targets: tgt.rows.filter((t) => kept.has(t.rso_key)) };
@@ -1082,11 +1085,17 @@ export const getDashboard = async ({ month, user }) => {
         }
         return {
             branch_id: s.branch_id, branch_code: s.branch_code, branch_name: s.branch_name,
+            user_exists: s.user_exists,
             rso_key: s.rso_key, rso_name: s.rso_name, emp_code: s.emp_code,
             salary: Number(s.salary), heads,
         };
     });
 
+    /* Manager / branch_manager → only salespeople ADDED as users (with a
+       showroom assigned). Admin sees everyone (they do the adding). */
+    if (!seesAllBranches(user)) {
+        rsoRows = rsoRows.filter((r) => r.user_exists);
+    }
     /* 'user' role → only their own RSO line (match by emp code). */
     if (user?.role === 'user') {
         const myKey = keyFromEmpCode(user.emp_code);
