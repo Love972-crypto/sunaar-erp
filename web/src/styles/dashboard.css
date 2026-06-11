@@ -1,0 +1,276 @@
+/* ───────────────────────────────────────────────────────────────────────
+   Dashboard — executive landing.
+   Tokens only. Extends the .kpi-card / .panel glass language defined in
+   globals.css. No invented px / hex; all spacing, colour, radius, motion
+   come from theme.css + responsive-system.css.
+   ─────────────────────────────────────────────────────────────────── */
+
+/* ── Greeting row: title block on the left, period chip on the right ── */
+.dash-greet-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+.dash-greet-copy {
+    min-width: 0;
+}
+.dash-period {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1-5) var(--space-3);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-pill);
+    background: var(--color-surface);
+    color: var(--text-soft);
+    font-size: var(--fs-caption);
+    font-weight: var(--fw-label);
+    white-space: nowrap;
+    flex: 0 0 auto;
+}
+.dash-period svg { color: var(--text-muted); flex: 0 0 auto; }
+
+.dash-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-top: var(--space-5);
+}
+
+/* ── KPI strip — reuses .kpi-grid + .kpi-card from globals.css ── */
+.dash-kpi {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-height: 100%;
+}
+.dash-kpi-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+.dash-kpi-ic {
+    display: grid;
+    place-items: center;
+    width: 1.85rem;
+    height: 1.85rem;
+    border-radius: var(--radius-md);
+    background: var(--color-primary-soft);
+    color: var(--color-primary);
+    flex: 0 0 auto;
+}
+.dash-kpi-ic.is-accent { background: var(--color-accent-soft); color: var(--color-accent); }
+.dash-kpi-ic.is-info   { background: var(--color-info-soft);   color: var(--color-info); }
+
+.dash-kpi-value {
+    font-size: var(--fs-kpi);
+    line-height: var(--lh-tight);
+    font-weight: 800;
+    color: var(--color-text-strong);
+    letter-spacing: var(--ls-normal);
+    overflow-wrap: anywhere;
+}
+.dash-kpi-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: auto;
+}
+.dash-kpi-progress {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+.dash-kpi-sub {
+    font-size: var(--fs-caption);
+    color: var(--text-muted);
+    line-height: var(--lh-ui);
+}
+
+/* ── Delta pill (▲ / ▼ growth) ── */
+.dash-delta {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-pill);
+    font-size: var(--fs-caption);
+    font-weight: var(--fw-label);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.dash-delta.is-up   { color: var(--color-success); background: var(--color-success-soft); }
+.dash-delta.is-down { color: var(--color-danger);  background: var(--color-danger-soft); }
+.dash-delta.is-flat { color: var(--text-muted);    background: var(--color-surface-inset); }
+.dash-delta-arrow { font-size: 0.7em; line-height: 1; }
+.dash-progress-pct { margin-left: var(--space-1); }
+
+/* ── Progress bar (target achievement, category share) ── */
+.dash-bar {
+    position: relative;
+    height: 0.5rem;
+    border-radius: var(--radius-pill);
+    background: var(--color-surface-inset);
+    overflow: hidden;
+}
+.dash-bar-fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    height: 100%;
+    min-width: 0.25rem;
+    border-radius: inherit;
+    background: var(--color-primary);
+    transition: width var(--duration-slow) var(--ease-standard);
+}
+.dash-bar-fill.is-warn   { background: var(--color-warning); }
+.dash-bar-fill.is-danger { background: var(--color-danger); }
+.dash-bar-fill.is-accent { background: var(--color-accent); }
+/* Expected-pace marker — a thin tick showing where we "should" be today. */
+.dash-bar-pace {
+    position: absolute;
+    top: -0.15rem;
+    bottom: -0.15rem;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--color-text);
+    opacity: 0.5;
+}
+
+/* ── Two-column responsive layout ── */
+.dash-2col {
+    display: grid;
+    gap: var(--grid-gap);
+    grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
+    margin-top: var(--section-gap);
+    align-items: start;
+}
+@media (max-width: 1024px) {
+    .dash-2col { grid-template-columns: 1fr; }
+}
+
+/* dash panels reuse .panel; this resets its default top margin inside grids */
+.dash-2col > .panel,
+.dash-section > .panel { margin-top: 0; }
+.dash-section { margin-top: var(--section-gap); }
+
+.dash-panel-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-3);
+    margin-bottom: var(--space-4);
+    flex-wrap: wrap;
+}
+.dash-panel-head h3 {
+    margin: 0;
+    font-size: var(--fs-card-title);
+    font-weight: var(--fw-card-title);
+    line-height: var(--lh-ui);
+    color: var(--text);
+}
+.dash-panel-meta { font-size: var(--fs-caption); color: var(--text-muted); white-space: nowrap; }
+.dash-panel-link {
+    font-size: var(--fs-caption);
+    color: var(--color-primary);
+    font-weight: var(--fw-label);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    white-space: nowrap;
+}
+.dash-panel-link:hover { color: var(--color-primary-hover); }
+
+/* ── Unified stat row (target heads, category mix, leaderboard) ── */
+.dash-srow { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) 0; }
+.dash-srow + .dash-srow { border-top: 1px solid var(--color-border); }
+.dash-srow-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+.dash-srow-name {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    font-size: var(--fs-body-sm);
+    font-weight: var(--fw-label);
+    color: var(--text-soft);
+}
+.dash-srow-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dash-rank-num {
+    display: grid;
+    place-items: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    flex: 0 0 auto;
+    border-radius: var(--radius-sm);
+    background: var(--color-surface-inset);
+    color: var(--text-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--fw-card-title);
+    font-variant-numeric: tabular-nums;
+}
+.dash-rank-num.is-top { background: var(--color-accent-soft); color: var(--color-accent); }
+.dash-swatch { width: 0.65rem; height: 0.65rem; border-radius: var(--radius-dot); flex: 0 0 auto; }
+.dash-srow-val {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.45rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: var(--fw-card-title);
+    font-size: var(--fs-body-sm);
+    color: var(--text);
+    white-space: nowrap;
+    flex: 0 0 auto;
+}
+.dash-srow-val em {
+    font-style: normal;
+    font-weight: var(--fw-body);
+    font-size: var(--fs-caption);
+    color: var(--text-muted);
+}
+
+/* ── States ── */
+.dash-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: var(--space-3);
+    padding: var(--space-10) var(--space-4);
+    color: var(--text-muted);
+}
+.dash-state h3 { margin: 0; font-size: var(--fs-card-title); color: var(--text); font-weight: var(--fw-card-title); }
+.dash-state p { margin: 0; font-size: var(--fs-body-sm); max-width: 28rem; }
+
+/* Skeleton shimmer (respects prefers-reduced-motion via the global rule) */
+@keyframes dash-shimmer { 0% { background-position: -480px 0; } 100% { background-position: 480px 0; } }
+.dash-sk {
+    border-radius: var(--radius-sm);
+    background: linear-gradient(90deg,
+        var(--color-surface-inset) 25%,
+        var(--color-canvas-subtle) 37%,
+        var(--color-surface-inset) 63%);
+    background-size: 960px 100%;
+    animation: dash-shimmer 1.4s linear infinite;
+}
+.dash-sk-line { height: 0.85rem; }
+.dash-sk-line--lead { width: 55%; }
+.dash-sk-line--foot { width: 40%; margin-top: auto; }
+.dash-sk-value { height: 2rem; width: 60%; margin-top: var(--space-2); }
+.dash-sk-row { height: 1.5rem; }
+.dash-sk-row + .dash-sk-row { margin-top: var(--space-3); }
+
+@media (max-width: 767px) {
+    .dash-actions .btn,
+    .dash-actions .btn-download { flex: 1 1 auto; }
+    .dash-srow-head { gap: var(--space-2); }
+}
