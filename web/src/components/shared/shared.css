@@ -6672,16 +6672,17 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     min-width: 0;
     min-height: calc(var(--control-height-lg) * 3.35);
     padding: var(--card-pad);
-    color: var(--text-inv);
-    background:
-        radial-gradient(80% 80% at 100% 0%, color-mix(in srgb, var(--text-inv) 22%, transparent), transparent 58%),
-        linear-gradient(135deg,
-            color-mix(in srgb, var(--sales-kpi-accent) 88%, var(--ink)),
-            color-mix(in srgb, var(--sales-kpi-accent) 56%, var(--ink))
-        );
-    border: var(--app-border-width) solid color-mix(in srgb, var(--text-inv) 24%, var(--sales-kpi-accent));
+    /* Restrained glass body (matches the rest of the app). The accent
+       colour is used ONLY as a top hairline + a faint watermark icon —
+       never as the card fill. For the pulse cards the accent is set
+       inline by growth direction, so the hairline doubles as a signal
+       (red = down vs comparison, green = up). */
+    color: var(--text);
+    background: linear-gradient(180deg, var(--glass-fill-strong), var(--glass-fill));
+    border: 1px solid var(--glass-border);
+    border-top: 3px solid var(--sales-kpi-accent);
     border-radius: var(--r-card);
-    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-inv) 24%, transparent), var(--shadow-card);
+    box-shadow: inset 0 1px 0 var(--glass-rim-top), var(--shadow-card);
     overflow: hidden;
 }
 
@@ -6693,18 +6694,10 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
 .sales-page .kpi-grid > .kpi-card:nth-child(6) { --sales-kpi-accent: color-mix(in srgb, var(--emerald) 76%, var(--sapphire)); }
 
 .sales-page .kpi-card .label,
-.sales-page .kpi-card .value,
-.sales-page .kpi-card .hint,
-.sales-page .kpi-card p,
-.sales-page .kpi-card span {
-    color: inherit !important;
-}
-
-.sales-page .kpi-card .label,
 .sales-page .kpi-card .hint {
     min-width: 0;
     line-height: var(--lh-ui);
-    opacity: 0.82;
+    color: var(--text-muted);
 }
 
 .sales-page .kpi-card .value {
@@ -6712,10 +6705,7 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     line-height: var(--lh-title);
     overflow-wrap: anywhere;
     font-variant-numeric: tabular-nums;
-}
-
-.sales-page .kpi-card .value {
-    color: var(--text-inv) !important;
+    color: var(--text-strong);
     font-size: var(--fs-kpi);
 }
 
@@ -6729,8 +6719,8 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     justify-content: center;
     width: calc(var(--control-height-lg) * 1.35);
     height: calc(var(--control-height-lg) * 1.35);
-    color: var(--text-inv);
-    opacity: 0.2;
+    color: var(--sales-kpi-accent);
+    opacity: 0.12;
     transform: translateY(-50%);
     pointer-events: none;
 }
@@ -6816,7 +6806,6 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
 .sales-page .kpi-card .sales-category-text {
     justify-content: start;
     padding-top: var(--space-2);
-    color: color-mix(in srgb, var(--text-inv) 78%, transparent) !important;
 }
 
 .sales-page .kpi-card .sales-category-text__item {
@@ -6827,18 +6816,8 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     border-radius: 0;
 }
 
-.sales-page .kpi-card .sales-category-text__metrics,
-.sales-page .kpi-card .sales-category-text__metrics b {
-    color: color-mix(in srgb, var(--text-inv) 76%, transparent) !important;
-}
-
-.sales-page .kpi-card .sales-category-text__name,
-.sales-page .kpi-card .sales-category-text__metrics strong {
-    color: var(--text-inv) !important;
-}
-
-.sales-page .kpi-card .sales-category-text__metrics em {
-    color: color-mix(in srgb, var(--text-inv) 42%, transparent) !important;
+.sales-page .kpi-card .sales-category-text__name {
+    color: var(--text);
 }
 
 .sales-page .sales-category-legend {
@@ -10634,5 +10613,248 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     .kpi-filter-strip .kpi-card--clickable .hint  { display: none; }
     .kpi-filter-strip .kpi-card--clickable .sales-kpi-icon {
         width: 28px; height: 28px; right: 10px;
+    }
+}
+
+/* Phase 1 shared component guardrails: one state, one date field, one dropdown projection. */
+.app-state {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--app-space-4);
+    min-height: calc(var(--app-control-lg) * 3);
+    padding: var(--app-space-5);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-md);
+    background: var(--glass-fill-strong);
+    box-shadow: var(--shadow-card);
+    color: var(--text);
+}
+
+.app-state--compact {
+    min-height: calc(var(--app-control-lg) * 2);
+    padding: var(--app-space-4);
+}
+
+.app-state__icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--app-control-sm);
+    height: var(--app-control-sm);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-md);
+    background: var(--glass-fill-soft);
+    color: var(--text-muted);
+}
+
+.app-state--error .app-state__icon {
+    border-color: var(--color-danger);
+    color: var(--color-danger);
+}
+
+.app-state__body {
+    min-width: 0;
+}
+
+.app-state__body h3,
+.app-state__body p {
+    margin: 0;
+}
+
+.app-state__body h3 {
+    color: var(--text);
+    font-size: var(--app-font-md);
+    font-weight: var(--fw-card-title);
+    line-height: var(--lh-ui);
+    letter-spacing: 0;
+}
+
+.app-state__body p {
+    margin-top: var(--app-space-1);
+    color: var(--text-muted);
+    font-size: var(--app-font-sm);
+    line-height: var(--lh-body);
+    overflow-wrap: anywhere;
+}
+
+.app-state__actions {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--app-space-2);
+}
+
+.date-display-field {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.date-display-label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--app-space-1);
+}
+
+.date-display-input-wrap {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+    min-height: var(--app-control-lg);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--app-space-3);
+    padding: 0 var(--app-space-4);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-md);
+    background: var(--color-surface);
+    box-shadow: inset 0 1rem 2rem var(--glass-fill-soft);
+    color: var(--text);
+    cursor: pointer;
+    outline: 0;
+    overflow: hidden;
+}
+
+.date-display-input-wrap:hover {
+    border-color: var(--color-border-strong);
+}
+
+.date-display-input-wrap:focus-visible {
+    border-color: var(--color-focus);
+    box-shadow: 0 0 0 4px var(--color-focus-ring);
+}
+
+.date-display-input-wrap strong {
+    min-width: 0;
+    color: var(--text);
+    font-family: var(--font);
+    font-size: var(--app-font-md);
+    font-weight: var(--fw-body);
+    line-height: var(--lh-ui);
+    letter-spacing: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.date-display-input-wrap input[type="date"] {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    opacity: 0;
+    pointer-events: none;
+    color-scheme: light;
+}
+
+.date-display-field:has(input:disabled) {
+    opacity: 0.68;
+}
+
+.date-display-field:has(input:disabled) .date-display-input-wrap {
+    cursor: not-allowed;
+    background: var(--color-surface-inset);
+}
+
+.ss {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.ss-trigger {
+    min-height: var(--app-control-lg);
+    padding: 0 var(--app-space-4);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-md);
+    background: var(--color-surface);
+    box-shadow: inset 0 1rem 2rem var(--glass-fill-soft);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: var(--app-font-md);
+    font-weight: var(--fw-button);
+    line-height: var(--lh-ui);
+    letter-spacing: 0;
+}
+
+.ss.is-open .ss-trigger,
+.ss-trigger:focus-visible {
+    border-color: var(--color-focus);
+    box-shadow: 0 0 0 4px var(--color-focus-ring);
+}
+
+.ss-panel {
+    top: calc(100% + var(--app-space-2)) !important;
+    left: 0 !important;
+    right: auto !important;
+    width: max(100%, calc(var(--app-control-lg) * 5));
+    max-width: calc(100vw - (var(--page-pad-x) * 2));
+    max-height: var(--ss-panel-max-height, min(60dvh, calc(var(--app-control-lg) * 8))) !important;
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-md);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-pop);
+    z-index: var(--z-dropdown) !important;
+    overflow: hidden;
+}
+
+.ss.ss-align-right .ss-panel {
+    left: auto !important;
+    right: 0 !important;
+}
+
+.ss.ss-flip-up .ss-panel {
+    top: auto !important;
+    bottom: calc(100% + var(--app-space-2)) !important;
+}
+
+.app-pagination__dropdown .ss.ss-flip-up .ss-panel,
+.entity-toolbar .ss.ss-flip-up .ss-panel,
+.dt-toolbar .ss.ss-flip-up .ss-panel,
+.dt-tools-desktop .ss.ss-flip-up .ss-panel,
+.report-controls .ss.ss-flip-up .ss-panel,
+.sales-range-controls .ss.ss-flip-up .ss-panel {
+    top: auto !important;
+    bottom: calc(100% + var(--app-space-2)) !important;
+}
+
+.ss-search,
+.ss-multi-foot {
+    background: var(--color-surface);
+    border-color: var(--line);
+}
+
+.ss-list {
+    max-height: inherit;
+}
+
+.ss-val,
+.ss-placeholder,
+.ss-opt-label,
+.ss-opt-hint {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+@media (max-width: 767px) {
+    .app-state {
+        grid-template-columns: auto minmax(0, 1fr);
+        align-items: flex-start;
+    }
+
+    .app-state__actions {
+        grid-column: 1 / -1;
+        justify-content: flex-start;
+    }
+
+    .ss-panel,
+    .ss.ss-align-right .ss-panel {
+        left: 0 !important;
+        right: 0 !important;
+        width: 100% !important;
+        min-width: 100% !important;
+        max-width: 100% !important;
     }
 }

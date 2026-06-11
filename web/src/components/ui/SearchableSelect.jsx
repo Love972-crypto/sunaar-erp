@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IconChevD, IconSearch, IconX, IconCheck } from './Icons.jsx';
 
 /**
@@ -23,9 +23,13 @@ export const SearchableSelect = ({
     const [q, setQ]                 = useState('');
     const [highlight, setHighlight] = useState(0);
     const [flipUp, setFlipUp]       = useState(false);
+    const [alignRight, setAlignRight] = useState(false);
+    const [panelMaxHeight, setPanelMaxHeight] = useState('');
     const wrapRef  = useRef(null);
     const inputRef = useRef(null);
     const listRef  = useRef(null);
+    const selectId = useId().replace(/:/g, '');
+    const listboxId = `${selectId}-listbox`;
 
     const arrVal       = multi ? (Array.isArray(value) ? value : []) : null;
     const arrValSet    = useMemo(() => new Set(arrVal || []), [arrVal]);
@@ -123,7 +127,18 @@ export const SearchableSelect = ({
             if (!rect) return;
             const spaceBelow = window.innerHeight - rect.bottom;
             const spaceAbove = rect.top;
-            setFlipUp(spaceBelow < 260 && spaceAbove > spaceBelow);
+            const viewportWidth = window.innerWidth || document.documentElement.clientWidth;
+            const gutter = 16;
+            const panelWidth = Math.max(rect.width, 240);
+            const nextFlipUp = spaceBelow < 260 && spaceAbove > spaceBelow;
+            const availableHeight = nextFlipUp ? spaceAbove : spaceBelow;
+
+            setFlipUp(nextFlipUp);
+            setAlignRight(
+                rect.left + panelWidth > viewportWidth - gutter &&
+                rect.right - panelWidth >= gutter,
+            );
+            setPanelMaxHeight(`${Math.max(160, Math.min(430, availableHeight - 12))}px`);
         };
 
         updatePlacement();
@@ -160,18 +175,22 @@ export const SearchableSelect = ({
 
     const hasSelection = multi ? selectedCount > 0 : !!single;
 
-    const highlightedOptId = open && filtered[highlight] ? `ss-opt-${String(filtered[highlight].value)}` : undefined;
+    const highlightedOptId = open && filtered[highlight] ? `${selectId}-opt-${highlight}` : undefined;
+    const rootStyle = panelMaxHeight ? { '--ss-panel-max-height': panelMaxHeight } : undefined;
 
     return (
-        <div className={`ss ${multi ? 'is-multi' : ''} ${open ? 'is-open' : ''} ${flipUp ? 'ss-flip-up' : ''} ${disabled ? 'is-disabled' : ''} ${error ? 'is-err' : ''} ${searchable ? '' : 'ss-no-search'}`}
-             ref={wrapRef}>
+        <div
+            className={`ss ${multi ? 'is-multi' : ''} ${open ? 'is-open' : ''} ${flipUp ? 'ss-flip-up' : ''} ${alignRight ? 'ss-align-right' : ''} ${disabled ? 'is-disabled' : ''} ${error ? 'is-err' : ''} ${searchable ? '' : 'ss-no-search'}`}
+            ref={wrapRef}
+            style={rootStyle}
+        >
             <button type="button" className="ss-trigger"
                     onClick={() => !disabled && setOpen((o) => !o)}
                     disabled={disabled}
                     role="combobox"
                     aria-expanded={open}
                     aria-haspopup="listbox"
-                    aria-controls="ss-listbox"
+                    aria-controls={listboxId}
                     aria-label={`Select option${hasSelection ? ` (${multi ? selectedCount + ' selected' : single?.label || 'selected'})` : ''}`}
                     aria-activedescendant={highlightedOptId}>
                 {multi ? (
@@ -189,6 +208,12 @@ export const SearchableSelect = ({
                 {allowClear && hasSelection && !disabled && (
                     <span className="ss-clear" onClick={clearAll}
                           role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                              if (e.key !== 'Enter' && e.key !== ' ') return;
+                              e.preventDefault();
+                              clearAll(e);
+                          }}
                           title={multi ? 'Clear all' : 'Clear'}>
                         <IconX size={12}/>
                     </span>
@@ -254,13 +279,13 @@ export const SearchableSelect = ({
                         </div>
                     )}
 
-                    <ul className="ss-list" ref={listRef} role="listbox" id="ss-listbox">
+                    <ul className="ss-list" ref={listRef} role="listbox" id={listboxId}>
                         {filtered.length === 0 && <li className="ss-empty">No matches.</li>}
                         {filtered.map((o, i) => {
                             const sel = multi ? arrValSet.has(o.value) : (o.value === value);
                             return (
                                 <li key={`${i}-${o.value}`}
-                                    id={`ss-opt-${String(o.value)}`}
+                                    id={`${selectId}-opt-${i}`}
                                     role="option"
                                     aria-selected={sel}
                                     data-idx={i}

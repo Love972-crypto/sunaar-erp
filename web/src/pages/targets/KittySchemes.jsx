@@ -3,7 +3,7 @@ import { useSearchParams, Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { kittyApi } from '../../api/kitty.js';
-import { PageContainer, AppButton } from '../../components/shared/index.js';
+import { PageContainer, AppButton, AppDatePicker } from '../../components/shared/index.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { prettyMonth } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
@@ -106,8 +106,7 @@ export default function KittySchemes() {
     return (
         <PageContainer>
             <div className="tva-toolbar">
-                <input type="month" className="tva-input" style={{ width: 'auto' }} value={month} max={currentMonth()}
-                    onChange={(e) => setParams({ month: e.target.value || currentMonth() })} aria-label="Select month" />
+                <AppDatePicker type="month" value={month} max={currentMonth()} onChange={(v) => setParams({ month: v || currentMonth() })} />
                 {lastSync && <span className="tva-status tva-status--locked">Synced · {fmtTs(lastSync.started_at)}</span>}
                 <span className="tva-toolbar__spacer" />
                 <Link to={`/targets?month=${month}`}><AppButton variant="ghost" size="sm">Dashboard</AppButton></Link>
@@ -169,11 +168,9 @@ export default function KittySchemes() {
                         <div className="tva-card__head">
                             <h2 className="tva-card__title">Sync history</h2>
                             <div className="tva-card__actions">
-                                <input type="month" className="tva-input tva-input--sm" value={bfFrom} max={currentMonth()}
-                                    onChange={(e) => setBfFrom(e.target.value)} aria-label="Backfill from" />
+                                <AppDatePicker type="month" value={bfFrom} max={currentMonth()} onChange={setBfFrom} />
                                 <span className="tva-resolved">→</span>
-                                <input type="month" className="tva-input tva-input--sm" value={bfTo} max={currentMonth()}
-                                    onChange={(e) => setBfTo(e.target.value)} aria-label="Backfill to" />
+                                <AppDatePicker type="month" value={bfTo} max={currentMonth()} onChange={setBfTo} />
                                 <AppButton variant="ghost" size="sm" onClick={onBackfill}>Run backfill</AppButton>
                             </div>
                         </div>

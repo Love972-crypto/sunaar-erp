@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 
 import { targetsApi } from '../../api/targets.js';
-import { PageContainer, AppButton, AppPagination } from '../../components/shared/index.js';
+import { PageContainer, AppButton, AppPagination, AppDatePicker } from '../../components/shared/index.js';
 import { IconChevR, IconChevD } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -216,8 +216,7 @@ export default function TargetDashboard() {
     return (
         <PageContainer>
             <div className="tva-toolbar">
-                <input type="month" className="tva-input" style={{ width: 'auto' }}
-                    value={month} max={currentMonth()} onChange={(e) => setMonth(e.target.value)} aria-label="Select month" />
+                <AppDatePicker type="month" value={month} max={currentMonth()} onChange={setMonth} />
                 {scheme && (
                     <span className={`tva-status tva-status--${scheme.status}`}>
                         {scheme.status === 'locked' ? 'Locked' : 'Draft'} · {prettyMonth(month)}

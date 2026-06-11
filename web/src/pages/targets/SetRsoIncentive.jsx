@@ -3,7 +3,7 @@ import { useSearchParams, Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { targetsApi, downloadBlob } from '../../api/targets.js';
-import { PageContainer, AppButton } from '../../components/shared/index.js';
+import { PageContainer, AppButton, AppDatePicker } from '../../components/shared/index.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { prettyMonth } from '../../utils/numberFormat.js';
@@ -144,8 +144,7 @@ export default function SetRsoIncentive() {
     return (
         <PageContainer>
             <div className="tva-toolbar">
-                <input type="month" className="tva-input" style={{ width: 'auto' }} value={month} max={currentMonth()}
-                    onChange={(e) => setParams({ month: e.target.value || currentMonth() })} aria-label="Select month" />
+                <AppDatePicker type="month" value={month} max={currentMonth()} onChange={(v) => setParams({ month: v || currentMonth() })} />
                 {scheme && <span className={`tva-status tva-status--${scheme.status}`}>{isLocked ? 'Locked' : 'Draft'} · {prettyMonth(month)}</span>}
                 {source !== 'saved' && <span className="tva-status tva-status--draft">{source === 'last_month' ? 'from last month' : 'template'}</span>}
                 <span className="tva-toolbar__spacer" />

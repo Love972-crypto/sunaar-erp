@@ -1,9 +1,19 @@
-import { useRef } from 'react';
+import { useId, useRef } from 'react';
 import { IconCalendar } from './Icons.jsx';
-import { prettyDate } from '../../utils/numberFormat.js';
+import { prettyDate, prettyMonth } from '../../utils/numberFormat.js';
 
-export const DateDisplayField = ({ label, value, onChange, className = '', min, max, disabled = false }) => {
+/* Standard date field used app-wide (via AppDatePicker / SalesDateField).
+   Renders a consistently-formatted display box ("01-Jun-2026" for days,
+   "Jun 2026" for months) backed by a hidden native picker — so every date
+   control looks identical regardless of page or browser locale.
+   `type` is 'date' (default) or 'month'. */
+export const DateDisplayField = ({ label, value, onChange, className = '', min, max, disabled = false, type = 'date' }) => {
     const inputRef = useRef(null);
+    const reactId = useId().replace(/:/g, '');
+    const inputId = `date-${reactId}`;
+    const labelId = label ? `${inputId}-label` : undefined;
+    const valueId = `${inputId}-value`;
+    const displayValue = type === 'month' ? prettyMonth(value) : prettyDate(value);
 
     const openPicker = () => {
         if (disabled) return;
@@ -35,26 +45,29 @@ export const DateDisplayField = ({ label, value, onChange, className = '', min, 
 
     return (
         <label className={`date-field date-display-field ${label ? '' : 'no-label'} ${className}`.trim()}>
-            {label && <span><IconCalendar size={11}/> &nbsp;{label}</span>}
+            {label && <span id={labelId} className="date-display-label"><IconCalendar size={11}/> &nbsp;{label}</span>}
             <div
                 className="date-display-input-wrap"
                 role="button"
+                aria-haspopup="dialog"
                 tabIndex={disabled ? -1 : 0}
                 onPointerDown={onWrapperPointerDown}
                 onKeyDown={onWrapperKeyDown}
-                aria-label={`${label}: ${prettyDate(value)}`}
+                aria-label={label ? undefined : `${type === 'month' ? 'Month' : 'Date'}: ${displayValue}`}
+                aria-labelledby={labelId ? `${labelId} ${valueId}` : undefined}
                 aria-disabled={disabled}
             >
-                <strong>{prettyDate(value)}</strong>
+                <strong id={valueId}>{displayValue}</strong>
                 <input
+                    id={inputId}
                     ref={inputRef}
-                    type="date"
+                    type={type}
                     value={value || ''}
                     min={min}
                     max={max}
                     disabled={disabled}
                     onChange={(e) => onChange?.(e.target.value)}
-                    aria-label={label}
+                    aria-label={label || (type === 'month' ? 'Month' : 'Date')}
                     tabIndex={-1}
                 />
             </div>

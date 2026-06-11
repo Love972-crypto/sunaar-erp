@@ -259,7 +259,7 @@ export const ProductActivityTimeline = ({
                             icon={<IconRefresh size={13} />}
                             onClick={() => load()}
                         >
-                            Try again
+                            Retry
                         </AppButton>
                     )}
                 />

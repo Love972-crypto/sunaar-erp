@@ -1,5 +1,5 @@
 import { DataTable } from '../ui/DataTable.jsx';
-import { AppButton } from './AppButton.jsx';
+import { AppState } from './AppState.jsx';
 
 export const AppDataTable = ({
     error,
@@ -11,13 +11,15 @@ export const AppDataTable = ({
 }) => {
     if (error) {
         return (
-            <section className={['app-table-state', className].filter(Boolean).join(' ')} data-min-rows={minRows}>
-                <div>
-                    <h3>Unable to load records</h3>
-                    <p>{typeof error === 'string' ? error : 'Please try again.'}</p>
-                </div>
-                {onRetry && <AppButton variant="secondary" size="sm" onClick={onRetry}>{retryLabel}</AppButton>}
-            </section>
+            <AppState
+                status="error"
+                title="Unable to load records"
+                hint={typeof error === 'string' ? error : 'Please try again.'}
+                onRetry={onRetry}
+                retryLabel={retryLabel}
+                className={['app-table-state', className].filter(Boolean).join(' ')}
+                data-min-rows={minRows}
+            />
         );
     }
 

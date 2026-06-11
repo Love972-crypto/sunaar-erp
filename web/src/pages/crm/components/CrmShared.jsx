@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion';
 
-import { AnimatedRupee, AppButton } from '../../../components/shared/index.js';
+import { AnimatedRupee, AppButton, AppState } from '../../../components/shared/index.js';
 import { SalesDateField } from '../../../components/sales/SalesDateField.jsx';
 import { IconChevD, IconRotate } from '../../../components/ui/Icons.jsx';
 import {
@@ -238,17 +238,14 @@ export const CrmRows = ({ children, nested = false }) => (
 );
 
 export const CrmErrorBanner = ({ message, onRetry }) => (
-    <div className="crm-error-banner" role="alert">
-        <div>
-            <strong>Something went wrong</strong>
-            <span>{message || 'Could not load CRM data.'}</span>
-        </div>
-        {onRetry && (
-            <AppButton variant="secondary" size="sm" onClick={onRetry}>
-                Try again
-            </AppButton>
-        )}
-    </div>
+    <AppState
+        status="error"
+        title="Something went wrong"
+        hint={message || 'Could not load CRM data.'}
+        onRetry={onRetry}
+        compact
+        className="crm-error-banner"
+    />
 );
 
 export const CrmEmptyState = ({ children }) => (

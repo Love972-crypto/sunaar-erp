@@ -6,7 +6,7 @@ import {
     IconPlay, IconStop, IconRefresh, IconRotate,
 } from '../components/ui/Icons.jsx';
 import { Pagination } from '../components/ui/Pagination.jsx';
-import { DateDisplayField } from '../components/ui/DateDisplayField.jsx';
+import { AppButton, AppDatePicker } from '../components/shared/index.js';
 import { cleanUiText, getApiErrorMessage } from '../utils/errorText.js';
 import { prettyDate } from '../utils/numberFormat.js';
 
@@ -193,8 +193,8 @@ export const Reports = () => {
                             <div className="report-controls">
                                 {active.needsDates && (
                                     <>
-                                        <DateDisplayField label="From" value={from} onChange={setFrom} disabled={busy} />
-                                        <DateDisplayField label="To" value={to} onChange={setTo} disabled={busy} />
+                                        <AppDatePicker label="From" value={from} onChange={setFrom} disabled={busy} />
+                                        <AppDatePicker label="To" value={to} onChange={setTo} disabled={busy} />
                                     </>
                                 )}
                                 {active.needsPrematuredInstNo && (
@@ -215,24 +215,33 @@ export const Reports = () => {
                                     </label>
                                 )}
                                 {active.cached && !busy && (
-                                    <button className="btn btn-ghost"
-                                            onClick={() => onRun({ fresh: true })}
-                                            style={{ padding: '10px 16px', fontSize: 11 }}>
-                                        <IconRefresh size={13}/> Refresh
-                                    </button>
+                                    <AppButton
+                                        variant="ghost"
+                                        size="sm"
+                                        icon={<IconRefresh size={13} />}
+                                        onClick={() => onRun({ fresh: true })}
+                                    >
+                                        Refresh
+                                    </AppButton>
                                 )}
                                 {!busy ? (
-                                    <button className="btn btn-primary"
-                                            onClick={() => onRun()}
-                                            style={{ padding: '12px 22px', fontSize: 12 }}>
-                                        <IconPlay /> Run report
-                                    </button>
+                                    <AppButton
+                                        variant="primary"
+                                        size="md"
+                                        icon={<IconPlay size={13} />}
+                                        onClick={() => onRun()}
+                                    >
+                                        Run report
+                                    </AppButton>
                                 ) : (
-                                    <button className="btn btn-ghost"
-                                            onClick={onCancel}
-                                            style={{ padding: '12px 22px', fontSize: 12 }}>
-                                        <IconStop /> Cancel
-                                    </button>
+                                    <AppButton
+                                        variant="ghost"
+                                        size="md"
+                                        icon={<IconStop size={13} />}
+                                        onClick={onCancel}
+                                    >
+                                        Cancel
+                                    </AppButton>
                                 )}
                             </div>
                         </div>
@@ -278,10 +287,14 @@ export const Reports = () => {
                                 </div>
                                 {error.detail && <pre className="err-detail">{error.detail}</pre>}
                                 <div className="err-foot">
-                                    <button className="btn btn-ghost" onClick={() => onRun()}
-                                            style={{ padding: '8px 16px', fontSize: 11 }}>
-                                        <IconRotate size={13}/> Retry
-                                    </button>
+                                    <AppButton
+                                        variant="secondary"
+                                        size="sm"
+                                        icon={<IconRotate size={13} />}
+                                        onClick={() => onRun()}
+                                    >
+                                        Retry
+                                    </AppButton>
                                 </div>
                             </div>
                         )}

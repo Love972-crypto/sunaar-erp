@@ -13411,131 +13411,23 @@ table td.empty {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
-   Colorful KPI cards — vibrant gradient palette
-   Applies to every `.kpi-card` across the app (sales, payments, stock,
-   org, dashboard). Six gradient slots auto-rotate via :nth-child so any
-   KPI grid gets a consistent rainbow without JSX changes.
+   KPI cards — restrained glass (design-system aligned).
+   Replaces the former vibrant rainbow palette (hardcoded hex + !important,
+   6-slot :nth-child rotation), which violated the design system
+   (tokens-only, restrained iOS glass, gold-as-accent). The on-brand look —
+   frosted glass surface, token colours — is defined by the base `.kpi-card`
+   rule earlier in this file (search for ".kpi-card {"). Here we only assert
+   layout consistency so no vibrant fill can leak back in. Per-card colour,
+   when wanted, comes from a small token-soft icon chip — never the card
+   body (see .dash-kpi-ic in dashboard.css).
    ═══════════════════════════════════════════════════════════════════════ */
 
 .kpi-card {
-    position: relative;
-    color: #ffffff !important;
-    border: 0 !important;
-    background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
-    box-shadow:
-        0 14px 32px -10px rgba(20, 19, 17, 0.28),
-        0 4px 12px -4px rgba(20, 19, 17, 0.14) !important;
-    overflow: hidden;
-    isolation: isolate;
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-    min-height: 132px;
-    transition: transform 220ms ease, box-shadow 220ms ease;
+    min-height: 7.5rem;
 }
 
-/* Override the existing radial highlight + accent top-bar — replace with
-   a softer dimensional shading that works on a vibrant base colour. */
-.kpi-card::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    background:
-        radial-gradient(80% 60% at 0% 0%, rgba(255, 255, 255, 0.22), transparent 60%),
-        radial-gradient(120% 100% at 100% 100%, rgba(0, 0, 0, 0.20), transparent 70%);
-    pointer-events: none;
-    opacity: 1;
-    top: 0; left: 0; right: 0; bottom: 0;
-    width: auto; height: auto;
-    z-index: 0;
-}
-.kpi-card:hover::after { opacity: 0.85; }
-.kpi-card > * {
-    position: relative;
-    z-index: 1;
-}
-
-.kpi-card .label {
-    color: rgba(255, 255, 255, 0.85) !important;
-    letter-spacing: 0.1em !important;
-    font-size: 11px !important;
-    font-weight: 600 !important;
-    text-transform: uppercase;
-}
-.kpi-card .value {
-    color: #ffffff !important;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
-    font-weight: 600 !important;
-}
-.kpi-card .hint {
-    color: rgba(255, 255, 255, 0.92) !important;
-}
-
-/* Catch-all: any nested text inside a KPI card — including the
-   CategoryMixLegend (which sets `color: var(--text-muted)` inline) —
-   must inherit white so it's visible on the gradient. The colored
-   category dots use `background:` not `color:` so they stay vibrant.
-   Specific overrides above (.label/.value/.hint) win on specificity. */
-.kpi-card div,
-.kpi-card span,
-.kpi-card p,
-.kpi-card a,
-.kpi-card small,
-.kpi-card strong,
-.kpi-card em,
-.kpi-card li {
-    color: rgba(255, 255, 255, 0.92) !important;
-}
-
-/* Inline SVG icons inherit currentColor — make them white too */
-.kpi-card svg { color: rgba(255, 255, 255, 0.85); }
-
-/* CategoryMixBar's grey track on white backgrounds is too low-contrast
-   on a vibrant gradient. Darken to a translucent backdrop. */
-.kpi-card div[style*="background: rgb(238, 240, 243)"],
-.kpi-card div[style*="background:#eef0f3"],
-.kpi-card div[style*="background: #eef0f3"] {
-    background: rgba(0, 0, 0, 0.18) !important;
-}
-
-.kpi-card:hover {
-    transform: translateY(-3px);
-    box-shadow:
-        0 26px 50px -10px rgba(20, 19, 17, 0.38),
-        0 10px 22px -6px rgba(20, 19, 17, 0.20) !important;
-}
-
-/* ── Six-slot color rotation ──────────────────────────────────────── */
-
-/* Slot 1 — Royal Blue (also the standalone default above) */
-.kpi-card:nth-child(6n+1) {
-    background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
-}
-/* Slot 2 — Emerald */
-.kpi-card:nth-child(6n+2) {
-    background: linear-gradient(135deg, #10b981 0%, #047857 100%);
-}
-/* Slot 3 — Violet */
-.kpi-card:nth-child(6n+3) {
-    background: linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%);
-}
-/* Slot 4 — Sunset Orange */
-.kpi-card:nth-child(6n+4) {
-    background: linear-gradient(135deg, #f97316 0%, #c2410c 100%);
-}
-/* Slot 5 — Rose */
-.kpi-card:nth-child(6n+5) {
-    background: linear-gradient(135deg, #ec4899 0%, #be185d 100%);
-}
-/* Slot 6 — Teal */
-.kpi-card:nth-child(6n) {
-    background: linear-gradient(135deg, #14b8a6 0%, #0f766e 100%);
-}
-
-/* Mobile — keep gradients but tighten padding/sizes */
 @media (max-width: 480px) {
-    .kpi-card { min-height: 116px; padding: 16px; }
-    .kpi-card .value { font-size: 24px !important; }
+    .kpi-card { min-height: 6.5rem; padding: var(--card-pad-sm); }
 }
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -14238,6 +14130,80 @@ table td.empty {
     display: none !important;
 }
 
+/* CRITICAL nav fix: at ≤1024px the sidebar is a drawer (hidden by default).
+   The desktop refinement set `.topbar-menu { display:none }` for the whole
+   768–1024 "tablet" band while the drawer sat off-screen — leaving NO way to
+   open navigation (user stranded on the current page). Force the hamburger
+   visible whenever the sidebar is hidden at ≤1024px. (≥1025 keeps the
+   persistent 76px rail, so no hamburger is needed there.) */
+@media (max-width: 1024px) {
+    .shell.sb-hidden .topbar-menu {
+        display: inline-flex !important;
+    }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Button unification — legacy `.btn` adopts the canonical AppButton look.
+   `.btn-*` was a separate visual system (gold-gradient primary, cream ghost,
+   heritage wide letter-spacing on mobile) from `.app-button`, so the SAME
+   action looked different page-to-page (gold "Sales Dashboard" here vs emerald
+   "Set Targets" there; spaced-out text on mobile). Map every `.btn`/`.btn-*`
+   onto the AppButton tokens so buttons are identical app-wide. Placed last so
+   it wins over the earlier scattered `.btn` definitions (309 / 3880 / 5452).
+   ═══════════════════════════════════════════════════════════════════════ */
+.btn {
+    border-radius: var(--r-md);
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+}
+.btn-primary {
+    color: var(--color-text-inverse);
+    background: var(--color-primary);
+    border-color: var(--color-primary);
+    box-shadow: var(--shadow-card);
+}
+.btn-primary:hover:not(:disabled) {
+    background: var(--color-primary-hover);
+    border-color: var(--color-primary-hover);
+    box-shadow: var(--shadow-card);
+    transform: none;
+}
+.btn-ghost {
+    color: var(--color-text);
+    background: var(--color-surface);
+    border-color: var(--color-border);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+}
+.btn-ghost:hover:not(:disabled) {
+    color: var(--color-primary);
+    background: var(--color-primary-soft);
+    border-color: var(--color-primary-border);
+    transform: none;
+}
+.btn-danger {
+    color: var(--color-text-inverse);
+    background: var(--color-danger);
+    border-color: var(--color-danger);
+}
+.btn-danger:hover:not(:disabled) {
+    background: var(--color-red-500);
+    border-color: var(--color-red-500);
+    transform: none;
+}
+.btn-text {
+    color: var(--color-primary);
+    letter-spacing: 0;
+    text-transform: none;
+}
+.btn-text:hover { color: var(--color-primary-hover); }
+
+@media (max-width: 767px) {
+    .btn { letter-spacing: 0; }
+}
+
 /* Lock the topbar's left padding AND the page body's left padding to
  * the same value so the topbar-page content (ORGANISATION pill) and
  * the page cards / toolbar share a single left edge. Earlier the page
@@ -14883,4 +14849,27 @@ table td.empty {
 }
 .confirm-reason-counter.is-error {
     color: var(--color-danger);
+}
+
+/* Phase 1 foundation guardrail.
+   Keep the authenticated ERP canvas quiet and token-driven. Decorative
+   page-level orbs/mesh backgrounds compete with dense operational data,
+   so the app shell uses the neutral canvas; auth-specific visuals remain
+   scoped to .stage.auth-split. */
+body {
+    background: var(--bg) !important;
+    font-family: var(--font) !important;
+    font-weight: var(--fw-body) !important;
+    font-size: var(--fs-body) !important;
+    line-height: var(--lh-body) !important;
+    letter-spacing: var(--ls-normal) !important;
+}
+
+body::before,
+body::after,
+.shell::before,
+.shell::after {
+    content: none !important;
+    display: none !important;
+    animation: none !important;
 }

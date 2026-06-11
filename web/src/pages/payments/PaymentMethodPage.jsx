@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 
 import { paymentsApi } from '../../api/payments.js';
 import {
-    IconCalendar, IconChevD, IconClock, IconDownload, IconReports, IconRotate, IconSearch,
+    IconCalendar, IconChevD, IconClock, IconDownload, IconRefresh, IconReports, IconRotate, IconSearch,
 } from '../../components/ui/Icons.jsx';
 import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
 import { AnimatedRupee, AppButton, AppInput, AppPagination } from '../../components/shared/index.js';
@@ -2467,8 +2467,13 @@ export const PaymentMethodPage = () => {
                         <strong>Could not load payments</strong>
                         <span>{error}</span>
                     </div>
-                    <AppButton variant="secondary" size="sm" onClick={() => setRefreshKey((key) => key + 1)}>
-                        Try again
+                    <AppButton
+                        variant="secondary"
+                        size="sm"
+                        icon={<IconRefresh size={13} />}
+                        onClick={() => setRefreshKey((key) => key + 1)}
+                    >
+                        Retry
                     </AppButton>
                 </section>
             )}

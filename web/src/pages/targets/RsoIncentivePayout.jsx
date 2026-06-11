@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { targetsApi, downloadBlob } from '../../api/targets.js';
-import { PageContainer, AppButton, AppPagination } from '../../components/shared/index.js';
+import { PageContainer, AppButton, AppPagination, AppDatePicker } from '../../components/shared/index.js';
 import { IconChevR, IconChevD } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -147,8 +147,7 @@ export default function RsoIncentivePayout() {
     return (
         <PageContainer>
             <div className="tva-toolbar">
-                <input type="month" className="tva-input" style={{ width: 'auto' }} value={month} max={currentMonth()}
-                    onChange={(e) => setParams({ month: e.target.value || currentMonth() })} aria-label="Select month" />
+                <AppDatePicker type="month" value={month} max={currentMonth()} onChange={(v) => setParams({ month: v || currentMonth() })} />
                 {data?.scheme && <span className={`tva-status tva-status--${data.scheme.status}`}>{data.locked ? 'Locked' : 'Draft'} · {prettyMonth(month)}</span>}
                 {data?.finalized && !live && <span className="tva-status tva-status--locked">✓ Finalized{data.finalized_at ? ` · ${new Date(data.finalized_at).toLocaleDateString('en-IN')}` : ''}</span>}
                 {live && <span className="tva-status tva-status--draft">Live (unsaved)</span>}

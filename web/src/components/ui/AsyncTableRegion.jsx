@@ -1,4 +1,5 @@
 import { TableSkeleton } from './TableSkeleton.jsx';
+import { AppState } from '../shared/AppState.jsx';
 
 /**
  * Stable-height wrapper for paginated tables.
@@ -16,12 +17,17 @@ export const AsyncTableRegion = ({
     meta = null,
     footer = null,
     empty = null,
+    error = null,
+    errorTitle = 'Unable to load records',
+    onRetry,
+    retryLabel = 'Retry',
     /** Lazy table body — must be a function so `data.rows` is not read before `ready`. */
     renderTable,
     children,
 }) => {
     const showSkeleton = busy && !ready;
-    const showTable = ready;
+    const showError = !busy && Boolean(error);
+    const showTable = ready && !showError;
 
     const tableBody = () => {
         if (!showTable) return null;
@@ -49,10 +55,20 @@ export const AsyncTableRegion = ({
                         className={tableClassName}
                     />
                 )}
+                {showError && (
+                    <AppState
+                        status="error"
+                        title={errorTitle}
+                        hint={typeof error === 'string' ? error : 'Please try again.'}
+                        onRetry={onRetry}
+                        retryLabel={retryLabel}
+                        className="app-table-state"
+                    />
+                )}
                 {tableBody()}
             </div>
             {showTable && footer}
-            {!busy && ready && empty}
+            {!showError && !busy && ready && empty}
         </>
     );
 };

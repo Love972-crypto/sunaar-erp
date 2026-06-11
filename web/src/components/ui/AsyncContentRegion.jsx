@@ -1,3 +1,5 @@
+import { AppState } from '../shared/AppState.jsx';
+
 /** Skeleton rows for bar-list / scorecard sections. */
 export const BarListSkeleton = ({ rows = 8 }) => (
     <div className="bar-list bar-list-skeleton" aria-hidden="true">
@@ -30,16 +32,25 @@ export const CardGridSkeleton = ({ cards = 6 }) => (
 export const AsyncContentRegion = ({
     busy = false,
     ready = false,
+    error = null,
+    errorTitle = 'Unable to load this section',
+    empty = null,
+    onRetry,
+    retryLabel = 'Retry',
     minHeight = 280,
     className = '',
     skeleton = null,
     children,
 }) => {
     const shell = busy && !ready;
+    const showError = !busy && Boolean(error);
+    const showEmpty = !busy && !showError && ready && Boolean(empty);
     const wrapClass = [
         'async-content-region',
         busy && ready ? 'is-busy' : '',
         shell ? 'is-loading-shell' : '',
+        showError ? 'has-state' : '',
+        showEmpty ? 'has-state' : '',
         className,
     ].filter(Boolean).join(' ');
 
@@ -50,7 +61,18 @@ export const AsyncContentRegion = ({
             aria-busy={busy || undefined}
         >
             {shell && (skeleton || <div className="content-skeleton-block" />)}
-            {ready && children}
+            {showError && (
+                <AppState
+                    status="error"
+                    title={errorTitle}
+                    hint={typeof error === 'string' ? error : 'Please try again.'}
+                    onRetry={onRetry}
+                    retryLabel={retryLabel}
+                    compact
+                />
+            )}
+            {showEmpty && empty}
+            {!showError && !showEmpty && ready && children}
         </div>
     );
 };

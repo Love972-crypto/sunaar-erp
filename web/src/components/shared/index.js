@@ -6,6 +6,7 @@ export { AppDropdown } from './AppDropdown.jsx';
 export { AppDatePicker } from './AppDatePicker.jsx';
 export { AppPagination } from './AppPagination.jsx';
 export { AppDataTable } from './AppDataTable.jsx';
+export { AppState } from './AppState.jsx';
 export { AppFilterBar } from './AppFilterBar.jsx';
 export { MobileDataCard } from './MobileDataCard.jsx';
 export { PageContainer } from './PageContainer.jsx';

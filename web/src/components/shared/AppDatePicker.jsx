@@ -7,6 +7,7 @@ export const AppDatePicker = ({
     min,
     max,
     disabled = false,
+    type = 'date',
     className = '',
 }) => (
     <DateDisplayField
@@ -16,6 +17,7 @@ export const AppDatePicker = ({
         min={min}
         max={max}
         disabled={disabled}
+        type={type}
         className={['app-date-picker', className].filter(Boolean).join(' ')}
     />
 );

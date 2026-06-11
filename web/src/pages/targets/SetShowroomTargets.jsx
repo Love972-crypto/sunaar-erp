@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { targetsApi, downloadBlob } from '../../api/targets.js';
-import { PageContainer, AppButton, AppPagination } from '../../components/shared/index.js';
+import { PageContainer, AppButton, AppPagination, AppDatePicker } from '../../components/shared/index.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { IconChevR, IconChevD } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
@@ -159,8 +159,7 @@ export default function SetShowroomTargets() {
     return (
         <PageContainer>
             <div className="tva-toolbar">
-                <input type="month" className="tva-input" style={{ width: 'auto' }}
-                    value={month} onChange={(e) => setParams({ month: e.target.value })} aria-label="Select month" />
+                <AppDatePicker type="month" value={month} onChange={(v) => setParams({ month: v })} />
                 {scheme && <span className={`tva-status tva-status--${scheme.status}`}>{isLocked ? 'Locked' : 'Draft'} · {prettyMonth(month)}</span>}
                 <span className="tva-toolbar__spacer" />
                 <Link to={`/targets?month=${month}`}><AppButton variant="ghost" size="sm">Dashboard</AppButton></Link>

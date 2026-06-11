@@ -75,5 +75,5 @@ export const prettyDate = (yyyyMMdd) => {
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(yyyyMMdd);
     if (!m) return yyyyMMdd;
     const month = MONTH_NAMES[Number(m[2]) - 1] || m[2];
-    return `${m[3]}-${month}-${m[1]}`;
+    return `${m[3]} ${month} ${m[1]}`;
 };
