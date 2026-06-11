@@ -102,12 +102,12 @@
     --color-focus-ring: rgba(45, 102, 195, 0.22);
 
     /* Typography */
-    --font-brand: Oswald, "Segoe UI", system-ui, sans-serif;
-    --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-brand: Oswald, sans-serif;
+    --font-sans: Oswald, sans-serif;
     --font-display: var(--font-sans);
     --font-heading: var(--font-sans);
-    --font-condensed: var(--font-brand);
-    --font-mono: "SF Mono", Consolas, "Liberation Mono", ui-monospace, monospace;
+    --font-condensed: var(--font-sans);
+    --font-mono: Oswald, sans-serif;
     --font: var(--font-sans);
 
     --font-weight-regular: 400;

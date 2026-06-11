@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion';
 
-import { AnimatedRupee, AppButton } from '../../../components/shared/index.js';
+import { AnimatedRupee, AppButton, KpiCard } from '../../../components/shared/index.js';
 import { SalesDateField } from '../../../components/sales/SalesDateField.jsx';
 import { IconChevD, IconRotate } from '../../../components/ui/Icons.jsx';
 import {
@@ -78,6 +78,18 @@ export const CrmKpiGrid = ({ children, className = '' }) => (
     </motion.section>
 );
 
+/* Map the legacy CSS-var accents the CRM page passes onto the new KpiCard's
+   named accent palette, so every CRM KPI is the single shared KpiCard. */
+const CRM_ACCENT_MAP = {
+    'var(--emerald)':   'emerald',
+    'var(--sapphire)':  'blue',
+    'var(--ruby)':      'rose',
+    'var(--gold-deep)': 'amber',
+    'var(--gold)':      'amber',
+    'var(--accent)':    'amber',
+    'var(--violet)':    'violet',
+};
+
 export const CrmKpiCard = ({
     label,
     value,
@@ -87,18 +99,14 @@ export const CrmKpiCard = ({
     icon,
     currency = false,
 }) => (
-    <motion.article
-        className="kpi-card"
-        variants={STAGGER_ITEM_VARIANTS}
-        style={{ '--sales-kpi-accent': accent }}
-    >
-        <div className="label">{label}</div>
-        <div className="value" title={valueTitle}>
-            {currency ? <AnimatedRupee value={value} /> : value}
-        </div>
-        {sub && <p className="hint">{sub}</p>}
-        {icon && <span className="sales-kpi-icon" aria-hidden>{icon}</span>}
-    </motion.article>
+    <KpiCard
+        accent={CRM_ACCENT_MAP[accent] || 'violet'}
+        icon={icon}
+        label={label}
+        value={currency ? compactRs(value) : value}
+        title={valueTitle}
+        sub={sub}
+    />
 );
 
 export const CrmPanel = ({ title, meta, children, className = '' }) => (

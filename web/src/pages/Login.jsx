@@ -61,10 +61,8 @@ export const Login = () => {
 
     return (
         <AuthLayout
-            eyebrow="Reports Console"
             title="Sign in"
             sub="Enter your credentials to continue."
-            footer="Sunaar The Jeweller - Reports v1.0"
         >
             <form onSubmit={onSubmit} noValidate>
                 <div className="login-form-grid">
@@ -109,8 +107,6 @@ export const Login = () => {
                 >
                     {busy ? 'Signing in...' : 'Sign in'}
                 </AppButton>
-
-                <div className="divider">*</div>
 
                 <p className="login-credit">
                     Created by <strong>Vipin Panchal</strong>

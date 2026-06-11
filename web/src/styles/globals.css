@@ -982,7 +982,7 @@ a:hover { color: var(--gold); }
     background: rgba(42, 29, 16, 0.06);
     border: 1px solid rgba(42, 29, 16, 0.10);
     color: var(--text-soft);
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     font-size: 12px;
     overflow-x: auto;
     line-height: 1.6;
@@ -1276,7 +1276,7 @@ a:hover { color: var(--gold); }
     background: rgba(194, 90, 85, 0.15);
     border: 1px solid rgba(194, 90, 85, 0.35);
     color: var(--danger);
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     font-size: 11px;
     letter-spacing: 0.04em;
 }
@@ -1286,7 +1286,7 @@ a:hover { color: var(--gold); }
     border-radius: var(--r-sm);
     background: rgba(42, 29, 16, 0.06);
     border: 1px solid rgba(42, 29, 16, 0.10);
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     font-size: 12px;
     line-height: 1.55;
     color: var(--text);
@@ -1365,7 +1365,7 @@ a:hover { color: var(--gold); }
     line-height: 1.5;
 }
 .elapsed {
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     font-size: 22px;
     font-weight: 500;
     color: var(--text);
@@ -1643,7 +1643,7 @@ a:hover { color: var(--gold); }
 }
 .dt-table tbody tr:hover td { background: rgba(54, 69, 79, 0.04); }
 .dt-table .mono-cell {
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     font-weight: 500; letter-spacing: 0.02em;
 }
 .dt-state {
@@ -1922,7 +1922,7 @@ a:hover { color: var(--gold); }
     border-radius: 6px;
     padding: 8px 10px;
     color: var(--text);
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     font-size: 13px;
     outline: 0;
     transition: border-color .15s var(--ease-ios), box-shadow .15s var(--ease-ios);
@@ -2223,7 +2223,7 @@ a:hover { color: var(--gold); }
 }
 .np-stat {
     display: inline-flex; align-items: baseline; gap: 4px;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     font-size: 11px; font-weight: 700;
     padding: 2px 6px;
     border-radius: 5px;
@@ -2366,7 +2366,7 @@ a:hover { color: var(--gold); }
     padding: 6px 8px;
     border-bottom: 1px solid rgba(39, 32, 24, 0.05);
     text-align: right;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     font-size: 12px;
     color: var(--ink);
     background: #fffefa;
@@ -2395,7 +2395,7 @@ a:hover { color: var(--gold); }
     padding: 6px 6px;
     text-align: right;
     color: var(--ink);
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     font-size: 12px;
     font-weight: 500;
     outline: 0;
@@ -2421,7 +2421,7 @@ a:hover { color: var(--gold); }
 .cn-row-total {
     font-weight: 800;
     text-align: right !important;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
 }
 .cn-row-total-norm { background: #fff3d2 !important; color: #6f4f1d !important; }
 .cn-row-total-act  { background: #d9e6ee !important; color: #1f4863 !important; }
@@ -2725,7 +2725,7 @@ a:hover { color: var(--gold); }
 .ng-slab-range {
     display: block;
     text-align: center;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     font-size: 12px;
     color: var(--text);
 }
@@ -2736,7 +2736,7 @@ a:hover { color: var(--gold); }
     display: block;
     margin-top: 4px;
     text-align: center;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     font-size: 10.5px;
     color: var(--text-muted);
     letter-spacing: 0.02em;
@@ -2752,7 +2752,7 @@ a:hover { color: var(--gold); }
     padding: 7px 6px;
     text-align: center;
     color: var(--text);
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     font-size: 13px;
     font-weight: 500;
     outline: 0;
@@ -2774,7 +2774,7 @@ a:hover { color: var(--gold); }
 }
 .ng-total {
     text-align: right;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     font-weight: 600;
     font-size: 13px;
     color: var(--text);
@@ -2801,7 +2801,7 @@ a:hover { color: var(--gold); }
 .ng-totals-row .ng-grand {
     color: var(--text-inv);
     text-align: right;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     font-weight: 700;
     font-size: 14px;
     padding-right: 12px;
@@ -2858,7 +2858,7 @@ a:hover { color: var(--gold); }
 .ng-stack .ng-stack-act,
 .ng-stack .ng-stack-diff {
     text-align: center;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     font-size: 12px;
     line-height: 1.15;
     padding: 4px 4px;
@@ -3252,7 +3252,7 @@ a:hover { color: var(--gold); }
 }
 .bar-num {
     flex: 0 0 56px;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     font-size: 13px; font-weight: 500;
     color: var(--text);
     text-align: right;
@@ -3639,7 +3639,7 @@ a:hover { color: var(--gold); }
     background: rgba(54, 69, 79, 0.06);
     border: 1px solid rgba(54, 69, 79, 0.14);
     border-radius: 999px;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     font-size: 11px;
     color: var(--text-soft);
 }
@@ -7588,7 +7588,7 @@ textarea {
 .dl-row .dot.is-fresh { background: #16a34a; }
 .dl-row .dot.is-aging { background: #f59e0b; }
 .dl-row .dot.is-dead  { background: #dc2626; }
-.dl-row strong { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 13px; color: var(--text); }
+.dl-row strong { font-family: var(--font); font-size: 13px; color: var(--text); }
 .dl-row em { font-style: normal; color: var(--text-muted); font-size: 11px; }
 
 /* ─── Vendor bar list (extends existing .bar-list/.bar-row) ────────── */
@@ -7608,7 +7608,7 @@ textarea {
     text-align: right; font-size: 11px; color: var(--text-muted);
     display: flex; align-items: center; gap: 8px; justify-content: flex-end;
 }
-.stock-category-page .bar-stats strong { color: var(--text); font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 13px; font-weight: 600; }
+.stock-category-page .bar-stats strong { color: var(--text); font-family: var(--font); font-size: 13px; font-weight: 600; }
 .stock-category-page .bar-pct { color: var(--accent); font-weight: 600; }
 .stock-category-page .bar-dead-pct { color: #b91c1c; font-weight: 600; }
 
@@ -7617,7 +7617,7 @@ textarea {
     display: inline-block;
     padding: 3px 9px; border-radius: 999px;
     font-size: 11px; font-weight: 600;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     background: rgba(54, 69, 79, 0.08);
     color: var(--text);
     line-height: 1.4;

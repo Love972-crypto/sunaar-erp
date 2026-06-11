@@ -1,5 +1,6 @@
 export { AnimatedRupee } from './AnimatedRupee.jsx';
 export { AppButton } from './AppButton.jsx';
+export { KpiCard } from './KpiCard.jsx';
 export { AppInput } from './AppInput.jsx';
 export { AppTextarea } from './AppTextarea.jsx';
 export { AppDropdown } from './AppDropdown.jsx';

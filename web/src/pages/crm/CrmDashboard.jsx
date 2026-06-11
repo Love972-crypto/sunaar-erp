@@ -275,7 +275,7 @@ export default function CrmDashboard() {
                 />
                 <CrmKpiCard
                     label="Return value"
-                    value={<>-<AnimatedRupee value={kpis.return_value} /></>}
+                    value={`−${fmtRs(kpis.return_value)}`}
                     valueTitle={fmtRsFull(kpis.return_value)}
                     sub={`${Number(kpis.return_pct || 0).toFixed(1)}% of gross | ${fmtN(kpis.bills_with_return)} bills`}
                     accent="var(--ruby)"

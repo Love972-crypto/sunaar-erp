@@ -18,9 +18,9 @@
     --bp-tablet-max: 1024px;
     --bp-desktop-min: 1025px;
 
-    --font-ui: var(--font-sans, var(--font, "Segoe UI", system-ui, sans-serif));
+    --font-ui: var(--font-sans, var(--font, Oswald, sans-serif));
     --font-title: var(--font-heading, var(--font-display, var(--font-ui)));
-    --font-data: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+    --font-data: var(--font-mono, var(--font, Oswald, sans-serif));
 
     --fw-regular: var(--font-weight-regular, 400);
     --fw-body: var(--font-weight-body, 450);

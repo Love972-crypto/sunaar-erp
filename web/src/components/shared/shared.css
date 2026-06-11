@@ -1514,7 +1514,7 @@
 .vp-card__tag {
     font-size: 10px;
     letter-spacing: 0.05em;
-    font-family: var(--font-mono, ui-monospace, monospace);
+    font-family: var(--font);
     color: var(--text-muted);
     background: var(--bg-soft);
     padding: 3px 8px;
@@ -1862,7 +1862,7 @@
     border-right: 1px solid var(--glass-border);
     background: transparent;
     text-align: center;
-    font-family: var(--font-mono, ui-monospace, monospace);
+    font-family: var(--font);
     font-size: 13px;
     font-weight: 700;
     color: var(--text);
@@ -4888,7 +4888,7 @@
     color: var(--text-muted);
 }
 .stock-age-summary-card .age-card-range {
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--font);
     font-size: 10px;
     color: var(--text-muted);
     letter-spacing: 0.02em;
@@ -5424,7 +5424,7 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     background: var(--emerald, #1f7a4a);
     color: #fff;
     border: 2px solid var(--surface, #fff);
-    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-family: var(--font);
     font-size: 10px;
     font-weight: 900;
     line-height: 14px;
@@ -10045,7 +10045,7 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     padding: 2px 8px;
     background: var(--bg-soft);
     border-radius: 999px;
-    font-family: var(--font-mono, ui-monospace, monospace);
+    font-family: var(--font);
     font-size: 10px;
     color: var(--text-muted);
 }

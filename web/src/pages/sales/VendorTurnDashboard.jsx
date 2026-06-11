@@ -167,7 +167,7 @@ const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
 <title>Vendor Turn — Calculation Guide</title>
 <style>
     *,*::before,*::after { box-sizing: border-box; }
-    html,body { margin: 0; padding: 0; background: #f5f5f7; font-family: 'Oswald', 'Segoe UI', system-ui, sans-serif; color: #1d1d1f; }
+    html,body { margin: 0; padding: 0; background: #f5f5f7; font-family: 'Oswald', sans-serif; color: #1d1d1f; }
     .toolbar { position: sticky; top: 0; background: #fff; border-bottom: 1px solid #e5e5ea; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; z-index: 10; }
     .toolbar button { background: #c5a572; color: #fff; border: none; padding: 8px 18px; border-radius: 6px; font-weight: 600; font-family: inherit; cursor: pointer; font-size: 14px; }
     .toolbar button:hover { background: #b08d56; }
@@ -180,8 +180,8 @@ const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
     .lead { background: #fff8eb; border-left: 3px solid #c5a572; padding: 14px 18px; border-radius: 6px; margin: 16px 0 24px; font-size: 13px; }
     .metric { border: 1px solid #e5e5ea; border-radius: 8px; padding: 16px 18px; margin: 12px 0; }
     .metric h3 { margin-top: 0; }
-    .formula { background: #f5f5f7; padding: 10px 14px; border-radius: 6px; font-family: 'Courier New', monospace; font-size: 12.5px; margin: 8px 0; color: #1d1d1f; }
-    .example { background: #ecfdf5; border-left: 3px solid #10b981; padding: 12px 16px; border-radius: 6px; font-family: 'Courier New', monospace; font-size: 12px; margin: 8px 0; line-height: 1.7; }
+    .formula { background: #f5f5f7; padding: 10px 14px; border-radius: 6px; font-family: 'Oswald', sans-serif; font-size: 12.5px; margin: 8px 0; color: #1d1d1f; }
+    .example { background: #ecfdf5; border-left: 3px solid #10b981; padding: 12px 16px; border-radius: 6px; font-family: 'Oswald', sans-serif; font-size: 12px; margin: 8px 0; line-height: 1.7; }
     table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 12px; }
     th, td { border: 1px solid #e5e5ea; padding: 8px 10px; text-align: left; }
     th { background: #f5f5f7; font-weight: 600; }
