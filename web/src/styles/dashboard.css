@@ -1,0 +1,357 @@
+/* ============================================================
+   Home Dashboard (.dbx) — greeting strip, sales-pulse KPIs,
+   Target vs Achievement health bars, role-gated quick links.
+   Same rhythm rules as the Sales Overview: card gaps + padding,
+   zero stray divider lines.
+   ============================================================ */
+
+.dbx {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(12px, 1.6vw, 18px);
+    padding-top: clamp(12px, 1.6vw, 18px);
+    padding-bottom: 28px;
+}
+
+.dbx-loader { padding: 26px 0; }
+.dbx-pageloader { padding: 96px 0 110px; }
+
+/* ---------- Greeting ---------- */
+
+.dbx-greet {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 4px 2px 0;
+}
+
+.dbx-greet__eyebrow {
+    margin: 0 0 3px;
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    background: linear-gradient(90deg, #2563eb, #7c3aed);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+}
+
+.dbx-greet__name {
+    margin: 0;
+    font-size: var(--fs-3xl);
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: #101426;
+    line-height: 1.1;
+}
+
+.dbx-greet__tag {
+    margin: 4px 0 0;
+    font-size: var(--fs-sm);
+    font-weight: 300;
+    letter-spacing: 0.02em;
+    color: #5a6478;
+}
+
+.dbx-greet__date {
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: #8a93a8;
+    white-space: nowrap;
+    padding-bottom: 6px;
+}
+
+/* ---------- KPI row ---------- */
+
+.dbx-kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(216px, 1fr));
+    gap: clamp(10px, 1.4vw, 16px);
+}
+
+/* ---------- Target vs Achievement ---------- */
+
+.dbx-tva-actions { display: flex; align-items: center; gap: 8px; }
+
+.dbx-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 14px;
+    border: 1px solid rgba(18, 28, 60, 0.10);
+    border-radius: 9px;
+    background: #ffffff;
+    color: #3c4357;
+    font-family: var(--font);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    text-decoration: none;
+    transition: border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+}
+
+.dbx-btn:hover { border-color: rgba(99, 102, 241, 0.40); color: #4f46e5; }
+
+.dbx-btn--primary {
+    border: 0;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #ffffff;
+    box-shadow: 0 6px 16px -6px rgba(99, 102, 241, 0.55);
+}
+
+.dbx-btn--primary:hover { color: #ffffff; filter: brightness(1.06); }
+
+/* achievement bars (health-coloured) */
+.dbx-bar {
+    display: block;
+    height: 8px;
+    border-radius: 5px;
+    background: rgba(18, 28, 60, 0.06);
+    overflow: hidden;
+}
+
+.dbx-bar__fill {
+    display: block;
+    height: 100%;
+    border-radius: 5px;
+    transition: width 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.dbx-bar.is-low  .dbx-bar__fill { background: linear-gradient(90deg, #f43f5e, #fb7185); }
+.dbx-bar.is-warm .dbx-bar__fill { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+.dbx-bar.is-good .dbx-bar__fill { background: linear-gradient(90deg, #10b981, #34d399); }
+
+.dbx-pct {
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+.dbx-pct.is-low  { color: #be123c; }
+.dbx-pct.is-warm { color: #b45309; }
+.dbx-pct.is-good { color: #047857; }
+
+.dbx-muted { color: #8a93a8; font-weight: 400; }
+
+/* overall house row */
+.dbx-overall { margin-bottom: 14px; }
+
+.dbx-overall__meta {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    margin-bottom: 7px;
+}
+
+.dbx-overall__label {
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: #7a8398;
+}
+
+.dbx-overall__nums { font-size: var(--fs-md); color: #101426; font-variant-numeric: tabular-nums; }
+.dbx-overall__nums strong { font-weight: 600; }
+.dbx-overall__meta .dbx-pct { margin-left: auto; font-size: var(--fs-md); }
+
+/* store rows */
+.dbx-stores { display: flex; flex-direction: column; }
+
+.dbx-store {
+    display: grid;
+    grid-template-columns: 52px minmax(110px, 0.9fr) minmax(120px, 1.4fr) minmax(150px, auto) 64px;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    text-decoration: none;
+    transition: background 0.14s ease;
+}
+
+.dbx-store:nth-child(even) { background: rgba(99, 102, 241, 0.035); }
+.dbx-store:hover { background: rgba(99, 102, 241, 0.09); }
+
+.dbx-code {
+    display: inline-grid;
+    place-items: center;
+    padding: 3px 8px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #ffffff;
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+}
+
+.dbx-code--emp { background: linear-gradient(135deg, #0ea5e9, #6366f1); }
+
+.dbx-store__name {
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    color: #1b2030;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dbx-store__nums {
+    font-size: var(--fs-sm);
+    color: #101426;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.dbx-store__nums strong { font-weight: 600; }
+
+/* my-rso block */
+.dbx-myrso { margin-top: 16px; }
+
+.dbx-myrso__title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 8px;
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: #7a8398;
+}
+
+.dbx-myrso__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 8px 18px;
+}
+
+.dbx-head {
+    display: grid;
+    grid-template-columns: 76px 1fr auto 52px;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 8px;
+    border-radius: 9px;
+    background: rgba(99, 102, 241, 0.035);
+}
+
+.dbx-head__name {
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: capitalize;
+    color: #3c4357;
+}
+
+.dbx-head__nums {
+    font-size: var(--fs-xs);
+    color: #101426;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.dbx-empty {
+    padding: 16px 8px;
+    font-size: var(--fs-sm);
+    color: #7a8398;
+}
+
+.dbx-empty a { color: #4f46e5; font-weight: 500; }
+
+/* ---------- Quick links ---------- */
+
+.dbx-links {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+    gap: clamp(10px, 1.4vw, 14px);
+}
+
+.dbx-link {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 15px;
+    background: #ffffff;
+    border: 1px solid rgba(18, 28, 60, 0.07);
+    border-radius: 14px;
+    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+    text-decoration: none;
+    transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.dbx-link:hover {
+    border-color: rgba(99, 102, 241, 0.40);
+    transform: translateY(-1px);
+    box-shadow: 0 8px 22px -12px rgba(99, 102, 241, 0.45);
+}
+
+.dbx-link__icon {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #ffffff;
+}
+
+.dbx-link__body { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+
+.dbx-link__label {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: #101426;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dbx-link__desc {
+    font-size: var(--fs-2xs);
+    font-weight: 300;
+    letter-spacing: 0.04em;
+    color: #7a8398;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ---------- Responsive ---------- */
+
+@media (max-width: 760px) {
+    .dbx-greet { flex-direction: column; align-items: flex-start; gap: 4px; }
+    .dbx-greet__date { padding-bottom: 0; }
+
+    .dbx-store { grid-template-columns: 46px minmax(90px, 1fr) 70px 56px; }
+    .dbx-store .dbx-bar { display: none; }
+
+    .dbx-head { grid-template-columns: 70px 1fr 52px; }
+    .dbx-head .dbx-bar { grid-column: 1 / -1; order: 3; }
+
+    /* Phones get the 2-col KPI snap (RESPONSIVE_RULES tier 1) — a 1-col
+       stack pushed Target vs Achievement a full screen below the fold. */
+    .dbx-kpis  { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .dbx-links { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Very small phones: back to a single column so values never crush. */
+@media (max-width: 359px) {
+    .dbx-kpis  { grid-template-columns: 1fr; }
+    .dbx-links { grid-template-columns: 1fr; }
+
+    /* Store health rows: tighter tracks + a fully shrinkable name column so
+       the %-cell never spills past the viewport (was 13px over at 320). */
+    .dbx-store { grid-template-columns: 42px minmax(0, 1fr) auto 48px; gap: 8px; padding: 9px 6px; }
+    .dbx-overall__meta { flex-wrap: wrap; row-gap: 2px; }
+    .dbx-head { grid-template-columns: 64px 1fr 44px; }
+}

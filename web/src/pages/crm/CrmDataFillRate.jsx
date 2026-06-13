@@ -1,0 +1,220 @@
+/* Data Fill Rate — how complete is each RSO's / showroom's customer data.
+ *
+ * Reads crm.customers (fed by the "New Customers — Date-Wise" report + daily
+ * cron). For customers created in the window, it measures what % have each
+ * profile field actually filled — name, mobile, email, address, DOB, DOA,
+ * marital status — per showroom and per RSO. Branch-scoped server-side.
+ * Reuses the .crx (CRM) shared pieces. Styles: crm-pages.css.
+ */
+
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import toast from 'react-hot-toast';
+
+import { crmApi } from '../../api/crm.js';
+import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
+import { getApiErrorMessage } from '../../utils/errorText.js';
+import { toCsv, downloadCsv } from '../../utils/csv.js';
+import {
+    BrandLoader, SectionCard as Section, AppButton,
+} from '../../components/shared/index.js';
+import { IconDownload, IconUsers, IconCard, IconUserCheck } from '../../components/ui/Icons.jsx';
+import {
+    CrmToolbar, CrmKpiCard, CrmErrorBanner, CrmEmptyState, CrmBars, RsoCell,
+    TONES, todayYMD, fmtN, safePct,
+} from './components/CrmShared.jsx';
+import '../../styles/crm-pages.css';
+
+const fyStartYMD = () => {
+    const d = new Date();
+    const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
+    return `${y}-04-01`;
+};
+
+/* Colour a fill % — green ≥80, amber 50–79, red <50, muted when no customers. */
+const pctClass = (pct, total) => {
+    if (!total) return 'df-pct df-pct--none';
+    if (pct >= 80) return 'df-pct df-pct--good';
+    if (pct >= 50) return 'df-pct df-pct--mid';
+    return 'df-pct df-pct--low';
+};
+const toneFor = (pct) => (pct >= 80 ? TONES.emerald : pct >= 50 ? TONES.amber : TONES.rose);
+
+export default function CrmDataFillRate() {
+    usePageHeaderSet({
+        label: 'Data',
+        title: 'Data Fill Rate',
+        tag: 'Customer-data quality — % of records with VALID data per RSO / showroom.',
+    });
+
+    const [searchParams, setSearchParams] = useSearchParams();
+    const [from, setFrom] = useState(searchParams.get('from') || fyStartYMD());
+    const [to,   setTo]   = useState(searchParams.get('to')   || todayYMD());
+
+    const [data, setData] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const [err, setErr]   = useState(null);
+
+    useEffect(() => {
+        const sp = new URLSearchParams(searchParams);
+        sp.set('from', from); sp.set('to', to);
+        setSearchParams(sp, { replace: true });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [from, to]);
+
+    const load = async () => {
+        setBusy(true); setErr(null);
+        try {
+            setData(await crmApi.dataFill({ from, to }));
+        } catch (e) {
+            const m = getApiErrorMessage(e, 'Could not load data fill rate.');
+            setErr(m); toast.error(m);
+        } finally { setBusy(false); }
+    };
+
+    useEffect(() => {
+        load();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [from, to]);
+
+    const fields  = data?.fields || [];
+    const totals  = data?.totals;
+    const byShow  = data?.byShowroom || [];
+    const byRso   = data?.byRso || [];
+    const pctOf   = (row, key) => safePct(row?.[`f_${key}`], row?.[`a_${key}`]);
+    const isNA    = (row, key) => !(Number(row?.[`a_${key}`]) > 0);  // field applies to nobody here
+
+    /* House-wide per-field completeness. */
+    const fieldBars = useMemo(() => fields.map((fl) => {
+        const pct = pctOf(totals, fl.key);
+        const a = totals?.[`a_${fl.key}`];
+        return {
+            key: fl.key, label: fl.label, value: fmtN(totals?.[`f_${fl.key}`]),
+            pct, tone: toneFor(pct),
+            meta: fl.key === 'anniversary' ? 'of married' : '',
+            title: `${fl.label}: ${fmtN(totals?.[`f_${fl.key}`])} of ${fmtN(a)} valid (${pct}%)`,
+        };
+    }), [fields, totals]);
+
+    /* Per-showroom overall fill %. */
+    const showroomBars = useMemo(() => byShow.map((s) => ({
+        key: s.branch_id, label: s.showroom_code, value: fmtN(s.total),
+        pct: s.fill_pct, tone: toneFor(s.fill_pct),
+        meta: `${s.fill_pct}%`,
+        title: `${s.showroom_name}: ${fmtN(s.total)} customers · ${s.fill_pct}% data filled`,
+    })), [byShow]);
+
+    const exportCsv = () => {
+        if (!byRso.length) return;
+        const flat = byRso.map((r) => {
+            const o = {
+                rso_emp_code: r.rso_emp_code ?? '', rso_name: r.rso_name || '',
+                showroom_code: r.showroom_code || '', total: r.total, overall_pct: r.fill_pct,
+            };
+            for (const fl of fields) o[`${fl.key}_pct`] = isNA(r, fl.key) ? '' : pctOf(r, fl.key);
+            return o;
+        });
+        const cols = [
+            { key: 'rso_emp_code', label: 'RSO Emp' },
+            { key: 'rso_name',     label: 'RSO Name' },
+            { key: 'showroom_code', label: 'Showroom' },
+            { key: 'total',        label: 'Customers' },
+            ...fields.map((fl) => ({ key: `${fl.key}_pct`, label: `${fl.label} %` })),
+            { key: 'overall_pct',  label: 'Overall %' },
+        ];
+        downloadCsv(`crm-data-fill-${from}-to-${to}.csv`, toCsv(flat, cols));
+        toast.success(`${flat.length} RSOs downloaded.`);
+    };
+
+    return (
+        <div className="page crx cref-page">
+            <CrmToolbar
+                from={from} to={to} onFrom={setFrom} onTo={setTo}
+                onRefresh={load} busy={busy}
+                ariaLabel="Customer-creation date window"
+                end={
+                    <AppButton variant="secondary" size="sm" onClick={exportCsv}
+                               disabled={!byRso.length} icon={<IconDownload size={13} />}>
+                        Export CSV
+                    </AppButton>
+                }
+            />
+
+            {err && <CrmErrorBanner message={err} onRetry={load} />}
+
+            {!data ? (
+                !err && <BrandLoader label="Loading data fill rate…" className="sov-pageloader" />
+            ) : (
+            <>
+                <div className="sov-kpis">
+                    <CrmKpiCard accent="indigo" icon={<IconUsers size={16} />}
+                        label="Customers" value={fmtN(totals?.total)}
+                        sub={totals?.dummy_excluded
+                            ? `real (${fmtN(totals.dummy_excluded)} dummy nos. excluded)`
+                            : 'created in this window'} />
+                    <CrmKpiCard accent="violet" icon={<IconUserCheck size={16} />}
+                        label="Overall Validity" value={`${totals?.fill_pct ?? 0}%`}
+                        sub="valid across tracked fields" />
+                    <CrmKpiCard accent="sky" icon={<IconCard size={16} />}
+                        label="Valid Mobile" value={`${pctOf(totals, 'mobile')}%`}
+                        sub={`${fmtN(totals?.f_mobile)} valid numbers`} />
+                    <CrmKpiCard accent="emerald" icon={<IconCard size={16} />}
+                        label="Valid Email" value={`${pctOf(totals, 'email')}%`}
+                        sub={`${fmtN(totals?.f_email)} valid emails`} />
+                </div>
+
+                {/* House-wide field completeness */}
+                <Section id="df-fields" title="Field Validity"
+                    sub={`${fmtN(totals?.total)} customers · ${totals?.fill_pct ?? 0}% overall valid`} defaultOpen>
+                    {Number(totals?.total) > 0
+                        ? <CrmBars rows={fieldBars} />
+                        : <CrmEmptyState>No customers created in this window.</CrmEmptyState>}
+                </Section>
+
+                {/* Showroom-wise */}
+                <Section id="df-showrooms" title="Showroom-wise"
+                    sub={`${byShow.length} showrooms · % of data filled`} defaultOpen>
+                    {showroomBars.length
+                        ? <CrmBars rows={showroomBars} />
+                        : <CrmEmptyState>No customers in this window.</CrmEmptyState>}
+                </Section>
+
+                {/* RSO leaderboard — per-field fill matrix */}
+                <Section id="df-rsos" title="RSO Leaderboard"
+                    sub={`${byRso.length} RSOs · most customers first`} defaultOpen={false}>
+                    {byRso.length ? (
+                        <div className="df-tablewrap">
+                            <table className="df-table">
+                                <thead>
+                                    <tr>
+                                        <th>RSO</th>
+                                        <th>Showroom</th>
+                                        <th>Cust</th>
+                                        {fields.map((fl) => <th key={fl.key}>{fl.label}</th>)}
+                                        <th>Overall</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {byRso.map((r) => (
+                                        <tr key={`${r.rso_emp_code}-${r.showroom_code}`}>
+                                            <td className="df-rso"><RsoCell name={r.rso_name} empCode={r.rso_emp_code} /></td>
+                                            <td><span className="sov-code">{r.showroom_code}</span></td>
+                                            <td>{fmtN(r.total)}</td>
+                                            {fields.map((fl) => (
+                                                isNA(r, fl.key)
+                                                    ? <td key={fl.key} className="df-pct df-pct--none" title="Not applicable (no married customers)">—</td>
+                                                    : <td key={fl.key} className={pctClass(pctOf(r, fl.key), r[`a_${fl.key}`])}>{pctOf(r, fl.key)}%</td>
+                                            ))}
+                                            <td className={pctClass(r.fill_pct, r.total)}><strong>{r.fill_pct}%</strong></td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    ) : <CrmEmptyState>No RSO data in this window.</CrmEmptyState>}
+                </Section>
+            </>
+            )}
+        </div>
+    );
+}

@@ -1,33 +1,34 @@
-import { useEffect, useMemo, useState } from 'react';
+/* Customer 360 — ek customer ki poori kahani.
+ *
+ * Identity (mobile/email/RSO/walk-in), lifetime money (gross → returns
+ * → net), category mix, fir har bill ka detail + payment-mode split.
+ *
+ * Data: /crm/customer/:uniqueCustomerId where the id is the RAW
+ * "branch_id/customer_id" splat (slashes intact — never encode the
+ * route param when linking here).
+ *
+ * UI contract: .sov toolbar/tables + master KpiCard/SectionCard, ONE
+ * BrandLoader gated on data EXISTENCE, state reset on param change
+ * (mounted component switching customers must re-fire the loader).
+ * Styles: styles/crm-pages.css.
+ */
+
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { crmApi } from '../../api/crm.js';
-import { AnimatedRupee, AppButton } from '../../components/shared/index.js';
-import { IconArrowL, IconCalendar, IconClock, IconReports, IconShield } from '../../components/ui/Icons.jsx';
-import { AsyncContentRegion, CardGridSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { BrandLoader, SectionCard as Section } from '../../components/shared/index.js';
+import { IconArrowL, IconRefresh, IconReceipt, IconReports, IconReturn, IconRupee } from '../../components/ui/Icons.jsx';
 import {
-    CrmBadge,
-    CrmBarList,
-    CrmEmptyState,
-    CrmErrorBanner,
-    CrmExpandableRow,
-    CrmKpiCard,
-    CrmKpiGrid,
-    CrmMetricGrid,
-    CrmPanel,
-    CrmRows,
-    CrmStatPills,
-    CrmTrendSummary,
-    SectionHeader,
-    fmtN,
-    fmtRs,
-    fmtRsFull,
-    formatDate,
-    safePct,
+    CrmKpiCard, CrmErrorBanner, CrmEmptyState,
+    CrmMetrics, CrmBars, ChevCell, SoftChip, RsoCell,
+    TONES, CATS,
+    fmtN, fmtRs, fmtRsFull, fmtRsLoss, safePct, pctStr, formatDate,
 } from './components/CrmShared.jsx';
+import '../../styles/crm-pages.css';
 
 const PAYMENT_MODES = [
     { key: 'cash', label: 'Cash' },
@@ -44,60 +45,12 @@ const PAYMENT_MODES = [
     { key: 'credit', label: 'Credit' },
 ];
 
-const BillRow = ({ bill, isOpen, onToggle }) => {
-    const gross = Number(bill.gross_amt) || 0;
-    const returned = Number(bill.return_amt) || 0;
-    const net = Number(bill.net_amt) || 0;
-    const status = bill.sale_fully_returned
-        ? 'Full return'
-        : bill.is_partial_return
-            ? 'Partial return'
-            : 'Closed';
-    const modes = PAYMENT_MODES
-        .map((mode) => ({ ...mode, amount: Number(bill[mode.key]) || 0 }))
-        .filter((mode) => mode.amount > 0)
-        .sort((a, b) => b.amount - a.amount);
-    const paid = modes.reduce((acc, mode) => acc + mode.amount, 0);
+const MODE_TONES = { cash: TONES.emerald, upi: TONES.sky, cc: TONES.indigo, credit: TONES.rose };
 
-    return (
-        <CrmExpandableRow
-            id={`crm-bill-${bill.unique_bill_id}`}
-            badge={bill.branch_code || '-'}
-            title={`Bill ${bill.invoice_no || '-'}`}
-            subtitle={`${formatDate(bill.bill_first_date)} | ${bill.rso_name || '-'} | ${status}`}
-            value={<AnimatedRupee value={net} />}
-            valueTitle={fmtRsFull(net)}
-            valueSub={status}
-            isOpen={isOpen}
-            onToggle={onToggle}
-        >
-            <CrmMetricGrid
-                items={[
-                    { label: 'Bill number', value: bill.invoice_no || '-' },
-                    { label: 'Date', value: formatDate(bill.bill_first_date) },
-                    { label: 'Branch', value: bill.branch_code || '-' },
-                    { label: 'RSO', value: bill.rso_name || '-' },
-                    { label: 'Gross', value: <AnimatedRupee value={gross} />, title: fmtRsFull(gross) },
-                    { label: 'Return', value: returned > 0 ? <>-<AnimatedRupee value={returned} /></> : '-', title: fmtRsFull(returned), tone: returned > 0 ? 'var(--ruby)' : undefined },
-                    { label: 'Net', value: <AnimatedRupee value={net} />, title: fmtRsFull(net) },
-                    { label: 'Status', value: status, tone: bill.sale_fully_returned ? 'var(--ruby)' : undefined },
-                ]}
-            />
-            {modes.length > 0 ? (
-                <CrmBarList
-                    rows={modes.map((mode) => ({
-                        key: mode.key,
-                        label: mode.label,
-                        value: fmtRs(mode.amount),
-                        pct: safePct(mode.amount, paid),
-                        tone: mode.key === 'cash' ? 'var(--emerald)' : mode.key === 'upi' ? 'var(--sapphire)' : 'var(--gold-deep)',
-                    }))}
-                />
-            ) : (
-                <CrmEmptyState>No payment mode split for this bill.</CrmEmptyState>
-            )}
-        </CrmExpandableRow>
-    );
+const billStatus = (bill) => {
+    if (bill.sale_fully_returned) return { label: 'Full return', cls: 'crx-pill--full' };
+    if (bill.is_partial_return) return { label: 'Partial', cls: 'crx-pill--partial' };
+    return { label: 'Closed', cls: 'crx-pill--closed' };
 };
 
 export default function Customer360() {
@@ -137,7 +90,12 @@ export default function Customer360() {
         }
     };
 
+    /* Param change on a mounted component → null-reset so the page-level
+       BrandLoader fires again instead of showing the old customer. */
     useEffect(() => {
+        setData(null);
+        setErr(null);
+        setOpenBills({});
         load();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [uniqueCustomerId]);
@@ -148,161 +106,237 @@ export default function Customer360() {
     );
 
     return (
-        <div className="page sales-page crm-customer-page">
-            <AppButton
-                variant="ghost"
-                size="sm"
-                onClick={() => navigate(-1)}
-                icon={<IconArrowL size={13} />}
-                className="sales-back-button"
-            >
-                Back
-            </AppButton>
+        <div className="page crx crm-customer-page">
+
+            {/* ── Toolbar: back · flags · refresh ── */}
+            <div className="sov-toolbar" role="group" aria-label="Customer profile">
+                <button
+                    type="button"
+                    className="sov-iconbtn"
+                    onClick={() => navigate(-1)}
+                    aria-label="Back"
+                    title="Back"
+                >
+                    <IconArrowL size={15} />
+                </button>
+
+                {id.customer_id && (
+                    <SoftChip title="Customer ID">{`ID ${id.customer_id}`}</SoftChip>
+                )}
+                {id.branch_code && (
+                    <span className="sov-code" title={id.branch_name || 'Branch'}>{id.branch_code}</span>
+                )}
+
+                <div className="sov-toolbar__end">
+                    {data && id.kitty && <span className="crx-badge crx-badge--kitty">Kitty</span>}
+                    {data && id.billing && <span className="crx-badge crx-badge--billing">Billing</span>}
+                    <button
+                        type="button"
+                        className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
+                        onClick={load}
+                        disabled={busy}
+                        aria-label="Refresh"
+                        title="Refresh"
+                    >
+                        <IconRefresh size={15} />
+                    </button>
+                </div>
+            </div>
 
             {err && <CrmErrorBanner message={err} onRetry={load} />}
 
-            <AsyncContentRegion
-                busy={busy}
-                ready={!!data}
-                minHeight={520}
-                skeleton={<CardGridSkeleton cards={8} />}
+            {/* ONE Brand loader until data EXISTS. */}
+            {!data ? (
+                !err && <BrandLoader label="Loading customer profile…" className="sov-pageloader" />
+            ) : (
+            <>
+            {/* ── Identity ── */}
+            <Section
+                id="crx-identity"
+                title="Identity"
+                sub={id.branch_name ? `${id.branch_code || ''} · ${id.branch_name}` : undefined}
             >
-                {data && (
-                    <>
-                        <SectionHeader accent="var(--accent)">Customer Pulse</SectionHeader>
-                        <div className="crm-profile-title">
-                            {id.kitty && <CrmBadge tone="var(--sapphire)">Kitty</CrmBadge>}
-                            {id.billing && <CrmBadge tone="var(--emerald)">Billing</CrmBadge>}
-                        </div>
+                <CrmMetrics
+                    items={[
+                        { label: 'Mobile', value: id.mobile || '—' },
+                        { label: 'Email', value: id.email || '—' },
+                        { label: 'Walked-in', value: formatDate(id.created_date) },
+                        {
+                            label: 'RSO',
+                            value: id.rso_name
+                                ? <RsoCell raw={id.rso_name} empCode={id.rso_emp_code} />
+                                : '—',
+                        },
+                        { label: 'First purchase', value: formatDate(lifetime.first_purchase) },
+                        { label: 'Last purchase', value: formatDate(lifetime.last_purchase) },
+                    ]}
+                />
+            </Section>
 
-                        <CrmPanel title="Identity">
-                            <div className="crm-identity-grid">
-                                <div className="crm-identity-item">
-                                    <span>Mobile</span>
-                                    <strong>{id.mobile || '-'}</strong>
-                                </div>
-                                <div className="crm-identity-item">
-                                    <span>Email</span>
-                                    <strong>{id.email || '-'}</strong>
-                                </div>
-                                <div className="crm-identity-item">
-                                    <span>Walked-in</span>
-                                    <strong>{formatDate(id.created_date)}</strong>
-                                </div>
-                                <div className="crm-identity-item">
-                                    <span>RSO</span>
-                                    <strong>{id.rso_name || '-'}{id.rso_emp_code ? ` | #${id.rso_emp_code}` : ''}</strong>
-                                </div>
-                            </div>
-                        </CrmPanel>
+            {/* ── Lifetime KPIs ── */}
+            <div className="sov-kpis">
+                <CrmKpiCard
+                    accent="indigo"
+                    icon={<IconReceipt size={16} />}
+                    label="Total Bills"
+                    value={fmtN(lifetime.total_bills)}
+                    sub={`${fmtN(lifetime.bills_with_return)} with return · ${fmtN(lifetime.bills_fully_returned)} full`}
+                />
+                <CrmKpiCard
+                    accent="amber"
+                    icon={<IconReports size={16} />}
+                    label="Gross Purchase"
+                    value={fmtRs(lifetime.lifetime_gross)}
+                    title={fmtRsFull(lifetime.lifetime_gross)}
+                    sub={`lifetime · ${fmtN(lifetime.total_bills)} bills`}
+                />
+                <CrmKpiCard
+                    accent="rose"
+                    icon={<IconReturn size={16} />}
+                    label="Return Value"
+                    value={fmtRsLoss(lifetime.lifetime_return)}
+                    title={fmtRsFull(lifetime.lifetime_return)}
+                    sub={`${pctStr(lifetime.lifetime_return, lifetime.lifetime_gross)} of gross`}
+                />
+                <CrmKpiCard
+                    accent="emerald"
+                    icon={<IconRupee size={16} />}
+                    label="Net Purchase"
+                    value={fmtRs(lifetime.lifetime_net)}
+                    title={fmtRsFull(lifetime.lifetime_net)}
+                    sub="lifetime gross minus returns"
+                />
+            </div>
 
-                        <CrmKpiGrid className="crm-kpi-grid">
-                            <CrmKpiCard
-                                label="Total bills"
-                                value={fmtN(lifetime.total_bills)}
-                                sub={`${fmtN(lifetime.bills_with_return)} with return | ${fmtN(lifetime.bills_fully_returned)} full`}
-                                accent="var(--sapphire)"
-                                icon={<IconReports />}
-                            />
-                            <CrmKpiCard
-                                label="Gross purchase"
-                                value={lifetime.lifetime_gross}
-                                valueTitle={fmtRsFull(lifetime.lifetime_gross)}
-                                currency
-                                sub={fmtRsFull(lifetime.lifetime_gross)}
-                                accent="var(--gold-deep)"
-                                icon={<IconShield />}
-                            />
-                            <CrmKpiCard
-                                label="Return value"
-                                value={<>-<AnimatedRupee value={lifetime.lifetime_return} /></>}
-                                valueTitle={fmtRsFull(lifetime.lifetime_return)}
-                                sub={fmtRsFull(lifetime.lifetime_return)}
-                                accent="var(--ruby)"
-                                icon={<IconClock />}
-                            />
-                            <CrmKpiCard
-                                label="Net purchase"
-                                value={lifetime.lifetime_net}
-                                valueTitle={fmtRsFull(lifetime.lifetime_net)}
-                                currency
-                                sub={`First ${formatDate(lifetime.first_purchase)} | Last ${formatDate(lifetime.last_purchase)}`}
-                                accent="var(--emerald)"
-                                icon={<IconCalendar />}
-                            />
-                        </CrmKpiGrid>
-
-                        <CrmPanel
-                            title="Category Mix"
-                            meta={
-                                categoryMix.length > 0 ? (
-                                    <CrmTrendSummary
-                                        label={`TOTAL | ${categoryMix.length} ${categoryMix.length === 1 ? 'CATEGORY' : 'CATEGORIES'}`}
-                                        value={categoryTotal}
-                                        valueTitle={fmtRsFull(categoryTotal)}
-                                        currency
-                                        stats={[
-                                            { value: <strong>{fmtN(categoryMix.reduce((a, row) => a + (Number(row.pieces) || 0), 0))}</strong>, label: 'pcs' },
-                                            { value: <strong>{fmtRs(categoryMix.reduce((a, row) => a + (Number(row.return_value) || 0), 0))}</strong>, label: 'returns' },
-                                        ]}
-                                    />
-                                ) : null
-                            }
-                        >
-                            {categoryMix.length > 0 ? (
-                                <CrmBarList
-                                    rows={categoryMix.map((row) => {
-                                        const gross = Number(row.gross_value) || 0;
-                                        return {
-                                            key: row.cat,
-                                            label: String(row.cat || 'others').replace(/-/g, ' '),
-                                            value: fmtRs(gross),
-                                            pct: safePct(gross, categoryTotal),
-                                            tone: row.cat === 'gold-plain'
-                                                ? 'var(--gold-deep)'
-                                                : row.cat === 'diamond-jewellery'
-                                                    ? 'var(--sapphire)'
-                                                    : row.cat === 'pjws'
-                                                        ? 'var(--ruby)'
-                                                        : 'var(--text-muted)',
-                                        };
-                                    })}
-                                />
-                            ) : (
-                                <CrmEmptyState>No category mix yet.</CrmEmptyState>
-                            )}
-                        </CrmPanel>
-
-                        <CrmPanel
-                            title={`Bills (${fmtN(bills.length)})`}
-                            meta={
-                                <CrmStatPills
-                                    items={[
-                                        `${fmtN(bills.length)} bills`,
-                                        `Net ${fmtRs(lifetime.lifetime_net)}`,
-                                        `Returns ${fmtRs(lifetime.lifetime_return)}`,
-                                    ]}
-                                />
-                            }
-                        >
-                            <CrmRows>
-                                {bills.map((bill) => (
-                                    <BillRow
-                                        key={bill.unique_bill_id}
-                                        bill={bill}
-                                        isOpen={!!openBills[bill.unique_bill_id]}
-                                        onToggle={() => setOpenBills((s) => ({
-                                            ...s,
-                                            [bill.unique_bill_id]: !s[bill.unique_bill_id],
-                                        }))}
-                                    />
-                                ))}
-                                {!bills.length && <CrmEmptyState>No purchases yet. This customer is not converted.</CrmEmptyState>}
-                            </CrmRows>
-                        </CrmPanel>
-                    </>
+            {/* ── Category mix ── */}
+            <Section
+                id="crx-catmix"
+                title="Category Mix"
+                sub={categoryMix.length
+                    ? `${fmtRs(categoryTotal)} gross · ${fmtN(categoryMix.reduce((a, row) => a + (Number(row.pieces) || 0), 0))} pcs`
+                    : undefined}
+            >
+                {categoryMix.length > 0 ? (
+                    <CrmBars
+                        rows={categoryMix.map((row) => {
+                            const gross = Number(row.gross_value) || 0;
+                            const cat = CATS[row.cat];
+                            return {
+                                key: row.cat,
+                                label: cat?.label || String(row.cat || 'others').replace(/-/g, ' '),
+                                value: fmtRs(gross),
+                                pct: safePct(gross, categoryTotal),
+                                tone: cat?.color || TONES.violet,
+                                meta: `${fmtN(row.pieces)} pcs${Number(row.return_value) > 0 ? ` · ${fmtRsLoss(row.return_value)} ret` : ''}`,
+                                title: fmtRsFull(gross),
+                            };
+                        })}
+                    />
+                ) : (
+                    <CrmEmptyState>No category mix yet.</CrmEmptyState>
                 )}
-            </AsyncContentRegion>
+            </Section>
+
+            {/* ── Bills (expand a row for the payment-mode split) ── */}
+            <Section
+                id="crx-bills"
+                title="Bills"
+                sub={`${fmtN(bills.length)} bills · net ${fmtRs(lifetime.lifetime_net)} · returns ${fmtRs(lifetime.lifetime_return)}`}
+            >
+                <div className={`sov-table sov-table--exp sov-table--bills ${busy ? 'is-busy' : ''}`} role="table" aria-label="Customer bills">
+                    <div className="sov-tr sov-tr--head" role="row">
+                        <span role="columnheader">Bill</span>
+                        <span role="columnheader">Date</span>
+                        <span role="columnheader" className="hide-md">Branch</span>
+                        <span role="columnheader" className="hide-md">RSO</span>
+                        <span role="columnheader" className="num hide-sm">Gross</span>
+                        <span role="columnheader" className="num hide-sm">Return</span>
+                        <span role="columnheader" className="num">Net</span>
+                        <span role="columnheader">Status</span>
+                        <span role="columnheader" aria-hidden />
+                    </div>
+
+                    {bills.map((bill) => {
+                        const gross = Number(bill.gross_amt) || 0;
+                        const returned = Number(bill.return_amt) || 0;
+                        const net = Number(bill.net_amt) || 0;
+                        const status = billStatus(bill);
+                        const open = !!openBills[bill.unique_bill_id];
+                        const modes = PAYMENT_MODES
+                            .map((mode) => ({ ...mode, amount: Number(bill[mode.key]) || 0 }))
+                            .filter((mode) => mode.amount > 0)
+                            .sort((a, b) => b.amount - a.amount);
+                        const paid = modes.reduce((acc, mode) => acc + mode.amount, 0);
+                        return (
+                            <Fragment key={bill.unique_bill_id}>
+                                <button
+                                    type="button"
+                                    className={`sov-tr sov-tr--click ${open ? 'is-open' : ''}`}
+                                    role="row"
+                                    aria-expanded={open}
+                                    onClick={() => setOpenBills((s) => ({
+                                        ...s,
+                                        [bill.unique_bill_id]: !s[bill.unique_bill_id],
+                                    }))}
+                                    title={`Bill ${bill.invoice_no || ''} — payment split`}
+                                >
+                                    <span role="cell">
+                                        <SoftChip title={`Bill ${bill.invoice_no || ''}`}>{bill.invoice_no || '—'}</SoftChip>
+                                    </span>
+                                    <span className="crx-plain" role="cell">{formatDate(bill.bill_first_date)}</span>
+                                    <span className="hide-md" role="cell">
+                                        <span className="sov-code">{bill.branch_code || '—'}</span>
+                                    </span>
+                                    <span className="hide-md" role="cell">
+                                        <RsoCell raw={bill.rso_name} />
+                                    </span>
+                                    <span className="num hide-sm" role="cell" title={fmtRsFull(gross)}>{fmtRs(gross)}</span>
+                                    <span className={`num hide-sm ${returned > 0 ? 'crx-neg' : ''}`} role="cell" title={fmtRsFull(returned)}>
+                                        {returned > 0 ? fmtRsLoss(returned) : '—'}
+                                    </span>
+                                    <span className="num strong" role="cell" title={fmtRsFull(net)}>{fmtRs(net)}</span>
+                                    <span role="cell"><span className={`crx-pill ${status.cls}`}>{status.label}</span></span>
+                                    <ChevCell />
+                                </button>
+                                {open && (
+                                    <div className="crx-exp" role="row">
+                                        <CrmMetrics
+                                            items={[
+                                                { label: 'Bill number', value: bill.invoice_no || '—' },
+                                                { label: 'Date', value: formatDate(bill.bill_first_date) },
+                                                { label: 'Branch', value: bill.branch_code || '—' },
+                                                { label: 'RSO', value: bill.rso_name ? <RsoCell raw={bill.rso_name} /> : '—' },
+                                                { label: 'Gross', value: fmtRs(gross), title: fmtRsFull(gross) },
+                                                { label: 'Return', value: returned > 0 ? fmtRsLoss(returned) : '—', title: fmtRsFull(returned), tone: returned > 0 ? '#be123c' : undefined },
+                                                { label: 'Net', value: fmtRs(net), title: fmtRsFull(net) },
+                                                { label: 'Status', value: status.label, tone: bill.sale_fully_returned ? '#be123c' : undefined },
+                                            ]}
+                                        />
+                                        {modes.length > 0 ? (
+                                            <CrmBars
+                                                rows={modes.map((mode) => ({
+                                                    key: mode.key,
+                                                    label: mode.label,
+                                                    value: fmtRs(mode.amount),
+                                                    pct: safePct(mode.amount, paid),
+                                                    tone: MODE_TONES[mode.key] || TONES.amber,
+                                                    title: fmtRsFull(mode.amount),
+                                                }))}
+                                            />
+                                        ) : (
+                                            <CrmEmptyState>No payment mode split for this bill.</CrmEmptyState>
+                                        )}
+                                    </div>
+                                )}
+                            </Fragment>
+                        );
+                    })}
+
+                    {!bills.length && <CrmEmptyState>No purchases yet. This customer is not converted.</CrmEmptyState>}
+                </div>
+            </Section>
+            </>
+            )}
         </div>
     );
 }

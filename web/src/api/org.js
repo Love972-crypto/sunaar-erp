@@ -57,6 +57,15 @@ export const orgApi = {
     usersExport:      ()                       => downloadCsv('/org/users/export', `users-${new Date().toISOString().slice(0,10)}.csv`),
     usersTemplate:    ()                       => downloadCsv('/org/users/template', 'users-template.csv'),
 
+    // ─── Staff (non-login: Floor Manager + Other Staff) ──────────────
+    staffList:        (params)                 => api.get(`/org/staff${qs(params)}`).then(r => r.data),
+    staffCreate:      (body)                   => api.post('/org/staff', body).then(r => r.data),
+    staffUpdate:      (id, body)               => api.put(`/org/staff/${id}`, body).then(r => r.data),
+    staffDelete:      (id)                     => api.delete(`/org/staff/${id}`).then(r => r.data),
+    staffBulk:        (file)                   => uploadFile('/org/staff/bulk', file),
+    staffExport:      ()                       => downloadCsv('/org/staff/export', `staff-${new Date().toISOString().slice(0,10)}.csv`),
+    staffTemplate:    ()                       => downloadCsv('/org/staff/template', 'staff-template.csv'),
+
     // ─── Stock Norms ─────────────────────────────────────────────────
     normsListProducts: (main_category = 'gold-plain', norm_type = 'product') =>
         api.get(`/org/norms/products${qs({ main_category, norm_type })}`).then(r => r.data.products),

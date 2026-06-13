@@ -17,6 +17,10 @@ import { saveStockSnapshot } from './stockStorage.service.js';
 const STOCK_CACHE_MS = Number(process.env.REPORT_STOCK_CACHE_MS || 300_000);
 let stockCache = null;        // { fetchedAt, result }
 
+/* Upstream object name includes a literal dot after SP. Because dot is also
+   SQL Server's multipart-name separator, node-mssql must call it bracketed. */
+const NEW_CUSTOMER_CREATE_DATEWISE_PROC = 'dbo.[SP._DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO]';
+
 /** Convert YYYY-MM-DD (HTML date input) → DD/MM/YYYY (SQL Server dmy). */
 export const toSqlDate = (yyyymmdd) => {
     if (!yyyymmdd) return null;
@@ -187,7 +191,7 @@ export const saleSummaryPrevFY = ({ fromDate, toDate }) =>
    master grows automatically. Cron handles the canonical day/month
    syncs; report-triggered writes use the same UPSERT path. */
 export const newCustomerCreateDateWise = async ({ fromDate, toDate, autoStore = true } = {}) => {
-    const result = await exec('SP_DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO', {
+    const result = await exec(NEW_CUSTOMER_CREATE_DATEWISE_PROC, {
         DateFrom: { type: sql.VarChar(20), value: fromDate },
         DateTo:   { type: sql.VarChar(20), value: toDate   },
     });

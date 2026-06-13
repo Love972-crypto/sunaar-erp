@@ -1,18 +1,20 @@
 /* ───────────────────────────────────────────────────────────────────────
    Vendor Approval Queue — staff queue of products awaiting approval.
-   Page: /vendors/approval-queue (Phase 5 of vendor approval rebuild).
+   Page: /vendors/approval-queue. THE action page of the vendor module.
 
-   Layout (card-list pattern, matches VendorTurnDashboard):
-     - KPI strip (Pending / Today / Avg wait / Top vendor)
-     - EntityToolbar (search + filters + sort + reload + CSV)
-     - EntityCard list with bulk-select checkbox + inline Approve / Reject
-       / Delete buttons (delete = admin/super_admin only)
-     - <BulkActionBar/> when ≥1 selected
-     - FormDrawer with <ProductActivityTimeline/> on "View timeline"
+   .vnx redesign (vendors-pages.css):
+     - KPI strip (Pending / Today / Avg wait / Top vendor) — shared KpiCard
+     - Toolbar (AppSearchBar + filters + sort + reload + CSV)
+     - SectionCard queue: card per product with photo thumb, vendor line,
+       category chip (canonical palette), inline Approve / Reject / Delete
+       (delete = admin/super_admin only) + keyboard shortcuts A / R / D
+     - <BulkActionBar/> when ≥1 selected; ConfirmWithReasonDialog flows
+     - ONE BrandLoader on first load; silent refetches dim the list
 
    Live updates: subscribes to product.submitted, product.bulk.submitted
    (queue grows) and product.approved / .rejected / .deleted_by_staff
-   (concurrent staff actions reflect on screen).
+   (concurrent staff actions reflect on screen). 100% of the original
+   handlers, payloads and role gates are preserved.
    ─────────────────────────────────────────────────────────────── */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -29,9 +31,8 @@ import { compactN, fullN } from '../../utils/numberFormat.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 
 import {
-    AppButton, AppInput, AppPagination,
-    BulkActionBar, EntityEmptyState, EntityFilterPopover,
-    EntitySkeletonList, EntityToolbar,
+    AppButton, AppSearchBar, BrandLoader, BulkActionBar,
+    EntityFilterPopover, EntityToolbar, KpiCard, Pager, SectionCard,
 } from '../../components/shared/index.js';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { ConfirmWithReasonDialog } from '../../components/ui/ConfirmWithReasonDialog.jsx';
@@ -39,8 +40,10 @@ import ProductActivityTimeline from '../../components/vendor/ProductActivityTime
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
 import {
     IconBox, IconCheck, IconChevD, IconClock, IconDownload,
-    IconRotate, IconSearch, IconShield, IconTrash, IconX,
+    IconRotate, IconShield, IconTrash, IconX,
 } from '../../components/ui/Icons.jsx';
+
+import '../../styles/vendors-pages.css';
 
 /* ─── Constants ─────────────────────────────────────────────────────── */
 
@@ -146,19 +149,6 @@ const computeKpis = (rows, total) => {
     };
 };
 
-/* ─── KPI tile (mirrors VendorTurnDashboard kpi-card markup) ────────── */
-const Kpi = ({ label, value, hint, Icon, accent }) => (
-    <article
-        className="kpi-card"
-        style={accent ? { borderTop: `var(--app-border-width) solid ${accent}` } : undefined}
-    >
-        <div className="label">{label}</div>
-        <div className="value">{value}</div>
-        {hint && <p className="hint">{hint}</p>}
-        {Icon && <span className="sales-kpi-icon" aria-hidden><Icon /></span>}
-    </article>
-);
-
 /* ─── Approval card ─────────────────────────────────────────────────── */
 
 const ApprovalCard = ({
@@ -185,7 +175,6 @@ const ApprovalCard = ({
     const submittedRel = fmtRelative(row.submitted_at);
     const pcs = row.stock_pcs ?? 1;
     const wt = Number(row.net_weight || 0).toFixed(2);
-    const cat = catLabel(row.master_category);
 
     return (
         <motion.article
@@ -197,7 +186,7 @@ const ApprovalCard = ({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, x: 24, transition: { duration: 0.22 } }}
             transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
-            className={`entity-card vaq-card${isOpen ? ' is-open' : ''}${isSelected ? ' is-selected' : ''}`}
+            className={`vaq-card${isOpen ? ' is-open' : ''}${isSelected ? ' is-selected' : ''}`}
             role="listitem"
         >
             <div className="vaq-card__head">
@@ -232,14 +221,15 @@ const ApprovalCard = ({
                     onClick={onToggle}
                     aria-expanded={isOpen}
                 >
-                    <span className="entity-card__eyebrow">
+                    <span className="vaq-card__eyebrow">
                         {row.vendor_name || '—'} · submitted {submittedRel || 'recently'}
                     </span>
                     <strong title={row.name}>{row.name || '—'}</strong>
                     <span className="vaq-card__sub">
-                        <span className="pill pill-mid">{row.vendor_tag_id || 'No tag'}</span>
-                        <span>{cat}</span>
-                        <span>·</span>
+                        <span className="vnx-code vnx-code--soft">{row.vendor_tag_id || 'No tag'}</span>
+                        <span className={`vnx-cat vnx-cat--${row.master_category}`}>
+                            {catLabel(row.master_category)}
+                        </span>
                         <span>{pcs} pcs</span>
                         <span>·</span>
                         <span>{wt} g</span>
@@ -428,7 +418,11 @@ export const VendorApprovalQueue = () => {
     const canApprove = APPROVAL_ROLES_FE.includes(role);
     const canDelete = DELETE_ROLES_FE.includes(role);
 
-    usePageHeaderSet({ label: 'Vendors', title: 'Approval Queue' });
+    usePageHeaderSet({
+        label: 'Vendors',
+        title: 'Approval Queue',
+        tag: 'Vendor submissions waiting on your decision — approve, reject with a reason, or remove.',
+    });
 
     /* ─── State ─── */
     const [q, setQ] = useState('');
@@ -440,7 +434,10 @@ export const VendorApprovalQueue = () => {
     const [perPage, setPerPage] = useState(PER_PAGE);
 
     const [data, setData] = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } });
-    const [busy, setBusy] = useState(false);
+    /* busy starts TRUE so the first paint shows the loader, not a
+       one-frame empty state (the load effect fires right after mount). */
+    const [busy, setBusy] = useState(true);
+    const [hasLoaded, setHasLoaded] = useState(false);
     const [busyExport, setBusyExport] = useState(false);
     const [loadError, setLoadError] = useState('');
     const [vendors, setVendors] = useState([]);
@@ -483,6 +480,7 @@ export const VendorApprovalQueue = () => {
                 page: nextPage, perPage,
             });
             setData(res);
+            setHasLoaded(true);
         } catch (err) {
             const m = getApiErrorMessage(err, 'Could not load approval queue.');
             setLoadError(m);
@@ -517,10 +515,10 @@ export const VendorApprovalQueue = () => {
         const type = envelope?.type;
         if (type === 'product.submitted' && envelope?.payload?.vendor_id) {
             const vendorName = vendors.find((v) => v.id === envelope.payload.vendor_id)?.vendor_name;
-            if (vendorName) toast(`New submission from ${vendorName}`, { icon: '✨', duration: 2200 });
+            if (vendorName) toast(`New submission from ${vendorName}`, { duration: 2200 });
         }
         if (type === 'product.bulk.submitted' && envelope?.payload?.count) {
-            toast(`${envelope.payload.count} new submissions`, { icon: '✨', duration: 2200 });
+            toast(`${envelope.payload.count} new submissions`, { duration: 2200 });
         }
         load(page, { silent: true });
     });
@@ -719,10 +717,9 @@ export const VendorApprovalQueue = () => {
 
     /* ─── Render flags ─── */
     const rows = sortedRows;
-    const loadingFirstPage = busy && rows.length === 0 && !loadError;
+    const showLoader = !hasLoaded && !loadError;
     const showError = !!loadError && rows.length === 0;
-    const showEmpty = !busy && !showError && rows.length === 0;
-    const ready = !busy || rows.length > 0;
+    const showEmpty = hasLoaded && !busy && !showError && rows.length === 0;
 
     /* Bulk-bar actions */
     const bulkActions = useMemo(() => {
@@ -752,6 +749,7 @@ export const VendorApprovalQueue = () => {
             });
         }
         return acts;
+        /* eslint-disable-next-line react-hooks/exhaustive-deps */
     }, [canDelete]);
 
     /* Defensive role guard — <ProtectedRoute> already gates the route,
@@ -761,178 +759,184 @@ export const VendorApprovalQueue = () => {
     if (!canApprove) return <Navigate to="/unauthorized" replace />;
 
     return (
-        <div className="page sales-page vaq-page">
+        <div className="page vnx">
 
-            {/* KPI strip */}
-            <section className="kpi-grid rise d1" style={{ marginBottom: 'var(--section-gap)' }}>
-                <Kpi
+            {/* ONE Brand loader for the whole page, gated on first data
+               arrival — the KPI strip derives from the same response. */}
+            {showLoader ? (
+                <BrandLoader label="Loading approval queue…" className="vnx-pageloader" />
+            ) : (
+            <>
+            {/* KPI strip — shared KpiCard */}
+            <div className="vnx-kpis">
+                <KpiCard
+                    accent="indigo"
+                    icon={<IconShield size={16} />}
                     label="Pending approval"
-                    value={<span title={fullN(kpis.pending)}>{compactN(kpis.pending)}</span>}
-                    hint="Submitted, waiting for action."
-                    Icon={IconShield}
-                    accent="var(--gold, #c5a572)"
+                    value={compactN(kpis.pending)}
+                    title={fullN(kpis.pending)}
+                    sub="Submitted, waiting for action"
                 />
-                <Kpi
+                <KpiCard
+                    accent="blue"
+                    icon={<IconBox size={16} />}
                     label="Submitted today"
-                    value={<span title={fullN(kpis.today)}>{compactN(kpis.today)}</span>}
-                    hint="From the rows on this page."
-                    Icon={IconBox}
+                    value={compactN(kpis.today)}
+                    title={fullN(kpis.today)}
+                    sub="From the rows on this page"
                 />
-                <Kpi
+                <KpiCard
+                    accent="amber"
+                    icon={<IconClock size={16} />}
                     label="Avg wait (this page)"
                     value={fmtWaitDuration(kpis.avgWaitMs)}
-                    hint="Time since submission for visible items."
-                    Icon={IconClock}
+                    sub="Time since submission for visible items"
                 />
-                <Kpi
+                <KpiCard
+                    accent="violet"
+                    icon={<IconBox size={16} />}
                     label="Top vendor by pending"
-                    value={
+                    value={(
                         <span title={kpis.topVendor || ''}>
                             {kpis.topVendor
-                                ? `${(kpis.topVendor || '').slice(0, 16)}${kpis.topVendor.length > 16 ? '…' : ''}`
+                                ? `${(kpis.topVendor || '').slice(0, 14)}${kpis.topVendor.length > 14 ? '…' : ''}`
                                 : '—'}
                         </span>
-                    }
-                    hint={kpis.topVendor ? `${kpis.topCount} pending` : 'No submissions yet.'}
-                    Icon={IconBox}
+                    )}
+                    sub={kpis.topVendor ? `${fullN(kpis.topCount)} pending on this page` : 'No submissions yet'}
                 />
-            </section>
+            </div>
 
-            {/* Queue panel */}
-            <section className="rise d2 panel" style={{ marginBottom: 'var(--section-gap)' }}>
-                <div className="panel-head">
-                    <h3>Queue</h3>
-                </div>
-
-                <EntityToolbar
-                    search={(
-                        <AppInput
-                            value={q}
-                            onChange={setQ}
-                            placeholder="Search vendor, product name or tag…"
-                            prefix={<IconSearch size={14} />}
-                            aria-label="Search queue"
+            {/* Toolbar */}
+            <EntityToolbar
+                search={(
+                    <AppSearchBar
+                        value={q}
+                        onChange={setQ}
+                        placeholder="Search vendor, product name or tag…"
+                        width="100%"
+                        ariaLabel="Search queue"
+                    />
+                )}
+                actions={(
+                    <>
+                        <EntityFilterPopover
+                            title="Filter queue"
+                            triggerLabel="Filters"
+                            sections={filterGroups}
                         />
-                    )}
-                    actions={(
-                        <>
-                            <EntityFilterPopover
-                                title="Filter queue"
-                                triggerLabel="Filters"
-                                sections={filterGroups}
-                            />
-                            <EntityFilterPopover
-                                title="Sort queue"
-                                triggerLabel={`Sort: ${SORT_OPTIONS.find((s) => s.value === sortBy)?.label || 'Oldest first'}`}
-                                sections={[{
-                                    key: 'sort',
-                                    label: 'Sort by',
-                                    selected: [sortBy],
-                                    options: SORT_OPTIONS,
-                                    onChange: (next) => {
-                                        const pick = next[next.length - 1];
-                                        if (pick) setSortBy(pick);
-                                    },
-                                }]}
-                            />
-                            <AppButton
-                                variant="secondary"
-                                size="sm"
-                                icon={<IconRotate size={13} />}
-                                loading={busy}
-                                onClick={() => load(page)}
-                            >
-                                Reload
-                            </AppButton>
-                            <AppButton
-                                variant="secondary"
-                                size="sm"
-                                icon={<IconDownload size={13} />}
-                                loading={busyExport}
-                                onClick={exportCsv}
-                                disabled={!total}
-                            >
-                                Download CSV
-                            </AppButton>
-                        </>
-                    )}
-                />
+                        <EntityFilterPopover
+                            title="Sort queue"
+                            triggerLabel={`Sort: ${SORT_OPTIONS.find((s) => s.value === sortBy)?.label || 'Oldest first'}`}
+                            sections={[{
+                                key: 'sort',
+                                label: 'Sort by',
+                                selected: [sortBy],
+                                options: SORT_OPTIONS,
+                                onChange: (next) => {
+                                    const pick = next[next.length - 1];
+                                    if (pick) setSortBy(pick);
+                                },
+                            }]}
+                        />
+                        <AppButton
+                            variant="secondary"
+                            size="sm"
+                            icon={<IconRotate size={13} />}
+                            loading={busy}
+                            onClick={() => load(page)}
+                        >
+                            Reload
+                        </AppButton>
+                        <AppButton
+                            variant="secondary"
+                            size="sm"
+                            icon={<IconDownload size={13} />}
+                            loading={busyExport}
+                            onClick={exportCsv}
+                            disabled={!total}
+                        >
+                            Download CSV
+                        </AppButton>
+                    </>
+                )}
+            />
 
-                {ready && (
-                    <div className="stock-result-meta" style={{ margin: 'var(--space-2) 0' }}>
-                        <span><strong>{fullN(total)}</strong> in queue</span>
-                        {dQ && <span>matching “{dQ}”</span>}
-                        <span>Showing {fullN(rows.length)} on this page</span>
+            {/* Queue */}
+            <SectionCard
+                id="vnx-approval-queue"
+                title="Queue"
+                sub={`${fullN(total)} waiting${dQ ? ` · matching “${dQ}”` : ''}`}
+                right={(
+                    <div className="vnx-cardtools">
+                        <select
+                            className="vnx-pp"
+                            value={perPage}
+                            onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
+                            aria-label="Rows per page"
+                        >
+                            {[20, 50, 100].map((n) => (
+                                <option key={n} value={n}>{n} / page</option>
+                            ))}
+                        </select>
+                        <Pager
+                            page={data.pagination?.page || 1}
+                            pages={data.pagination?.pages || 1}
+                            busy={busy}
+                            onPage={setPage}
+                        />
                     </div>
                 )}
-
-                {loadingFirstPage && <EntitySkeletonList count={5} />}
-
+            >
                 {showError && (
-                    <EntityEmptyState
-                        title="Could not load the queue"
-                        hint={loadError}
-                        action={(
+                    <div className="vnx-empty" role="alert">
+                        <strong>Could not load the queue</strong>
+                        {loadError}
+                        <div style={{ marginTop: 10 }}>
                             <AppButton size="sm" variant="secondary" icon={<IconRotate size={13} />} onClick={() => load(page)}>
                                 Retry
                             </AppButton>
-                        )}
-                    />
+                        </div>
+                    </div>
                 )}
 
                 {showEmpty && (
-                    <EntityEmptyState
-                        title="No products waiting for approval"
-                        hint="When a vendor submits products, they'll appear here. Live updates."
-                    />
+                    <div className="vnx-empty">
+                        <strong>No products waiting for approval</strong>
+                        When a vendor submits products, they appear here live.
+                    </div>
                 )}
 
                 {rows.length > 0 && (
-                    <>
-                        <div className={`entity-list vaq-list${busy ? ' is-busy' : ''}`}
-                             role="list"
-                             style={{
-                                display: 'flex', flexDirection: 'column',
-                                gap: 'var(--space-2)',
-                             }}>
-                            <AnimatePresence initial={false}>
-                                {rows.map((row) => {
-                                    if (exitingIds.has(row.id)) return null;
-                                    return (
-                                        <ApprovalCard
-                                            key={row.id}
-                                            row={row}
-                                            isOpen={openCards.has(row.id)}
-                                            onToggle={() => toggleCard(row.id)}
-                                            isSelected={selected.has(row.id)}
-                                            onSelect={(checked) => toggleSelect(row.id, checked)}
-                                            canDelete={canDelete}
-                                            busyAction={busyAction[row.id]}
-                                            lastReason={lastReason[row.id]}
-                                            onApprove={() => doApprove(row.id)}
-                                            onReject={() => setRejectOne(row)}
-                                            onDelete={() => setDeleteOne(row)}
-                                            onOpenTimeline={(id) => setTimelineFor(id)}
-                                            onOpenPhoto={(url, alt) => setPhotoView({ url, alt })}
-                                        />
-                                    );
-                                })}
-                            </AnimatePresence>
-                        </div>
-
-                        {data.pagination?.total > 0 && (
-                            <AppPagination
-                                currentPage={data.pagination.page}
-                                totalPages={data.pagination.pages}
-                                totalItems={data.pagination.total}
-                                pageSize={data.pagination.perPage}
-                                onPageChange={setPage}
-                                onPageSizeChange={(val) => { setPage(1); setPerPage(val); }}
-                            />
-                        )}
-                    </>
+                    <div className={`vaq-list${busy ? ' is-busy' : ''}`} role="list">
+                        <AnimatePresence initial={false}>
+                            {rows.map((row) => {
+                                if (exitingIds.has(row.id)) return null;
+                                return (
+                                    <ApprovalCard
+                                        key={row.id}
+                                        row={row}
+                                        isOpen={openCards.has(row.id)}
+                                        onToggle={() => toggleCard(row.id)}
+                                        isSelected={selected.has(row.id)}
+                                        onSelect={(checked) => toggleSelect(row.id, checked)}
+                                        canDelete={canDelete}
+                                        busyAction={busyAction[row.id]}
+                                        lastReason={lastReason[row.id]}
+                                        onApprove={() => doApprove(row.id)}
+                                        onReject={() => setRejectOne(row)}
+                                        onDelete={() => setDeleteOne(row)}
+                                        onOpenTimeline={(id) => setTimelineFor(id)}
+                                        onOpenPhoto={(url, alt) => setPhotoView({ url, alt })}
+                                    />
+                                );
+                            })}
+                        </AnimatePresence>
+                    </div>
                 )}
-            </section>
+            </SectionCard>
+            </>
+            )}
 
             {/* Bulk action bar */}
             <BulkActionBar
@@ -1021,7 +1025,7 @@ export const VendorApprovalQueue = () => {
                     aria-label="Photo preview"
                 >
                     <div
-                        className="vaq-photo-modal glass"
+                        className="vnx-photo-modal"
                         onClick={(e) => e.stopPropagation()}
                     >
                         <button
@@ -1036,188 +1040,6 @@ export const VendorApprovalQueue = () => {
                     </div>
                 </div>
             )}
-
-            {/* ─── Inline styles — kept local so we don't bloat the global
-                  stylesheet for one page. Tokens only. ─── */}
-            <style>{`
-                .vaq-page kbd {
-                    display: inline-block;
-                    padding: 1px 6px;
-                    border-radius: var(--radius-xs);
-                    background: var(--surface);
-                    border: 1px solid var(--border);
-                    font-family: inherit;
-                    font-size: 10px;
-                    font-weight: 600;
-                    color: var(--text-muted);
-                    line-height: 1.4;
-                }
-
-                .vaq-list { contain: layout; }
-
-                .vaq-card {
-                    display: flex; flex-direction: column;
-                    background: var(--surface);
-                    border: var(--app-border-width) solid var(--border);
-                    border-radius: var(--radius-md);
-                    overflow: hidden;
-                    transition: border-color 0.18s var(--ease-ios), box-shadow 0.18s var(--ease-ios);
-                }
-                .vaq-card:focus { outline: none; box-shadow: 0 0 0 2px var(--gold, #c5a572); }
-                .vaq-card:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--gold, #c5a572); }
-                .vaq-card.is-selected {
-                    border-color: var(--gold, #c5a572);
-                    box-shadow: inset 0 0 0 1px var(--gold, #c5a572);
-                }
-
-                .vaq-card__head {
-                    display: grid;
-                    grid-template-columns: auto 64px 1fr auto;
-                    align-items: center;
-                    gap: var(--space-2);
-                    padding: var(--space-2) var(--space-3);
-                    text-align: left;
-                }
-
-                .vaq-checkbox {
-                    display: inline-flex; align-items: center; justify-content: center;
-                    width: 18px; height: 18px; cursor: pointer;
-                }
-                .vaq-checkbox input { width: 16px; height: 16px; cursor: pointer; accent-color: var(--gold, #c5a572); }
-
-                .vaq-card__thumb {
-                    width: 64px; height: 64px; border-radius: var(--radius-xs);
-                    overflow: hidden; background: var(--bg-soft);
-                    border: 1px solid var(--border); padding: 0; cursor: zoom-in;
-                    display: flex; align-items: center; justify-content: center;
-                }
-                .vaq-card__thumb img { width: 100%; height: 100%; object-fit: cover; }
-                .vaq-card__thumb-empty {
-                    font-size: 10px; color: var(--text-muted); text-align: center; padding: 0 4px;
-                }
-
-                .vaq-card__main {
-                    background: transparent; border: none; padding: 0; text-align: left;
-                    display: flex; flex-direction: column; gap: 2px;
-                    cursor: pointer; min-width: 0;
-                }
-                .vaq-card__main strong {
-                    font-size: var(--fs-body);
-                    color: var(--text);
-                    line-height: 1.25;
-                    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-                }
-                .vaq-card__sub {
-                    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
-                    font-size: var(--fs-label, 11px); color: var(--text-muted);
-                }
-
-                .vaq-card__actions {
-                    display: flex; align-items: center; gap: 6px;
-                }
-                .vaq-card__chev {
-                    width: 28px; height: 28px; border-radius: var(--radius-xs);
-                    background: transparent; border: 1px solid var(--border);
-                    color: var(--text-muted); cursor: pointer;
-                    display: inline-flex; align-items: center; justify-content: center;
-                }
-                .vaq-card.is-open .vaq-card__chev { transform: rotate(180deg); }
-
-                .vaq-card__last-reason {
-                    margin: 0 var(--space-3) var(--space-2);
-                    padding: var(--space-1-5, 6px) var(--space-2);
-                    background: rgba(239, 68, 68, 0.08);
-                    border-left: 3px solid var(--danger);
-                    border-radius: var(--radius-xs);
-                    font-size: var(--fs-label, 11px);
-                    color: var(--text);
-                    font-style: italic;
-                }
-
-                .vaq-card__body { overflow: hidden; }
-                .vaq-card__body-inner {
-                    padding: var(--space-3);
-                    border-top: 1px dashed var(--border);
-                    background: var(--bg-soft);
-                }
-
-                .vaq-card__details {
-                    display: grid; gap: var(--space-3);
-                    grid-template-columns: minmax(0, 1fr);
-                }
-                @media (min-width: 768px) {
-                    .vaq-card__details {
-                        grid-template-columns: 1fr 1fr 1fr;
-                        align-items: start;
-                    }
-                }
-
-                .vaq-card__photos {
-                    display: flex; flex-wrap: wrap; gap: 6px;
-                }
-                .vaq-card__photos-empty {
-                    font-size: var(--fs-label, 11px); color: var(--text-muted);
-                    padding: var(--space-2);
-                }
-                .vaq-card__photo-thumb {
-                    width: 72px; height: 72px; border-radius: var(--radius-xs);
-                    overflow: hidden; background: var(--bg-soft);
-                    border: 1px solid var(--border); padding: 0; cursor: zoom-in; flex-shrink: 0;
-                }
-                .vaq-card__photo-thumb img { width: 100%; height: 100%; object-fit: cover; }
-
-                .vaq-card__specs h4 {
-                    margin: 0 0 var(--space-1-5, 6px); font-size: var(--fs-label, 11px);
-                    color: var(--text-muted); font-weight: 600; letter-spacing: 0.05em;
-                    text-transform: uppercase;
-                }
-                .vaq-card__specs dl { margin: 0; display: grid; gap: 4px; }
-                .vaq-spec-row {
-                    display: grid; grid-template-columns: minmax(80px, max-content) 1fr;
-                    gap: var(--space-2); font-size: var(--fs-label, 11px);
-                }
-                .vaq-spec-row dt { color: var(--text-muted); }
-                .vaq-spec-row dd { margin: 0; color: var(--text); }
-
-                .vaq-card__body-foot {
-                    margin-top: var(--space-3);
-                    padding-top: var(--space-2);
-                    border-top: 1px dashed var(--border);
-                    display: flex; justify-content: space-between; align-items: center;
-                    flex-wrap: wrap; gap: var(--space-2);
-                }
-                .vaq-card__kbd-hint {
-                    font-size: 10px; color: var(--text-muted);
-                    display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap;
-                }
-
-                .vaq-photo-modal {
-                    position: relative;
-                    max-width: min(90vw, 800px);
-                    max-height: 90vh;
-                    background: var(--surface);
-                    border-radius: var(--radius-md);
-                    padding: var(--space-2);
-                    overflow: hidden;
-                }
-                .vaq-photo-modal img {
-                    max-width: 100%; max-height: 84vh; display: block; border-radius: var(--radius-xs);
-                }
-
-                @media (max-width: 640px) {
-                    .vaq-card__head {
-                        grid-template-columns: auto 1fr;
-                        grid-template-rows: auto auto auto;
-                        gap: var(--space-2);
-                    }
-                    .vaq-card__thumb { grid-column: 2; grid-row: 1; width: 56px; height: 56px; }
-                    .vaq-card__main  { grid-column: 1 / -1; grid-row: 2; }
-                    .vaq-card__actions {
-                        grid-column: 1 / -1; grid-row: 3;
-                        flex-wrap: wrap; justify-content: flex-start;
-                    }
-                }
-            `}</style>
         </div>
     );
 };

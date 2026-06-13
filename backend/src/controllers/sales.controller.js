@@ -380,6 +380,16 @@ const parseVerdicts = (raw) => {
               .filter((v) => VENDOR_TURN_VERDICT_SET.has(v));
 };
 
+/* minPieces: default 50 when ABSENT, but honour an explicit 0. FIX
+   2026-06-12: the old `Number(req.query.minPieces) || 50` coerced "0"
+   back to 50, so the UI's "show every vendor" setting silently never
+   reached the SQL. */
+const parseMinPieces = (raw) => {
+    if (raw === undefined || raw === null || String(raw).trim() === '') return 50;
+    const n = Number(raw);
+    return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 50;
+};
+
 /* Canonical 4-slug main-category system. Accepts CSV string or array;
  * silently drops anything unknown so a typo can't poison the query. */
 const MAIN_CATEGORY_SET = new Set(['gold-plain', 'diamond-jewellery', 'pjws', 'others']);
@@ -408,7 +418,7 @@ export const getVendorTurn = async (req, res) => {
             perPage:        Math.min(Math.max(1, Number(req.query.perPage) || 25), cap),
             q:              (req.query.q || '').trim(),
             sortBy:         VENDOR_TURN_SORTS.has(sortByRaw) ? sortByRaw : 'turn',
-            minPieces:      Math.max(0, Number(req.query.minPieces) || 50),
+            minPieces:      parseMinPieces(req.query.minPieces),
             verdicts:       parseVerdicts(req.query.verdicts),
             mainCategories: parseMainCategories(req.query.mainCategories),
         });
@@ -457,7 +467,7 @@ export const exportVendorTurnXlsx = async (req, res) => {
             ...parseRange(req),
             q:              (req.query.q || '').trim(),
             sortBy:         VENDOR_TURN_SORTS.has(sortByRaw) ? sortByRaw : 'turn',
-            minPieces:      Math.max(0, Number(req.query.minPieces) || 50),
+            minPieces:      parseMinPieces(req.query.minPieces),
             verdicts:       parseVerdicts(req.query.verdicts),
             mainCategories: parseMainCategories(req.query.mainCategories),
         });

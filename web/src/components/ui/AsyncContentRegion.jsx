@@ -35,7 +35,9 @@ export const AsyncContentRegion = ({
     skeleton = null,
     children,
 }) => {
-    const shell = busy && !ready;
+    /* Shell whenever content ISN'T ready — gating on `busy` too leaves a
+       blank first paint (busy is still false before the load effect runs). */
+    const shell = !ready;
     const wrapClass = [
         'async-content-region',
         busy && ready ? 'is-busy' : '',

@@ -5,6 +5,7 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import * as insights from '../services/crmInsights.service.js';
+import * as dataFill from '../services/crmDataFill.service.js';
 
 const ok   = (res, body) => res.json(body);
 const fail = (res, err, status = 500) => {
@@ -77,6 +78,15 @@ export const getConversion = async (req, res) => {
             user: req.user, ...parseRange(req),
         });
         ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
+// ─── GET /api/crm/data-fill?from&to ──────────────────────────────────
+//     RSO / showroom customer-data completeness ("Data Fill Rate").
+//     Broader access than the CEO-only analytics (managers see own branch).
+export const getDataFill = async (req, res) => {
+    try {
+        ok(res, await dataFill.overview({ user: req.user, ...parseRange(req) }));
     } catch (err) { fail(res, err); }
 };
 

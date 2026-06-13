@@ -5,6 +5,12 @@ governance file for this repository.
 
 ## Read this first
 
+> **[docs/design-system/RULEBOOK.md](docs/design-system/RULEBOOK.md)** —
+> **THE owner-locked rulebook (2026-06-12).** Font (Oswald static files),
+> visual language, master components, RSO/ADMIN data rules, loading rules,
+> reskin-layer architecture, verification discipline, campaign status.
+> For any UI work this OVERRIDES older docs below where they conflict.
+
 > **[AGENTS.md](AGENTS.md)** — the constitution for all AI work on this repo.
 
 ## Then read the design system

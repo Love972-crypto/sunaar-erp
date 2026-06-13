@@ -37,7 +37,14 @@ body {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    /* clip, NOT hidden: overflow-x hidden forces overflow-y to compute to
+       auto, which turns the box into a scroll container and silently
+       re-points every descendant position:sticky at a box that never
+       scrolls (the window is the real scroller). clip gives the same
+       horizontal protection without hijacking sticky. The hidden line
+       stays as the fallback for engines without overflow:clip. */
     overflow-x: hidden;
+    overflow-x: clip;
 }
 
 /* Drifting accent orb · violet — slowly migrates across mid-left so the
@@ -1318,16 +1325,23 @@ a:hover { color: var(--gold); }
 .empty b { color: var(--text); font-weight: 600; }
 
 /* ─── Subtle entrance ───────────────────────────────────────────────── */
+/* Entrance is written INVERTED (base = final state, `from` keyframe +
+   `backwards` fill) on purpose: the old `forwards` fill kept holding an
+   interpolated identity transform after the animation finished, which
+   turned every .rise section into a containing block and silently
+   re-anchored position:fixed children (mobile picker sheets etc.) into
+   the page flow. With no forward fill, the computed transform returns
+   to `none` and the containing block is released. Visuals unchanged. */
 .rise {
-    opacity: 0;
-    transform: translateY(8px);
-    animation: rise .55s var(--ease-ios) forwards;
+    opacity: 1;
+    transform: none;
+    animation: rise .55s var(--ease-ios) backwards;
 }
 .rise.d1 { animation-delay: .05s; }
 .rise.d2 { animation-delay: .14s; }
 .rise.d3 { animation-delay: .24s; }
 .rise.d4 { animation-delay: .34s; }
-@keyframes rise { to { opacity: 1; transform: translateY(0); } }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
 /* ═══════════════════════════════════════════════════════════════════════
    Long-running query UI — spinner + elapsed + skeleton
@@ -6279,8 +6293,14 @@ textarea {
         min-height: 0;
     }
 
+    /* The internal-scroll model (norms-main sticky + grid-wrap scrolling
+       inside it) stays ACTIVE at this width, so the thead must keep
+       pinning at the TOP of its own scrollport. The old 56px here was a
+       leftover from the window-scroll era — it floated the header band
+       56px down INSIDE the panel, letting body rows scroll visibly above
+       it (owner bug report, 13-Jun-2026). */
     .stock-norms-page .norms-grid {
-        --norms-sticky-top: 56px;
+        --norms-sticky-top: 0px;
     }
 }
 
@@ -6306,7 +6326,10 @@ textarea {
     body,
     #root {
         width: 100%;
+        /* clip, not hidden — hidden would make body/#root phantom scroll
+           containers and kill position:sticky (see body rule at top). */
         overflow-x: hidden;
+        overflow-x: clip;
     }
 
     .shell {
@@ -7777,7 +7800,10 @@ textarea {
 
 /* Stock dashboard mobile polish. */
 .stock-dashboard-page {
+    /* clip, not hidden — keeps the page out of the sticky scrollport
+       chain so the entity toolbar can stick to the viewport. */
     overflow-x: hidden;
+    overflow-x: clip;
 }
 
 .stock-snapshot-controls {
@@ -7942,7 +7968,10 @@ textarea {
 
 /* Sales analytics polish: dense desktop tables, clean mobile stacking. */
 .sales-page {
+    /* clip, not hidden — hidden made .sales-page the sticky scrollport
+       and disabled the sticky date-range rail (.is-sticky, top: 64px). */
     overflow-x: hidden;
+    overflow-x: clip;
 }
 
 .sales-page .kpi-card,
@@ -14117,25 +14146,22 @@ table td.empty {
     left: 232px !important;
 }
 
+/* Desktop collapse = 76px ICON RAIL (flyouts on hover), not a full hide —
+ * matches the Anvatrix reference. Drawer behaviour ≤1024px is untouched. */
 @media (min-width: 1025px) {
     .shell.sb-hidden .sb {
-        margin-left: -232px !important;
-        width: 232px !important;
-        flex-basis: 232px !important;
+        margin-left: 0 !important;
+        width: 76px !important;
+        flex-basis: 76px !important;
     }
     .shell.sb-hidden .shell-topbar {
-        left: 0 !important;
+        left: 76px !important;
     }
 }
 
+/* (brand-line appearance now lives in shell.css — Anvatrix reskin) */
 .sb-head .sb-brand .brand-line,
 .sb-brand .brand-line {
-    font-size: 8px !important;
-    font-weight: 600 !important;
-    letter-spacing: 0.04em !important;
-    line-height: 1.1 !important;
-    color: var(--text-muted) !important;
-    text-transform: uppercase !important;
     white-space: nowrap !important;
     overflow: hidden !important;
     text-overflow: ellipsis !important;
@@ -14154,21 +14180,20 @@ table td.empty {
 }
 
 .shell.sb-hidden .shell-topbar {
-    left: 0 !important;
+    left: 0 !important;   /* mobile/tablet drawer-closed; ≥1025px rail block overrides to 76px */
+}
+
+@media (min-width: 1025px) {
+    .shell.sb-hidden .shell-topbar {
+        left: 76px !important;
+    }
 }
 
 .shell-content {
     padding-top: 60px !important;
 }
 
-/* Make the topbar background fully opaque so the body's mesh gradient
- * never bleeds through at the top edge (was showing as an orange seam
- * above the topbar) or at the sidebar boundary. */
-.shell-topbar {
-    background:
-        linear-gradient(180deg, rgba(255, 252, 244, 1) 0%, rgba(252, 246, 233, 0.98) 100%) !important;
-    border-bottom-color: rgba(141, 101, 40, 0.18) !important;
-}
+/* (topbar surface appearance now lives in shell.css — Anvatrix reskin) */
 
 /* Sidebar head locked to exactly the topbar's 60px height so the
  * toggle button + brand sit on the same horizontal centerline as the
@@ -14182,8 +14207,7 @@ table td.empty {
     align-items: center !important;
     justify-content: space-between !important;
     gap: 10px !important;
-    border-bottom: 1px solid rgba(141, 101, 40, 0.18) !important;
-    background: linear-gradient(180deg, rgba(255, 252, 244, 1) 0%, rgba(252, 246, 233, 0.99) 100%) !important;
+    /* surface colours live in shell.css (Anvatrix reskin) */
 }
 
 .shell.sb-hidden .sb-head {
@@ -14191,17 +14215,7 @@ table td.empty {
     padding: 0 8px !important;
 }
 
-/* Sidebar surface — fully opaque so the body mesh gradient never bleeds
- * through at the seam with the topbar. Was 78% transparent. */
-.sb {
-    background: linear-gradient(180deg,
-        rgba(255, 252, 244, 1) 0%,
-        rgba(252, 246, 233, 0.99) 40%,
-        rgba(247, 240, 235, 0.98) 100%) !important;
-    border-right: 1px solid rgba(141, 101, 40, 0.18) !important;
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-}
+/* (sidebar surface appearance now lives in shell.css — Anvatrix reskin) */
 
 /* No 1px gap — topbar starts at exact sidebar width. */
 @media (min-width: 1025px) {
@@ -14288,18 +14302,10 @@ table td.empty {
     justify-content: center !important;
     gap: 0 !important;
     flex: 0 0 auto !important;
-    background: var(--gold-soft) !important;
-    border: 1px solid rgba(141, 101, 40, 0.30) !important;
-    color: var(--gold-deep) !important;
-    box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.6),
-        0 3px 8px -4px rgba(141, 101, 40, 0.35) !important;
+    /* colours live in shell.css (Anvatrix reskin) */
 }
 
 .sb-toggle:hover {
-    background: var(--gold) !important;
-    border-color: var(--gold-deep) !important;
-    color: var(--text-inv) !important;
     transform: none !important;
 }
 

@@ -6,9 +6,9 @@ import toast from 'react-hot-toast';
 import { vendorProductApi } from '../../api/vendorProduct.api.js';
 import { masterApi } from '../../api/master.api.js';
 import {
-    AppButton, AppDropdown, AppInput, AppPagination, BulkActionBar,
-    EntityActiveFilters, EntityEmptyState,
-    EntityFilterPopover, EntityToolbar,
+    AppButton, AppDropdown, AppInput, AppSearchBar, BrandLoader,
+    BulkActionBar, EntityActiveFilters, EntityFilterPopover,
+    EntityToolbar, KpiCard, Pager, SectionCard,
 } from '../../components/shared/index.js';
 import {
     CATEGORY_OPTIONS as ALL_CATEGORY_OPTIONS,
@@ -17,7 +17,7 @@ import {
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import {
-    IconPlus, IconSearch, IconRefresh, IconEdit, IconCheck, IconX,
+    IconPlus, IconRefresh, IconEdit, IconCheck, IconX,
     IconUpload, IconDownload, IconTrash, IconSend, IconClock, IconReports,
     IconRotate, IconChevR, IconEye, IconBox, IconShield,
 } from '../../components/ui/Icons.jsx';
@@ -31,6 +31,8 @@ import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { compactN, fullN } from '../../utils/numberFormat.js';
 
+import '../../styles/vendors-pages.css';
+
 const PER_PAGE = 24;
 
 /* Vendor's My Products spans the full approval pipeline now: draft →
@@ -43,15 +45,15 @@ const STATUS_OPTIONS = [
 ];
 
 /* Status tab order at the top of the page. "all" is a synthetic value
-   that maps to "no status filter". Each tab now renders as a KPI card
-   (label · big count · hint · icon · accent borderTop) so the strip
-   reads like the dashboards instead of a flat tab bar. */
+   that maps to "no status filter". Each tab renders as a clickable
+   shared KpiCard (label · big count · hint · icon · accent) so the
+   strip reads like the dashboards instead of a flat tab bar. */
 const TABS = [
-    { key: 'all',       label: 'All Products',     tone: 'muted',   Icon: IconBox,     accent: 'var(--text-muted)', hint: 'Everything in your catalog' },
-    { key: 'draft',     label: 'Draft (Private)',  tone: 'gold',    Icon: IconReports, accent: 'var(--gold)',       hint: 'Private — only you see these' },
-    { key: 'submitted', label: 'Submitted',        tone: 'info',    Icon: IconClock,   accent: 'var(--sapphire)',   hint: 'Awaiting staff review' },
-    { key: 'approved',  label: 'Approved (Live)',  tone: 'success', Icon: IconCheck,   accent: 'var(--success)',    hint: 'Visible in company catalog' },
-    { key: 'rejected',  label: 'Rejected',         tone: 'danger',  Icon: IconShield,  accent: 'var(--danger)',     hint: 'Returned with feedback' },
+    { key: 'all',       label: 'All Products',     accent: 'indigo',  Icon: IconBox,     hint: 'Everything in your catalog' },
+    { key: 'draft',     label: 'Draft (Private)',  accent: 'amber',   Icon: IconReports, hint: 'Private — only you see these' },
+    { key: 'submitted', label: 'Submitted',        accent: 'blue',    Icon: IconClock,   hint: 'Awaiting staff review' },
+    { key: 'approved',  label: 'Approved (Live)',  accent: 'emerald', Icon: IconCheck,   hint: 'Visible in company catalog' },
+    { key: 'rejected',  label: 'Rejected',         accent: 'rose',    Icon: IconShield,  hint: 'Returned with feedback' },
 ];
 
 /* Per-tab empty-state copy. Keeps the UI honest about WHY the list is
@@ -108,12 +110,14 @@ const STATUS_DISPLAY = {
     ordered:      'Ordered',
 };
 
+/* Locked product-status tones (vnx-pill): draft slate · submitted
+   indigo · approved emerald · rejected rose · ordered violet. */
 const STATUS_TONE = {
-    draft:        'pill-muted',
-    submitted:    'pill-info',
-    approved:     'pill-success',
-    rejected:     'pill-danger',
-    ordered:      'pill-deep',
+    draft:        'slate',
+    submitted:    'indigo',
+    approved:     'emerald',
+    rejected:     'rose',
+    ordered:      'violet',
 };
 
 export const VendorMyProducts = () => {
@@ -134,7 +138,10 @@ export const VendorMyProducts = () => {
     });
 
     const [data, setData]       = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE }, counts: {} });
-    const [busy, setBusy]       = useState(false);
+    /* busy starts TRUE so the first paint shows the loader, not a
+       one-frame empty state (the load effect fires right after mount). */
+    const [busy, setBusy]       = useState(true);
+    const [hasLoaded, setHasLoaded] = useState(false);
     const [loadError, setLoadError] = useState('');
     const [q, setQ]             = useState('');
     /* Tab is the single primary status filter at the top. "all" = no
@@ -186,6 +193,7 @@ export const VendorMyProducts = () => {
                 page: pageOverride ?? page, perPage,
             });
             setData(res);
+            setHasLoaded(true);
         } catch (err) {
             const m = getApiErrorMessage(err, 'Could not load your products.');
             setLoadError(m); toast.error(m);
@@ -248,9 +256,9 @@ export const VendorMyProducts = () => {
     const rows = data.data || [];
     const counts = data.counts || {};
     const hasFilters = q.trim() || statusF.length || catF.length || tab !== 'all';
-    const showSkeleton = busy && rows.length === 0 && !loadError;
-    const showError    = !!loadError && rows.length === 0;
-    const showEmpty    = !busy && !showError && rows.length === 0;
+    const showLoader = !hasLoaded && !loadError;
+    const showError  = !!loadError && rows.length === 0;
+    const showEmpty  = hasLoaded && !busy && !showError && rows.length === 0;
 
     /* Clear selection when filters or pagination change — selected ids
        may no longer be on the current page. */
@@ -351,38 +359,31 @@ export const VendorMyProducts = () => {
     })();
 
     return (
-        <div className="page">
+        <div className="page vnx">
             {/* No-categories banner — vendor cannot create products until
                 admin assigns at least one main category. Stays visible
                 until the assignment lands (next /me refresh). */}
             {hasNoCategories && (
-                <div
-                    role="alert"
-                    style={{
-                        margin: '0 0 var(--space-3, 12px)',
-                        padding: '10px 14px',
-                        borderRadius: 10,
-                        background: 'var(--bg-warning-soft, rgba(200, 161, 90, 0.12))',
-                        border: '1px solid var(--gold, #c8a15a)',
-                        color: 'var(--text)',
-                        fontSize: 13,
-                        lineHeight: 1.5,
-                    }}
-                >
-                    <strong>No product categories assigned yet.</strong>{' '}
-                    Your account doesn&apos;t have any main categories assigned.
-                    Contact your administrator to assign categories before you
-                    can add or upload products.
+                <div className="vnx-banner vnx-banner--warn" role="alert">
+                    <span className="vnx-banner__icon" aria-hidden>
+                        <IconShield size={16} />
+                    </span>
+                    <span className="vnx-banner__body">
+                        <span className="vnx-banner__title">No product categories assigned yet.</span>
+                        <span className="vnx-banner__sub">
+                            Contact your administrator to assign categories before you
+                            can add or upload products.
+                        </span>
+                    </span>
                 </div>
             )}
 
-            {/* Status filter strip — KPI-card pattern. Each tile shows the
-                tab label (smallcaps), the live count, a one-line hint, an
-                accent borderTop in status colour, and an icon on the right.
-                Active tile gets a gold tint + inset ring. Clickable filter
-                contract is unchanged — onClick still calls setTab(). */}
-            <section
-                className="kpi-grid kpi-filter-strip"
+            {/* Status filter strip — clickable shared KpiCards. Active tile
+                gets a subtle indigo tint + 3px left bar (RULEBOOK selection
+                rule). Clickable filter contract unchanged — onClick still
+                calls setTab(). */}
+            <div
+                className="vnx-kpis"
                 role="tablist"
                 aria-label="Filter by status"
             >
@@ -392,17 +393,13 @@ export const VendorMyProducts = () => {
                             + Number(counts.approved || 0) + Number(counts.rejected || 0))
                         : Number(counts[t.key] || 0);
                     const active = tab === t.key;
-                    const Icon = t.Icon;
                     return (
                         <button
                             key={t.key}
                             type="button"
                             role="tab"
                             aria-selected={active}
-                            aria-pressed={active}
-                            data-tone={t.tone}
-                            className={`kpi-card kpi-card--clickable${active ? ' is-active' : ''}`}
-                            style={t.accent ? { borderTop: `2px solid ${t.accent}` } : undefined}
+                            className={`vnx-kpibtn${active ? ' is-on' : ''}`}
                             onClick={() => {
                                 setPage(1);
                                 setTab(t.key);
@@ -413,26 +410,27 @@ export const VendorMyProducts = () => {
                                 }
                             }}
                         >
-                            <div className="label">{t.label}</div>
-                            <div className="value" title={fullN(n)}>{compactN(n)}</div>
-                            <p className="hint">{t.hint}</p>
-                            {Icon && (
-                                <span className="sales-kpi-icon" aria-hidden>
-                                    <Icon />
-                                </span>
-                            )}
+                            <KpiCard
+                                accent={t.accent}
+                                icon={<t.Icon size={16} />}
+                                label={t.label}
+                                value={compactN(n)}
+                                title={fullN(n)}
+                                sub={t.hint}
+                            />
                         </button>
                     );
                 })}
-            </section>
+            </div>
 
             <EntityToolbar
                 search={(
-                    <AppInput
-                        placeholder="Search product name or design code..."
+                    <AppSearchBar
+                        placeholder="Search product name or design code…"
                         value={q}
                         onChange={(value) => { setPage(1); setQ(value); }}
-                        prefix={<IconSearch size={14} />}
+                        width="100%"
+                        ariaLabel="Search products"
                     />
                 )}
                 actions={(
@@ -483,40 +481,42 @@ export const VendorMyProducts = () => {
             />
             <EntityActiveFilters groups={filterGroups} />
 
-            <div className="entity-list-wrap">
-                {showSkeleton && (
-                    <div className="vp-grid" aria-hidden aria-busy="true">
-                        {Array.from({ length: 8 }).map((_, i) => (
-                            <div key={i} className="vp-card vp-card--skeleton">
-                                <div className="vp-card__photo vp-card__photo--skeleton" />
-                                <div className="vp-card__body">
-                                    <div className="sk-line" style={{ width: '78%', height: 14 }} />
-                                    <div className="sk-line" style={{ width: '52%', height: 11 }} />
-                                    <div style={{ marginTop: 6 }}>
-                                        <span className="sk-chip" />
-                                    </div>
-                                    <div className="sk-footer">
-                                        <div style={{ display: 'inline-flex', gap: 4 }}>
-                                            <span className="sk-icon" />
-                                            <span className="sk-icon" />
-                                        </div>
-                                        <span className="sk-btn" />
-                                    </div>
-                                </div>
-                            </div>
-                        ))}
+            <SectionCard
+                id="vnx-my-products"
+                title="Products"
+                sub={showLoader ? 'loading…' : `${fullN(data.pagination.total)} in view`}
+                right={(
+                    <div className="vnx-cardtools">
+                        <select
+                            className="vnx-pp"
+                            value={perPage}
+                            onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
+                            aria-label="Items per page"
+                        >
+                            {[24, 48, 96].map((n) => (
+                                <option key={n} value={n}>{n} / page</option>
+                            ))}
+                        </select>
+                        <Pager
+                            page={data.pagination.page}
+                            pages={data.pagination.pages}
+                            busy={busy}
+                            onPage={setPage}
+                        />
                     </div>
                 )}
+            >
+                {showLoader && <BrandLoader label="Loading your products…" className="vnx-pageloader" />}
                 {showError && (
-                    <EntityEmptyState
-                        title="Could not load your products"
-                        hint={loadError}
-                        action={(
+                    <div className="vnx-empty" role="alert">
+                        <strong>Could not load your products</strong>
+                        {loadError}
+                        <div style={{ marginTop: 10 }}>
                             <AppButton variant="secondary" size="sm" icon={<IconRefresh size={13} />} onClick={() => load()}>
                                 Retry
                             </AppButton>
-                        )}
-                    />
+                        </div>
+                    </div>
                 )}
                 {showEmpty && (() => {
                     /* Filtered-empty wins over tab-empty so the vendor
@@ -535,20 +535,22 @@ export const VendorMyProducts = () => {
                     const showAddCta = !hasFilters && !hasNoCategories
                         && (tab === 'all' || tab === 'draft' || tab === 'approved');
                     return (
-                        <EntityEmptyState
-                            title={copy.title}
-                            hint={copy.hint}
-                            action={showAddCta ? (
-                                <AppButton
-                                    variant="primary"
-                                    size="sm"
-                                    icon={<IconPlus size={13} />}
-                                    onClick={() => setAddOpen(true)}
-                                >
-                                    Add Product
-                                </AppButton>
-                            ) : null}
-                        />
+                        <div className="vnx-empty">
+                            <strong>{copy.title}</strong>
+                            {copy.hint}
+                            {showAddCta && (
+                                <div style={{ marginTop: 10 }}>
+                                    <AppButton
+                                        variant="primary"
+                                        size="sm"
+                                        icon={<IconPlus size={13} />}
+                                        onClick={() => setAddOpen(true)}
+                                    >
+                                        Add Product
+                                    </AppButton>
+                                </div>
+                            )}
+                        </div>
                     );
                 })()}
                 {rows.length > 0 && (
@@ -584,17 +586,7 @@ export const VendorMyProducts = () => {
                         </AnimatePresence>
                     </motion.div>
                 )}
-                {rows.length > 0 && data.pagination.total > 0 && (
-                    <AppPagination
-                        currentPage={data.pagination.page}
-                        totalPages={data.pagination.pages}
-                        totalItems={data.pagination.total}
-                        pageSize={data.pagination.perPage}
-                        onPageChange={setPage}
-                        onPageSizeChange={(value) => { setPage(1); setPerPage(value); }}
-                    />
-                )}
-            </div>
+            </SectionCard>
 
             <BulkActionBar
                 selected={selected}
@@ -737,7 +729,7 @@ const ProductCard = ({
     onSubmit, onUnpublish, onCancelSubmission, onZoom,
 }) => {
     const statusLabel = STATUS_DISPLAY[row.status] || row.status;
-    const tone = STATUS_TONE[row.status] || 'pill-muted';
+    const tone = STATUS_TONE[row.status] || 'slate';
     const noPhoto = !row.primary_photo_url;
     const rejectReason = row.review_reason || row.status_reason;
 
@@ -806,7 +798,7 @@ const ProductCard = ({
                 </label>
                 {/* Status pill — overlays top-right corner with a glass
                     backdrop so it stays legible over any image. */}
-                <span className={`vp-card__status pill ${tone}`}>{statusLabel}</span>
+                <span className={`vp-card__status vnx-pill vnx-pill--${tone}`}>{statusLabel}</span>
             </div>
             <div className="vp-card__body">
                 <div className="vp-card__head">
@@ -814,18 +806,16 @@ const ProductCard = ({
                     <div className="vp-card__tag">{row.vendor_tag_id}</div>
                 </div>
                 <div className="vp-card__meta">
-                    <span>{catLabel(row.master_category)}</span>
-                    <span>·</span>
+                    <span className={`vnx-cat vnx-cat--${row.master_category}`}>
+                        {catLabel(row.master_category)}
+                    </span>
                     <span>Net {Number(row.net_weight).toFixed(2)} g</span>
                     {row.master_category === 'diamond-jewellery' && row.diamond_carat && (
-                        <>
-                            <span>·</span>
-                            <span>{Number(row.diamond_carat).toFixed(2)} ct</span>
-                        </>
+                        <span>{Number(row.diamond_carat).toFixed(2)} ct</span>
                     )}
                 </div>
-                <div className="vp-card__meta" style={{ gap: 6, alignItems: 'center' }}>
-                    <span className="pill pill-mid" style={{ fontSize: 11 }}>
+                <div className="vp-card__meta">
+                    <span className="vnx-pill vnx-pill--indigo">
                         {row.stock_pcs ?? 1} pcs in stock
                     </span>
                 </div>
@@ -1113,7 +1103,7 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
             footer={detail ? (
                 <div className="vp-drawer-foot">
                     <div className="vp-drawer-foot__meta">
-                        <span className={`pill ${STATUS_TONE[detail.status] || 'pill-muted'}`}>
+                        <span className={`vnx-pill vnx-pill--${STATUS_TONE[detail.status] || 'slate'}`}>
                             {STATUS_DISPLAY[detail.status] || detail.status}
                         </span>
                         <span className="vp-drawer-foot__count">
@@ -1165,8 +1155,8 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
             {loading && !detail && (
                 <div style={{ display: 'grid', gap: 12 }}>
                     <div style={{ aspectRatio: '4/3', borderRadius: 10,
-                                  background: 'linear-gradient(120deg, var(--bg-soft), var(--surface), var(--bg-soft))' }} />
-                    <div style={{ height: 16, width: '60%', background: 'var(--bg-soft)', borderRadius: 6 }} />
+                                  background: 'linear-gradient(120deg, #eef0f7, #f7f8fc, #eef0f7)' }} />
+                    <div style={{ height: 16, width: '60%', background: '#f1f3fa', borderRadius: 6 }} />
                 </div>
             )}
 
@@ -1177,7 +1167,7 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                         <div>
                             <div style={{
                                 aspectRatio: '4/3', overflow: 'hidden', borderRadius: 10,
-                                background: 'var(--bg-soft)', cursor: 'zoom-in',
+                                background: '#f1f3fa', cursor: 'zoom-in',
                             }} onClick={() => onOpenPhoto?.(photos[0].url, detail.name, detail.name)}>
                                 <img src={photos[0].url} alt={detail.name}
                                      style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
@@ -1191,9 +1181,9 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                                         <button type="button"
                                                 onClick={() => onOpenPhoto?.(p.url, detail.name, detail.name)}
                                                 style={{
-                                                    width: 64, height: 64, borderRadius: 8,
-                                                    border: i === 0 ? '2px solid var(--gold, #c8a15a)' : '1px solid var(--glass-border)',
-                                                    background: 'var(--bg-soft)', padding: 0,
+                                                    width: 64, height: 64, borderRadius: 10,
+                                                    border: i === 0 ? '2px solid #6366f1' : '1px solid rgba(18, 28, 60, 0.10)',
+                                                    background: '#f1f3fa', padding: 0,
                                                     overflow: 'hidden', cursor: 'zoom-in', display: 'block',
                                                 }}>
                                             <img src={p.url} alt=""
@@ -1221,7 +1211,7 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                                             width: 64, height: 64, flexShrink: 0,
                                             borderRadius: 8,
                                             border: '1px dashed var(--glass-border)',
-                                            background: 'var(--bg-soft)',
+                                            background: '#f1f3fa',
                                             cursor: 'pointer',
                                             display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                                             color: 'var(--text-muted)',
@@ -1238,7 +1228,7 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                     ) : (
                         <div>
                             <div style={{
-                                aspectRatio: '4/3', borderRadius: 10, background: 'var(--bg-soft)',
+                                aspectRatio: '4/3', borderRadius: 10, background: '#f1f3fa',
                                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                                 color: 'var(--text-muted)', fontSize: 13, border: '1px dashed var(--glass-border)',
                                 flexDirection: 'column', gap: 10,
@@ -1261,10 +1251,10 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
 
                     {/* Status row (mirrors catalog drawer) */}
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <span className={`pill ${STATUS_TONE[detail.status] || 'pill-muted'}`}>
+                        <span className={`vnx-pill vnx-pill--${STATUS_TONE[detail.status] || 'slate'}`}>
                             {STATUS_DISPLAY[detail.status] || detail.status}
                         </span>
-                        <span className="pill pill-mid">
+                        <span className="vnx-pill vnx-pill--indigo">
                             {detail.stock_pcs ?? 1} pcs in stock
                         </span>
                     </div>
@@ -1303,12 +1293,12 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                         <form onSubmit={onSave} className="drawer-form" noValidate>
                             {!canFullyEdit && (
                                 <div style={{
-                                    padding: '12px 14px', borderRadius: 8,
-                                    background: 'var(--color-accent-soft, #fdf3df)',
-                                    border: '1px solid var(--gold, #c8a15a)',
+                                    padding: '12px 14px', borderRadius: 10,
+                                    background: 'rgba(245, 158, 11, 0.08)',
+                                    border: '1px solid rgba(245, 158, 11, 0.40)',
                                     display: 'flex',
                                     alignItems: 'center',
-                                    gap: 'var(--space-3, 12px)',
+                                    gap: 12,
                                     flexWrap: 'wrap',
                                 }}>
                                     <div style={{
@@ -1781,10 +1771,10 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
                     <div
                         role="alert"
                         style={{
-                            padding: '10px 12px', borderRadius: 8,
-                            background: 'var(--bg-warning-soft, rgba(200, 161, 90, 0.12))',
-                            border: '1px solid var(--gold, #c8a15a)',
-                            fontSize: 12, color: 'var(--text)',
+                            padding: '10px 12px', borderRadius: 10,
+                            background: 'rgba(245, 158, 11, 0.08)',
+                            border: '1px solid rgba(245, 158, 11, 0.40)',
+                            fontSize: 12, color: '#1b2030',
                             lineHeight: 1.5,
                         }}
                     >
@@ -1901,7 +1891,7 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
                                      style={{ position: 'relative', aspectRatio: '1 / 1',
                                               borderRadius: 8, overflow: 'hidden',
                                               border: '1px solid var(--glass-border)',
-                                              background: 'var(--bg-soft)' }}>
+                                              background: '#f1f3fa' }}>
                                     <img src={p.previewUrl} alt={`Preview ${i + 1}`}
                                          style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                                     <button type="button" onClick={() => removePhoto(i)}
@@ -2049,7 +2039,7 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
                                 display: 'flex', alignItems: 'flex-start', gap: 8,
                                 fontSize: 12, color: 'var(--text-soft)',
                                 padding: '8px 10px',
-                                background: 'var(--bg-soft)',
+                                background: '#f1f3fa',
                                 borderRadius: 8,
                                 cursor: importing ? 'not-allowed' : 'pointer',
                             }}
@@ -2111,7 +2101,7 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
                     <p style={{
                         margin: '10px 0 0', fontSize: 11, color: 'var(--text-muted)',
                         padding: '8px 10px', borderRadius: 8,
-                        background: 'var(--bg-soft)', lineHeight: 1.5,
+                        background: '#f1f3fa', lineHeight: 1.5,
                     }}>
                         <strong>Tip:</strong> use the <em>Categories</em> and{' '}
                         <em>Product Names</em> sheets in the template to copy
@@ -2153,7 +2143,7 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
                             <Stat label="Errors" value={preview.failedRows} tone={preview.failedRows ? 'pill-danger' : 'pill-muted'} />
                         </div>
                         {preview.errors?.length > 0 && (
-                            <div style={{ marginTop: 12, padding: 10, background: 'var(--bg-soft)', borderRadius: 8 }}>
+                            <div style={{ marginTop: 12, padding: 10, background: '#f1f3fa', borderRadius: 8 }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                                     <strong style={{ fontSize: 12 }}>Errors ({preview.errors.length})</strong>
                                     <AppButton variant="ghost" size="sm" icon={<IconDownload size={12} />} onClick={downloadErrorReport}>

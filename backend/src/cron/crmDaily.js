@@ -24,6 +24,7 @@ import {
     backfillSince,
     syncMonth,
     syncRange,
+    logSync,
 } from '../services/crmStorage.service.js';
 
 const MIDNIGHT_SCHEDULE = process.env.CRM_CRON_MIDNIGHT || '15 0 * * *';        // 00:15 IST (after sales + payments)
@@ -54,6 +55,33 @@ const ymdMinusDays = (days) => {
 
 const currentMonthKey = () => todayYMD().slice(0, 7);
 
+/* ── De-duped failure alerting ─────────────────────────────────────────
+   The June outage went unnoticed for days because the sync failed
+   silently. Now ANY failure — midnight OR intraday — emails the owner,
+   de-duped to once per ALERT_COOLDOWN_MS so a persistent outage re-alerts
+   periodically instead of spamming every 10 min. SP-missing failures carry
+   an actionable fix hint (that was the exact break we hit on 10-Jun). */
+const ALERT_COOLDOWN_MS = Number(process.env.CRM_ALERT_COOLDOWN_MS || 6 * 60 * 60 * 1000); // 6h
+let lastSyncAlertAt = 0;
+
+const alertSyncFailure = async (kind, errMsg) => {
+    if (Date.now() - lastSyncAlertAt < ALERT_COOLDOWN_MS) return;      // de-dup window
+    lastSyncAlertAt = Date.now();
+    const spMissing = /could not find stored procedure/i.test(errMsg || '');
+    const hint = spMissing
+        ? '\n\nLikely cause: report_user lost EXECUTE on the upstream SP (recreating an SP drops its grants).'
+          + '\nFix on JewelDB (admin): GRANT EXECUTE ON SCHEMA::dbo TO [report_user];   (see backend/db/mssql-grants.sql)'
+          + '\nThen recover: node scripts/recover-crm.mjs <YYYY-MM>'
+        : '';
+    try {
+        const { sendSyncAlert } = await import('../services/email.service.js');
+        await sendSyncAlert({
+            subject: `customer sync (${kind}, ${currentMonthKey()})`,
+            detail:  `The CRM customer ${kind} sync failed at ${stamp()}.\nError: ${errMsg}${hint}`,
+        });
+    } catch (mailErr) { console.warn('[crm-cron] sync alert email failed:', mailErr.message); }
+};
+
 const runMidnight = async () => {
     if (midnightBusy) return;
     midnightBusy = true;
@@ -63,6 +91,11 @@ const runMidnight = async () => {
         console.log(`[crm-cron] ${stamp()} midnight done  inserted=${r.inserted} updated=${r.updated} skipped=${r.skipped} sp_rows=${r.sp_rows}`);
     } catch (e) {
         console.error(`[crm-cron] ${stamp()} midnight FAILED:`, e.message);
+        /* Fail LOUD — write an error row so a broken sync (e.g. the upstream
+           SP going missing) is visible in crm.sync_log, not silent. */
+        await logSync({ sync_kind: 'midnight', from_date: `${currentMonthKey()}-01`,
+                        source: 'cron-midnight', status: 'error', error: e.message }).catch(() => {});
+        await alertSyncFailure('midnight', e.message);
     } finally {
         midnightBusy = false;
     }
@@ -81,6 +114,11 @@ const runIntraday = async () => {
         console.log(`[crm-cron] ${stamp()} intraday ${from}→${today}  inserted=${r.inserted} updated=${r.updated} skipped=${r.skipped} sp_rows=${r.sp_rows}`);
     } catch (e) {
         console.warn(`[crm-cron] ${stamp()} intraday failed:`, e.message);
+        /* Fail LOUD — record it so a silent multi-day outage can't happen
+           again (this is exactly how the SP-missing break went unnoticed). */
+        await logSync({ sync_kind: 'range', from_date: ymdMinusDays(INTRADAY_WINDOW - 1), to_date: todayYMD(),
+                        source: 'cron-intraday', status: 'error', error: e.message }).catch(() => {});
+        await alertSyncFailure('intraday', e.message);
     } finally {
         intradayBusy = false;
     }

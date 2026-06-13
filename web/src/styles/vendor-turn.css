@@ -1,0 +1,454 @@
+/* ============================================================
+   Vendor Turn (.vtx) — rotation scorecard per vendor.
+
+   Same Anvatrix v2 language as Sales Overview (.sov) and the
+   drill pages (.sdx): white cards on the shell canvas, indigo
+   interaction tint, health ramp emerald→amber→rose, --fs-*
+   fluid type only (no fixed px font sizes).
+
+   Scoping contract:
+   • Page root: className="page sales-page sdx vtx".
+   • Reused global classes (.sov-toolbar/.sov-chip/.sov-date/
+     .sov-iconbtn/.sov-kpis/.sov-card/.sov-empty/.sov-sharebar/
+     .sov-tr) come from sales-overview.css + shared/section-card.css;
+     .sdx-meta/.sdx-tools/.sdx-pagerwrap come from sales-drill.css.
+   • Everything new in this file is keyed under .vtx ONLY.
+   ============================================================ */
+
+.vtx .vtx-pageloader { padding: 64px 0; }
+
+/* ---------- Toolbar fields ---------- */
+
+/* labelled mini-field: tiny uppercase caption over the control */
+.vtx .vtx-fld {
+    display: inline-flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.vtx .vtx-fld__lab {
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #9aa3b5;
+    white-space: nowrap;
+}
+
+.vtx .vtx-num { width: 92px; }
+
+/* second toolbar line: verdict + category chips */
+.vtx .vtx-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+}
+
+.vtx .vtx-chips__sep {
+    width: 1px;
+    height: 18px;
+    background: rgba(18, 28, 60, 0.10);
+    margin: 0 4px;
+}
+
+/* coloured dot inside verdict chips */
+.vtx .vtx-chipdot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 6px;
+    vertical-align: middle;
+}
+
+.vtx .vtx-chipdot--green { background: #059669; }
+.vtx .vtx-chipdot--amber { background: #d97706; }
+.vtx .vtx-chipdot--red   { background: #e11d48; }
+
+/* verdict chips take their tone when active (instead of indigo) */
+.vtx .sov-chip.vtx-von-green.is-on { background: linear-gradient(135deg, #059669, #34d399); box-shadow: 0 4px 12px -4px rgba(5, 150, 105, 0.55); }
+.vtx .sov-chip.vtx-von-amber.is-on { background: linear-gradient(135deg, #d97706, #f59e0b); box-shadow: 0 4px 12px -4px rgba(217, 119, 6, 0.55); }
+.vtx .sov-chip.vtx-von-red.is-on   { background: linear-gradient(135deg, #e11d48, #f43f5e); box-shadow: 0 4px 12px -4px rgba(225, 29, 72, 0.55); }
+.vtx .sov-chip.is-on .vtx-chipdot  { background: #ffffff; }
+
+/* chip count badge (mirrors .sdx-chipcount) */
+.vtx .vtx-chipcount {
+    margin-left: 6px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: rgba(18, 28, 60, 0.08);
+    color: inherit;
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.vtx .sov-chip.is-on .vtx-chipcount { background: rgba(255, 255, 255, 0.22); }
+
+/* ---------- Verdict pill (emerald / amber / rose) ---------- */
+
+.vtx .vtx-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-family: var(--font);
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.vtx .vtx-pill__dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: currentColor;
+    flex: 0 0 auto;
+}
+
+.vtx .vtx-pill--green { color: #047857; background: rgba(5, 150, 105, 0.12); }
+.vtx .vtx-pill--amber { color: #b45309; background: rgba(217, 119, 6, 0.13); }
+.vtx .vtx-pill--red   { color: #be123c; background: rgba(225, 29, 72, 0.12); }
+
+/* ---------- Scorecard grid table ---------- */
+
+/* Vendor | Verdict | Turn %/mo | Sell-through | Rotation | In stock·Dead |
+   Stuck ₹ | Window ₹ | chevron */
+.vtx {
+    --vtx-cols:
+        minmax(168px, 1.6fr) 86px 86px minmax(104px, 1fr)
+        72px 104px 92px 96px 26px;
+}
+
+.vtx .vtx-table { display: flex; flex-direction: column; }
+.vtx .vtx-table.is-busy { opacity: 0.55; pointer-events: none; }
+
+.vtx .vtx-table .sov-tr { grid-template-columns: var(--vtx-cols); }
+
+/* sortable column-header buttons */
+.vtx .vtx-th {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-family: var(--font);
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: #8a93a8;
+    cursor: pointer;
+    transition: color 0.15s ease;
+}
+
+.vtx .vtx-th:hover { color: #4f46e5; }
+.vtx .vtx-th.is-on { color: #4f46e5; font-weight: 600; }
+.vtx .vtx-th__dir { font-size: 0.6em; line-height: 1; }
+.vtx .sov-tr--head .num .vtx-th { justify-content: flex-end; }
+
+/* expandable row wrapper — zebra when closed, soft card when open */
+.vtx .vtx-rowwrap {
+    border: 1px solid transparent;
+    border-radius: 12px;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.vtx .vtx-rowwrap:nth-child(even):not(.is-open) > .sov-tr {
+    background: rgba(99, 102, 241, 0.035);
+}
+
+.vtx .vtx-rowwrap > .sov-tr--click:hover { background: rgba(99, 102, 241, 0.09); }
+
+.vtx .vtx-rowwrap.is-open {
+    background: #fbfcfe;
+    border-color: rgba(99, 102, 241, 0.30);
+    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+}
+
+.vtx .vtx-rowwrap.is-open > .sov-tr { background: transparent; }
+
+.vtx .vtx-rowwrap > .sov-tr--click:focus-visible {
+    outline: 2px solid #6366f1;
+    outline-offset: -2px;
+}
+
+/* vendor cell */
+.vtx .vtx-vendor {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    text-align: left;
+}
+
+.vtx .vtx-vendor strong {
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    color: #1b2030;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.vtx .vtx-vendor small {
+    font-size: var(--fs-2xs);
+    font-weight: 400;
+    color: #9aa3b5;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* numeric sub-line under a cell value (pcs, dead %, …) */
+.vtx .vtx-sub {
+    display: block;
+    font-size: var(--fs-2xs);
+    font-weight: 400;
+    color: #9aa3b5;
+    white-space: nowrap;
+}
+
+.vtx .vtx-sub--hot { color: #be123c; font-weight: 600; }
+
+/* turn headline cell */
+.vtx .vtx-turnval { font-size: var(--fs-md); font-weight: 600; color: #101426; font-variant-numeric: tabular-nums; }
+.vtx .vtx-turnval small { font-size: var(--fs-2xs); font-weight: 400; color: #9aa3b5; margin-left: 2px; }
+
+/* chevron cell */
+.vtx .vtx-chev {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #8a93a8;
+    transition: transform 0.2s cubic-bezier(0.32, 0.72, 0, 1), color 0.15s ease;
+}
+
+.vtx .vtx-rowwrap.is-open .vtx-chev { transform: rotate(180deg); color: #4f46e5; }
+
+/* ---------- Expanded detail panel ---------- */
+
+.vtx .vtx-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 2px 12px 14px;
+}
+
+.vtx .vtx-detail__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+    gap: 8px;
+    margin: 0;
+}
+
+.vtx .vtx-metric {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 10px;
+    background: #ffffff;
+    border: 1px solid rgba(18, 28, 60, 0.07);
+    border-radius: 10px;
+}
+
+.vtx .vtx-metric dt {
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #8a93a8;
+}
+
+.vtx .vtx-metric dd {
+    margin: 0;
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: #101426;
+    font-variant-numeric: tabular-nums;
+}
+
+.vtx .vtx-metric dd small { font-weight: 400; color: #9aa3b5; }
+
+/* sub-section caption with hairline */
+.vtx .vtx-caption {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #8a93a8;
+}
+
+.vtx .vtx-caption::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: rgba(18, 28, 60, 0.07);
+}
+
+.vtx .vtx-caption b { color: #3c4357; font-weight: 600; }
+
+/* aging stacked bar (health ramp, Dead = 365+) */
+.vtx .vtx-aging {
+    display: flex;
+    height: 12px;
+    border-radius: 6px;
+    overflow: hidden;
+    background: rgba(18, 28, 60, 0.06);
+}
+
+.vtx .vtx-aging span { display: block; height: 100%; }
+
+.vtx .vtx-aging-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    font-size: var(--fs-2xs);
+    color: #7a8398;
+}
+
+.vtx .vtx-aging-legend i {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 2.5px;
+    margin-right: 5px;
+}
+
+.vtx .vtx-aging-legend strong { color: #101426; font-weight: 600; }
+
+/* ---------- Category breakdown rows ---------- */
+
+.vtx .vtx-cats { display: flex; flex-direction: column; gap: 6px; }
+
+/* Category | Verdict | Turn | Sell-thru | Rotation | In stock | Window ₹ */
+.vtx .vtx-catrow {
+    display: grid;
+    grid-template-columns: minmax(118px, 1fr) 86px 72px 86px 72px 76px 92px;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 10px;
+    background: #ffffff;
+    border: 1px solid rgba(18, 28, 60, 0.06);
+    border-radius: 10px;
+}
+
+.vtx .vtx-catrow--head {
+    background: none;
+    border-color: transparent;
+    padding-top: 0;
+    padding-bottom: 0;
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: #8a93a8;
+}
+
+.vtx .vtx-catrow__name {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    color: #1b2030;
+    min-width: 0;
+}
+
+.vtx .vtx-catdot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    flex: 0 0 auto;
+}
+
+.vtx .vtx-catrow .num { font-size: var(--fs-sm); color: #3c4357; text-align: right; font-variant-numeric: tabular-nums; }
+.vtx .vtx-catrow .num.strong { font-weight: 600; color: #101426; }
+.vtx .vtx-catrow__empty { font-size: var(--fs-xs); color: #9aa3b5; }
+
+/* no-activity category line: label + message, no metric columns */
+.vtx .vtx-catrow.is-empty { grid-template-columns: minmax(118px, auto) 1fr; }
+
+/* skeleton while the 4-category breakdown loads */
+.vtx .vtx-catskel {
+    height: 36px;
+    border-radius: 10px;
+    background: linear-gradient(90deg, rgba(18, 28, 60, 0.05) 25%, rgba(18, 28, 60, 0.09) 50%, rgba(18, 28, 60, 0.05) 75%);
+    background-size: 200% 100%;
+    animation: vtx-shimmer 1.1s ease-in-out infinite;
+}
+
+@keyframes vtx-shimmer { to { background-position: -200% 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+    .vtx .vtx-catskel { animation: none; }
+    .vtx .vtx-chev { transition: none; }
+}
+
+/* ---------- Footer: rows-per-page + pager ---------- */
+
+.vtx .vtx-foot {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: var(--space-3, 12px);
+}
+
+/* ---------- Responsive column collapse (1100 / 760) ---------- */
+
+@media (max-width: 1100px) {
+    .vtx .vtx-table .hide-md,
+    .vtx .vtx-catrow .hide-md { display: none; }
+
+    /* Vendor | Verdict | Turn | Sell-through | In stock | Window | chev */
+    .vtx {
+        --vtx-cols:
+            minmax(148px, 1.5fr) 82px 80px minmax(92px, 1fr)
+            96px 92px 24px;
+    }
+
+    .vtx .vtx-catrow { grid-template-columns: minmax(108px, 1fr) 82px 70px 84px 90px; }
+}
+
+@media (max-width: 760px) {
+    .vtx .vtx-table .hide-sm,
+    .vtx .vtx-catrow .hide-sm { display: none; }
+
+    /* Vendor | Verdict | Turn | chev */
+    .vtx { --vtx-cols: minmax(118px, 1.6fr) 78px 78px 22px; }
+
+    .vtx .vtx-catrow { grid-template-columns: minmax(96px, 1fr) 78px 64px; }
+    .vtx .vtx-detail__grid { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); }
+    .vtx .vtx-num { width: 80px; }
+}
+
+/* iPhone SE class (≤374px): the ≤760 template's min width (~337px) clips
+   ~43px off every scorecard row at a 320px viewport — shrink the fixed
+   tracks + row gap so the grid genuinely fits inside the card. */
+@media (max-width: 374px) {
+    .vtx { --vtx-cols: minmax(92px, 1.6fr) 70px 64px 20px; }
+    .vtx .vtx-table .sov-tr { gap: 6px; padding-left: 8px; padding-right: 8px; }
+    .vtx .vtx-catrow { grid-template-columns: minmax(84px, 1fr) 70px 56px; }
+}
+
+/* "not applicable" notes inside the detail grid (sold-out vendors etc.) */
+.vtx .vtx-na {
+    font-size: var(--fs-2xs);
+    font-weight: 400;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #9aa3b5;
+}

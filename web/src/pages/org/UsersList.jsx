@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -10,13 +11,14 @@ import {
     AppButton,
     AppDropdown,
     AppInput,
-    AppPagination,
+    BrandLoader,
     EntityActiveFilters,
-    EntityCard,
     EntityEmptyState,
     EntityFilterPopover,
-    EntitySkeletonList,
     EntityToolbar,
+    Pager,
+    SectionCard,
+    AppSearchBar,
 } from '../../components/shared/index.js';
 import {
     IconPlus, IconUpload, IconDownload, IconCheck, IconX,
@@ -24,6 +26,9 @@ import {
 } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { fullN } from '../../utils/numberFormat.js';
+
+import '../../styles/org-pages.css';
 
 const PER_PAGE = 20;
 
@@ -41,22 +46,21 @@ const STATUS_OPTIONS = [
     { value: 'false', label: 'Inactive' },
 ];
 
-const ROLE_SHORT = {
-    super_admin: 'Super',
-    admin: 'Admin',
-    branch_manager: 'BM',
-    manager: 'Mgr',
-    inventory: 'Inv',
-    user: 'User',
+/* Role chip tones — soft tints, never loud (owner mandate). */
+const ROLE_TONE = {
+    super_admin: 'indigo',
+    admin: 'indigo',
+    branch_manager: 'violet',
+    manager: 'violet',
+    user: 'slate',
+    vendor: 'amber',
+    inventory: 'teal',
 };
 
-const ROLE_CLS = {
-    super_admin: 'pill-deep',
-    admin: 'pill-mid',
-    branch_manager: 'pill-soft',
-    manager: 'pill-soft',
-    inventory: 'pill-soft',
-    user: 'pill-light',
+const initialsOf = (name) => {
+    const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+    const chars = parts.slice(0, 2).map((part) => part[0]).join('');
+    return chars.toUpperCase() || 'U';
 };
 
 const isEmployeeRole = (role) => ['branch_manager', 'manager', 'inventory', 'user'].includes(role);
@@ -98,13 +102,11 @@ const validate = (user, { isEdit = false } = {}) => {
 const roleLabel = (value) => ROLE_OPTIONS.find((role) => role.value === value)?.label || value || '-';
 const statusLabel = (value) => value === true || value === 'true' ? 'Active' : 'Inactive';
 
-const renderBranches = (row) => {
-    if (Array.isArray(row.branches) && row.branches.length) {
-        if (row.branches.length === 1) return `${row.branches[0].code} - ${row.branches[0].name || ''}`.trim();
-        const first = row.branches.slice(0, 2).map((branch) => branch.code).join(', ');
-        return `${first}${row.branches.length > 2 ? ` +${row.branches.length - 2}` : ''}`;
-    }
-    return row.branch_code ? `${row.branch_code} - ${row.branch_name || ''}`.trim() : '-';
+const branchListOf = (row) => {
+    if (Array.isArray(row.branches) && row.branches.length) return row.branches;
+    return row.branch_code
+        ? [{ id: row.branch_id ?? row.branch_code, code: row.branch_code, name: row.branch_name }]
+        : [];
 };
 
 const branchFullList = (row) => {
@@ -112,6 +114,119 @@ const branchFullList = (row) => {
         return row.branches.map((branch) => `${branch.code} - ${branch.name || branch.city || ''}`.trim()).join(', ');
     }
     return row.branch_code ? `${row.branch_code} - ${row.branch_name || ''}`.trim() : '-';
+};
+
+/* Branch access cell — first two codes as soft chips, "+N" for the rest
+ * (full list in the tooltip and in the expanded panel). */
+const BranchChips = ({ row }) => {
+    const list = branchListOf(row);
+    if (!list.length) return <span className="orgx-muted">—</span>;
+    return (
+        <span className="orgx-codes" title={branchFullList(row)}>
+            {list.slice(0, 2).map((branch) => (
+                <span key={branch.id ?? branch.code} className="sov-code sov-code--soft">{branch.code}</span>
+            ))}
+            {list.length > 2 && <span className="sov-code sov-code--soft">+{list.length - 2}</span>}
+        </span>
+    );
+};
+
+/* ─── Single user row (grid table) with expandable detail ───────────── */
+
+const UserRow = ({ row, isOpen, onToggle, onEdit, onDelete, roleText }) => {
+    const rowKey = `${row.account_type}-${row.id}`;
+    const detailId = `user-${rowKey}-detail`;
+    const tone = ROLE_TONE[row.role] || 'slate';
+    return (
+        <div className={`orgx-rg${isOpen ? ' is-open' : ''}`}>
+            <div
+                className="orgx-gr orgx-gr--row"
+                role="row"
+                tabIndex={0}
+                aria-expanded={isOpen}
+                aria-controls={detailId}
+                onClick={onToggle}
+                onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); }
+                }}
+            >
+                <span role="cell" className="orgx-who">
+                    <span className="orgx-ava" aria-hidden>{initialsOf(row.full_name)}</span>
+                    <span className="orgx-cellmain">
+                        <strong title={row.full_name}>{row.full_name || '—'}</strong>
+                        {row.emp_code && <span title="Employee code">{row.emp_code}</span>}
+                    </span>
+                </span>
+                <span role="cell" className="orgx-celltext hide-sm" title={row.email}>{row.email || '—'}</span>
+                <span role="cell" className="hide-sm">
+                    <span className={`orgx-chip orgx-chip--${tone}`}>{roleText}</span>
+                </span>
+                <span role="cell" className="hide-md">
+                    <BranchChips row={row} />
+                </span>
+                <span role="cell">
+                    <span className={`orgx-state ${row.is_active ? 'orgx-state--on' : 'orgx-state--off'}`}>
+                        <span className="orgx-state__dot" aria-hidden />
+                        {row.is_active ? 'Active' : 'Inactive'}
+                    </span>
+                </span>
+                <span role="cell" className="orgx-acts" onClick={(e) => e.stopPropagation()}>
+                    <button
+                        type="button"
+                        className="orgx-act"
+                        title="Edit user"
+                        aria-label={`Edit ${row.full_name}`}
+                        onClick={() => onEdit(row)}
+                    >
+                        <IconEdit size={13} />
+                    </button>
+                    <button
+                        type="button"
+                        className="orgx-act orgx-act--danger"
+                        title="Delete user"
+                        aria-label={`Delete ${row.full_name}`}
+                        onClick={() => onDelete(row)}
+                    >
+                        <IconTrash size={13} />
+                    </button>
+                </span>
+            </div>
+            <AnimatePresence initial={false}>
+                {isOpen && (
+                    <motion.div
+                        key="xp"
+                        id={detailId}
+                        className="orgx-xp"
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
+                    >
+                        <div className="orgx-xp__inner">
+                            <dl className="orgx-xp__grid">
+                                <div>
+                                    <dt>Email</dt>
+                                    <dd>{row.email || '—'}</dd>
+                                </div>
+                                <div>
+                                    <dt>Role</dt>
+                                    <dd><span className={`orgx-chip orgx-chip--${tone}`}>{roleText}</span></dd>
+                                </div>
+                                <div>
+                                    <dt>Branch access</dt>
+                                    <dd>{branchFullList(row)}</dd>
+                                </div>
+                                <div>
+                                    <dt>Employee code</dt>
+                                    <dd>{row.emp_code || '—'}</dd>
+                                </div>
+                            </dl>
+                        </div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+        </div>
+    );
 };
 
 export const UsersList = () => {
@@ -129,7 +244,9 @@ export const UsersList = () => {
         : ROLE_OPTIONS.filter((role) => role.value !== 'super_admin');
 
     const [data, setData]         = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } });
-    const [busy, setBusy]         = useState(false);
+    /* busy starts TRUE: the load effect fires on mount, and a false first
+       paint flashes the empty state before the Brand loader appears. */
+    const [busy, setBusy]         = useState(true);
     const [loadError, setLoadError] = useState('');
     const [q, setQ]               = useState('');
     const [statusFilter, setStatusF] = useState([]);
@@ -371,14 +488,14 @@ export const UsersList = () => {
     ];
 
     return (
-        <div className="page">
+        <div className="page orgx">
             <EntityToolbar
                 search={(
-                    <AppInput
-                        placeholder="Search name, email or employee code..."
+                    <AppSearchBar
+                        placeholder="Search name, email or employee code…"
                         value={q}
                         onChange={(value) => { setPage(1); setQ(value); }}
-                        prefix={<IconSearch size={14} />}
+                        width="100%"
                     />
                 )}
                 actions={(
@@ -419,8 +536,32 @@ export const UsersList = () => {
 
             <EntityActiveFilters groups={filterGroups} />
 
-            <div className="entity-list-wrap">
-                {showSkeleton && <EntitySkeletonList count={6} />}
+            <SectionCard
+                id="orgx-users-list"
+                title="Users"
+                sub={showSkeleton ? 'loading…' : `${fullN(data.pagination.total)} accounts`}
+                right={(
+                    <div className="orgx-cardtools">
+                        <select
+                            className="orgx-pp"
+                            value={perPage}
+                            onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
+                            aria-label="Rows per page"
+                        >
+                            {[20, 50, 100].map((n) => (
+                                <option key={n} value={n}>{n} / page</option>
+                            ))}
+                        </select>
+                        <Pager
+                            page={data.pagination.page}
+                            pages={data.pagination.pages}
+                            busy={busy}
+                            onPage={setPage}
+                        />
+                    </div>
+                )}
+            >
+                {showSkeleton && <BrandLoader label="Loading users…" className="orgx-loader" />}
                 {showError && (
                     <EntityEmptyState
                         title="Could not load users"
@@ -457,79 +598,33 @@ export const UsersList = () => {
                 )}
                 {rows.length > 0 && (
                     <div
-                        className={`entity-list${busy ? ' is-busy' : ''}`}
-                        role="list"
+                        className={`orgx-list orgx-list--users${busy ? ' is-busy' : ''}`}
+                        role="table"
+                        aria-label="Users"
                         aria-busy={busy || undefined}
                     >
+                        <div className="orgx-gr orgx-gr--head" role="row">
+                            <span role="columnheader">User</span>
+                            <span role="columnheader" className="hide-sm">Email</span>
+                            <span role="columnheader" className="hide-sm">Role</span>
+                            <span role="columnheader" className="hide-md">Branches</span>
+                            <span role="columnheader">Status</span>
+                            <span role="columnheader" className="col-end">Actions</span>
+                        </div>
                         {rows.map((row) => (
-                            <EntityCard
+                            <UserRow
                                 key={`${row.account_type}-${row.id}`}
-                                id={`${row.account_type}-${row.id}`}
+                                row={row}
                                 isOpen={openIds.has(`${row.account_type}-${row.id}`)}
                                 onToggle={() => toggleOpen(`${row.account_type}-${row.id}`)}
-                                eyebrow={row.emp_code || ROLE_SHORT[row.role] || 'User'}
-                                title={row.full_name}
-                                subtitle={row.email}
-                                tone={row.role}
-                                status={(
-                                    <span className={`pill ${row.is_active ? 'pill-success' : 'pill-muted'}`}>
-                                        {row.is_active ? 'Active' : 'Inactive'}
-                                    </span>
-                                )}
-                                details={[
-                                    {
-                                        label: 'Role',
-                                        value: <span className={`pill ${ROLE_CLS[row.role] || 'pill-light'}`}>{row.role_display || roleLabel(row.role)}</span>,
-                                    },
-                                    {
-                                        label: 'Branch access',
-                                        value: branchFullList(row),
-                                    },
-                                    {
-                                        label: 'Employee code',
-                                        value: row.emp_code || '-',
-                                    },
-                                    {
-                                        label: 'Status',
-                                        value: <span className={`pill ${row.is_active ? 'pill-success' : 'pill-muted'}`}>{row.is_active ? 'Active' : 'Inactive'}</span>,
-                                    },
-                                ]}
-                                actions={(
-                                    <>
-                                        <AppButton
-                                            variant="secondary"
-                                            size="sm"
-                                            icon={<IconEdit size={13} />}
-                                            onClick={() => openEdit(row)}
-                                        >
-                                            Edit
-                                        </AppButton>
-                                        <AppButton
-                                            variant="secondary"
-                                            size="sm"
-                                            icon={<IconTrash size={13} />}
-                                            onClick={() => setConfirm({ open: true, row })}
-                                            className="is-danger-subtle"
-                                        >
-                                            Delete
-                                        </AppButton>
-                                    </>
-                                )}
+                                onEdit={openEdit}
+                                onDelete={(r) => setConfirm({ open: true, row: r })}
+                                roleText={row.role_display || roleLabel(row.role)}
                             />
                         ))}
                     </div>
                 )}
-                {rows.length > 0 && data.pagination.total > 0 && (
-                    <AppPagination
-                        currentPage={data.pagination.page}
-                        totalPages={data.pagination.pages}
-                        totalItems={data.pagination.total}
-                        pageSize={data.pagination.perPage}
-                        onPageChange={setPage}
-                        onPageSizeChange={(value) => { setPage(1); setPerPage(value); }}
-                    />
-                )}
-            </div>
+            </SectionCard>
 
             <FormDrawer
                 open={drawer.open}

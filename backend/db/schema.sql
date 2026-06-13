@@ -114,6 +114,29 @@ CREATE INDEX IF NOT EXISTS idx_employees_branch_ids ON hr.employees USING GIN (b
 UPDATE hr.employees SET branch_ids = ARRAY[branch_id]
  WHERE branch_id IS NOT NULL AND (branch_ids IS NULL OR cardinality(branch_ids) = 0);
 
+-- ─── Non-login staff: Floor Managers + Other Staff ──────────────────────
+--   These people do NOT log in (no email / password) but must be tracked so
+--   their incentive / scoring can be calculated. RSO (role 'user') + Manager
+--   (role 'manager') come from hr.employees (login accounts); THIS table
+--   supplies floor_manager + other_staff. Kept out of hr.employees so the
+--   auth table stays pure. Keyed by emp_code — the same identity the incentive
+--   engine matches on (rso_key = 'E:<emp_code>'); the engine UNIONs
+--   employees + staff. emp_code should be globally unique across both tables.
+CREATE TABLE IF NOT EXISTS hr.staff (
+    id          SERIAL PRIMARY KEY,
+    emp_code    VARCHAR(40)  UNIQUE NOT NULL,
+    full_name   VARCHAR(120) NOT NULL,
+    staff_role  VARCHAR(20)  NOT NULL
+                CHECK (staff_role IN ('floor_manager', 'other_staff')),
+    branch_id   INTEGER      NOT NULL REFERENCES core.branches(id),
+    is_active   BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_staff_emp_code_uc ON hr.staff (UPPER(emp_code));
+CREATE INDEX IF NOT EXISTS idx_staff_branch      ON hr.staff (branch_id);
+CREATE INDEX IF NOT EXISTS idx_staff_role        ON hr.staff (staff_role);
+
 -- ─── Password-reset OTPs (cross-table) ──────────────────────────────────
 --   Tracks which table the account lives in so we can route the reset back.
 CREATE TABLE IF NOT EXISTS identity.password_resets (

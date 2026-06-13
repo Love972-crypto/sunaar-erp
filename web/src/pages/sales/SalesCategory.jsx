@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useState, Fragment } from 'react';
+/* Category dashboards — /sales/gold-plain | diamond | pjws | other.
+ *
+ * Anvatrix language (.sdx): compact sov-toolbar (presets · dates ·
+ * refresh), shared KpiCard pulse row (range vs LM vs LY + fair
+ * like-for-like growth), every section in the shared SectionCard.
+ * All loaders, URL-param handling (?from&to), pagination, sorting,
+ * search, CSV exports and drill links (showroom / RSO) unchanged.
+ * Styles: styles/sales-drill.css.
+ */
+import { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -6,12 +15,14 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { salesApi } from '../../api/sales.js';
 import {
     IconRing, IconGem, IconCircle, IconBox, IconLayers,
-    IconSearch, IconRotate, IconDownload, IconCalendar,
-    IconExpand, IconClock, IconReports,
+    IconRefresh, IconDownload, IconCalendar, IconClock, IconReports,
+    IconX, IconChevD, IconChevR,
 } from '../../components/ui/Icons.jsx';
-import { AnimatedRupee, AppButton, AppInput, AppPagination } from '../../components/shared/index.js';
+import {
+    AnimatedRupee, AppButton, BrandLoader, KpiCard, Pager, SectionCard as Section,
+    AppSearchBar,
+} from '../../components/shared/index.js';
 import { AsyncContentRegion, CardGridSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
-import { TableSkeleton } from '../../components/ui/TableSkeleton.jsx';
 import {
     SalesEntityRow,
     SalesPeriodRow,
@@ -21,21 +32,15 @@ import {
     DAILY_LIST_VARIANTS,
     STAGGER_EASE,
 } from '../../components/sales/SalesCadenceParts.jsx';
-import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
-import { SalesGridColGroup } from '../../components/sales/SalesGridColGroup.jsx';
-import {
-    SalesMonthTrendExpand,
-    SalesShowroomTrendExpand,
-} from '../../components/sales/SalesTrendDrillPanel.jsx';
-import { SalesTrendMatrix } from '../../components/sales/SalesTrendMatrix.jsx';
 import { SalesSortControl } from '../../components/sales/SalesSortControl.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
-import { resolveGridMonths } from '../../utils/salesMonths.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import { compactRs, fullRs, prettyMonth, prettyDate } from '../../utils/numberFormat.js';
+import { rsoDisplay, withoutAdminRso } from '../../utils/rso.js';
+import '../../styles/sales-drill.css';
 
 /* ─── Date helpers (IST) ──────────────────────────────────────────────── */
 const todayYMD = () => {
@@ -46,9 +51,17 @@ const firstOfMonth = () => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
 };
-const yesterdayYMD = () => {
-    const d = new Date(); d.setDate(d.getDate() - 1);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const lastMonthRange = () => {
+    const d = new Date(); d.setDate(1); d.setDate(0);
+    const to = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    d.setDate(1);
+    const from = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return { from, to };
+};
+const fyStart = () => {
+    const d = new Date();
+    const fy = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
+    return `${fy}-04-01`;
 };
 const prevDateYMD = (yyyyMMdd) => {
     const [y, m, d] = String(yyyyMMdd).split('-').map(Number);
@@ -56,123 +69,48 @@ const prevDateYMD = (yyyyMMdd) => {
     return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
 };
 
+const PRESETS = [
+    { key: 'today', label: 'Today',      range: () => ({ from: todayYMD(), to: todayYMD() }) },
+    { key: 'mtd',   label: 'This Month', range: () => ({ from: firstOfMonth(), to: todayYMD() }) },
+    { key: 'lm',    label: 'Last Month', range: lastMonthRange },
+    { key: 'fy',    label: 'This FY',    range: () => ({ from: fyStart(), to: todayYMD() }) },
+];
+const presetFor = (from, to) =>
+    PRESETS.find((p) => { const r = p.range(); return r.from === from && r.to === to; })?.key || 'custom';
+
 const PAGE_SIZE = 20;
 const fmtN  = (n, digits = 0) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: digits });
 const fmtRs = (n) => compactRs(n);
 const fmtRsFull = (n) => fullRs(n);
 
+/* Per-category meta — KpiCard accent slots into the shared palette
+ * (amber = gold, cyan = diamond, rose = pjws, violet = others). */
 const META = {
-    'gold-plain': { label: 'Gold Plain Sales', icon: IconRing,   color: 'var(--gold)',
+    'gold-plain': { label: 'Gold Plain Sales', icon: IconRing,   accent: 'amber',
                     desc: 'Plain gold ornament sales — chains, bangles, kadas, plain rings.' },
-    'diamond':    { label: 'Diamond Sales',    icon: IconGem,    color: 'var(--sapphire)',
+    'diamond':    { label: 'Diamond Sales',    icon: IconGem,    accent: 'cyan',
                     desc: 'Diamond-set jewellery sales across all branches.' },
-    'pjws':       { label: 'PJWS Sales',       icon: IconCircle, color: 'var(--ruby)',
+    'pjws':       { label: 'PJWS Sales',       icon: IconCircle, accent: 'rose',
                     desc: 'Precious Jewel With Stone — coloured-stone fine jewellery sales.' },
-    'other':      { label: 'Other Sales',      icon: IconBox,    color: 'var(--text-muted)',
+    'other':      { label: 'Other Sales',      icon: IconBox,    accent: 'violet',
                     desc: 'Sales of items not classified under the three main buckets.' },
 };
 
-const CAT_META = {
-    'gold-plain':        { label: 'Gold Plain', color: 'var(--gold-deep)' },
-    'diamond-jewellery': { label: 'Diamond',    color: 'var(--sapphire)' },
-    'pjws':              { label: 'PJWS',       color: 'var(--ruby)' },
-    'others':            { label: 'Others',     color: 'var(--text)' },
-};
-const CAT_ORDER = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
-const CAT_LABEL = (slug) => CAT_META[slug]?.label || slug;
-const CAT_COLOR = (slug) => CAT_META[slug]?.color || 'var(--text-muted)';
-
-/* Growth pill (same palette as dashboard). Renders nothing when there
- * is no comparison base, so rows stay clean for showrooms / RSOs
- * without a previous-period reference value. */
-const GrowthPill = ({ pct, size = 'var(--fs-label)' }) => {
+/* Growth pill — same arrow vocabulary as KpiCard deltas. Renders
+ * nothing when there is no comparison base. */
+const GrowthPill = ({ pct }) => {
     if (pct === null || pct === undefined) return null;
     const n = Number(pct);
     if (!Number.isFinite(n)) return null;
-    if (n === 0) {
-        return <span style={{ color: 'var(--text-muted)', fontSize: size }}>▬ flat</span>;
-    }
-    const up = n > 0;
+    const dir = n > 0.05 ? 'up' : n < -0.05 ? 'down' : 'flat';
+    const arrow = dir === 'up' ? '▲' : dir === 'down' ? '▼' : '■';
     return (
-        <span style={{ color: up ? 'var(--success)' : 'var(--danger)', fontSize: size, fontWeight: 'var(--font-weight-label)', fontFamily: 'var(--font)' }}>
-            {up ? '▲' : '▼'} {Math.abs(n).toFixed(1)}%
+        <span className={`sdx-pill sdx-pill--${dir}`}>
+            {arrow} {Math.abs(n).toFixed(1)}%
         </span>
     );
 };
 
-/** Section header — was previously 8.5px which fails WCAG. Locked to
- *  the label token (~12.2px) and standard --ls-label (0.08em) instead
- *  of the legacy 0.22em which spread letters way too wide. */
-const SectionHeader = ({ accent = 'var(--text-muted)', children }) => (
-    <h3 style={{
-        margin: `0 0 var(--space-2)`,
-        fontFamily: 'var(--font)',
-        fontWeight: 'var(--font-weight-label)',
-        fontSize: 'var(--fs-label)',
-        letterSpacing: 'var(--ls-label)',
-        textTransform: 'uppercase',
-        color: accent,
-        lineHeight: 'var(--line-height-ui)',
-    }}>{children}</h3>
-);
-
-const CategoryMixBar = ({ cats = [], height = 8 }) => {
-    const total = cats.reduce((acc, c) => acc + (c.value || 0), 0);
-    const rows = CAT_ORDER.map((slug) => {
-        const c = cats.find((x) => x.slug === slug);
-        const value = Number(c?.value) || 0;
-        const pct = c?.pct ?? (total > 0 ? (value / total) * 100 : 0);
-        return { slug, value, pct: Number(pct) || 0 };
-    });
-    const visible = rows.filter((row) => row.value > 0 || row.pct > 0);
-
-    if (!visible.length) {
-        return <div className="sales-category-text is-empty">No mix</div>;
-    }
-    return (
-        <div className="sales-category-text" role="list" aria-label="Category mix">
-            {visible.map((row) => (
-                <span
-                    className="sales-category-text__item"
-                    key={row.slug}
-                    role="listitem"
-                    title={`${CAT_LABEL(row.slug)} ${row.pct.toFixed(1)}% - ${fmtRsFull(row.value)}`}
-                >
-                    <strong className="sales-category-text__name">{CAT_LABEL(row.slug)}</strong>
-                    <span className="sales-category-text__metrics">
-                        <strong title={fmtRsFull(row.value)}>{fmtRs(row.value)}</strong>
-                        <em aria-hidden>{'\u00B7'}</em>
-                        <b>{row.pct.toFixed(1)}%</b>
-                    </span>
-                </span>
-            ))}
-        </div>
-    );
-
-};
-
-const CategoryMixLegend = ({ cats = [] }) => (
-    <div className="sales-category-legend">
-        {CAT_ORDER.map((slug) => {
-            const c = cats.find((x) => x.slug === slug);
-            if (!c || c.value <= 0) return null;
-            return (
-                <span key={slug} style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1)' }}>
-                    <span style={{
-                        width: 8, height: 8, borderRadius: 'var(--radius-dot)', background: CAT_COLOR(slug),
-                        display: 'inline-block', flexShrink: 0,
-                    }} />
-                    <strong style={{ color: 'var(--text)' }}>{CAT_LABEL(slug)}</strong>
-                    <span title={fmtRsFull(c.value)}>{fmtRs(c.value)}</span>
-                    <span>·</span>
-                    <span>{Number(c.pct).toFixed(1)}%</span>
-                </span>
-            );
-        })}
-    </div>
-);
-
-const catMetric = (cats = [], slug) => cats.find((c) => c.slug === slug) || { value: 0, pieces: 0, pct: 0 };
 const pctDelta = (now, base) => {
     const n = Number(now) || 0;
     const b = Number(base) || 0;
@@ -189,7 +127,7 @@ const branchCode = (row) => {
 
 export const SalesCategory = () => {
     const { cat }     = useParams();
-    const meta        = META[cat] || { label: cat, icon: IconLayers, desc: '', color: 'var(--text-muted)' };
+    const meta        = META[cat] || { label: cat, icon: IconLayers, desc: '', accent: 'indigo' };
     const Icon        = meta.icon;
     const { user }    = useAuth();
     const allowExport = canExportStock(user);
@@ -205,6 +143,7 @@ export const SalesCategory = () => {
     const [searchParams, setSearchParams] = useSearchParams();
     const [from, setFrom] = useState(searchParams.get('from') || firstOfMonth());
     const [to, setTo]     = useState(searchParams.get('to')   || todayYMD());
+    const preset = presetFor(from, to);
     useEffect(() => {
         const sp = new URLSearchParams(searchParams);
         sp.set('from', from); sp.set('to', to);
@@ -214,8 +153,6 @@ export const SalesCategory = () => {
 
     /* Top-level data, all cat-scoped */
     const [pulse, setPulse]   = useState(null);
-    /* yest/today removed — Daily Showroom Mix block renders Today/Yesterday cards
-     * directly from the `daily` payload below, no extra fetches needed. */
     const [range, setRange]   = useState(null);
     const [grid, setGrid]     = useState(null);
     const [busy, setBusy]     = useState(false);
@@ -223,15 +160,7 @@ export const SalesCategory = () => {
     const [daily, setDaily]         = useState(null);
     const [busyDaily, setBusyDaily] = useState(false);
 
-    /* RSO + Vendor + Product lists */
-    const [rs, setRs]                   = useState(null);
-    const [rsPage, setRsPage]           = useState(1);
-    const [rsPerPage, setRsPerPage]     = useState(PAGE_SIZE);
-    const [rsQ, setRsQ]                 = useState('');
-    const [rsDQ, setRsDQ]               = useState('');
-    const [rsSortBy, setRsSortBy]       = useState('value');
-    const [busyRs, setBusyRs]           = useState(false);
-
+    /* Vendor + Product lists (RSO list removed — lives on Sales Overview) */
     const [vn, setVn]                   = useState(null);
     const [vnPage, setVnPage]           = useState(1);
     const [vnPerPage, setVnPerPage]     = useState(PAGE_SIZE);
@@ -265,18 +194,13 @@ export const SalesCategory = () => {
     const [showShowroomBreakdown, setShowShowroomBreakdown] = useState(false);
     const [busyExport, setBusyExport]   = useState(null);
 
-    const todayStr     = todayYMD();
-    /* yesterdayStr no longer used — pulse uses today as asOf. */
-
     /* ─── Navigation helpers (preserve dates) ──────────────────────────── */
-    const openRsoDetail = (name) => {
-        if (!name || name === '(UNASSIGNED)') return;
-        navigate(`/sales/rso/${encodeURIComponent(name)}?from=${from}&to=${to}`);
-    };
     const openBranchDetail = (code) => {
         if (!code || code === '—') return;
         navigate(`/sales/branch/${encodeURIComponent(code)}?from=${from}&to=${to}`);
     };
+
+    const applyPreset = (p) => { const r = p.range(); setFrom(r.from); setTo(r.to); };
 
     /* ─── Loaders ──────────────────────────────────────────────────────── */
     const loadCore = async () => {
@@ -324,7 +248,6 @@ export const SalesCategory = () => {
 
     const loadList = async (kind, nextPage) => {
         const cfgMap = {
-            rsos:     { api: salesApi.rsos,     set: setRs, setBusy: setBusyRs, q: rsDQ, sortBy: rsSortBy, perPage: rsPerPage, withBranch: 1 },
             vendors:  { api: salesApi.vendors,  set: setVn, setBusy: setBusyVn, q: vnDQ, sortBy: vnSortBy, perPage: vnPerPage },
             products: { api: salesApi.products, set: setPr, setBusy: setBusyPr, q: prDQ, sortBy: prSortBy, perPage: prPerPage },
         };
@@ -365,16 +288,21 @@ export const SalesCategory = () => {
     };
 
     /* Debounce */
-    useEffect(() => { const t = setTimeout(() => setRsDQ(rsQ.trim()), 250); return () => clearTimeout(t); }, [rsQ]);
     useEffect(() => { const t = setTimeout(() => setVnDQ(vnQ.trim()), 250); return () => clearTimeout(t); }, [vnQ]);
     useEffect(() => { const t = setTimeout(() => setPrDQ(prQ.trim()), 250); return () => clearTimeout(t); }, [prQ]);
     useEffect(() => { const t = setTimeout(() => setTxDQ(txQ.trim()), 250); return () => clearTimeout(t); }, [txQ]);
 
     /* Re-fetch */
+    /* Category switch (Gold Plain → Diamond …) keeps this SAME component
+       mounted — without a reset the old category's data stays on screen and
+       no Brand loader ever shows. Null everything so every gate fires. */
+    useEffect(() => {
+        setPulse(null); setRange(null); setGrid(null); setDaily(null);
+        setVn(null); setPr(null); setTx(null);
+    }, [cat]);
+
     useEffect(() => { loadCore(); /* eslint-disable-line */ }, [cat, from, to]);
     useEffect(() => { loadDaily(dailyDate); /* eslint-disable-line */ }, [cat, dailyDate]);
-    useEffect(() => { setRsPage(1); loadList('rsos', 1); /* eslint-disable-line */ }, [cat, from, to, rsDQ, rsSortBy, rsPerPage]);
-    useEffect(() => { if (rsPage > 1) loadList('rsos', rsPage); /* eslint-disable-line */ }, [rsPage]);
     useEffect(() => { setVnPage(1); loadList('vendors', 1); /* eslint-disable-line */ }, [cat, from, to, vnDQ, vnSortBy, vnPerPage]);
     useEffect(() => { if (vnPage > 1) loadList('vendors', vnPage); /* eslint-disable-line */ }, [vnPage]);
     useEffect(() => { setPrPage(1); loadList('products', 1); /* eslint-disable-line */ }, [cat, from, to, prDQ, prSortBy, prPerPage]);
@@ -390,9 +318,7 @@ export const SalesCategory = () => {
     const toggleBranch = (key) => setOpenBranches((s) => ({ ...s, [key]: !s[key] }));
     const toggleMonth  = (m)   => setOpenMonths((s) => ({ ...s, [m]: !s[m] }));
 
-    /* Trend totals (range.trend is newest-first via backend reverse).
-     * Aggregates everything needed for the table footer: pieces, bills,
-     * total value, avg ticket (recomputed), weight, carat. */
+    /* Trend totals (range.trend is newest-first via backend reverse). */
     const trendWithTotal = useMemo(() => {
         const list = range?.trend || [];
         const tot  = list.reduce(
@@ -408,15 +334,6 @@ export const SalesCategory = () => {
         tot.avgTicket = tot.bills > 0 ? tot.value / tot.bills : 0;
         return { list, total: tot };
     }, [range?.trend]);
-
-    const gridMonths = useMemo(
-        () => resolveGridMonths(grid?.months),
-        [grid?.months],
-    );
-    const gridHeaderLabels = useMemo(
-        () => ['Showroom', ...gridMonths.map((m) => prettyMonth(m)), '13-mo total'],
-        [gridMonths],
-    );
 
     /* 13-month line chart for Showroom Cadence section — sums across
      * all showrooms per month. Backend already cat-scopes the grid
@@ -461,12 +378,7 @@ export const SalesCategory = () => {
                 { key: 'avgTicket', label: 'Avg ticket (₹)', format: fmt0 },
             ];
             let rows = [], cols = [], fname = '';
-            if (kind === 'rsos') {
-                const all = await fetchAllPages((args) => salesApi.rsos(args),
-                    { from, to, cat, q: rsDQ, sortBy: rsSortBy });
-                rows = all.rows; cols = baseCols('RSO');
-                fname = `sales-rsos-${cat}-${from}-to-${to}.csv`;
-            } else if (kind === 'vendors') {
+            if (kind === 'vendors') {
                 const all = await fetchAllPages((args) => salesApi.vendors(args),
                     { from, to, cat, q: vnDQ, sortBy: vnSortBy });
                 rows = all.rows; cols = baseCols('Vendor');
@@ -507,215 +419,219 @@ export const SalesCategory = () => {
         } finally { setBusyExport(null); }
     };
 
+    /* Pulse window labels */
+    const isRange   = !!pulse?.rangeMode;
+    const thisLabel = isRange ? 'This Range' : 'This MTD';
+    const lmLabel   = isRange ? 'Last Month · same dates' : 'Last Month MTD';
+    const lyLabel   = isRange ? 'Last Year · same dates'  : 'Last Year MTD';
+    const dayIsToday = (daily?.date || dailyDate) === todayYMD();
+
     /* ═══════════════════════════════════════════════════════════════════ */
     return (
-        <div className="page sales-page sales-category-page">
-            <section className="greet rise d1">
-                <div className="label"><Icon size={11}/> &nbsp;Sales - {meta.label}</div>
-                <h1 className="name">{meta.label}</h1>
-                <p className="tag">{meta.desc} CEO pulse, 13-month trend, showroom breakdown.</p>
-            </section>
+        <div className="page sales-page sales-category-page sdx">
 
-            <section className="rise d2 sales-range-controls is-sticky" style={{ marginBottom: 'var(--section-gap)' }}>
-                <SalesDateField label="From" value={from} onChange={setFrom} />
-                <SalesDateField label="To" value={to} onChange={setTo} />
-                <AppButton variant="ghost" size="sm" onClick={loadCore} loading={busy} icon={<IconRotate size={13}/>}>
-                    {busy ? 'Loading...' : 'Refresh'}
-                </AppButton>
-            </section>
-
-            {/* TIME PULSE — MTD (default) or custom range vs LM / LY */}
-            {(() => {
-                const isRange = !!pulse?.rangeMode;
-                const thisLabel = isRange ? 'This range' : 'This MTD';
-                const lmLabel   = isRange ? 'Last month (same dates)' : 'Last Month MTD';
-                const lyLabel   = isRange ? 'Last year (same dates)'  : 'Last Year MTD';
-                const headerTitle = isRange
-                    ? 'Time Pulse · range vs same window last month / last year'
-                    : `Time Pulse · MTD vs last month / last year (through ${prettyDate(pulse?.asOf || todayYMD())})`;
-                return (
-                    <>
-                        <SectionHeader accent="var(--accent)">{headerTitle}</SectionHeader>
-                        <section className="rise d2" style={{ marginBottom: 'var(--space-6)' }}>
-                            <div className="kpi-grid sales-pulse-grid">
-                                <article className="kpi-card" style={{ borderTop: `3px solid ${meta.color}` }}>
-                                    <div className="label">{thisLabel} ({prettyDate(pulse?.thisMtd?.window?.from)} to {prettyDate(pulse?.thisMtd?.window?.to)})</div>
-                                    <div className="value" title={fmtRsFull(pulse?.thisMtd?.totals?.value)}>
-                                        {fmtRs(pulse?.thisMtd?.totals?.value)}
-                                    </div>
-                                    <p className="hint">
-                                        {fmtN(pulse?.thisMtd?.totals?.bills)} bills · {fmtN(pulse?.thisMtd?.totals?.pieces)} pieces
-                                        · avg <span title={fmtRsFull(pulse?.thisMtd?.totals?.avgTicket)}>{fmtRs(pulse?.thisMtd?.totals?.avgTicket)}</span>
-                                    </p>
-                                    <p className="hint" style={{ marginTop: 2 }}>
-                                        {fmtN(pulse?.thisMtd?.totals?.branches)} showrooms · {fmtN(pulse?.thisMtd?.totals?.rsos)} RSOs active
-                                    </p>
-                                                                    <span className="sales-kpi-icon" aria-hidden><Icon /></span>
-</article>
-                                <article className="kpi-card">
-                                    <div className="label">{lmLabel} ({prettyDate(pulse?.lmMtd?.window?.from)} to {prettyDate(pulse?.lmMtd?.window?.to)})</div>
-                                    <div className="value" title={fmtRsFull(pulse?.lmMtd?.totals?.value)}>
-                                        {fmtRs(pulse?.lmMtd?.totals?.value)}
-                                    </div>
-                                    <p className="hint" style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                        <span>{fmtN(pulse?.lmMtd?.totals?.bills)} bills · {fmtN(pulse?.lmMtd?.totals?.pieces)} pieces</span>
-                                        <span>vs this: <GrowthPill pct={pulse?.growth?.mom?.value} /></span>
-                                    </p>
-                                    <p className="hint" style={{ marginTop: 2 }}>
-                                        {fmtN(pulse?.lmMtd?.totals?.branches)} showrooms · {fmtN(pulse?.lmMtd?.totals?.rsos)} RSOs active
-                                    </p>
-                                                                    <span className="sales-kpi-icon" aria-hidden><IconCalendar /></span>
-</article>
-                                <article className="kpi-card">
-                                    <div className="label">{lyLabel} ({prettyDate(pulse?.lyMtd?.window?.from)} to {prettyDate(pulse?.lyMtd?.window?.to)})</div>
-                                    <div className="value" title={fmtRsFull(pulse?.lyMtd?.totals?.value)}>
-                                        {fmtRs(pulse?.lyMtd?.totals?.value)}
-                                    </div>
-                                    <p className="hint" style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                        <span>{fmtN(pulse?.lyMtd?.totals?.bills)} bills · {fmtN(pulse?.lyMtd?.totals?.pieces)} pieces</span>
-                                        <span>vs this: <GrowthPill pct={pulse?.growth?.yoy?.value} /></span>
-                                    </p>
-                                    <p className="hint" style={{ marginTop: 2 }}>
-                                        {fmtN(pulse?.lyMtd?.totals?.branches)} showrooms · {fmtN(pulse?.lyMtd?.totals?.rsos)} RSOs active
-                                    </p>
-                                                                    <span className="sales-kpi-icon" aria-hidden><IconClock /></span>
-</article>
-                            </div>
-
-                {pulse?.comparable && (
-                    <div className="panel" style={{ marginTop: 'var(--space-3)', padding: 'var(--card-pad-sm)', background: 'var(--surface)' }}>
-                        <div style={{ fontSize: 'var(--fs-label)', color: 'var(--text-muted)', textTransform: 'uppercase',
-                                      letterSpacing: 'var(--ls-label)', marginBottom: 4, fontWeight: 600 }}>
-                            Fair growth (only old showrooms counted)
-                        </div>
-                        <div className="sales-compare-grid">
-                            <div style={{ padding: 'var(--card-pad-sm)', border: 'var(--app-border-width) solid var(--glass-border)', borderRadius: 'var(--r-control)', background: 'var(--surface)' }}>
-                                <div style={{ fontSize: 'var(--fs-label)', color: 'var(--text-muted)', marginBottom: 4 }}>
-                                    MoM · {pulse.comparable.mom.branchCount} showrooms
-                                </div>
-                                <div style={{ fontSize: 'var(--fs-body-sm)', fontWeight: 'var(--font-weight-heading)', fontFamily: 'var(--font)' }}>
-                                    <span title={fmtRsFull(pulse.comparable.mom.thisMtd.value)}>{fmtRs(pulse.comparable.mom.thisMtd.value)}</span>
-                                    <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> vs </span>
-                                    <span title={fmtRsFull(pulse.comparable.mom.lmMtd.value)}>{fmtRs(pulse.comparable.mom.lmMtd.value)}</span>
-                                </div>
-                                <div style={{ marginTop: 4 }}>
-                                    <GrowthPill pct={pulse.comparable.mom.growth.value} size={13} />
-                                </div>
-                            </div>
-                            <div style={{ padding: 'var(--card-pad-sm)', border: 'var(--app-border-width) solid var(--glass-border)', borderRadius: 'var(--r-control)', background: 'var(--surface)' }}>
-                                <div style={{ fontSize: 'var(--fs-label)', color: 'var(--text-muted)', marginBottom: 4 }}>
-                                    YoY · {pulse.comparable.yoy.branchCount} showrooms
-                                </div>
-                                <div style={{ fontSize: 'var(--fs-body-sm)', fontWeight: 'var(--font-weight-heading)', fontFamily: 'var(--font)' }}>
-                                    <span title={fmtRsFull(pulse.comparable.yoy.thisMtd.value)}>{fmtRs(pulse.comparable.yoy.thisMtd.value)}</span>
-                                    <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> vs </span>
-                                    <span title={fmtRsFull(pulse.comparable.yoy.lyMtd.value)}>{fmtRs(pulse.comparable.yoy.lyMtd.value)}</span>
-                                </div>
-                                <div style={{ marginTop: 4 }}>
-                                    <GrowthPill pct={pulse.comparable.yoy.growth.value} size={13} />
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                )}
-            </section>
-                    </>
-                );
-            })()}
-
-            {/* Yesterday + Today are now rendered as the "Today / Yesterday"
-                cards inside the Daily Showroom Mix block below — no duplicate. */}
-
-            <SectionHeader>Showroom Pulse ({prettyDate(daily?.date || dailyDate)} vs {prettyDate(daily?.compareDate || prevDateYMD(dailyDate))})</SectionHeader>
-            <section className="rise d2 panel sales-daily-mix-panel" style={{ marginBottom: 'var(--space-6)' }}>
-                <div className="panel-head sales-daily-head">
-                    <div>
-                        <h3>Showroom Pulse</h3>
-                        <p>Per-showroom performance for the picked day, expandable for category split.</p>
-                    </div>
-                    <div className="sales-range-controls sales-inline-date-controls is-compact">
-                        <SalesDateField label="Date" value={dailyDate} onChange={setDailyDate} />
-                        <button className="btn btn-ghost" onClick={() => loadDaily(dailyDate)} disabled={busyDaily}
-                                style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--fs-label)' }}>
-                            <IconRotate size={13}/> {busyDaily ? 'Loading...' : 'Refresh'}
+            {/* ── Toolbar: presets · dates · refresh ── */}
+            <div className="sov-toolbar" role="group" aria-label="Date range">
+                <div className="sov-toolbar__presets">
+                    {PRESETS.map((p) => (
+                        <button
+                            key={p.key}
+                            type="button"
+                            className={`sov-chip ${preset === p.key ? 'is-on' : ''}`}
+                            onClick={() => applyPreset(p)}
+                        >
+                            {p.label}
                         </button>
-                    </div>
+                    ))}
                 </div>
 
-                {(() => {
-                    /* Label cards as Today / Yesterday when the picker is on today,
-                     * else fall back to Selected / Previous with the actual date. */
-                    const isToday = (daily?.date || dailyDate) === todayYMD();
-                    const selLabel = isToday
-                        ? `Today (${prettyDate(daily?.date || dailyDate)}) · live, partial`
-                        : `Selected (${prettyDate(daily?.date || dailyDate)})`;
-                    const prevLabel = isToday
-                        ? `Yesterday (${prettyDate(daily?.compareDate || prevDateYMD(dailyDate))}) · closed`
-                        : `Previous (${prettyDate(daily?.compareDate || prevDateYMD(dailyDate))}) · closed`;
-                    return (
-                        <div className="sales-day-grid sales-daily-summary">
-                            <article className="kpi-card" style={{ borderLeft: isToday ? `3px solid ${meta.color}` : '3px solid var(--text-muted)' }}>
-                                <div className="label">{selLabel}</div>
-                                <div className="value" title={fmtRsFull(daily?.selectedDay?.totals?.value)}>
-                                    {fmtRs(daily?.selectedDay?.totals?.value)}
-                                </div>
-                                <p className="hint">{fmtN(daily?.selectedDay?.totals?.bills)} bills · {fmtN(daily?.selectedDay?.totals?.pieces)} pieces · avg <span title={fmtRsFull(daily?.selectedDay?.totals?.avgTicket)}>{fmtRs(daily?.selectedDay?.totals?.avgTicket)}</span></p>
-                                                            <span className="sales-kpi-icon" aria-hidden><IconReports /></span>
-</article>
-                            <article className="kpi-card" style={{ borderLeft: '3px solid var(--text-muted)' }}>
-                                <div className="label">{prevLabel}</div>
-                                <div className="value" title={fmtRsFull(daily?.previousDay?.totals?.value)}>
-                                    {fmtRs(daily?.previousDay?.totals?.value)}
-                                </div>
-                                <p className="hint">{fmtN(daily?.previousDay?.totals?.bills)} bills · {fmtN(daily?.previousDay?.totals?.pieces)} pieces · avg <span title={fmtRsFull(daily?.previousDay?.totals?.avgTicket)}>{fmtRs(daily?.previousDay?.totals?.avgTicket)}</span></p>
-                                                            <span className="sales-kpi-icon" aria-hidden><IconClock /></span>
-</article>
-                        </div>
-                    );
-                })()}
+                <div className="sov-toolbar__dates">
+                    <input
+                        type="date" className="sov-date" value={from} max={to}
+                        onChange={(e) => e.target.value && setFrom(e.target.value)}
+                        aria-label="From date"
+                    />
+                    <span className="sov-toolbar__arrow" aria-hidden>→</span>
+                    <input
+                        type="date" className="sov-date" value={to} min={from}
+                        onChange={(e) => e.target.value && setTo(e.target.value)}
+                        aria-label="To date"
+                    />
+                </div>
 
-                <AsyncContentRegion
-                    busy={busyDaily}
-                    ready={!!daily}
-                    minHeight={320}
-                    skeleton={<CardGridSkeleton cards={4} />}
-                >
-                {daily && (
-                    <>
-                        {/* Compact showroom cards — category-scoped, so main-cat
-                            mix is meaningless. Show pieces / bills / avg ticket instead. */}
-                        <div className="sales-daily-cards">
-                            {(daily.rows || []).map((r) => (
-                                <article className="sales-daily-card" key={r.key || r.code || r.name || `row-${r.branchId ?? ''}`}>
-                                    <div className="sales-daily-card-top">
-                                        <button type="button" onClick={() => openBranchDetail(r.code)}>
-                                            {r.code || r.name}
-                                        </button>
-                                        <GrowthPill pct={r.growth} size={12} />
-                                    </div>
-                                    <div className="sales-daily-card-value">
-                                        <span title={fmtRsFull(r.value)}>{fmtRs(r.value)}</span>
-                                        <small>Prev {fmtRs(r.previous?.value)}</small>
-                                    </div>
-                                    <div className="sales-daily-meta-row">
-                                        <span><strong>{fmtN(r.bills)}</strong> bills</span>
-                                        <span><strong>{fmtN(r.pieces)}</strong> pcs</span>
-                                        <span>avg <strong title={fmtRsFull(r.avgTicket)}>{fmtRs(r.avgTicket)}</strong></span>
-                                    </div>
-                                </article>
-                            ))}
-                            {!daily.rows?.length && <div className="empty">No showroom sales for this date.</div>}
-                        </div>
+                <div className="sov-toolbar__end">
+                    <button
+                        type="button"
+                        className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
+                        onClick={loadCore}
+                        disabled={busy}
+                        aria-label="Refresh"
+                        title="Refresh"
+                    >
+                        <IconRefresh size={15} />
+                    </button>
+                </div>
+            </div>
 
-                    </>
+            {/* ── Time Pulse — range vs LM vs LY (+ fair like-for-like) ──
+               Gated on data EXISTING: gating on `busy` flashes ₹0 cards on
+               the first paint (busy is still false there). */}
+            {!pulse ? (
+                <BrandLoader label="Loading pulse…" className="sov-pageloader" />
+            ) : (
+            <div className="sov-kpis">
+                <KpiCard
+                    accent={meta.accent}
+                    icon={<Icon size={16} />}
+                    label={thisLabel}
+                    value={fmtRs(pulse?.thisMtd?.totals?.value)}
+                    title={fmtRsFull(pulse?.thisMtd?.totals?.value)}
+                    sub={`${fmtN(pulse?.thisMtd?.totals?.bills)} bills · ${fmtN(pulse?.thisMtd?.totals?.pieces)} pcs · ${fmtN(pulse?.thisMtd?.totals?.branches)} SR · ${fmtN(pulse?.thisMtd?.totals?.rsos)} RSOs`}
+                    deltas={[
+                        { value: pulse?.growth?.mom?.value, label: 'vs LM' },
+                        { value: pulse?.growth?.yoy?.value, label: 'vs LY' },
+                    ]}
+                />
+                <KpiCard
+                    accent="blue"
+                    icon={<IconCalendar size={16} />}
+                    label={lmLabel}
+                    value={fmtRs(pulse?.lmMtd?.totals?.value)}
+                    title={fmtRsFull(pulse?.lmMtd?.totals?.value)}
+                    sub={`${fmtN(pulse?.lmMtd?.totals?.bills)} bills · ${fmtN(pulse?.lmMtd?.totals?.pieces)} pcs`}
+                />
+                <KpiCard
+                    accent="emerald"
+                    icon={<IconClock size={16} />}
+                    label={lyLabel}
+                    value={fmtRs(pulse?.lyMtd?.totals?.value)}
+                    title={fmtRsFull(pulse?.lyMtd?.totals?.value)}
+                    sub={`${fmtN(pulse?.lyMtd?.totals?.bills)} bills · ${fmtN(pulse?.lyMtd?.totals?.pieces)} pcs`}
+                />
+                {pulse?.comparable && (
+                    <KpiCard
+                        accent="teal"
+                        icon={<IconLayers size={16} />}
+                        label="Fair Growth · MoM"
+                        value={fmtRs(pulse.comparable.mom.thisMtd.value)}
+                        title={fmtRsFull(pulse.comparable.mom.thisMtd.value)}
+                        sub={`${fmtN(pulse.comparable.mom.branchCount)} old showrooms · vs ${fmtRs(pulse.comparable.mom.lmMtd.value)}`}
+                        deltas={[{ value: pulse.comparable.mom.growth?.value, label: 'like-for-like' }]}
+                    />
                 )}
-                </AsyncContentRegion>
-            </section>
+                {pulse?.comparable && (
+                    <KpiCard
+                        accent="indigo"
+                        icon={<IconBox size={16} />}
+                        label="Fair Growth · YoY"
+                        value={fmtRs(pulse.comparable.yoy.thisMtd.value)}
+                        title={fmtRsFull(pulse.comparable.yoy.thisMtd.value)}
+                        sub={`${fmtN(pulse.comparable.yoy.branchCount)} old showrooms · vs ${fmtRs(pulse.comparable.yoy.lyMtd.value)}`}
+                        deltas={[{ value: pulse.comparable.yoy.growth?.value, label: 'like-for-like' }]}
+                    />
+                )}
+            </div>
+            )}
 
-            {/* 13-MONTH TREND for this category — chart + summary + toggle + expandable month rows. */}
-            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
-                <div className="panel-head sales-trend-head">
-                    <h3>Monthly Cadence (13 months) — {meta.label}</h3>
+            {/* ── Showroom Pulse (picked day vs previous day) ── */}
+            <Section
+                id="sc-day"
+                title="Showroom Pulse"
+                sub={`${prettyDate(daily?.date || dailyDate)} vs ${prettyDate(daily?.compareDate || prevDateYMD(dailyDate))}`}
+                right={(
+                    <div className="sdx-tools">
+                        <input
+                            type="date" className="sov-date" value={dailyDate} max={todayYMD()}
+                            onChange={(e) => e.target.value && setDailyDate(e.target.value)}
+                            aria-label="Pulse date"
+                        />
+                        <button
+                            type="button"
+                            className={`sov-iconbtn ${busyDaily ? 'is-busy' : ''}`}
+                            onClick={() => loadDaily(dailyDate)}
+                            disabled={busyDaily}
+                            aria-label="Refresh day"
+                            title="Refresh day"
+                        >
+                            <IconRefresh size={15} />
+                        </button>
+                    </div>
+                )}
+            >
+                <div className="sdx-stack">
+                    {!daily ? (
+                        <CardGridSkeleton cards={2} />
+                    ) : (
+                    <div className="sov-kpis">
+                        <KpiCard
+                            accent={meta.accent}
+                            icon={<IconReports size={16} />}
+                            label={dayIsToday ? 'Today · live, partial' : 'Selected Day'}
+                            value={fmtRs(daily?.selectedDay?.totals?.value)}
+                            title={fmtRsFull(daily?.selectedDay?.totals?.value)}
+                            sub={`${fmtN(daily?.selectedDay?.totals?.bills)} bills · ${fmtN(daily?.selectedDay?.totals?.pieces)} pcs · avg ${fmtRs(daily?.selectedDay?.totals?.avgTicket)}`}
+                            deltas={[{
+                                value: pctDelta(daily?.selectedDay?.totals?.value, daily?.previousDay?.totals?.value),
+                                label: 'vs prev day',
+                            }]}
+                        />
+                        <KpiCard
+                            accent="blue"
+                            icon={<IconClock size={16} />}
+                            label={dayIsToday ? 'Yesterday · closed' : 'Previous Day · closed'}
+                            value={fmtRs(daily?.previousDay?.totals?.value)}
+                            title={fmtRsFull(daily?.previousDay?.totals?.value)}
+                            sub={`${fmtN(daily?.previousDay?.totals?.bills)} bills · ${fmtN(daily?.previousDay?.totals?.pieces)} pcs · avg ${fmtRs(daily?.previousDay?.totals?.avgTicket)}`}
+                        />
+                    </div>
+                    )}
+
+                    <AsyncContentRegion
+                        busy={busyDaily}
+                        ready={!!daily}
+                        minHeight={320}
+                        skeleton={<CardGridSkeleton cards={4} />}
+                    >
+                        {daily && (
+                            <div className="sales-daily-cards">
+                                {(daily.rows || []).map((r) => (
+                                    <article className="sales-daily-card" key={r.key || r.code || r.name || `row-${r.branchId ?? ''}`}>
+                                        <div className="sales-daily-card-top">
+                                            <button
+                                                type="button"
+                                                className="sdx-codebtn"
+                                                onClick={() => openBranchDetail(r.code)}
+                                                title={`Open ${r.code || r.name} profile`}
+                                            >
+                                                {r.code || r.name}
+                                            </button>
+                                            <GrowthPill pct={r.growth} />
+                                        </div>
+                                        <div className="sales-daily-card-value">
+                                            <span title={fmtRsFull(r.value)}>{fmtRs(r.value)}</span>
+                                            <small>Prev {fmtRs(r.previous?.value)}</small>
+                                        </div>
+                                        <div className="sales-daily-meta-row">
+                                            <span><strong>{fmtN(r.bills)}</strong> bills</span>
+                                            <span><strong>{fmtN(r.pieces)}</strong> pcs</span>
+                                            <span>avg <strong title={fmtRsFull(r.avgTicket)}>{fmtRs(r.avgTicket)}</strong></span>
+                                        </div>
+                                    </article>
+                                ))}
+                                {!daily.rows?.length && <div className="sov-empty">No showroom sales for this date.</div>}
+                            </div>
+                        )}
+                    </AsyncContentRegion>
+                </div>
+            </Section>
+
+            {/* ── Monthly Cadence (13 months, cat-scoped) ── */}
+            <Section
+                id="sc-cadence"
+                title="Monthly Cadence"
+                sub={`13 months · ${meta.label}`}
+            >
+                <div className="sdx-stack">
                     {trendWithTotal.list.length > 0 && (
                         <SalesSummaryCard
                             label={`TOTAL · 13 MONTHS · ${weightLabel}: ${fmtWeight(weightOf(trendWithTotal.total))}`}
@@ -726,85 +642,84 @@ export const SalesCategory = () => {
                             byCategory={[]}
                         />
                     )}
-                </div>
 
-                {busy && !range && (
-                    <CardGridSkeleton cards={6} />
-                )}
+                    {busy && !range && <CardGridSkeleton cards={6} />}
 
-                {trendWithTotal.list.length > 0 && (
-                    <SalesTrendLineChart
-                        data={trendWithTotal.list}
-                        xKey="month"
-                        xLabel={prettyMonth}
-                        headTitle={`Monthly trend — ${meta.label}`}
-                    />
-                )}
-
-                {trendWithTotal.list.length > 0 && (
-                    <SalesCadenceToggle
-                        open={showMonthBreakdown}
-                        onToggle={() => setShowMonthBreakdown((s) => !s)}
-                        label="month-by-month breakdown"
-                        count={trendWithTotal.list.length}
-                        unit={trendWithTotal.list.length === 1 ? 'month' : 'months'}
-                        id="sales-category-month-list"
-                    />
-                )}
-
-                <AnimatePresence initial={false}>
-                    {showMonthBreakdown && trendWithTotal.list.length > 0 && (
-                        <motion.div
-                            id="sales-category-month-list"
-                            key="trend-month-list"
-                            initial={{ height: 0, opacity: 0 }}
-                            animate={{ height: 'auto', opacity: 1 }}
-                            exit={{ height: 0, opacity: 0 }}
-                            transition={{ duration: 0.3, ease: STAGGER_EASE }}
-                            style={{ overflow: 'hidden' }}
-                        >
-                            <motion.div
-                                className="sales-daily-rows"
-                                role="list"
-                                initial="hidden"
-                                animate="show"
-                                variants={DAILY_LIST_VARIANTS}
-                            >
-                                {trendWithTotal.list.map((m) => (
-                                    <SalesPeriodRow
-                                        key={m.month}
-                                        row={m}
-                                        isOpen={!!openMonths[m.month]}
-                                        onToggle={() => toggleMonth(m.month)}
-                                        showCategoryGrid={false}
-                                    />
-                                ))}
-                            </motion.div>
-                        </motion.div>
+                    {trendWithTotal.list.length > 0 && (
+                        <SalesTrendLineChart
+                            data={trendWithTotal.list}
+                            xKey="month"
+                            xLabel={prettyMonth}
+                            headTitle={`Monthly trend — ${meta.label}`}
+                        />
                     )}
-                </AnimatePresence>
 
-                {!busy && !trendWithTotal.list.length && (
-                    <div className="empty">No monthly trend data.</div>
-                )}
-            </section>
+                    {trendWithTotal.list.length > 0 && (
+                        <SalesCadenceToggle
+                            open={showMonthBreakdown}
+                            onToggle={() => setShowMonthBreakdown((s) => !s)}
+                            label="month-by-month breakdown"
+                            count={trendWithTotal.list.length}
+                            unit={trendWithTotal.list.length === 1 ? 'month' : 'months'}
+                            id="sales-category-month-list"
+                        />
+                    )}
 
-            {/* SHOWROOM 13-month cadence (cat-scoped) — expandable rows, per-showroom mini chart. */}
-            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
-                <div className="panel-head sales-trend-head">
-                    <div className="sales-trend-head__row">
-                        <h3>Showroom Cadence (last 13 months) — {meta.label}</h3>
-                        {allowExport && grid?.rows?.length > 0 && (
-                            <AppButton
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => exportSection('branchesGrid')}
-                                icon={<IconDownload size={13}/>}
+                    <AnimatePresence initial={false}>
+                        {showMonthBreakdown && trendWithTotal.list.length > 0 && (
+                            <motion.div
+                                id="sales-category-month-list"
+                                key="trend-month-list"
+                                initial={{ height: 0, opacity: 0 }}
+                                animate={{ height: 'auto', opacity: 1 }}
+                                exit={{ height: 0, opacity: 0 }}
+                                transition={{ duration: 0.3, ease: STAGGER_EASE }}
+                                style={{ overflow: 'hidden' }}
                             >
-                                Download CSV
-                            </AppButton>
+                                <motion.div
+                                    className="sales-daily-rows"
+                                    role="list"
+                                    initial="hidden"
+                                    animate="show"
+                                    variants={DAILY_LIST_VARIANTS}
+                                >
+                                    {trendWithTotal.list.map((m) => (
+                                        <SalesPeriodRow
+                                            key={m.month}
+                                            row={m}
+                                            isOpen={!!openMonths[m.month]}
+                                            onToggle={() => toggleMonth(m.month)}
+                                            showCategoryGrid={false}
+                                        />
+                                    ))}
+                                </motion.div>
+                            </motion.div>
                         )}
-                    </div>
+                    </AnimatePresence>
+
+                    {!busy && !trendWithTotal.list.length && (
+                        <div className="sov-empty">No monthly trend data.</div>
+                    )}
+                </div>
+            </Section>
+
+            {/* ── Showroom Cadence (13 months per showroom, cat-scoped) ── */}
+            <Section
+                id="sc-showrooms"
+                title="Showroom Cadence"
+                sub={`last 13 months · ${meta.label}`}
+                right={allowExport && grid?.rows?.length > 0 ? (
+                    <AppButton
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => exportSection('branchesGrid')}
+                        icon={<IconDownload size={13} />}
+                    >
+                        CSV
+                    </AppButton>
+                ) : undefined}
+            >
+                <div className="sdx-stack">
                     {grid?.rows?.length > 0 && (
                         <SalesSummaryCard
                             label={`TOTAL · ${grid.rows.length} ${grid.rows.length === 1 ? 'SHOWROOM' : 'SHOWROOMS'} · 13 MONTHS · ${meta.label}`}
@@ -815,116 +730,114 @@ export const SalesCategory = () => {
                             byCategory={[]}
                         />
                     )}
-                </div>
 
-                {busy && !grid && (
-                    <CardGridSkeleton cards={6} />
-                )}
+                    {busy && !grid && <CardGridSkeleton cards={6} />}
 
-                {grid && showroomCadenceChart.length > 0 && (
-                    <SalesTrendLineChart
-                        data={showroomCadenceChart}
-                        xKey="month"
-                        xLabel={prettyMonth}
-                        headTitle={`Network 13-month trend — ${meta.label}`}
-                    />
-                )}
-
-                {grid && grid.rows?.length > 0 && (
-                    <SalesCadenceToggle
-                        open={showShowroomBreakdown}
-                        onToggle={() => setShowShowroomBreakdown((s) => !s)}
-                        label="showroom-by-showroom breakdown"
-                        count={grid.rows.length}
-                        unit={grid.rows.length === 1 ? 'showroom' : 'showrooms'}
-                        id="sales-category-showroom-list"
-                    />
-                )}
-
-                <AnimatePresence initial={false}>
-                    {showShowroomBreakdown && grid && grid.rows?.length > 0 && (
-                        <motion.div
-                            id="sales-category-showroom-list"
-                            key="trend-showroom-list"
-                            initial={{ height: 0, opacity: 0 }}
-                            animate={{ height: 'auto', opacity: 1 }}
-                            exit={{ height: 0, opacity: 0 }}
-                            transition={{ duration: 0.3, ease: STAGGER_EASE }}
-                            style={{ overflow: 'hidden' }}
-                        >
-                            <motion.div
-                                className="sales-daily-rows"
-                                role="list"
-                                initial="hidden"
-                                animate="show"
-                                variants={DAILY_LIST_VARIANTS}
-                            >
-                                {grid.rows.map((r) => {
-                                    const key = `${r.branchId ?? 0}::${r.code}`;
-                                    const codeShort = String(r.code || r.name || '').split('—')[0].trim() || '—';
-                                    const clickable = codeShort && codeShort !== '—';
-                                    const chartData = (r.monthly || []).map((m) => ({
-                                        month: m.month,
-                                        value: Number(m.value) || 0,
-                                        bills: 0, pieces: 0, avgTicket: 0, byCategory: [],
-                                    }));
-                                    return (
-                                        <SalesEntityRow
-                                            key={key}
-                                            row={{
-                                                value:  r.total?.value  || 0,
-                                                bills:  r.total?.bills  || 0,
-                                                pieces: r.total?.pieces || 0,
-                                            }}
-                                            isOpen={!!openBranches[key]}
-                                            onToggle={() => toggleBranch(key)}
-                                            badge={codeShort}
-                                            title={r.name || codeShort}
-                                            subtitle={`13-month ${meta.label.toLowerCase()}`}
-                                            showCategoryGrid={false}
-                                            extras={(
-                                                <>
-                                                    {chartData.length > 0 && (
-                                                        <SalesTrendLineChart
-                                                            data={chartData}
-                                                            xKey="month"
-                                                            xLabel={prettyMonth}
-                                                            headTitle={`${codeShort} · 13-month trend — ${meta.label}`}
-                                                        />
-                                                    )}
-                                                    {clickable && (
-                                                        <div className="sales-daily-row__actions">
-                                                            <AppButton
-                                                                variant="secondary"
-                                                                size="sm"
-                                                                onClick={() => openBranchDetail(codeShort)}
-                                                            >
-                                                                Open 13-month profile
-                                                            </AppButton>
-                                                        </div>
-                                                    )}
-                                                </>
-                                            )}
-                                        />
-                                    );
-                                })}
-                            </motion.div>
-                        </motion.div>
+                    {grid && showroomCadenceChart.length > 0 && (
+                        <SalesTrendLineChart
+                            data={showroomCadenceChart}
+                            xKey="month"
+                            xLabel={prettyMonth}
+                            headTitle={`Network 13-month trend — ${meta.label}`}
+                        />
                     )}
-                </AnimatePresence>
 
-                {grid && !grid.rows?.length && (
-                    <div className="empty">No showroom data.</div>
-                )}
-            </section>
+                    {grid && grid.rows?.length > 0 && (
+                        <SalesCadenceToggle
+                            open={showShowroomBreakdown}
+                            onToggle={() => setShowShowroomBreakdown((s) => !s)}
+                            label="showroom-by-showroom breakdown"
+                            count={grid.rows.length}
+                            unit={grid.rows.length === 1 ? 'showroom' : 'showrooms'}
+                            id="sales-category-showroom-list"
+                        />
+                    )}
 
-            {/* Karat profile (when present) — grid of mini-cards. */}
+                    <AnimatePresence initial={false}>
+                        {showShowroomBreakdown && grid && grid.rows?.length > 0 && (
+                            <motion.div
+                                id="sales-category-showroom-list"
+                                key="trend-showroom-list"
+                                initial={{ height: 0, opacity: 0 }}
+                                animate={{ height: 'auto', opacity: 1 }}
+                                exit={{ height: 0, opacity: 0 }}
+                                transition={{ duration: 0.3, ease: STAGGER_EASE }}
+                                style={{ overflow: 'hidden' }}
+                            >
+                                <motion.div
+                                    className="sales-daily-rows"
+                                    role="list"
+                                    initial="hidden"
+                                    animate="show"
+                                    variants={DAILY_LIST_VARIANTS}
+                                >
+                                    {grid.rows.map((r) => {
+                                        const key = `${r.branchId ?? 0}::${r.code}`;
+                                        const codeShort = String(r.code || r.name || '').split('—')[0].trim() || '—';
+                                        const clickable = codeShort && codeShort !== '—';
+                                        const chartData = (r.monthly || []).map((m) => ({
+                                            month: m.month,
+                                            value: Number(m.value) || 0,
+                                            bills: 0, pieces: 0, avgTicket: 0, byCategory: [],
+                                        }));
+                                        return (
+                                            <SalesEntityRow
+                                                key={key}
+                                                row={{
+                                                    value:  r.total?.value  || 0,
+                                                    bills:  r.total?.bills  || 0,
+                                                    pieces: r.total?.pieces || 0,
+                                                }}
+                                                isOpen={!!openBranches[key]}
+                                                onToggle={() => toggleBranch(key)}
+                                                badge={codeShort}
+                                                title={r.name || codeShort}
+                                                subtitle={`13-month ${meta.label.toLowerCase()}`}
+                                                showCategoryGrid={false}
+                                                extras={(
+                                                    <>
+                                                        {chartData.length > 0 && (
+                                                            <SalesTrendLineChart
+                                                                data={chartData}
+                                                                xKey="month"
+                                                                xLabel={prettyMonth}
+                                                                headTitle={`${codeShort} · 13-month trend — ${meta.label}`}
+                                                            />
+                                                        )}
+                                                        {clickable && (
+                                                            <div className="sales-daily-row__actions">
+                                                                <AppButton
+                                                                    variant="secondary"
+                                                                    size="sm"
+                                                                    onClick={() => openBranchDetail(codeShort)}
+                                                                >
+                                                                    Open 13-month profile
+                                                                </AppButton>
+                                                            </div>
+                                                        )}
+                                                    </>
+                                                )}
+                                            />
+                                        );
+                                    })}
+                                </motion.div>
+                            </motion.div>
+                        )}
+                    </AnimatePresence>
+
+                    {grid && !grid.rows?.length && (
+                        <div className="sov-empty">No showroom data.</div>
+                    )}
+                </div>
+            </Section>
+
+            {/* ── Karat profile (when present) ── */}
             {range?.karats?.length > 0 && (
-                <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
-                    <div className="panel-head">
-                        <h3>Karat / Material Profile</h3>
-                        <p>Sales by raw material grade (22 KT, 18 KT, etc.).</p>
-                    </div>
+                <Section
+                    id="sc-karats"
+                    title="Karat / Material Profile"
+                    sub="sales by raw material grade"
+                >
                     <div className="sales-subcat-grid">
                         {range.karats.map((k) => (
                             <div key={k.karat} className="sales-subcat-card">
@@ -941,33 +854,17 @@ export const SalesCategory = () => {
                             </div>
                         ))}
                     </div>
-                </section>
+                </Section>
             )}
 
-            {/* RSO Leaderboard — clickable rows */}
-            <PaginatedSection
-                title={`RSO Pulse — ${meta.label}`}
-                desc="Per-RSO leaderboard scoped to this category. Click a row for the 13-month profile."
-                data={rs} busy={busyRs}
-                page={rsPage} setPage={handleListPage('rsos', setRsPage)}
-                setPerPage={setRsPerPage}
-                q={rsQ} setQ={setRsQ}
-                debouncedQ={rsDQ}
-                sortBy={rsSortBy} setSortBy={setRsSortBy}
-                onReload={() => loadList('rsos', rsPage)}
-                onExport={() => exportSection('rsos')}
-                exportBusy={busyExport === 'rsos'}
-                allowExport={allowExport}
-                groupLabel="RSO"
-                onRowClick={(row) => openRsoDetail(row.name)}
-                rowClickableWhen={(row) => row.name && row.name !== '(UNASSIGNED)'}
-                showCurrentBranch
-            />
+            {/* RSO Pulse removed (owner 2026-06-12): RSO performance lives on
+               the Sales Overview only — category pages don't repeat it. */}
 
-            {/* Vendor leaderboard */}
+            {/* ── Vendor leaderboard ── */}
             <PaginatedSection
-                title={`Vendor Pulse — ${meta.label}`}
-                desc="Per-vendor sales in this category — whose stock moves fastest."
+                id="sc-vendors"
+                title="Vendor Pulse"
+                sub={`${meta.label} · whose stock moves fastest`}
                 data={vn} busy={busyVn}
                 page={vnPage} setPage={handleListPage('vendors', setVnPage)}
                 setPerPage={setVnPerPage}
@@ -981,10 +878,11 @@ export const SalesCategory = () => {
                 groupLabel="Vendor"
             />
 
-            {/* Products (CAT) */}
+            {/* ── Products (CAT) ── */}
             <PaginatedSection
-                title={`Product Pulse — ${meta.label}`}
-                desc="Best-selling product types in this category."
+                id="sc-products"
+                title="Product Pulse"
+                sub={`${meta.label} · best-selling product types`}
                 data={pr} busy={busyPr}
                 page={prPage} setPage={handleListPage('products', setPrPage)}
                 setPerPage={setPrPerPage}
@@ -998,103 +896,132 @@ export const SalesCategory = () => {
                 groupLabel="Product"
             />
 
-            {/* Tag-level drill-down */}
-            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
-                <div className="panel-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
-                    <div>
-                        <h3>Tag-level Sales Drill-down</h3>
-                        <p>Every line item — bill, tag, RSO, vendor, prices.</p>
-                    </div>
-                    <button className="btn btn-ghost" onClick={() => setShowTx((s) => !s)}
-                            style={{ padding: 'var(--space-2) var(--space-4)', fontSize: 'var(--fs-label)' }}>
-                        {showTx ? 'Hide table' : 'Show table'}
+            {/* ── Tag-level drill-down (lazy: loads on first open) ──
+                Hand-built sov-card so the open state stays in page state —
+                the table only fetches when shown. */}
+            <section className={`sov-card ${showTx ? '' : 'is-closed'}`} aria-label="Tag-level sales drill-down">
+                <header className="sov-card__head">
+                    <button
+                        type="button"
+                        className="sov-card__toggle"
+                        onClick={() => setShowTx((s) => !s)}
+                        aria-expanded={showTx}
+                        aria-controls="sc-tx-body"
+                    >
+                        <span className="sov-card__chev">{showTx ? <IconChevD size={14} /> : <IconChevR size={14} />}</span>
+                        <span className="sov-card__title">Tag-level Drill-down</span>
+                        <span className="sov-card__sub">every line item · bill, tag, RSO, vendor</span>
                     </button>
-                </div>
-                {showTx && (
-                    <>
-                        <div className="report-controls" style={{ marginBottom: 'var(--space-3)', alignItems: 'flex-end' }}>
-                            <label className="date-field" style={{ flex: 2, minWidth: 220 }}>
-                                <span>Search</span>
-                                <div className="search-control">
-                                    <input type="text" placeholder="Tag, invoice, RSO, vendor..."
-                                           value={txQ} onChange={(e) => setTxQ(e.target.value)} />
-                                    <span><IconSearch size={14}/></span>
-                                </div>
-                            </label>
-                            <button className="btn btn-ghost" onClick={() => loadTx(txPage)} disabled={busyTx}
-                                    style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--fs-label)' }}>
-                                <IconRotate size={13}/> {busyTx ? 'Loading…' : 'Reload'}
-                            </button>
-                            {allowExport && (
-                                <button className="btn-download" onClick={() => exportSection('transactions')}
-                                        disabled={busyExport === 'transactions'}>
-                                    <IconDownload size={13}/> {busyExport === 'transactions' ? 'Exporting…' : 'Download CSV'}
-                                </button>
-                            )}
-                        </div>
-                        {tx && (
-                            <div className="result-meta" style={{ marginBottom: 'var(--space-2)' }}>
-                                <span><strong>{fmtN(tx.total)}</strong> sale rows</span>
-                                {txDQ && <span>matching "{txDQ}"</span>}
-                                <span>Showing {tx.rows?.length || 0} on this page</span>
-                            </div>
-                        )}
-                        <AsyncContentRegion
-                            busy={busyTx}
-                            ready={!!tx}
-                            minHeight={400}
-                            skeleton={<CardGridSkeleton cards={10} />}
-                        >
-                            {tx && (tx.rows || []).length > 0 && (
-                                <motion.div
-                                    className="sales-tx-grid"
-                                    role="list"
-                                    initial="hidden"
-                                    animate="show"
-                                    variants={DAILY_LIST_VARIANTS}
-                                >
-                                    {tx.rows.map((r, i) => (
-                                        <motion.article
-                                            key={i}
-                                            className="sales-tx-card"
-                                            variants={{ hidden: { opacity: 0, y: 8 }, show: { opacity: 1, y: 0, transition: { duration: 0.25, ease: STAGGER_EASE } } }}
-                                        >
-                                            <div className="sales-tx-card__head">
-                                                <strong>{r.invno}</strong>
-                                                <span>{String(r.sale_date).slice(0, 10)}</span>
-                                            </div>
-                                            <div className="sales-tx-card__value" title={fmtRsFull(r.finalsalepricewithtax)}>
-                                                <AnimatedRupee value={r.finalsalepricewithtax} />
-                                            </div>
-                                            <div className="sales-tx-card__meta">
-                                                <span><b>{r.branch_code || '—'}</b> · {r.cat || '—'}</span>
-                                                <span>Tag: {r.tagid || '—'} · NW {fmtN(r.nw, 2)}g</span>
-                                                <span>RSO: {r.rsoname || '—'} · Vendor: {r.vendorname || '—'}</span>
-                                                <span>Source: {r.sourcename || '—'}</span>
-                                            </div>
-                                        </motion.article>
-                                    ))}
-                                </motion.div>
-                            )}
-
-                            {tx && (!tx.rows || tx.rows.length === 0) && (
-                                <div className="empty">No rows.</div>
-                            )}
-
-                            {tx && tx.total > 0 && (
-                                <div style={{ marginTop: 'var(--space-3)' }}>
-                                    <AppPagination
-                                        currentPage={tx.page}
-                                        totalPages={tx.pages}
-                                        totalItems={tx.total}
-                                        pageSize={tx.perPage}
-                                        onPageChange={handleTxPage}
-                                        onPageSizeChange={(v) => { setTxPage(1); setTxPerPage(v); }}
+                    {showTx && (
+                        <div className="sov-card__right">
+                            <div className="sdx-tools">
+                                <span className="sov-search">
+                                    <input
+                                        value={txQ}
+                                        onChange={(e) => setTxQ(e.target.value)}
+                                        placeholder="Tag, invoice, RSO, vendor…"
+                                        aria-label="Search transactions"
                                     />
+                                    {txQ && (
+                                        <button type="button" className="sov-search__clear" onClick={() => setTxQ('')} aria-label="Clear search">
+                                            <IconX size={12} />
+                                        </button>
+                                    )}
+                                </span>
+                                <button
+                                    type="button"
+                                    className={`sov-iconbtn ${busyTx ? 'is-busy' : ''}`}
+                                    onClick={() => loadTx(txPage)}
+                                    disabled={busyTx}
+                                    aria-label="Reload transactions"
+                                    title="Reload"
+                                >
+                                    <IconRefresh size={15} />
+                                </button>
+                                {allowExport && (
+                                    <button
+                                        type="button"
+                                        className={`sov-iconbtn ${busyExport === 'transactions' ? 'is-busy' : ''}`}
+                                        onClick={() => exportSection('transactions')}
+                                        disabled={busyExport === 'transactions'}
+                                        aria-label="Download CSV"
+                                        title="Download CSV"
+                                    >
+                                        <IconDownload size={15} />
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    )}
+                </header>
+                {showTx && (
+                    <div className="sov-card__body" id="sc-tx-body">
+                        <div className="sdx-stack">
+                            {tx && (
+                                <div className="sdx-meta">
+                                    <span><strong>{fmtN(tx.total)}</strong> sale rows</span>
+                                    {txDQ && <span>matching "{txDQ}"</span>}
+                                    <span>showing {tx.rows?.length || 0} on this page</span>
                                 </div>
                             )}
-                        </AsyncContentRegion>
-                    </>
+                            <AsyncContentRegion
+                                busy={busyTx}
+                                ready={!!tx}
+                                minHeight={400}
+                                skeleton={<CardGridSkeleton cards={10} />}
+                            >
+                                {tx && (tx.rows || []).length > 0 && (
+                                    <motion.div
+                                        className="sales-tx-grid"
+                                        role="list"
+                                        initial="hidden"
+                                        animate="show"
+                                        variants={DAILY_LIST_VARIANTS}
+                                    >
+                                        {tx.rows.map((r, i) => (
+                                            <motion.article
+                                                key={i}
+                                                className="sales-tx-card"
+                                                variants={{ hidden: { opacity: 0, y: 8 }, show: { opacity: 1, y: 0, transition: { duration: 0.25, ease: STAGGER_EASE } } }}
+                                            >
+                                                <div className="sales-tx-card__head">
+                                                    <strong>{r.invno}</strong>
+                                                    <span>{String(r.sale_date).slice(0, 10)}</span>
+                                                </div>
+                                                <div className="sales-tx-card__value" title={fmtRsFull(r.finalsalepricewithtax)}>
+                                                    <AnimatedRupee value={r.finalsalepricewithtax} />
+                                                </div>
+                                                <div className="sales-tx-card__meta">
+                                                    <span><b>{r.branch_code || '—'}</b> · {r.cat || '—'}</span>
+                                                    <span>Tag: {r.tagid || '—'} · NW {fmtN(r.nw, 2)}g</span>
+                                                    <span>RSO: {r.rsoname || '—'} · Vendor: {r.vendorname || '—'}</span>
+                                                    <span>Source: {r.sourcename || '—'}</span>
+                                                </div>
+                                            </motion.article>
+                                        ))}
+                                    </motion.div>
+                                )}
+
+                                {tx && (!tx.rows || tx.rows.length === 0) && (
+                                    <div className="sov-empty">No rows.</div>
+                                )}
+
+                                {tx && tx.total > 0 && (
+                                    <div className="sdx-pagerwrap">
+                                        <select
+                                            className="sov-date"
+                                            value={tx.perPage}
+                                            onChange={(e) => { setTxPage(1); setTxPerPage(Number(e.target.value)); }}
+                                            aria-label="Rows per page"
+                                        >
+                                            {[20, 50, 100].map((n) => <option key={n} value={n}>{n} / page</option>)}
+                                        </select>
+                                        <Pager page={tx.page} pages={tx.pages} busy={busyTx} onPage={handleTxPage} />
+                                    </div>
+                                )}
+                            </AsyncContentRegion>
+                        </div>
+                    </div>
                 )}
             </section>
         </div>
@@ -1103,98 +1030,127 @@ export const SalesCategory = () => {
 
 /* ─── Reusable paginated leaderboard section ──────────────────────────── */
 const PaginatedSection = ({
-    title, desc, data, busy, page, setPage, setPerPage, q, setQ, debouncedQ,
+    id, title, sub, data, busy, page, setPage, setPerPage, q, setQ, debouncedQ,
     sortBy, setSortBy, onReload, onExport, exportBusy, allowExport, groupLabel,
     onRowClick, rowClickableWhen,
     showCurrentBranch = false,
-}) => (
-    <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
-        <div className="panel-head">
-            <h3>{title}</h3>
-            <p>{desc}</p>
-        </div>
-        <div className="report-controls" style={{ marginBottom: 'var(--space-3)', alignItems: 'flex-end' }}>
-            <SalesSortControl value={sortBy} onChange={setSortBy} />
-            <div className="sales-toolbar-search">
-                <AppInput
-                    placeholder={`Search ${groupLabel}...`}
+}) => {
+    const isRsoGroup = groupLabel === 'RSO';
+    /* ADMIN (shared counter login) is not an RSO — backend excludes it too;
+       this guards until the API deploy reaches the VPS. */
+    const visibleRows = isRsoGroup ? withoutAdminRso(data?.rows) : (data?.rows || []);
+    return (
+    <Section
+        id={id}
+        title={title}
+        sub={sub}
+        right={(
+            <div className="sdx-tools">
+                <SalesSortControl value={sortBy} onChange={setSortBy} />
+                <AppSearchBar
                     value={q}
                     onChange={setQ}
-                    prefix={<IconSearch size={14}/>}
-                    aria-label={`Search ${groupLabel}`}
+                    placeholder={`Search ${groupLabel.toLowerCase()}…`}
+                    ariaLabel={`Search ${groupLabel}`}
                 />
-            </div>
-            <button className="btn btn-ghost" onClick={onReload} disabled={busy}
-                    style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--fs-label)' }}>
-                <IconRotate size={13}/> {busy ? 'Loading…' : 'Reload'}
-            </button>
-            {allowExport && (
-                <button className="btn-download" onClick={onExport} disabled={exportBusy}>
-                    <IconDownload size={13}/> {exportBusy ? 'Exporting…' : 'Download CSV'}
+                <button
+                    type="button"
+                    className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
+                    onClick={onReload}
+                    disabled={busy}
+                    aria-label={`Reload ${groupLabel}`}
+                    title="Reload"
+                >
+                    <IconRefresh size={15} />
                 </button>
-            )}
-        </div>
-        {data && (
-            <div className="result-meta" style={{ marginBottom: 'var(--space-2)' }}>
-                <span><strong>{fmtN(data.total)}</strong> {groupLabel.toLowerCase()}s</span>
-                {debouncedQ && <span>matching "{debouncedQ}"</span>}
-                <span>Showing {data.rows?.length || 0} on this page</span>
+                {allowExport && (
+                    <button
+                        type="button"
+                        className={`sov-iconbtn ${exportBusy ? 'is-busy' : ''}`}
+                        onClick={onExport}
+                        disabled={exportBusy}
+                        aria-label="Download CSV"
+                        title="Download CSV"
+                    >
+                        <IconDownload size={15} />
+                    </button>
+                )}
             </div>
         )}
-        <AsyncContentRegion
-            busy={busy}
-            ready={!!data}
-            minHeight={360}
-            skeleton={<CardGridSkeleton cards={10} />}
-        >
-            {data && (data.rows || []).length > 0 && (
-                <motion.div
-                    className="sales-daily-rows"
-                    role="list"
-                    initial="hidden"
-                    animate="show"
-                    variants={DAILY_LIST_VARIANTS}
-                >
-                    {(data.rows || []).map((r, i) => {
-                        const clickable = onRowClick && (rowClickableWhen ? rowClickableWhen(r) : true);
-                        const name = r.name || '(UNASSIGNED)';
-                        const badge = String(name).trim().split(/\s+/)[0].slice(0, 3).toUpperCase() || groupLabel.slice(0, 3).toUpperCase();
-                        const branchSub = showCurrentBranch && r.currentBranch?.code
-                            ? `${r.currentBranch.code}`
-                            : '';
-                        return (
-                            <SalesEntityRow
-                                key={`${name}-${i}`}
-                                row={r}
-                                onClick={clickable ? () => onRowClick(r) : undefined}
-                                badge={badge}
-                                title={name}
-                                subtitle={branchSub ? `${branchSub} · ${Number(r.pct || 0).toFixed(1)}% share` : `${Number(r.pct || 0).toFixed(1)}% share`}
-                                showCategoryGrid={false}
-                            />
-                        );
-                    })}
-                </motion.div>
-            )}
-
-            {data && (!data.rows || data.rows.length === 0) && (
-                <div className="empty">No data.</div>
-            )}
-
-            {data && data.total > 0 && (
-                <div style={{ marginTop: 'var(--space-3)' }}>
-                    <AppPagination
-                        currentPage={data.page}
-                        totalPages={data.pages}
-                        totalItems={data.total}
-                        pageSize={data.perPage}
-                        onPageChange={setPage}
-                        onPageSizeChange={setPerPage ? (v) => { setPage(1); setPerPage(v); } : undefined}
-                    />
+    >
+        <div className="sdx-stack">
+            {data && (
+                <div className="sdx-meta">
+                    <span><strong>{fmtN(data.total)}</strong> {groupLabel.toLowerCase()}s</span>
+                    {debouncedQ && <span>matching "{debouncedQ}"</span>}
+                    <span>showing {data.rows?.length || 0} on this page</span>
                 </div>
             )}
-        </AsyncContentRegion>
-    </section>
-);
+            <AsyncContentRegion
+                busy={busy}
+                ready={!!data}
+                minHeight={360}
+                skeleton={<CardGridSkeleton cards={10} />}
+            >
+                {data && visibleRows.length > 0 && (
+                    <motion.div
+                        className="sales-daily-rows"
+                        role="list"
+                        initial="hidden"
+                        animate="show"
+                        variants={DAILY_LIST_VARIANTS}
+                    >
+                        {visibleRows.map((r, i) => {
+                            const clickable = onRowClick && (rowClickableWhen ? rowClickableWhen(r) : true);
+                            const name = r.name || '(UNASSIGNED)';
+                            /* RSO standard: emp-code chip + clean name (never
+                               "Name-259" composites, never 3-letter initials). */
+                            const rso = isRsoGroup ? rsoDisplay(r) : null;
+                            const badge = isRsoGroup
+                                ? (rso.empCode || '—')
+                                : (String(name).trim().split(/\s+/)[0].slice(0, 3).toUpperCase() || groupLabel.slice(0, 3).toUpperCase());
+                            const branchSub = showCurrentBranch && r.currentBranch?.code
+                                ? `${r.currentBranch.code}`
+                                : '';
+                            return (
+                                <SalesEntityRow
+                                    key={`${name}-${i}`}
+                                    row={r}
+                                    onClick={clickable ? () => onRowClick(r) : undefined}
+                                    badge={badge}
+                                    className={isRsoGroup ? 'is-rso' : ''}
+                                    title={isRsoGroup ? (rso.name || name) : name}
+                                    subtitle={branchSub ? `${branchSub} · ${Number(r.pct || 0).toFixed(1)}% share` : `${Number(r.pct || 0).toFixed(1)}% share`}
+                                    showCategoryGrid={false}
+                                />
+                            );
+                        })}
+                    </motion.div>
+                )}
+
+                {data && visibleRows.length === 0 && (
+                    <div className="sov-empty">No data.</div>
+                )}
+
+                {data && data.total > 0 && (
+                    <div className="sdx-pagerwrap">
+                        {setPerPage && (
+                            <select
+                                className="sov-date"
+                                value={data.perPage}
+                                onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
+                                aria-label="Rows per page"
+                            >
+                                {[10, 20, 50].map((n) => <option key={n} value={n}>{n} / page</option>)}
+                            </select>
+                        )}
+                        <Pager page={data.page} pages={data.pages} busy={busy} onPage={setPage} />
+                    </div>
+                )}
+            </AsyncContentRegion>
+        </div>
+    </Section>
+    );
+};
 
 export default SalesCategory;

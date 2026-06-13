@@ -1,13 +1,11 @@
 /* ───────────────────────────────────────────────────────────────────────
    Vendor Dashboard — vendor-side workspace landing.
 
-   Phase E (UI polish): aligned with the staff aesthetic. The KPI strip
-   now uses the unified `kpi-card` class (same as VendorTurnDashboard /
-   VendorApprovalQueue) with accent borders + `sales-kpi-icon`. Below
-   the strip, a stacked status-mix bar gives a one-glance view of where
-   the vendor's catalog sits in the pipeline. Action-oriented insight
-   cards surface when there's a clear next step. The activity feed wraps
-   in Framer Motion so new events glide in.
+   .vnx redesign: shared KpiCard strip (catalog / approved / drafts /
+   pending / rejected / orders / activity) with SSE pulse, insight cards
+   for the clear next steps, status-mix SectionCard (locked status tones)
+   and a recent-activity SectionCard. ONE BrandLoader gated on the first
+   data arrival. All data wiring, live events and pulse logic unchanged.
    ─────────────────────────────────────────────────────────────────── */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -18,7 +16,9 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { vendorProductApi } from '../../api/vendorProduct.api.js';
 import { vendorOrderApi } from '../../api/vendorOrder.api.js';
-import { AppButton, EntityEmptyState, PageContainer } from '../../components/shared/index.js';
+import {
+    AppButton, BrandLoader, KpiCard, SectionCard,
+} from '../../components/shared/index.js';
 import {
     IconArrowR,
     IconBox,
@@ -34,9 +34,11 @@ import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { compactN, fullN } from '../../utils/numberFormat.js';
 
-/* Approval workflow restored — vendors now Submit → Approve. We surface
-   all four pipeline states (draft / submitted / approved / rejected) and
-   keep `ordered` so the "Ready for orders" tile stays accurate. */
+import '../../styles/vendors-pages.css';
+
+/* Approval workflow — vendors Submit → staff Approve. We surface all
+   four pipeline states (draft / submitted / approved / rejected) and
+   keep `ordered` so the totals stay accurate. */
 const PRODUCT_STATUS_KEYS = ['draft', 'submitted', 'approved', 'rejected', 'ordered'];
 
 const EMPTY_PRODUCT_COUNTS = {
@@ -60,14 +62,15 @@ const EMPTY_ORDER_STATS = {
     total: 0,
 };
 
-/* Status segments for the stacked mix bar. Token-only colors keep this
-   in step with the rest of the design system. */
+/* Status segments for the stacked mix bar — locked product-status tones:
+   draft slate · submitted indigo · approved emerald · rejected rose ·
+   ordered violet (RULEBOOK status discipline). */
 const STATUS_SEGMENTS = [
-    { key: 'draft',     label: 'Draft',     color: 'var(--text-muted)'    },
-    { key: 'submitted', label: 'Submitted', color: 'var(--gold)'          },
-    { key: 'approved',  label: 'Approved',  color: 'var(--success)'       },
-    { key: 'rejected',  label: 'Rejected',  color: 'var(--danger)'        },
-    { key: 'ordered',   label: 'Ordered',   color: 'var(--ink-3)'         },
+    { key: 'draft',     label: 'Draft',     color: '#94a3b8' },
+    { key: 'submitted', label: 'Submitted', color: '#6366f1' },
+    { key: 'approved',  label: 'Approved',  color: '#10b981' },
+    { key: 'rejected',  label: 'Rejected',  color: '#f43f5e' },
+    { key: 'ordered',   label: 'Ordered',   color: '#8b5cf6' },
 ];
 
 const normalizeOrderStats = (value) => ({
@@ -83,8 +86,8 @@ const countTitle = (value) => fullN(value || 0);
 const countText = (value) => compactN(value || 0, 1);
 
 /* One call → all status counts. listMine returns `counts` with every key
-   we care about thanks to the Phase 2 backend change. We don't bother
-   with a separate `total` query — sum the visible buckets instead. */
+   we care about. We don't bother with a separate `total` query — the
+   pagination total covers the "Catalog" tile. */
 const getProductCounts = async () => {
     const res = await vendorProductApi.listMine({ perPage: 1 });
     const counts = res?.counts || {};
@@ -159,64 +162,29 @@ const countRecentActivity = (rows) => {
     }, 0);
 };
 
-/* ─── KPI tile (unified `kpi-card` pattern, matches VendorTurnDashboard
-       + VendorApprovalQueue). Accent border colour comes from token. ─── */
-const Kpi = ({ label, value, hint, Icon, accent, busy, pulse }) => (
-    <motion.article
-        layout
-        className={`kpi-card${pulse ? ' kpi-card--pulse' : ''}`}
-        style={accent ? { borderTop: `var(--app-border-width) solid ${accent}` } : undefined}
-        aria-busy={busy || undefined}
-    >
-        <div className="label">{label}</div>
-        <div className="value" title={value?.title}>
-            {busy ? <span className="vd-skeleton vd-skeleton--value" /> : value?.node}
-        </div>
-        {hint ? (
-            busy
-                ? <div className="vd-skeleton vd-skeleton--line" />
-                : <div className="hint">{hint}</div>
-        ) : null}
-        {Icon && <span className="sales-kpi-icon" aria-hidden><Icon /></span>}
-    </motion.article>
-);
-
-/* ─── Stacked status mix bar — same pattern as VendorTurnDashboard's
-       AgingStack. Each segment width = % of total. Hover tooltip shows
-       exact counts. ─── */
+/* ─── Stacked status mix bar — locked tones, hover tooltip with exact
+       counts. ─── */
 const StatusMixBar = ({ counts }) => {
     const segments = STATUS_SEGMENTS.map((s) => ({ ...s, value: Number(counts[s.key] || 0) }));
     const total = segments.reduce((acc, s) => acc + s.value, 0);
     if (total === 0) {
-        return <span style={{ color: 'var(--text-muted)' }}>No products yet</span>;
+        return <div className="vnx-empty">No products yet.</div>;
     }
     const tooltip = segments.map((s) => `${s.label}: ${s.value}`).join('\n');
     return (
-        <div
-            title={tooltip}
-            style={{
-                display: 'flex',
-                width: '100%',
-                height: 14,
-                borderRadius: 'var(--radius-xs)',
-                overflow: 'hidden',
-                background: 'var(--color-canvas-very-subtle)',
-                border: 'var(--app-border-width) solid var(--glass-border)',
-            }}
-        >
+        <div className="vnx-mixbar" title={tooltip}>
             {segments.map((s) => {
                 if (s.value === 0) return null;
                 const pct = (s.value / total) * 100;
                 return (
-                    <motion.div
+                    <motion.span
                         key={s.key}
                         layout
+                        className="vnx-mixbar__seg"
                         initial={{ width: 0 }}
                         animate={{ width: `${pct}%` }}
                         transition={{ duration: 0.4, ease: [0.32, 0.72, 0, 1] }}
-                        style={{
-                            background: s.color,
-                        }}
+                        style={{ background: s.color }}
                         title={`${s.label}: ${s.value}`}
                     />
                 );
@@ -226,40 +194,13 @@ const StatusMixBar = ({ counts }) => {
 };
 
 const StatusMixLegend = ({ counts }) => (
-    <div
-        style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 'var(--space-2)',
-            marginTop: 'var(--space-3)',
-        }}
-    >
+    <div className="vnx-mixlegend">
         {STATUS_SEGMENTS.map((s) => {
             const v = Number(counts[s.key] || 0);
             return (
-                <span
-                    key={s.key}
-                    style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        padding: '4px 10px',
-                        borderRadius: 'var(--radius-xs)',
-                        background: 'var(--color-canvas-very-subtle)',
-                        border: 'var(--app-border-width) solid var(--glass-border)',
-                        fontSize: 'var(--fs-label)',
-                    }}
-                >
-                    <span
-                        style={{
-                            width: 8,
-                            height: 8,
-                            borderRadius: '50%',
-                            background: s.color,
-                            display: 'inline-block',
-                        }}
-                    />
-                    <span style={{ color: 'var(--text-muted)' }}>{s.label}</span>
+                <span key={s.key} className="vnx-mixlegend__item">
+                    <span className="vnx-mixlegend__dot" style={{ background: s.color }} />
+                    {s.label}
                     <strong title={countTitle(v)}>{countText(v)}</strong>
                 </span>
             );
@@ -275,53 +216,15 @@ const InsightCard = ({ accent, Icon, title, text, ctaLabel, onCta }) => (
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
-        className="panel"
-        style={{
-            marginTop: 0,
-            display: 'grid',
-            gridTemplateColumns: 'auto minmax(0, 1fr) auto',
-            gap: 'var(--space-4)',
-            alignItems: 'center',
-            borderTop: `var(--app-border-width) solid ${accent}`,
-        }}
+        className="vnx-insight"
+        style={{ '--ins': accent }}
     >
-        <span
-            aria-hidden
-            style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: 44,
-                height: 44,
-                borderRadius: 'var(--r-md)',
-                color: accent,
-                background: `color-mix(in srgb, ${accent} 12%, var(--surface))`,
-                border: `1px solid color-mix(in srgb, ${accent} 25%, var(--glass-border))`,
-            }}
-        >
-            <Icon size={20} />
+        <span className="vnx-insight__icon" aria-hidden>
+            <Icon size={18} />
         </span>
         <div style={{ minWidth: 0 }}>
-            <div
-                style={{
-                    fontSize: 'var(--fs-card-title)',
-                    fontWeight: 600,
-                    color: 'var(--text)',
-                    lineHeight: 'var(--lh-tight)',
-                }}
-            >
-                {title}
-            </div>
-            <div
-                style={{
-                    marginTop: 4,
-                    fontSize: 'var(--fs-body-sm)',
-                    color: 'var(--text-soft)',
-                    lineHeight: 'var(--lh-body)',
-                }}
-            >
-                {text}
-            </div>
+            <div className="vnx-insight__title">{title}</div>
+            <div className="vnx-insight__text">{text}</div>
         </div>
         <AppButton variant="primary" size="sm" iconRight={<IconArrowR size={13} />} onClick={onCta}>
             {ctaLabel}
@@ -345,6 +248,10 @@ export const VendorDashboard = () => {
     const [rejectedSample, setRejectedSample] = useState([]);
     const [recentActivity, setRecentActivity] = useState([]);
     const [busy, setBusy] = useState(true);
+    /* ready flips true after the FIRST load settles — the single
+       BrandLoader gates on it (counts start as zero-objects, so gating
+       on data shape alone would flash 0-KPIs; RULEBOOK §5). */
+    const [ready, setReady] = useState(false);
     const [loadError, setLoadError] = useState('');
     /* Pulse map: cardKey -> number that bumps on relevant live event to
        trigger a brief CSS keyframe. */
@@ -375,6 +282,7 @@ export const VendorDashboard = () => {
             toast.error(message);
         }
         if (!silent) setBusy(false);
+        setReady(true);
     }, []);
 
     useEffect(() => {
@@ -462,7 +370,7 @@ export const VendorDashboard = () => {
                 name: row.name,
                 tag: row.vendor_tag_id,
                 status: row.status,
-                action: ACTIVITY_LABEL[row.status] || `updated`,
+                action: ACTIVITY_LABEL[row.status] || 'updated',
                 ts: row.updated_at || row.created_at,
             }));
     }, [recentActivity]);
@@ -474,7 +382,7 @@ export const VendorDashboard = () => {
         if (counts.draft > 0 && counts.submitted === 0) {
             list.push({
                 key: 'drafts',
-                accent: 'var(--gold)',
+                accent: '#f59e0b',
                 Icon: IconReports,
                 title: `${fullN(counts.draft)} draft${counts.draft === 1 ? '' : 's'} ready to submit`,
                 text: 'Send them to inventory staff so they can be reviewed and added to the catalog.',
@@ -485,7 +393,7 @@ export const VendorDashboard = () => {
         if (counts.rejected > 0) {
             list.push({
                 key: 'rejected',
-                accent: 'var(--danger)',
+                accent: '#f43f5e',
                 Icon: IconShield,
                 title: `${fullN(counts.rejected)} product${counts.rejected === 1 ? '' : 's'} need${counts.rejected === 1 ? 's' : ''} fixing`,
                 text: topRejectionReasons.length
@@ -498,7 +406,7 @@ export const VendorDashboard = () => {
         if (newOrders > 0) {
             list.push({
                 key: 'orders',
-                accent: 'var(--color-info, var(--ink-3))',
+                accent: '#6366f1',
                 Icon: IconLayers,
                 title: `${fullN(newOrders)} new order${newOrders === 1 ? '' : 's'} waiting`,
                 text: 'Confirm them so the showroom team can plan the shipment.',
@@ -509,44 +417,42 @@ export const VendorDashboard = () => {
         return list;
     }, [counts.draft, counts.submitted, counts.rejected, newOrders, topRejectionReasons, navigate]);
 
-    return (
-        <PageContainer as="div" className="vendor-dashboard-page">
-            <div className="vendor-dashboard">
-                {loadError && (
-                    <div className="vd-alert" role="alert">
-                        <div>
-                            <strong>Dashboard could not refresh</strong>
-                            <span>{loadError}</span>
-                        </div>
-                        <AppButton
-                            variant="secondary"
-                            size="sm"
-                            icon={<IconRefresh size={13} />}
-                            loading={busy}
-                            onClick={() => loadDashboard()}
-                        >
-                            Retry
-                        </AppButton>
-                    </div>
-                )}
+    const pipelineTotal = counts.draft + counts.submitted + counts.approved + counts.rejected + counts.ordered;
 
-                {/* Heading row with quick-add action. */}
-                <div
-                    style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 'var(--space-3)',
-                        flexWrap: 'wrap',
-                        marginBottom: 'var(--space-3)',
-                    }}
-                >
-                    <div>
-                        <span className="vd-kicker">Vendor workspace</span>
-                        <h2 style={{ margin: '4px 0 0', fontSize: 'var(--fs-section-title)' }}>
-                            Product and order overview
-                        </h2>
-                    </div>
+    return (
+        <div className="page vnx">
+            {loadError && (
+                <div className="vnx-banner vnx-banner--danger" role="alert">
+                    <span className="vnx-banner__icon" aria-hidden>
+                        <IconShield size={16} />
+                    </span>
+                    <span className="vnx-banner__body">
+                        <span className="vnx-banner__title">Dashboard could not refresh</span>
+                        <span className="vnx-banner__sub">{loadError}</span>
+                    </span>
+                    <AppButton
+                        variant="secondary"
+                        size="sm"
+                        icon={<IconRefresh size={13} />}
+                        loading={busy}
+                        onClick={() => loadDashboard()}
+                    >
+                        Retry
+                    </AppButton>
+                </div>
+            )}
+
+            {/* ONE Brand loader for the whole page on first load. */}
+            {!ready ? (
+                <BrandLoader label="Loading your workspace…" className="vnx-pageloader" />
+            ) : (
+            <>
+            {/* Quick-add toolbar row */}
+            <div className="vnx-toolbar">
+                <div className="vnx-meta">
+                    <span>Product and order overview — <strong>live</strong> via real-time events.</span>
+                </div>
+                <div className="vnx-toolbar__end">
                     <AppButton
                         variant="primary"
                         size="sm"
@@ -556,211 +462,160 @@ export const VendorDashboard = () => {
                         Add Product
                     </AppButton>
                 </div>
+            </div>
 
-                {/* KPI strip — unified `kpi-card` pattern. */}
-                <section className="kpi-grid rise d1" style={{ marginBottom: 'var(--section-gap)' }}>
-                    <Kpi
-                        label="Catalog total"
-                        value={{ node: countText(counts.total), title: countTitle(counts.total) }}
-                        hint={`${fullN(counts.approved)} live · ${fullN(counts.draft + counts.submitted + counts.rejected)} in pipeline`}
-                        Icon={IconBox}
-                        busy={busy}
-                    />
-                    <Kpi
-                        label="Approved (catalog-ready)"
-                        value={{ node: countText(counts.approved), title: countTitle(counts.approved) }}
-                        hint="Live in the company catalog for ordering."
-                        Icon={IconCheck}
-                        accent="var(--success)"
-                        busy={busy}
-                        pulse={pulsing('approved')}
-                    />
-                    <Kpi
-                        label="Drafts (your private)"
-                        value={{ node: countText(counts.draft), title: countTitle(counts.draft) }}
-                        hint={counts.draft > 0 ? 'Submit when ready — staff will review.' : 'No drafts waiting.'}
-                        Icon={IconReports}
-                        accent={counts.draft > 0 ? 'var(--gold)' : undefined}
-                        busy={busy}
-                    />
-                    <Kpi
-                        label="Pending approval"
-                        value={{ node: countText(counts.submitted), title: countTitle(counts.submitted) }}
-                        hint={counts.submitted > 0 ? 'Inventory will review shortly.' : 'Nothing queued.'}
-                        Icon={IconClock}
-                        accent={counts.submitted > 0 ? 'var(--color-info, var(--ink-3))' : undefined}
-                        busy={busy}
-                        pulse={pulsing('submitted') || pulsing('pending')}
-                    />
-                    <Kpi
-                        label="Recently rejected"
-                        value={{ node: countText(counts.rejected), title: countTitle(counts.rejected) }}
-                        hint={
-                            topRejectionReasons.length
-                                ? topRejectionReasons.map((r, i) => (
-                                    <span key={i} style={{ display: 'block' }}>
-                                        <strong>{r.n}×</strong> {r.reason}
-                                    </span>
-                                ))
-                                : counts.rejected > 0
-                                    ? 'Open My Products → Rejected to see reasons.'
-                                    : 'No rejections recently — good job.'
-                        }
-                        Icon={IconShield}
-                        accent={counts.rejected > 0 ? 'var(--danger)' : undefined}
-                        busy={busy}
-                        pulse={pulsing('rejected')}
-                    />
-                    <Kpi
-                        label="New orders"
-                        value={{ node: countText(newOrders), title: countTitle(newOrders) }}
-                        hint={`${fullN(inProgressOrders)} confirmed · ${fullN(completedOrders)} completed`}
-                        Icon={IconLayers}
-                        accent={newOrders > 0 ? 'var(--color-info, var(--ink-3))' : undefined}
-                        busy={busy}
-                    />
-                    <Kpi
-                        label="Activity (7d)"
-                        value={{ node: countText(activity7d), title: countTitle(activity7d) }}
-                        hint="Updates on your products in the last 7 days."
-                        Icon={IconClock}
-                        busy={busy}
-                        pulse={pulsing('activity')}
-                    />
-                </section>
+            {/* KPI strip — shared KpiCard, SSE pulse via .vnx-pulse. */}
+            <div className="vnx-kpis">
+                <KpiCard
+                    accent="indigo"
+                    icon={<IconBox size={16} />}
+                    label="Catalog total"
+                    value={countText(counts.total)}
+                    title={countTitle(counts.total)}
+                    sub={`${fullN(counts.approved)} live · ${fullN(counts.draft + counts.submitted + counts.rejected)} in pipeline`}
+                />
+                <KpiCard
+                    accent="emerald"
+                    icon={<IconCheck size={16} />}
+                    label="Approved (catalog-ready)"
+                    value={countText(counts.approved)}
+                    title={countTitle(counts.approved)}
+                    sub="Live in the company catalog for ordering"
+                    className={pulsing('approved') ? 'vnx-pulse' : ''}
+                />
+                <KpiCard
+                    accent="amber"
+                    icon={<IconReports size={16} />}
+                    label="Drafts (private)"
+                    value={countText(counts.draft)}
+                    title={countTitle(counts.draft)}
+                    sub={counts.draft > 0 ? 'Submit when ready — staff will review' : 'No drafts waiting'}
+                />
+                <KpiCard
+                    accent="blue"
+                    icon={<IconClock size={16} />}
+                    label="Pending approval"
+                    value={countText(counts.submitted)}
+                    title={countTitle(counts.submitted)}
+                    sub={counts.submitted > 0 ? 'Inventory will review shortly' : 'Nothing queued'}
+                    className={(pulsing('submitted') || pulsing('pending')) ? 'vnx-pulse' : ''}
+                />
+                <KpiCard
+                    accent="rose"
+                    icon={<IconShield size={16} />}
+                    label="Recently rejected"
+                    value={countText(counts.rejected)}
+                    title={countTitle(counts.rejected)}
+                    sub={topRejectionReasons.length
+                        ? `${topRejectionReasons[0].n}× ${topRejectionReasons[0].reason}`
+                        : counts.rejected > 0
+                            ? 'Open My Products → Rejected to see reasons'
+                            : 'No rejections recently'}
+                    className={pulsing('rejected') ? 'vnx-pulse' : ''}
+                />
+                <KpiCard
+                    accent="violet"
+                    icon={<IconLayers size={16} />}
+                    label="New orders"
+                    value={countText(newOrders)}
+                    title={countTitle(newOrders)}
+                    sub={`${fullN(inProgressOrders)} confirmed · ${fullN(completedOrders)} completed`}
+                />
+                <KpiCard
+                    accent="cyan"
+                    icon={<IconClock size={16} />}
+                    label="Activity (7d)"
+                    value={countText(activity7d)}
+                    title={countTitle(activity7d)}
+                    sub="Updates on your products in the last 7 days"
+                    className={pulsing('activity') ? 'vnx-pulse' : ''}
+                />
+            </div>
 
-                {/* Insight cards — only render when there's a clear next step. */}
-                {insights.length > 0 && (
-                    <section
-                        className="rise d2"
-                        style={{
-                            display: 'grid',
-                            gap: 'var(--space-3)',
-                            marginBottom: 'var(--section-gap)',
-                        }}
-                    >
+            {/* Insight cards — only render when there's a clear next step. */}
+            {insights.length > 0 && (
+                <div className="vnx-insights">
+                    <AnimatePresence initial={false}>
+                        {insights.map((ins) => (
+                            <InsightCard key={ins.key} {...ins} />
+                        ))}
+                    </AnimatePresence>
+                </div>
+            )}
+
+            {/* Product status mix — stacked bar in locked tones. */}
+            <SectionCard
+                id="vnx-status-mix"
+                title="Product Status Mix"
+                sub={`${fullN(pipelineTotal)} products across the pipeline`}
+            >
+                <StatusMixBar counts={counts} />
+                <StatusMixLegend counts={counts} />
+            </SectionCard>
+
+            {/* Activity feed — derived from listMine sorted by updated_at. */}
+            {activityFeed.length > 0 && (
+                <SectionCard
+                    id="vnx-recent-activity"
+                    title="Recent Product Activity"
+                    sub="latest changes across your catalog"
+                    right={(
+                        <button
+                            type="button"
+                            className="vnx-link"
+                            onClick={() => navigate('/vendor/products')}
+                        >
+                            Open My Products →
+                        </button>
+                    )}
+                >
+                    <ul className="vnx-actlist">
                         <AnimatePresence initial={false}>
-                            {insights.map((ins) => (
-                                <InsightCard key={ins.key} {...ins} />
+                            {activityFeed.map((row) => (
+                                <motion.li
+                                    key={row.id}
+                                    layout
+                                    initial={{ opacity: 0, y: 6 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    exit={{ opacity: 0, x: 12, transition: { duration: 0.18 } }}
+                                    transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
+                                    className="vnx-actrow"
+                                    data-status={row.status}
+                                >
+                                    <div className="vnx-actrow__main">
+                                        <strong>{row.name}</strong>
+                                        <span>{row.action}</span>
+                                    </div>
+                                    <div className="vnx-actrow__meta">
+                                        <span className="vnx-actrow__tag">{row.tag}</span>
+                                        <span title={row.ts}>{fmtRelative(row.ts)}</span>
+                                    </div>
+                                </motion.li>
                             ))}
                         </AnimatePresence>
-                    </section>
-                )}
+                    </ul>
+                </SectionCard>
+            )}
 
-                {/* Product status mix — stacked bar (token-only colors). */}
-                <section className="panel rise d3" style={{ marginBottom: 'var(--section-gap)', marginTop: 0 }}>
-                    <div
-                        style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'baseline',
-                            gap: 'var(--space-3)',
-                            marginBottom: 'var(--space-3)',
-                            flexWrap: 'wrap',
-                        }}
-                    >
-                        <div>
-                            <h3 style={{ margin: 0 }}>Product status mix</h3>
-                            <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: 'var(--fs-body-sm)' }}>
-                                {busy
-                                    ? 'Loading pipeline…'
-                                    : `${fullN(counts.draft + counts.submitted + counts.approved + counts.rejected + counts.ordered)} products across the pipeline`}
-                            </p>
-                        </div>
-                        <span
-                            title={countTitle(counts.total)}
-                            style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                padding: '4px 12px',
-                                background: 'var(--color-canvas-subtle)',
-                                border: '1px solid var(--glass-border)',
-                                borderRadius: 'var(--r-pill)',
-                                fontSize: 'var(--fs-caption)',
-                                color: 'var(--text-soft)',
-                            }}
+            {!busy && !loadError && !hasAnyData && (
+                <div className="vnx-empty">
+                    <strong>No vendor activity yet</strong>
+                    Add your first product to start building the showroom catalog.
+                    <div style={{ marginTop: 10 }}>
+                        <AppButton
+                            variant="secondary"
+                            size="sm"
+                            icon={<IconPlus size={13} />}
+                            onClick={() => navigate('/vendor/products')}
                         >
-                            {busy ? 'Loading…' : `${countText(counts.total)} catalog`}
-                        </span>
+                            Add Product
+                        </AppButton>
                     </div>
-                    <StatusMixBar counts={counts} />
-                    <StatusMixLegend counts={counts} />
-                </section>
-
-                {/* Activity feed — derived from listMine sorted by updated_at. */}
-                {activityFeed.length > 0 && (
-                    <section className="panel vd-activity-panel rise d4" style={{ marginTop: 0 }}>
-                        <div
-                            style={{
-                                display: 'flex',
-                                justifyContent: 'space-between',
-                                alignItems: 'center',
-                                gap: 'var(--space-3)',
-                                marginBottom: 'var(--space-3)',
-                                flexWrap: 'wrap',
-                            }}
-                        >
-                            <div>
-                                <h3 style={{ margin: 0 }}>Recent product activity</h3>
-                                <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: 'var(--fs-body-sm)' }}>
-                                    Latest changes across your catalog.
-                                </p>
-                            </div>
-                            <button
-                                type="button"
-                                className="vp-bulk-link"
-                                onClick={() => navigate('/vendor/products')}
-                            >
-                                Open My Products →
-                            </button>
-                        </div>
-                        <ul className="vd-activity-list">
-                            <AnimatePresence initial={false}>
-                                {activityFeed.map((row) => (
-                                    <motion.li
-                                        key={row.id}
-                                        layout
-                                        initial={{ opacity: 0, y: 6 }}
-                                        animate={{ opacity: 1, y: 0 }}
-                                        exit={{ opacity: 0, x: 12, transition: { duration: 0.18 } }}
-                                        transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
-                                        className="vd-activity-row"
-                                        data-status={row.status}
-                                    >
-                                        <div className="vd-activity-row__main">
-                                            <strong>{row.name}</strong>
-                                            <span>{row.action}</span>
-                                        </div>
-                                        <div className="vd-activity-row__meta">
-                                            <span className="vd-activity-row__tag">{row.tag}</span>
-                                            <span title={row.ts}>{fmtRelative(row.ts)}</span>
-                                        </div>
-                                    </motion.li>
-                                ))}
-                            </AnimatePresence>
-                        </ul>
-                    </section>
-                )}
-
-                {!busy && !loadError && !hasAnyData && (
-                    <EntityEmptyState
-                        className="vd-empty-state"
-                        title="No vendor activity yet"
-                        hint="Add your first product to start building the showroom catalog."
-                        action={(
-                            <AppButton
-                                variant="secondary"
-                                size="sm"
-                                icon={<IconPlus size={13} />}
-                                onClick={() => navigate('/vendor/products')}
-                            >
-                                Add Product
-                            </AppButton>
-                        )}
-                    />
-                )}
-            </div>
-        </PageContainer>
+                </div>
+            )}
+            </>
+            )}
+        </div>
     );
 };
 

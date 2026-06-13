@@ -1,21 +1,24 @@
-import { AnimatePresence, motion } from 'framer-motion';
+/* CRM-local shared pieces — thin wrappers over the MASTER components
+ * (KpiCard / SectionCard / Pager / BrandLoader / AppSearchBar) plus the
+ * small grid-table fragments every CRM page shares.
+ *
+ * Rules honoured here (docs/design-system/RULEBOOK.md):
+ *   • CrmKpiCard = thin KpiCard wrapper (no fork).
+ *   • RSO = emp-code chip (sky→indigo) + clean name, via utils/rso.js.
+ *   • Locked tones only — no gold/heritage vars.
+ *   • Toolbar = .sov-toolbar pattern (presets · dates · refresh).
+ * Styles: styles/crm-pages.css (.crx) + global .sov-* (sales-overview.css).
+ */
 
-import { AnimatedRupee, AppButton } from '../../../components/shared/index.js';
-import { SalesDateField } from '../../../components/sales/SalesDateField.jsx';
-import { IconChevD, IconRotate } from '../../../components/ui/Icons.jsx';
 import {
-    DAILY_LIST_VARIANTS,
-    PULSE_PARENT_VARIANTS,
-    STAGGER_EASE,
-    STAGGER_ITEM_VARIANTS,
-} from '../../../components/sales/SalesCadenceParts.jsx';
-import { compactRs, fullRs, fullN, prettyDate } from '../../../utils/numberFormat.js';
+    KpiCard, AppButton, SectionCard, AppSearchBar, Pager,
+} from '../../../components/shared/index.js';
+import { useClientPager } from '../../../components/shared/useClientPager.js';
+import { IconRefresh, IconChevD } from '../../../components/ui/Icons.jsx';
+import { compactRs, compactRsLoss, fullRs, fullN, prettyDate } from '../../../utils/numberFormat.js';
+import { rsoDisplay } from '../../../utils/rso.js';
 
-export {
-    DAILY_LIST_VARIANTS,
-    PULSE_PARENT_VARIANTS,
-    STAGGER_ITEM_VARIANTS,
-};
+/* ─── Dates / presets (same vocabulary as Sales Overview) ───────────── */
 
 export const todayYMD = () => {
     const d = new Date();
@@ -27,132 +30,259 @@ export const firstOfMonthYMD = () => {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
 };
 
-export const fmtN = (value) => fullN(value, 0);
-export const fmtRs = (value) => compactRs(value);
+const ymd = (d) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+const lastMonthRange = () => {
+    const d = new Date(); d.setDate(1); d.setDate(0);          // last day of prev month
+    const to = ymd(d); d.setDate(1);
+    return { from: ymd(d), to };
+};
+
+const fyStart = () => {
+    const d = new Date();
+    const fy = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
+    return `${fy}-04-01`;
+};
+
+export const PRESETS = [
+    { key: 'today', label: 'Today',      range: () => ({ from: todayYMD(), to: todayYMD() }) },
+    { key: 'mtd',   label: 'This Month', range: () => ({ from: firstOfMonthYMD(), to: todayYMD() }) },
+    { key: 'lm',    label: 'Last Month', range: lastMonthRange },
+    { key: 'fy',    label: 'This FY',    range: () => ({ from: fyStart(), to: todayYMD() }) },
+];
+
+export const presetFor = (from, to) =>
+    PRESETS.find((p) => { const r = p.range(); return r.from === from && r.to === to; })?.key || 'custom';
+
+/* ─── Formatters (numberFormat.js is the single source) ─────────────── */
+
+export const fmtN      = (value) => fullN(value, 0);
+export const fmtRs     = (value) => compactRs(value);
 export const fmtRsFull = (value) => fullRs(value);
+export const fmtRsLoss = (value) => compactRsLoss(value);
+export const formatDate = prettyDate;
+
 export const safePct = (num, den) => {
     const n = Number(num) || 0;
     const d = Number(den) || 0;
     return d > 0 ? Number(((n / d) * 100).toFixed(1)) : 0;
 };
 
-export const SectionHeader = ({ children, accent = 'var(--text-muted)' }) => (
-    <h3 className="crm-section-header" style={{ color: accent }}>{children}</h3>
+export const pctStr = (num, den) => `${safePct(num, den).toFixed(1)}%`;
+
+/* ─── Locked tone palette (RULEBOOK §2 — no gold/heritage vars) ─────── */
+
+export const TONES = {
+    emerald: '#10b981',
+    sky:     '#0ea5e9',
+    amber:   '#f59e0b',
+    rose:    '#f43f5e',
+    indigo:  '#6366f1',
+    violet:  '#8b5cf6',
+    slate:   '#94a3b8',
+};
+
+/* Category palette — single source, canonical slugs (crm rows use them) */
+export const CATS = {
+    'gold-plain':        { label: 'Gold Plain', color: '#f59e0b' },
+    'diamond-jewellery': { label: 'Diamond',    color: '#06b6d4' },
+    pjws:                { label: 'PJWS',       color: '#f43f5e' },
+    others:              { label: 'Others',     color: '#8b5cf6' },
+};
+
+/* ─── KPI — thin wrapper over the master KpiCard ────────────────────── */
+
+export const CrmKpiCard = ({ label, value, title, sub, accent = 'indigo', icon, deltas }) => (
+    <KpiCard
+        accent={accent}
+        icon={icon}
+        label={label}
+        value={value}
+        title={title}
+        sub={sub}
+        deltas={deltas}
+    />
 );
 
-export const CrmRangeControls = ({
-    from,
-    to,
-    onFromChange,
-    onToChange,
-    onRefresh,
-    busy = false,
-    children,
-}) => (
-    <section className="rise d2 sales-range-controls is-sticky crm-range-controls">
-        <SalesDateField label="From" value={from} onChange={onFromChange} />
-        <SalesDateField label="To" value={to} onChange={onToChange} />
-        {onRefresh && (
-            <AppButton
-                variant="ghost"
-                size="sm"
-                onClick={onRefresh}
-                loading={busy}
-                icon={<IconRotate size={13} />}
-            >
-                {busy ? 'Loading...' : 'Refresh'}
-            </AppButton>
-        )}
-        {children}
-    </section>
-);
+/* ─── Toolbar — one slim row: presets · custom dates · end slot ─────── */
 
-export const CrmKpiGrid = ({ children, className = '' }) => (
-    <motion.section
-        className={['kpi-grid sales-pulse-grid rise d2', className].filter(Boolean).join(' ')}
-        initial="hidden"
-        animate="show"
-        variants={PULSE_PARENT_VARIANTS}
-    >
-        {children}
-    </motion.section>
-);
+export const CrmToolbar = ({
+    from, to, onFrom, onTo,
+    onRefresh, busy = false,
+    lead = null, end = null,
+    ariaLabel = 'Date range',
+}) => {
+    const preset = presetFor(from, to);
+    return (
+        <div className="sov-toolbar" role="group" aria-label={ariaLabel}>
+            {lead}
+            <div className="sov-toolbar__presets">
+                {PRESETS.map((p) => (
+                    <button
+                        key={p.key}
+                        type="button"
+                        className={`sov-chip ${preset === p.key ? 'is-on' : ''}`}
+                        onClick={() => { const r = p.range(); onFrom(r.from); onTo(r.to); }}
+                    >
+                        {p.label}
+                    </button>
+                ))}
+            </div>
 
-export const CrmKpiCard = ({
-    label,
-    value,
-    valueTitle,
-    sub,
-    accent = 'var(--emerald)',
-    icon,
-    currency = false,
-}) => (
-    <motion.article
-        className="kpi-card"
-        variants={STAGGER_ITEM_VARIANTS}
-        style={{ '--sales-kpi-accent': accent }}
-    >
-        <div className="label">{label}</div>
-        <div className="value" title={valueTitle}>
-            {currency ? <AnimatedRupee value={value} /> : value}
+            <div className="sov-toolbar__dates">
+                <input
+                    type="date" className="sov-date" value={from} max={to}
+                    onChange={(e) => e.target.value && onFrom(e.target.value)}
+                    aria-label="From date"
+                />
+                <span className="sov-toolbar__arrow" aria-hidden>→</span>
+                <input
+                    type="date" className="sov-date" value={to} min={from} max={todayYMD()}
+                    onChange={(e) => e.target.value && onTo(e.target.value)}
+                    aria-label="To date"
+                />
+            </div>
+
+            <div className="sov-toolbar__end">
+                {end}
+                {onRefresh && (
+                    <button
+                        type="button"
+                        className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
+                        onClick={onRefresh}
+                        disabled={busy}
+                        aria-label="Refresh"
+                        title="Refresh"
+                    >
+                        <IconRefresh size={15} />
+                    </button>
+                )}
+            </div>
         </div>
-        {sub && <p className="hint">{sub}</p>}
-        {icon && <span className="sales-kpi-icon" aria-hidden>{icon}</span>}
-    </motion.article>
+    );
+};
+
+/* ─── Tiny table fragments ──────────────────────────────────────────── */
+
+/* Horizontal share bar inside numeric cells (value as % of section max). */
+export const ShareBar = ({ pct }) => (
+    <span className="sov-sharebar" aria-hidden>
+        <span className="sov-sharebar__fill" style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
+    </span>
 );
 
-export const CrmPanel = ({ title, meta, children, className = '' }) => (
-    <section className={['rise d3 panel', className].filter(Boolean).join(' ')}>
-        {(title || meta) && (
-            <div className="panel-head sales-trend-head">
-                {title && <h3>{title}</h3>}
-                {meta}
-            </div>
-        )}
-        {children}
-    </section>
+/* RSO cell — THE owner-locked standard: emp-code chip + clean name. */
+export const RsoCell = ({ name, empCode, raw }) => {
+    const d = rsoDisplay({ rso_name: raw ?? name, emp_code: empCode });
+    return (
+        <span className="sov-entity">
+            {d.empCode
+                ? <span className="sov-code sov-code--emp">{d.empCode}</span>
+                : null}
+            <span className="sov-entity__name" title={d.name}>{d.name || '—'}</span>
+        </span>
+    );
+};
+
+/* Soft indigo chip for raw IDs (customer IDs, invoice numbers, months). */
+export const SoftChip = ({ children, title }) => (
+    <span className="sov-code sov-code--soft" title={title}>{children}</span>
 );
 
-export const CrmTrendSummary = ({
-    label,
-    value,
-    valueTitle,
-    currency = false,
-    stats = [],
-    children,
-}) => (
-    <article className="sales-trend-summary">
-        <div className="sales-trend-summary__top">
-            <div>
-                <div className="sales-trend-summary__label">{label}</div>
-                <div className="sales-trend-summary__value" title={valueTitle}>
-                    {currency ? <AnimatedRupee value={value} /> : value}
-                </div>
+/* Expander chevron cell (last column of expandable rows). */
+export const ChevCell = () => (
+    <span className="crx-chev" role="cell" aria-hidden>
+        <IconChevD size={14} />
+    </span>
+);
+
+/* ─── Bar list — histogram / category mix / payment-mode split ──────── */
+
+export const CrmBars = ({ rows = [] }) => (
+    <div className="crx-bars">
+        {rows.map((row) => (
+            <div className="crx-bar" key={row.key || row.label} title={row.title}>
+                <span className="crx-bar__label">{row.label}</span>
+                <span className="crx-bar__track" aria-hidden>
+                    <span
+                        className="crx-bar__fill"
+                        style={{
+                            width: `${Math.max(0, Math.min(100, Number(row.pct) || 0))}%`,
+                            background: row.tone || TONES.indigo,
+                        }}
+                    />
+                </span>
+                <span className="crx-bar__val">{row.value}</span>
+                <span className="crx-bar__pct">{Number(row.pct || 0).toFixed(1)}%</span>
+                <span className="crx-bar__meta">{row.meta || ''}</span>
             </div>
-            {!!stats.length && (
-                <div className="sales-trend-summary__stats">
-                    {stats.map((item) => (
-                        <span key={item.label}>
-                            {item.value}
-                            {item.label && <> {item.label}</>}
-                        </span>
-                    ))}
-                </div>
+        ))}
+    </div>
+);
+
+/* ─── Breakdown — a CrmBars list that is SEARCHABLE + PAGINATED ───────
+ * Showroom-/RSO-/vendor-wise breakdowns grow unbounded (5 showrooms today,
+ * 200 tomorrow). This wraps SectionCard + AppSearchBar + Pager + CrmBars so
+ * every breakdown gets the same search box + pagination by construction —
+ * one widget, every CRM page (RULEBOOK §3). Bounded lists (rating split,
+ * category mix) stay on the plain <SectionCard><CrmBars/></SectionCard>.
+ *
+ * Searchable breakdowns are default-OPEN: a search box in a collapsed
+ * header reads as broken, and these are the very lists the owner wants to
+ * interrogate (search a showroom / RSO by name or code).
+ */
+export const CrmBreakdown = ({
+    id, title, sub, defaultOpen = true,
+    rows = [],
+    searchable = false,
+    searchPlaceholder = 'Search…',
+    pageSize = 12,
+    emptyText = 'Nothing in this window.',
+}) => {
+    const { q, setQ, qx, page, setPage, pages, filtered, pageRows, total } =
+        useClientPager(rows, { pageSize });
+
+    const subText = qx ? `${filtered.length} of ${total} matching “${q}”` : sub;
+    const showSearch = searchable && total > 0;
+    const tools = (showSearch || pages > 1) ? (
+        <div className="crx-tools">
+            {showSearch && (
+                <AppSearchBar
+                    value={q} onChange={setQ}
+                    placeholder={searchPlaceholder} ariaLabel={searchPlaceholder}
+                />
             )}
+            <Pager page={page} pages={pages} onPage={setPage} />
         </div>
-        {children}
-    </article>
-);
+    ) : undefined;
 
-export const CrmMetricGrid = ({ items = [] }) => (
-    <div className="sales-daily-row__metrics">
+    return (
+        <SectionCard id={id} title={title} sub={subText} defaultOpen={defaultOpen} right={tools}>
+            {filtered.length ? (
+                <>
+                    <CrmBars rows={pageRows} />
+                    {pages > 1 && (
+                        <div className="crx-pagerwrap">
+                            <Pager page={page} pages={pages} onPage={setPage} />
+                        </div>
+                    )}
+                </>
+            ) : (
+                <CrmEmptyState>{qx ? `No matches for “${q}”.` : emptyText}</CrmEmptyState>
+            )}
+        </SectionCard>
+    );
+};
+
+/* ─── Metric grid (expander bodies + identity card) ─────────────────── */
+
+export const CrmMetrics = ({ items = [] }) => (
+    <div className="crx-metrics">
         {items.map((item) => (
             <div key={item.label}>
                 <span>{item.label}</span>
-                <strong
-                    title={item.title}
-                    style={item.tone ? { color: item.tone } : undefined}
-                >
+                <strong title={item.title} style={item.tone ? { color: item.tone } : undefined}>
                     {item.value}
                 </strong>
             </div>
@@ -160,85 +290,10 @@ export const CrmMetricGrid = ({ items = [] }) => (
     </div>
 );
 
-export const CrmExpandableRow = ({
-    id,
-    badge,
-    title,
-    subtitle,
-    value,
-    valueTitle,
-    valueSub,
-    isOpen,
-    onToggle,
-    children,
-}) => {
-    const expandable = Boolean(children);
-    const detailId = id || `crm-row-${String(badge || title || 'row').replace(/[^a-z0-9]+/gi, '_')}`;
-
-    return (
-        <motion.article
-            className={`sales-daily-row${expandable && isOpen ? ' is-open' : ''}${expandable ? '' : ' is-static'}`}
-            variants={STAGGER_ITEM_VARIANTS}
-            role="listitem"
-        >
-            <button
-                type="button"
-                className="sales-daily-row__head"
-                onClick={expandable ? onToggle : undefined}
-                aria-expanded={expandable ? isOpen : undefined}
-                aria-controls={expandable ? detailId : undefined}
-                disabled={!expandable}
-            >
-                <span className="sales-daily-row__code">{badge || '-'}</span>
-                <span className="sales-daily-row__main">
-                    <strong title={typeof title === 'string' ? title : undefined}>{title || '-'}</strong>
-                    {subtitle && <span>{subtitle}</span>}
-                </span>
-                <span className="sales-daily-row__value" title={valueTitle}>
-                    {value}
-                    {valueSub && <span>{valueSub}</span>}
-                </span>
-                {expandable && (
-                    <span className="sales-daily-row__chev" aria-hidden>
-                        <IconChevD size={16} />
-                    </span>
-                )}
-            </button>
-            <AnimatePresence initial={false}>
-                {expandable && isOpen && (
-                    <motion.div
-                        key="body"
-                        id={detailId}
-                        className="sales-daily-row__body"
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: 'auto', opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.25, ease: STAGGER_EASE }}
-                    >
-                        <div className="sales-daily-row__body-inner">
-                            {children}
-                        </div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
-        </motion.article>
-    );
-};
-
-export const CrmRows = ({ children, nested = false }) => (
-    <motion.div
-        className={`sales-daily-rows${nested ? ' is-nested' : ''}`}
-        role="list"
-        initial="hidden"
-        animate="show"
-        variants={DAILY_LIST_VARIANTS}
-    >
-        {children}
-    </motion.div>
-);
+/* ─── States ────────────────────────────────────────────────────────── */
 
 export const CrmErrorBanner = ({ message, onRetry }) => (
-    <div className="crm-error-banner" role="alert">
+    <div className="crx-error" role="alert">
         <div>
             <strong>Something went wrong</strong>
             <span>{message || 'Could not load CRM data.'}</span>
@@ -252,49 +307,5 @@ export const CrmErrorBanner = ({ message, onRetry }) => (
 );
 
 export const CrmEmptyState = ({ children }) => (
-    <div className="empty">{children}</div>
+    <div className="sov-empty">{children}</div>
 );
-
-export const CrmStatPills = ({ items = [] }) => (
-    <div className="result-meta">
-        {items.filter(Boolean).map((item) => (
-            <span key={item}>{item}</span>
-        ))}
-    </div>
-);
-
-export const CrmProfileAction = ({ onClick, label = 'Open profile' }) => (
-    <div className="sales-daily-row__actions">
-        <AppButton variant="secondary" size="sm" onClick={onClick}>
-            {label}
-        </AppButton>
-    </div>
-);
-
-export const CrmBarList = ({ rows = [] }) => (
-    <div className="crm-bar-list">
-        {rows.map((row) => (
-            <div className="crm-bar-row" key={row.key || row.label}>
-                <strong>{row.label}</strong>
-                <span className="crm-bar-row__track" aria-hidden>
-                    <i
-                        style={{
-                            width: `${Math.max(0, Math.min(100, Number(row.pct) || 0))}%`,
-                            background: row.tone || 'var(--gold-deep)',
-                        }}
-                    />
-                </span>
-                <b>{row.value}</b>
-                <em>{Number(row.pct || 0).toFixed(1)}%</em>
-            </div>
-        ))}
-    </div>
-);
-
-export const CrmBadge = ({ children, tone = 'var(--sapphire)' }) => (
-    <span className="crm-inline-badge" style={{ '--crm-badge-tone': tone }}>
-        {children}
-    </span>
-);
-
-export const formatDate = prettyDate;

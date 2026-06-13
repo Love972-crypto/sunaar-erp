@@ -1,160 +1,41 @@
-import { useEffect, useMemo, useState } from 'react';
+/* CRM Overview — the walk-in console.
+ *
+ * Answers, in order: kitne customer AAYE (walked-in), kitne CONVERT hue
+ * (bill / kitty), kitne THANDE pade hain (non-conversion), aur paisa
+ * (net purchase after returns) — phir showroom-wise & RSO-wise pulse.
+ *
+ * Data: /crm/dashboard (kpis + branches + rsos), branch-scoped
+ * server-side for non-admin roles. ADMIN counter login is filtered out
+ * of the RSO list client-side (utils/rso.js — owner-locked rule).
+ *
+ * UI contract: .sov toolbar/tables + master KpiCard/SectionCard,
+ * ONE BrandLoader gated on data EXISTENCE. Styles: styles/crm-pages.css.
+ */
+
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { crmApi } from '../../api/crm.js';
-import { AnimatedRupee, AppButton } from '../../components/shared/index.js';
-import { IconCalendar, IconClock, IconReports, IconRotate, IconShield } from '../../components/ui/Icons.jsx';
-import { AsyncContentRegion, CardGridSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { withoutAdminRso } from '../../utils/rso.js';
 import {
-    CrmBarList,
-    CrmEmptyState,
-    CrmErrorBanner,
-    CrmExpandableRow,
-    CrmKpiCard,
-    CrmKpiGrid,
-    CrmMetricGrid,
-    CrmPanel,
-    CrmProfileAction,
-    CrmRangeControls,
-    CrmRows,
-    CrmStatPills,
-    CrmTrendSummary,
-    SectionHeader,
-    firstOfMonthYMD,
-    fmtN,
-    fmtRs,
-    fmtRsFull,
-    safePct,
-    todayYMD,
+    BrandLoader, SectionCard as Section, AppButton, AppSearchBar, Pager,
+} from '../../components/shared/index.js';
+import { useClientPager } from '../../components/shared/useClientPager.js';
+import {
+    IconUsers, IconUserCheck, IconUserX, IconCoins, IconRupee, IconReturn,
+} from '../../components/ui/Icons.jsx';
+import {
+    CrmToolbar, CrmKpiCard, CrmErrorBanner, CrmEmptyState,
+    CrmMetrics, CrmBars, ShareBar, RsoCell, ChevCell,
+    TONES, firstOfMonthYMD, todayYMD,
+    fmtN, fmtRs, fmtRsFull, fmtRsLoss, safePct, pctStr, formatDate,
 } from './components/CrmShared.jsx';
+import '../../styles/crm-pages.css';
 
-const ConversionPill = ({ pct }) => {
-    const n = Number(pct) || 0;
-    const tone = n >= 60 ? 'var(--emerald)' : n >= 45 ? 'var(--gold-deep)' : 'var(--ruby)';
-    return (
-        <span
-            style={{
-                color: tone,
-                fontWeight: 'var(--font-weight-heading)',
-                fontFamily: 'var(--font)',
-                fontSize: 'var(--fs-label)',
-                fontVariantNumeric: 'tabular-nums',
-            }}
-        >
-            {n.toFixed(1)}%
-        </span>
-    );
-};
-
-const ShowroomRow = ({ row, isOpen, onToggle, onOpenProfile }) => {
-    const code = row.code || '-';
-    const walked = Number(row.walked_in) || 0;
-    const converted = Number(row.converted) || 0;
-    const nonConverted = Math.max(walked - converted, 0);
-    const bills = Number(row.bills) || 0;
-    const gross = Number(row.gross_value) || 0;
-    const returned = Number(row.return_value) || 0;
-    const net = Number(row.net_value) || 0;
-    const convPct = Number(row.conversion_pct) || safePct(converted, walked);
-    const returnPct = Number(row.return_pct) || safePct(returned, gross);
-
-    return (
-        <CrmExpandableRow
-            id={`crm-showroom-${row.branch_id || code}`}
-            badge={code}
-            title={row.name && row.name !== code ? row.name : code}
-            subtitle={`${fmtN(walked)} walked | ${fmtN(converted)} converted | ${fmtN(row.kitty_count)} kitty | ${fmtN(bills)} bills`}
-            value={<AnimatedRupee value={net} />}
-            valueTitle={fmtRsFull(net)}
-            valueSub={<ConversionPill pct={convPct} />}
-            isOpen={isOpen}
-            onToggle={onToggle}
-        >
-            <CrmMetricGrid
-                items={[
-                    { label: 'Walked-in', value: fmtN(walked) },
-                    { label: 'Converted', value: fmtN(converted), tone: 'var(--emerald)' },
-                    { label: 'Conversion', value: <ConversionPill pct={convPct} /> },
-                    { label: 'Kitty', value: fmtN(row.kitty_count), tone: 'var(--sapphire)' },
-                    { label: 'Non-conversion', value: fmtN(nonConverted), tone: 'var(--ruby)' },
-                    { label: 'Bills', value: fmtN(bills) },
-                    { label: 'Gross purchase', value: <AnimatedRupee value={gross} />, title: fmtRsFull(gross) },
-                    { label: 'Return value', value: <>-<AnimatedRupee value={returned} /></>, title: fmtRsFull(returned), tone: 'var(--ruby)' },
-                    { label: 'Net purchase', value: <AnimatedRupee value={net} />, title: fmtRsFull(net) },
-                    { label: 'Return rate', value: `${returnPct.toFixed(1)}%` },
-                    { label: 'Bills with return', value: fmtN(row.bills_with_return) },
-                ]}
-            />
-            <CrmBarList
-                rows={[
-                    {
-                        key: 'converted',
-                        label: 'Converted',
-                        value: fmtN(converted),
-                        pct: safePct(converted, walked),
-                        tone: 'var(--emerald)',
-                    },
-                    {
-                        key: 'non-conversion',
-                        label: 'Non-conversion',
-                        value: fmtN(nonConverted),
-                        pct: safePct(nonConverted, walked),
-                        tone: 'var(--ruby)',
-                    },
-                    {
-                        key: 'kitty',
-                        label: 'Kitty',
-                        value: fmtN(row.kitty_count),
-                        pct: safePct(row.kitty_count, walked),
-                        tone: 'var(--sapphire)',
-                    },
-                ]}
-            />
-            <CrmProfileAction
-                label="Open showroom CRM detail"
-                onClick={() => onOpenProfile?.(code)}
-            />
-        </CrmExpandableRow>
-    );
-};
-
-const RsoRow = ({ row, isOpen, onToggle }) => {
-    const key = row.rso_emp_code || row.rso_name || 'RSO';
-    const net = Number(row.net_value) || 0;
-    const returns = Number(row.return_value) || 0;
-    const bills = Number(row.bills) || 0;
-    const customers = Number(row.customers) || 0;
-    const gross = net + returns;
-
-    return (
-        <CrmExpandableRow
-            id={`crm-rso-${String(key).replace(/[^a-z0-9]+/gi, '_')}`}
-            badge={row.rso_emp_code ? `#${row.rso_emp_code}` : 'RSO'}
-            title={row.rso_name || '(UNASSIGNED)'}
-            subtitle={`${fmtN(bills)} bills | ${fmtN(customers)} customers | ${fmtN(row.bills_with_return)} with return`}
-            value={<AnimatedRupee value={net} />}
-            valueTitle={fmtRsFull(net)}
-            isOpen={isOpen}
-            onToggle={onToggle}
-        >
-            <CrmMetricGrid
-                items={[
-                    { label: 'Bills', value: fmtN(bills) },
-                    { label: 'Customers', value: fmtN(customers) },
-                    { label: 'Avg bills/customer', value: customers > 0 ? (bills / customers).toFixed(2) : '-' },
-                    { label: 'Net purchase', value: <AnimatedRupee value={net} />, title: fmtRsFull(net) },
-                    { label: 'Return value', value: <>-<AnimatedRupee value={returns} /></>, title: fmtRsFull(returns), tone: 'var(--ruby)' },
-                    { label: 'Bills with return', value: fmtN(row.bills_with_return) },
-                    { label: 'Avg ticket', value: bills > 0 ? fmtRs(net / bills) : '-', title: bills > 0 ? fmtRsFull(net / bills) : undefined },
-                    { label: 'Return rate', value: gross > 0 ? `${safePct(returns, gross).toFixed(1)}%` : '-' },
-                ]}
-            />
-        </CrmExpandableRow>
-    );
-};
+const prettyRange = (from, to) => `${formatDate(from)} → ${formatDate(to)}`;
 
 export default function CrmDashboard() {
     usePageHeaderSet({
@@ -201,169 +82,391 @@ export default function CrmDashboard() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [from, to]);
 
+    /* ── derived ── */
     const kpis = data?.kpis || {};
     const branches = data?.branches || [];
-    const rsos = data?.rsos || [];
+    /* ADMIN (shared counter login) is NOT an RSO — never in RSO lists. */
+    const rsos = useMemo(
+        () => withoutAdminRso(data?.rsos || []),
+        [data],
+    );
 
-    const totals = useMemo(() => branches.reduce((acc, r) => ({
-        walked_in: acc.walked_in + (Number(r.walked_in) || 0),
-        converted: acc.converted + (Number(r.converted) || 0),
-        bills: acc.bills + (Number(r.bills) || 0),
-        gross_value: acc.gross_value + (Number(r.gross_value) || 0),
+    /* Showroom + RSO pulse — searchable + paginated client-side (5 today → 200). */
+    const branchPager = useClientPager(branches, { pageSize: 12, searchKeys: ['code', 'name'] });
+    const rsoPager    = useClientPager(rsos,     { pageSize: 12, searchKeys: ['rso_name', 'rso_emp_code'] });
+
+    /* Totals follow the FILTERED set: a search narrows the grand total to the
+       matching rows; with no search it's every row (the true grand total). */
+    const totals = useMemo(() => branchPager.filtered.reduce((acc, r) => ({
+        walked_in:    acc.walked_in    + (Number(r.walked_in) || 0),
+        converted:    acc.converted    + (Number(r.converted) || 0),
+        kitty:        acc.kitty        + (Number(r.kitty_count) || 0),
+        bills:        acc.bills        + (Number(r.bills) || 0),
+        gross_value:  acc.gross_value  + (Number(r.gross_value) || 0),
         return_value: acc.return_value + (Number(r.return_value) || 0),
-        net_value: acc.net_value + (Number(r.net_value) || 0),
-    }), {
-        walked_in: 0,
-        converted: 0,
-        bills: 0,
-        gross_value: 0,
-        return_value: 0,
-        net_value: 0,
-    }), [branches]);
+        net_value:    acc.net_value    + (Number(r.net_value) || 0),
+    }), { walked_in: 0, converted: 0, kitty: 0, bills: 0, gross_value: 0, return_value: 0, net_value: 0 }), [branchPager.filtered]);
 
+    const rsoTotals = useMemo(() => rsoPager.filtered.reduce((acc, r) => ({
+        net:       acc.net       + (Number(r.net_value) || 0),
+        returns:   acc.returns   + (Number(r.return_value) || 0),
+        bills:     acc.bills     + (Number(r.bills) || 0),
+        withRet:   acc.withRet   + (Number(r.bills_with_return) || 0),
+        customers: acc.customers + (Number(r.customers) || 0),
+    }), { net: 0, returns: 0, bills: 0, withRet: 0, customers: 0 }), [rsoPager.filtered]);
+
+    /* funnel: bill buyers · kitty-only · not converted (of walked-in) */
+    const funnel = useMemo(() => {
+        const segs = [
+            { key: 'bill',  label: 'Bought (bill)', n: Number(kpis.bill_total) || 0,     tone: TONES.emerald },
+            { key: 'kitty', label: 'Kitty-only',    n: Number(kpis.kitty_only) || 0,     tone: TONES.sky },
+            { key: 'cold',  label: 'Not converted', n: Number(kpis.non_conversion) || 0, tone: TONES.rose },
+        ];
+        const sum = segs.reduce((a, s) => a + s.n, 0);
+        return { segs, sum };
+    }, [kpis]);
+
+    const rangeLabel = prettyRange(from, to);
+
+    /* ── render ── */
     return (
-        <div className="page sales-page crm-dashboard-page">
-            <CrmRangeControls
-                from={from}
-                to={to}
-                onFromChange={setFrom}
-                onToChange={setTo}
-                onRefresh={load}
-                busy={busy}
+        <div className="page crx crm-dashboard-page">
+
+            <CrmToolbar
+                from={from} to={to} onFrom={setFrom} onTo={setTo}
+                onRefresh={load} busy={busy}
             />
 
             {err && <CrmErrorBanner message={err} onRetry={load} />}
 
-            <SectionHeader accent="var(--accent)">Customer Pulse</SectionHeader>
-            <CrmKpiGrid className="crm-kpi-grid">
+            {/* ONE Brand loader until data EXISTS — gating on `busy` would
+               flash zero-value KPIs on the first paint. */}
+            {!data ? (
+                !err && <BrandLoader label="Loading CRM overview…" className="sov-pageloader" />
+            ) : (
+            <>
+            {/* ── KPI row — the walk-in story in six numbers ── */}
+            <div className="sov-kpis">
                 <CrmKpiCard
+                    accent="indigo"
+                    icon={<IconUsers size={16} />}
                     label="Walked-in"
                     value={fmtN(kpis.walked_in)}
-                    sub="New customer IDs created"
-                    accent="var(--sapphire)"
-                    icon={<IconReports />}
+                    sub="new customer IDs created"
                 />
                 <CrmKpiCard
+                    accent="emerald"
+                    icon={<IconUserCheck size={16} />}
                     label="Converted"
                     value={fmtN(kpis.converted)}
-                    sub={`${Number(kpis.conversion_pct || 0).toFixed(1)}% | ${fmtN(kpis.bill_total)} bills | ${fmtN(kpis.kitty_total)} kitty`}
-                    accent="var(--emerald)"
-                    icon={<IconShield />}
+                    sub={`${Number(kpis.conversion_pct || 0).toFixed(1)}% · ${fmtN(kpis.bill_total)} bill · ${fmtN(kpis.kitty_total)} kitty`}
                 />
                 <CrmKpiCard
+                    accent="cyan"
+                    icon={<IconCoins size={16} />}
                     label="Kitty"
                     value={fmtN(kpis.kitty_total)}
-                    sub={`${fmtN(kpis.kitty_only)} kitty-only | ${fmtN(kpis.bill_and_kitty)} also bought`}
-                    accent="var(--sapphire)"
-                    icon={<IconCalendar />}
+                    sub={`${fmtN(kpis.kitty_only)} kitty-only · ${fmtN(kpis.bill_and_kitty)} also bought`}
                 />
                 <CrmKpiCard
+                    accent="amber"
+                    icon={<IconUserX size={16} />}
                     label="Non-conversion"
                     value={fmtN(kpis.non_conversion)}
-                    sub="Cold leads needing follow-up"
-                    accent="var(--ruby)"
-                    icon={<IconClock />}
+                    sub="cold leads needing follow-up"
                 />
                 <CrmKpiCard
-                    label="Net purchase"
-                    value={kpis.net_purchase_value}
-                    valueTitle={fmtRsFull(kpis.net_purchase_value)}
-                    currency
-                    sub={`Gross ${fmtRs(kpis.gross_purchase_value)} | ${fmtN(kpis.bills)} bills`}
-                    accent="var(--gold-deep)"
-                    icon={<IconReports />}
+                    accent="teal"
+                    icon={<IconRupee size={16} />}
+                    label="Net Purchase"
+                    value={fmtRs(kpis.net_purchase_value)}
+                    title={fmtRsFull(kpis.net_purchase_value)}
+                    sub={`gross ${fmtRs(kpis.gross_purchase_value)} · ${fmtN(kpis.bills)} bills`}
                 />
                 <CrmKpiCard
-                    label="Return value"
-                    value={<>-<AnimatedRupee value={kpis.return_value} /></>}
-                    valueTitle={fmtRsFull(kpis.return_value)}
-                    sub={`${Number(kpis.return_pct || 0).toFixed(1)}% of gross | ${fmtN(kpis.bills_with_return)} bills`}
-                    accent="var(--ruby)"
-                    icon={<IconRotate />}
+                    accent="rose"
+                    icon={<IconReturn size={16} />}
+                    label="Return Value"
+                    value={fmtRsLoss(kpis.return_value)}
+                    title={fmtRsFull(kpis.return_value)}
+                    sub={`${Number(kpis.return_pct || 0).toFixed(1)}% of gross · ${fmtN(kpis.bills_with_return)} bills`}
                 />
-            </CrmKpiGrid>
+            </div>
 
-            <AsyncContentRegion
-                busy={busy}
-                ready={!!data}
-                minHeight={520}
-                skeleton={<CardGridSkeleton cards={8} />}
+            {/* ── Walk-in funnel — read it in 3 seconds ── */}
+            <Section
+                id="crx-funnel"
+                title="Walk-in Funnel"
+                sub={rangeLabel}
+                right={
+                    <AppButton
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => navigate('/crm/non-conversion')}
+                    >
+                        Open non-conversion list
+                    </AppButton>
+                }
             >
-                {data && (
-                    <>
-                        <CrmPanel
-                            className="crm-showroom-panel"
-                            title="Showroom Pulse"
-                            meta={
-                                <CrmTrendSummary
-                                    label={`TOTAL | ${branches.length} ${branches.length === 1 ? 'SHOWROOM' : 'SHOWROOMS'}`}
-                                    value={totals.net_value}
-                                    valueTitle={fmtRsFull(totals.net_value)}
-                                    currency
-                                    stats={[
-                                        { value: <strong>{fmtN(totals.walked_in)}</strong>, label: 'walked' },
-                                        { value: <strong>{fmtN(totals.converted)}</strong>, label: 'converted' },
-                                        { value: <strong>{safePct(totals.converted, totals.walked_in).toFixed(1)}%</strong>, label: 'conv' },
-                                        { value: <strong>{fmtN(totals.bills)}</strong>, label: 'bills' },
-                                        { value: <strong>{safePct(totals.return_value, totals.gross_value).toFixed(1)}%</strong>, label: 'returns' },
-                                    ]}
-                                />
-                            }
-                        >
-                            <CrmRows>
-                                {branches.map((row) => (
-                                    <ShowroomRow
-                                        key={row.branch_id || row.code}
-                                        row={row}
-                                        isOpen={!!openBranches[row.code]}
-                                        onToggle={() => setOpenBranches((s) => ({ ...s, [row.code]: !s[row.code] }))}
-                                        onOpenProfile={(code) => toast(`Showroom CRM detail for ${code} coming soon`)}
-                                    />
-                                ))}
-                                {!branches.length && <CrmEmptyState>No showroom CRM data for this window.</CrmEmptyState>}
-                            </CrmRows>
-                        </CrmPanel>
+                <div className="crx-funnel">
+                    <div className="crx-funnel__bar" role="img" aria-label="Walk-in conversion split">
+                        {funnel.segs.filter((s) => s.n > 0).map((s) => (
+                            <span
+                                key={s.key}
+                                className="crx-funnel__seg"
+                                style={{ width: `${safePct(s.n, funnel.sum)}%`, background: s.tone }}
+                                title={`${s.label} — ${fmtN(s.n)} (${pctStr(s.n, kpis.walked_in)})`}
+                            />
+                        ))}
+                    </div>
+                    <div className="crx-funnel__legend">
+                        <span className="crx-funnel__item">
+                            <span className="crx-funnel__dot" style={{ background: TONES.indigo }} />
+                            Walked-in <strong>{fmtN(kpis.walked_in)}</strong>
+                        </span>
+                        {funnel.segs.map((s) => (
+                            <span key={s.key} className="crx-funnel__item">
+                                <span className="crx-funnel__dot" style={{ background: s.tone }} />
+                                {s.label} <strong>{fmtN(s.n)}</strong> · {pctStr(s.n, kpis.walked_in)}
+                            </span>
+                        ))}
+                    </div>
+                </div>
+            </Section>
 
-                        <CrmPanel
-                            className="crm-rso-panel"
-                            title="RSO Pulse"
-                            meta={
-                                <CrmStatPills
-                                    items={[
-                                        `${fmtN(rsos.length)} shown`,
-                                        `Net ${fmtRs(rsos.reduce((a, r) => a + (Number(r.net_value) || 0), 0))}`,
-                                    ]}
-                                />
-                            }
-                        >
-                            <CrmRows>
-                                {rsos.map((row, index) => {
-                                    const key = `${row.rso_name || '_'}-${row.rso_emp_code || index}`;
-                                    return (
-                                        <RsoRow
-                                            key={key}
-                                            row={row}
-                                            isOpen={!!openRsos[key]}
-                                            onToggle={() => setOpenRsos((s) => ({ ...s, [key]: !s[key] }))}
+            {/* ── Showroom pulse ── */}
+            <Section
+                id="crx-showrooms"
+                title="Showroom Pulse"
+                sub={branchPager.qx
+                    ? `${branchPager.filtered.length} of ${branchPager.total} matching “${branchPager.q}” · ${rangeLabel}`
+                    : `${branches.length} showrooms · ${rangeLabel}`}
+                right={(branchPager.total > 0 || branchPager.pages > 1) ? (
+                    <div className="crx-tools">
+                        <AppSearchBar
+                            value={branchPager.q} onChange={branchPager.setQ}
+                            placeholder="Search showroom…" ariaLabel="Search showrooms"
+                        />
+                        <Pager page={branchPager.page} pages={branchPager.pages} busy={busy} onPage={branchPager.setPage} />
+                    </div>
+                ) : undefined}
+            >
+                <div className={`sov-table sov-table--exp sov-table--crmshowrooms ${busy ? 'is-busy' : ''}`} role="table" aria-label="Showroom CRM pulse">
+                    <div className="sov-tr sov-tr--head" role="row">
+                        <span role="columnheader">Showroom</span>
+                        <span role="columnheader" className="num">Walked</span>
+                        <span role="columnheader" className="num hide-sm">Conv</span>
+                        <span role="columnheader" className="num">Conv %</span>
+                        <span role="columnheader" className="num hide-md">Kitty</span>
+                        <span role="columnheader" className="num hide-md">Cold</span>
+                        <span role="columnheader" className="num hide-md">Bills</span>
+                        <span role="columnheader" className="num">Net</span>
+                        <span role="columnheader" className="num hide-sm">Ret %</span>
+                        <span role="columnheader" aria-hidden />
+                    </div>
+
+                    {branchPager.pageRows.map((row) => {
+                        const code = row.code || '—';
+                        const key = row.branch_id || code;
+                        const walked = Number(row.walked_in) || 0;
+                        const converted = Number(row.converted) || 0;
+                        const cold = Math.max(walked - converted, 0);
+                        const gross = Number(row.gross_value) || 0;
+                        const returned = Number(row.return_value) || 0;
+                        const net = Number(row.net_value) || 0;
+                        const convPct = Number(row.conversion_pct) || safePct(converted, walked);
+                        const retPct = Number(row.return_pct) || safePct(returned, gross);
+                        const open = !!openBranches[key];
+                        return (
+                            <Fragment key={key}>
+                                <button
+                                    type="button"
+                                    className={`sov-tr sov-tr--click ${open ? 'is-open' : ''}`}
+                                    role="row"
+                                    aria-expanded={open}
+                                    onClick={() => setOpenBranches((s) => ({ ...s, [key]: !s[key] }))}
+                                    title={`${row.name && row.name !== code ? row.name : code} — detail`}
+                                >
+                                    <span className="sov-entity" role="cell">
+                                        <span className="sov-code">{code}</span>
+                                        <span className="sov-entity__name">{row.name && row.name !== code ? row.name : code}</span>
+                                    </span>
+                                    <span className="num" role="cell">{fmtN(walked)}</span>
+                                    <span className="num hide-sm" role="cell">{fmtN(converted)}</span>
+                                    <span className="num" role="cell">
+                                        <ShareBar pct={convPct} />
+                                        {convPct.toFixed(1)}%
+                                    </span>
+                                    <span className="num hide-md" role="cell">{fmtN(row.kitty_count)}</span>
+                                    <span className="num hide-md" role="cell">{fmtN(cold)}</span>
+                                    <span className="num hide-md" role="cell">{fmtN(row.bills)}</span>
+                                    <span className="num strong" role="cell" title={fmtRsFull(net)}>{fmtRs(net)}</span>
+                                    <span className="num hide-sm" role="cell">{retPct.toFixed(1)}%</span>
+                                    <ChevCell />
+                                </button>
+                                {open && (
+                                    <div className="crx-exp" role="row">
+                                        <CrmMetrics
+                                            items={[
+                                                { label: 'Gross purchase', value: fmtRs(gross), title: fmtRsFull(gross) },
+                                                { label: 'Return value', value: fmtRsLoss(returned), title: fmtRsFull(returned), tone: '#be123c' },
+                                                { label: 'Return rate', value: `${retPct.toFixed(1)}%` },
+                                                { label: 'Bills with return', value: fmtN(row.bills_with_return) },
+                                                { label: 'Kitty', value: fmtN(row.kitty_count) },
+                                                { label: 'Non-conversion', value: fmtN(cold), tone: '#be123c' },
+                                            ]}
                                         />
-                                    );
-                                })}
-                                {!rsos.length && <CrmEmptyState>No RSO CRM data for this window.</CrmEmptyState>}
-                            </CrmRows>
-                        </CrmPanel>
+                                        <CrmBars
+                                            rows={[
+                                                { key: 'conv', label: 'Converted', value: fmtN(converted), pct: safePct(converted, walked), tone: TONES.emerald },
+                                                { key: 'cold', label: 'Non-conversion', value: fmtN(cold), pct: safePct(cold, walked), tone: TONES.rose },
+                                                { key: 'kitty', label: 'Kitty', value: fmtN(row.kitty_count), pct: safePct(row.kitty_count, walked), tone: TONES.sky },
+                                            ]}
+                                        />
+                                        <div>
+                                            <AppButton
+                                                variant="secondary"
+                                                size="sm"
+                                                onClick={() => toast(`Showroom CRM detail for ${code} coming soon`)}
+                                            >
+                                                Open showroom CRM detail
+                                            </AppButton>
+                                        </div>
+                                    </div>
+                                )}
+                            </Fragment>
+                        );
+                    })}
 
-                        <div className="sales-daily-row__actions">
-                            <AppButton
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => navigate('/crm/non-conversion')}
-                            >
-                                Open non-conversion list
-                            </AppButton>
+                    {branchPager.filtered.length > 0 && (
+                        <div className="sov-tr crx-total" role="row">
+                            <span className="crx-total__label" role="cell">Total · {branchPager.filtered.length} showrooms</span>
+                            <span className="num" role="cell">{fmtN(totals.walked_in)}</span>
+                            <span className="num hide-sm" role="cell">{fmtN(totals.converted)}</span>
+                            <span className="num" role="cell">{pctStr(totals.converted, totals.walked_in)}</span>
+                            <span className="num hide-md" role="cell">{fmtN(totals.kitty)}</span>
+                            <span className="num hide-md" role="cell">{fmtN(Math.max(totals.walked_in - totals.converted, 0))}</span>
+                            <span className="num hide-md" role="cell">{fmtN(totals.bills)}</span>
+                            <span className="num strong" role="cell" title={fmtRsFull(totals.net_value)}>{fmtRs(totals.net_value)}</span>
+                            <span className="num hide-sm" role="cell">{pctStr(totals.return_value, totals.gross_value)}</span>
+                            <span role="cell" aria-hidden />
                         </div>
-                    </>
+                    )}
+                    {!branchPager.filtered.length && (
+                        <CrmEmptyState>{branchPager.qx ? `No showroom matches “${branchPager.q}”.` : 'No showroom CRM data for this window.'}</CrmEmptyState>
+                    )}
+                </div>
+                {branchPager.pages > 1 && (
+                    <div className="crx-pagerwrap">
+                        <Pager page={branchPager.page} pages={branchPager.pages} busy={busy} onPage={branchPager.setPage} />
+                    </div>
                 )}
-            </AsyncContentRegion>
+            </Section>
+
+            {/* ── RSO pulse (emp_code-keyed, ADMIN excluded) ── */}
+            <Section
+                id="crx-rsos"
+                title="RSO Pulse"
+                sub={rsoPager.qx
+                    ? `${rsoPager.filtered.length} of ${rsoPager.total} matching “${rsoPager.q}” · by emp code`
+                    : `${rsos.length} RSOs · by emp code`}
+                right={(rsoPager.total > 0 || rsoPager.pages > 1) ? (
+                    <div className="crx-tools">
+                        <AppSearchBar
+                            value={rsoPager.q} onChange={rsoPager.setQ}
+                            placeholder="Search RSO…" ariaLabel="Search RSOs"
+                        />
+                        <Pager page={rsoPager.page} pages={rsoPager.pages} busy={busy} onPage={rsoPager.setPage} />
+                    </div>
+                ) : undefined}
+            >
+                <div className={`sov-table sov-table--exp sov-table--crmrsos ${busy ? 'is-busy' : ''}`} role="table" aria-label="RSO CRM pulse">
+                    <div className="sov-tr sov-tr--head" role="row">
+                        <span role="columnheader">RSO</span>
+                        <span role="columnheader" className="num">Net</span>
+                        <span role="columnheader" className="num hide-sm">Returns</span>
+                        <span role="columnheader" className="num">Bills</span>
+                        <span role="columnheader" className="num hide-md">With ret</span>
+                        <span role="columnheader" className="num hide-md">Customers</span>
+                        <span role="columnheader" className="num hide-sm">Avg ticket</span>
+                        <span role="columnheader" className="num hide-md">Ret %</span>
+                        <span role="columnheader" aria-hidden />
+                    </div>
+
+                    {rsoPager.pageRows.map((row, index) => {
+                        const key = `${row.rso_name || '_'}-${row.rso_emp_code || index}`;
+                        const net = Number(row.net_value) || 0;
+                        const returns = Number(row.return_value) || 0;
+                        const bills = Number(row.bills) || 0;
+                        const customers = Number(row.customers) || 0;
+                        const gross = net + returns;
+                        const open = !!openRsos[key];
+                        return (
+                            <Fragment key={key}>
+                                <button
+                                    type="button"
+                                    className={`sov-tr sov-tr--click ${open ? 'is-open' : ''}`}
+                                    role="row"
+                                    aria-expanded={open}
+                                    onClick={() => setOpenRsos((s) => ({ ...s, [key]: !s[key] }))}
+                                >
+                                    <span role="cell">
+                                        <RsoCell raw={row.rso_name} empCode={row.rso_emp_code} />
+                                    </span>
+                                    <span className="num strong" role="cell" title={fmtRsFull(net)}>{fmtRs(net)}</span>
+                                    <span className="num crx-neg hide-sm" role="cell" title={fmtRsFull(returns)}>{fmtRsLoss(returns)}</span>
+                                    <span className="num" role="cell">{fmtN(bills)}</span>
+                                    <span className="num hide-md" role="cell">{fmtN(row.bills_with_return)}</span>
+                                    <span className="num hide-md" role="cell">{fmtN(customers)}</span>
+                                    <span className="num hide-sm" role="cell">{bills > 0 ? fmtRs(net / bills) : '—'}</span>
+                                    <span className="num hide-md" role="cell">{gross > 0 ? pctStr(returns, gross) : '—'}</span>
+                                    <ChevCell />
+                                </button>
+                                {open && (
+                                    <div className="crx-exp" role="row">
+                                        <CrmMetrics
+                                            items={[
+                                                { label: 'Bills', value: fmtN(bills) },
+                                                { label: 'Customers', value: fmtN(customers) },
+                                                { label: 'Avg bills/customer', value: customers > 0 ? (bills / customers).toFixed(2) : '—' },
+                                                { label: 'Net purchase', value: fmtRs(net), title: fmtRsFull(net) },
+                                                { label: 'Return value', value: fmtRsLoss(returns), title: fmtRsFull(returns), tone: '#be123c' },
+                                                { label: 'Bills with return', value: fmtN(row.bills_with_return) },
+                                                { label: 'Avg ticket', value: bills > 0 ? fmtRs(net / bills) : '—', title: bills > 0 ? fmtRsFull(net / bills) : undefined },
+                                                { label: 'Return rate', value: gross > 0 ? pctStr(returns, gross) : '—' },
+                                            ]}
+                                        />
+                                    </div>
+                                )}
+                            </Fragment>
+                        );
+                    })}
+
+                    {rsoPager.filtered.length > 0 && (
+                        <div className="sov-tr crx-total" role="row">
+                            <span className="crx-total__label" role="cell">Total · {rsoPager.filtered.length} RSOs</span>
+                            <span className="num" role="cell" title={fmtRsFull(rsoTotals.net)}>{fmtRs(rsoTotals.net)}</span>
+                            <span className="num hide-sm" role="cell" title={fmtRsFull(rsoTotals.returns)}>{fmtRsLoss(rsoTotals.returns)}</span>
+                            <span className="num" role="cell">{fmtN(rsoTotals.bills)}</span>
+                            <span className="num hide-md" role="cell">{fmtN(rsoTotals.withRet)}</span>
+                            <span className="num hide-md" role="cell">{fmtN(rsoTotals.customers)}</span>
+                            <span className="num hide-sm" role="cell">{rsoTotals.bills > 0 ? fmtRs(rsoTotals.net / rsoTotals.bills) : '—'}</span>
+                            <span className="num hide-md" role="cell" aria-hidden />
+                            <span role="cell" aria-hidden />
+                        </div>
+                    )}
+                    {!rsoPager.filtered.length && (
+                        <CrmEmptyState>{rsoPager.qx ? `No RSO matches “${rsoPager.q}”.` : 'No RSO CRM data for this window.'}</CrmEmptyState>
+                    )}
+                </div>
+                {rsoPager.pages > 1 && (
+                    <div className="crx-pagerwrap">
+                        <Pager page={rsoPager.page} pages={rsoPager.pages} busy={busy} onPage={rsoPager.setPage} />
+                    </div>
+                )}
+            </Section>
+            </>
+            )}
         </div>
     );
 }

@@ -1,0 +1,702 @@
+/* ============================================================
+   Sales DRILL pages (.sdx) — Branch detail / RSO detail /
+   Category dashboards / RSO-change Audit.
+
+   Same Anvatrix language as Sales Overview (.sov):
+   white cards on the shell canvas, indigo interaction tint,
+   category-color discipline, --fs-* fluid type only.
+
+   Scoping contract:
+   • Page roots keep their legacy classes and ADD `.sdx`
+     (className="page sales-page … sdx").
+   • Reused global classes (.sov-toolbar/.sov-chip/.sov-date/
+     .sov-iconbtn/.sov-kpis/.sov-card/.sov-legend/.sov-empty/
+     .sov-code/.sov-search) come from sales-overview.css +
+     components/shared/section-card.css — NOT redefined here.
+   • Legacy sales components kept for logic (SalesCadenceParts,
+     audit table, tx/subcat cards) are reskinned via
+     `.sales-page.sdx …` so CRM / VendorTurn pages that share
+     those class names are untouched.
+   ============================================================ */
+
+/* ---------- Page rhythm (mirror .sov) ---------- */
+
+.page.sdx {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(12px, 1.6vw, 18px);
+}
+
+/* Chart + accent plumbing: SalesTrendLineChart paints with
+   var(--accent), which is undefined app-wide (line renders with
+   fallback). Inside the drill pages it resolves to brand indigo. */
+.page.sdx { --accent: #4f46e5; }
+
+/* ---------- Small shared pieces ---------- */
+
+/* vertical stack inside SectionCard bodies */
+.sdx .sdx-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+/* tools cluster in SectionCard headers (search · sort · refresh · csv) */
+.sdx .sdx-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+/* result-count line above lists */
+.sdx .sdx-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    font-size: var(--fs-xs);
+    font-weight: 400;
+    color: #7a8398;
+}
+
+.sdx .sdx-meta strong { font-weight: 600; color: #101426; }
+
+/* growth pill — same vocabulary as KpiCard deltas */
+.sdx .sdx-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-family: var(--font);
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.sdx .sdx-pill--up   { color: #047857; background: rgba(5, 150, 105, 0.13); }
+.sdx .sdx-pill--down { color: #be123c; background: rgba(225, 29, 72, 0.13); }
+.sdx .sdx-pill--flat { color: #7a8398; background: rgba(107, 114, 128, 0.13); }
+
+/* status-filter chip row (Audit) — sov-chips + count badge */
+.sdx .sdx-chiprow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.sdx .sov-chip .sdx-chipcount {
+    margin-left: 6px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: rgba(18, 28, 60, 0.08);
+    color: inherit;
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.sdx .sov-chip.is-on .sdx-chipcount { background: rgba(255, 255, 255, 0.22); }
+
+/* category dot (RSO detail master-category rows) */
+.sdx .sdx-catdot {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 4px;
+    flex: 0 0 auto;
+}
+
+/* pagination strip below lists */
+.sdx .sdx-pagerwrap { margin-top: var(--space-3); }
+
+/* ---------- KPI grid gets the .sov spacing for free (global) ----- */
+
+/* ============================================================
+   Legacy component reskins — scoped to .sales-page.sdx so the
+   same classes on CRM / VendorTurn pages keep their old look.
+   ============================================================ */
+
+/* ---------- Expandable rows (SalesPeriodRow / SalesEntityRow) ---- */
+
+.sales-page.sdx .sales-daily-rows { gap: 8px; }
+
+.sales-page.sdx .sales-daily-row {
+    background: #ffffff;
+    border: 1px solid rgba(18, 28, 60, 0.07);
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+}
+
+.sales-page.sdx .sales-daily-row.is-open { border-color: rgba(99, 102, 241, 0.35); }
+
+.sales-page.sdx .sales-daily-row__head {
+    background: none;
+    padding: 9px 12px;
+}
+
+.sales-page.sdx .sales-daily-row__head:hover:not(:disabled) {
+    background: rgba(99, 102, 241, 0.09);
+}
+
+.sales-page.sdx .sales-daily-row__head:focus-visible {
+    outline: 2px solid #6366f1;
+    outline-offset: -2px;
+}
+
+.sales-page.sdx .sales-daily-row__code {
+    min-width: 44px;
+    padding: 3px 8px;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    border: 0;
+    border-radius: 7px;
+    color: #ffffff;
+    font-family: var(--font);
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+}
+
+.sales-page.sdx .sales-daily-row.is-open .sales-daily-row__code {
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    border: 0;
+}
+
+/* when a row badge holds a category dot, the chip goes neutral so the
+   dot's category colour does the talking (open state included — this
+   rule must out-rank the is-open gradient above) */
+.sales-page.sdx .sales-daily-row .sales-daily-row__code:has(.sdx-catdot),
+.sales-page.sdx .sales-daily-row.is-open .sales-daily-row__code:has(.sdx-catdot) {
+    background: rgba(18, 28, 60, 0.05);
+    border: 1px solid rgba(18, 28, 60, 0.08);
+}
+
+.sales-page.sdx .sales-daily-row__main strong {
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    color: #1b2030;
+}
+
+.sales-page.sdx .sales-daily-row__main span {
+    font-size: var(--fs-xs);
+    font-weight: 400;
+    color: #7a8398;
+}
+
+.sales-page.sdx .sales-daily-row__value {
+    font-size: var(--fs-md);
+    font-weight: 600;
+    color: #101426;
+}
+
+.sales-page.sdx .sales-daily-row__chev { color: #8a93a8; }
+.sales-page.sdx .sales-daily-row.is-open .sales-daily-row__chev { color: #4f46e5; }
+
+.sales-page.sdx .sales-daily-row__body { background: #fbfcfe; }
+
+.sales-page.sdx .sales-daily-rows.is-nested .sales-daily-row {
+    border-color: rgba(18, 28, 60, 0.06);
+}
+
+/* ---------- Category grid (4 cells + TOTAL) ----------------------
+   Re-key the per-cell accent to the app-wide category palette
+   (gold #f59e0b · diamond #06b6d4 · pjws #f43f5e · others #8b5cf6).
+   Cells always render in CAT_ORDER so nth-child is stable; the
+   !important beats the inline --sales-cat-color the component sets. */
+
+.sales-page.sdx .sales-cat-grid__cell:nth-child(1) { --sales-cat-color: #f59e0b !important; }
+.sales-page.sdx .sales-cat-grid__cell:nth-child(2) { --sales-cat-color: #06b6d4 !important; }
+.sales-page.sdx .sales-cat-grid__cell:nth-child(3) { --sales-cat-color: #f43f5e !important; }
+.sales-page.sdx .sales-cat-grid__cell:nth-child(4) { --sales-cat-color: #8b5cf6 !important; }
+
+.sales-page.sdx .sales-cat-grid__dot { background: var(--sales-cat-color) !important; }
+
+.sales-page.sdx .sales-cat-grid__cell {
+    background: color-mix(in srgb, var(--sales-cat-color) 5%, #ffffff);
+    border: 1px solid color-mix(in srgb, var(--sales-cat-color) 24%, rgba(18, 28, 60, 0.07));
+    border-radius: 12px;
+}
+
+.sales-page.sdx .sales-cat-grid__cell-head strong { font-size: var(--fs-sm); }
+.sales-page.sdx .sales-cat-grid__cell-pct  { font-size: var(--fs-xs); color: #7a8398; }
+.sales-page.sdx .sales-cat-grid__cell-value { font-size: var(--fs-md); color: #101426; }
+.sales-page.sdx .sales-cat-grid__cell-meta { font-size: var(--fs-xs); color: #9aa3b5; }
+
+.sales-page.sdx .sales-cat-grid__total {
+    background: rgba(99, 102, 241, 0.06);
+    border: 1px solid rgba(99, 102, 241, 0.16);
+    border-radius: 12px;
+}
+
+.sales-page.sdx .sales-cat-grid__total-label { color: #4f46e5; font-size: var(--fs-2xs); letter-spacing: 0.10em; }
+.sales-page.sdx .sales-cat-grid__total-value { color: #101426; font-size: var(--fs-md); }
+.sales-page.sdx .sales-cat-grid__total-meta  { color: #7a8398; font-size: var(--fs-xs); }
+
+/* Mix strips painted with heritage vars inside kept components —
+   redirect those vars ONLY on the empty colour spans (no text inside),
+   so Gold/Diamond/PJWS/Others land on the canonical palette. */
+.sales-page.sdx .sales-summary-mixbar > span,
+.sales-page.sdx .sales-trend-line-chart__tooltip-ratio > span,
+.sales-page.sdx .sales-trend-line-chart__tooltip-cat-dot {
+    --gold-deep: #f59e0b;
+    --sapphire: #06b6d4;
+    --ruby: #f43f5e;
+    --text: #8b5cf6;
+}
+
+/* ---------- Section summary card (TOTAL · n months) --------------- */
+
+.sales-page.sdx .sales-trend-summary {
+    background: #fbfcfe;
+    border: 1px solid rgba(18, 28, 60, 0.07);
+    border-radius: 12px;
+    box-shadow: none;
+    padding: 10px 14px;
+}
+
+.sales-page.sdx .sales-trend-summary__label {
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: #8a93a8;
+}
+
+.sales-page.sdx .sales-trend-summary__value {
+    font-size: var(--fs-xl);
+    font-weight: 600;
+    color: #101426;
+}
+
+.sales-page.sdx .sales-trend-summary__stats {
+    font-size: var(--fs-xs);
+    color: #7a8398;
+}
+
+.sales-page.sdx .sales-trend-summary__stats strong { color: #101426; font-weight: 600; }
+
+.sales-page.sdx .sales-summary-mixbar {
+    height: 9px;
+    border-radius: 5px;
+    background: rgba(18, 28, 60, 0.05);
+}
+
+/* ---------- "Show breakdown" toggle bar -------------------------- */
+
+.sales-page.sdx .sales-trend-toggle {
+    background: rgba(99, 102, 241, 0.05);
+    border: 1px solid rgba(99, 102, 241, 0.14);
+    border-radius: 10px;
+    box-shadow: none;
+}
+
+.sales-page.sdx .sales-trend-toggle:hover { background: rgba(99, 102, 241, 0.09); }
+
+.sales-page.sdx .sales-trend-toggle:focus-visible {
+    outline: 2px solid #6366f1;
+    outline-offset: -2px;
+}
+
+.sales-page.sdx .sales-trend-toggle__label {
+    color: #4f46e5;
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}
+
+.sales-page.sdx .sales-trend-toggle__label em { color: #7a8398; }
+.sales-page.sdx .sales-trend-toggle__chev { color: #4f46e5; }
+
+/* ---------- Line chart container ---------------------------------- */
+
+.sales-page.sdx .sales-trend-line-chart {
+    --glass-border: rgba(18, 28, 60, 0.10);
+    --text-muted: #8a93a8;
+    --surface: #ffffff;
+    background: #ffffff;
+    border: 1px solid rgba(18, 28, 60, 0.07);
+    border-radius: 12px;
+    box-shadow: none;
+    margin-bottom: 0;
+}
+
+.sales-page.sdx .sales-trend-line-chart__head strong {
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    color: #8a93a8;
+}
+
+.sales-page.sdx .sales-trend-line-chart__head span { font-size: var(--fs-xs); color: #9aa3b5; }
+.sales-page.sdx .sales-trend-line-chart__head span b { color: #101426; font-weight: 600; }
+
+.sales-page.sdx .sales-trend-line-chart__tooltip {
+    background: #ffffff;
+    border: 1px solid rgba(18, 28, 60, 0.10);
+    border-radius: 12px;
+    box-shadow: 0 18px 40px -18px rgba(18, 28, 60, 0.35);
+}
+
+/* ---------- Sub-category / karat / transaction mini-cards --------- */
+
+.sales-page.sdx .sales-subcat-card,
+.sales-page.sdx .sales-tx-card {
+    background: #ffffff;
+    border: 1px solid rgba(18, 28, 60, 0.07);
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+}
+
+.sales-page.sdx .sales-subcat-card__head strong,
+.sales-page.sdx .sales-tx-card__head strong { color: #1b2030; font-size: var(--fs-sm); font-weight: 600; }
+
+.sales-page.sdx .sales-subcat-card__head span,
+.sales-page.sdx .sales-tx-card__head span { color: #7a8398; font-size: var(--fs-xs); }
+
+.sales-page.sdx .sales-subcat-card__value,
+.sales-page.sdx .sales-tx-card__value { color: #101426; font-size: var(--fs-md); font-weight: 600; }
+
+.sales-page.sdx .sales-subcat-card__meta,
+.sales-page.sdx .sales-tx-card__meta { color: #7a8398; font-size: var(--fs-xs); }
+
+.sales-page.sdx .sales-tx-card__meta b { color: #3c4357; }
+
+/* ---------- Day showroom cards (Category page) --------------------- */
+
+.sales-page.sdx .sales-daily-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 10px;
+}
+
+.sales-page.sdx .sales-daily-card {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 12px 14px;
+    background: #ffffff;
+    border: 1px solid rgba(18, 28, 60, 0.07);
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+}
+
+.sales-page.sdx .sales-daily-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.sales-page.sdx .sdx-codebtn {
+    border: 0;
+    padding: 3px 9px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #ffffff;
+    font-family: var(--font);
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    cursor: pointer;
+    transition: filter 0.14s ease;
+}
+
+.sales-page.sdx .sdx-codebtn:hover { filter: brightness(1.12); }
+
+.sales-page.sdx .sales-daily-card-value {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-family: var(--font);
+}
+
+.sales-page.sdx .sales-daily-card-value span {
+    font-size: var(--fs-lg);
+    font-weight: 600;
+    color: #101426;
+    font-variant-numeric: tabular-nums;
+}
+
+.sales-page.sdx .sales-daily-card-value small {
+    font-size: var(--fs-2xs);
+    font-weight: 400;
+    color: #9aa3b5;
+}
+
+.sales-page.sdx .sales-daily-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    font-size: var(--fs-xs);
+    color: #7a8398;
+}
+
+.sales-page.sdx .sales-daily-meta-row strong { color: #3c4357; font-weight: 600; }
+
+/* ---------- Status pills (Audit) ----------------------------------- */
+
+.sales-page.sdx .sales-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border: 0;
+    border-radius: 999px;
+    font-family: var(--font);
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.sales-page.sdx .sales-status-pill.is-active   { color: #be123c; background: rgba(225, 29, 72, 0.12); }
+.sales-page.sdx .sales-status-pill.is-resolved { color: #047857; background: rgba(5, 150, 105, 0.12); }
+.sales-page.sdx .sales-status-pill.is-reviewed { color: #4f46e5; background: rgba(99, 102, 241, 0.12); }
+
+.sales-page.sdx .sales-status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    display: inline-block;
+    background: currentColor;
+    flex: 0 0 auto;
+}
+
+.sales-page.sdx .sales-status-dot.is-active   { background: #e11d48; }
+.sales-page.sdx .sales-status-dot.is-resolved { background: #059669; }
+.sales-page.sdx .sales-status-dot.is-reviewed { background: #6366f1; }
+
+/* ---------- Audit table (kept <table> markup) ----------------------- */
+
+.sdx .sdx-tablewrap {
+    overflow-x: auto;
+    min-width: 0;
+}
+
+.sdx .sdx-tablewrap.is-busy { opacity: 0.55; pointer-events: none; }
+
+/* NOTE: globals.css ships gold-tinted `.sales-page .data-table …`
+   zebra/hover rules at (0,3,3) — every selector below is keyed on
+   `.sales-page.sdx` (and carries the tr element) so it strictly
+   out-ranks them without !important. */
+
+.sales-page.sdx .data-table {
+    width: 100%;
+    min-width: 880px;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-family: var(--font);
+}
+
+.sales-page.sdx .data-table thead th {
+    padding: 4px 10px 7px;
+    border: 0;
+    background: none;
+    text-align: left;
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: #8a93a8;
+}
+
+.sales-page.sdx .data-table thead th.num { text-align: right; }
+
+.sales-page.sdx .data-table tbody tr td {
+    padding: 9px 10px;
+    border: 0;
+    background: none;
+    vertical-align: middle;
+    font-size: var(--fs-sm);
+    font-weight: 400;
+    color: #3c4357;
+}
+
+.sales-page.sdx .data-table tbody tr td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.sales-page.sdx .data-table tbody tr td strong { color: #101426; font-weight: 600; }
+
+.sales-page.sdx .data-table tbody tr.sdx-mainrow:nth-of-type(even) td { background: rgba(99, 102, 241, 0.035); }
+.sales-page.sdx .data-table tbody tr.sdx-mainrow:hover td { background: rgba(99, 102, 241, 0.07); }
+.sales-page.sdx .data-table tbody tr.sdx-mainrow td:first-child { border-radius: 10px 0 0 10px; }
+.sales-page.sdx .data-table tbody tr.sdx-mainrow td:last-child { border-radius: 0 10px 10px 0; }
+
+.sales-page.sdx .data-table .sdx-old { color: #be123c; font-weight: 600; }
+.sales-page.sdx .data-table .sdx-new { color: #047857; font-weight: 600; }
+.sales-page.sdx .data-table .sdx-arrow { color: #9aa3b5; }
+
+/* expanded note / detail rows */
+.sales-page.sdx .data-table tbody tr.sdx-noterow td { background: rgba(99, 102, 241, 0.05); border-radius: 10px; }
+.sales-page.sdx .data-table tbody tr.sdx-detailrow td { background: #fbfcfe; border-radius: 10px; }
+
+/* globals.css pins first-column backgrounds with !important under
+   720px (sticky-column treatment) — neutralise inside .sdx only */
+@media (max-width: 720px) {
+    .sales-page.sdx .data-table thead th:first-child,
+    .sales-page.sdx .data-table tbody td:first-child {
+        background: transparent !important;
+    }
+    .sales-page.sdx .data-table tbody tr.sdx-mainrow:nth-of-type(even) td:first-child {
+        background: rgba(99, 102, 241, 0.035) !important;
+    }
+}
+
+.sdx .sdx-noteform {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 6px 2px;
+    font-size: var(--fs-xs);
+    color: #3c4357;
+}
+
+.sdx .sdx-noteform input {
+    flex: 1;
+    min-width: 220px;
+    height: 36px;
+    padding: 0 11px;
+    border: 1px solid rgba(18, 28, 60, 0.12);
+    border-radius: 9px;
+    background: #ffffff;
+    font-family: var(--font);
+    font-size: var(--fs-xs);
+    color: #101426;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.sdx .sdx-noteform input:focus {
+    border-color: #6366f1;
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
+}
+
+.sdx .sdx-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px 2px;
+    font-size: var(--fs-xs);
+    color: #3c4357;
+}
+
+.sdx .sdx-detail strong { color: #101426; font-weight: 600; }
+
+/* timeline inside detail rows — keep rso-audit-* markup, calm it down */
+.sdx .rso-audit-step-index {
+    background: rgba(99, 102, 241, 0.10);
+    color: #4f46e5;
+    font-family: var(--font);
+    font-weight: 600;
+}
+
+.sdx .rso-audit-change .is-old { color: #be123c; background: rgba(225, 29, 72, 0.10); }
+.sdx .rso-audit-change .is-new { color: #047857; background: rgba(5, 150, 105, 0.10); }
+
+/* ---------- Small buttons (audit actions) --------------------------- */
+
+.sdx .sdx-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border: 1px solid rgba(18, 28, 60, 0.12);
+    border-radius: 8px;
+    background: #ffffff;
+    color: #3c4357;
+    font-family: var(--font);
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.sdx .sdx-btn:hover:not(:disabled) { border-color: rgba(99, 102, 241, 0.40); color: #4f46e5; }
+.sdx .sdx-btn:disabled { opacity: 0.55; cursor: default; }
+
+.sdx .sdx-btn--ok {
+    border: 0;
+    background: linear-gradient(135deg, #059669, #34d399);
+    color: #ffffff;
+}
+
+.sdx .sdx-btn--ok:hover:not(:disabled) { color: #ffffff; filter: brightness(1.07); }
+
+.sdx .sdx-btnrow {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+/* ---------- Responsive ---------------------------------------------- */
+
+@media (max-width: 1100px) {
+    .sdx .data-table .hide-md { display: none; }
+}
+
+@media (max-width: 760px) {
+    .sdx .data-table .hide-sm { display: none; }
+    .sdx .data-table { min-width: 640px; }
+    .sdx .sdx-tools { width: 100%; }
+}
+
+/* ── RSO standard: emp-code chip + clean name in audit cells ── */
+.sdx .sdx-rso {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.sdx .sdx-rso__emp {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 30px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #0ea5e9, #6366f1);
+    color: #ffffff;
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ── RSO standard: emp-code chip + clean name in the topbar title ── */
+.topbar-page-title .srd-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.topbar-page-title .srd-title__emp {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 38px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #0ea5e9, #6366f1);
+    color: #ffffff;
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ── RSO standard: emp-code chip (sky→indigo) on entity rows ── */
+.sdx .sales-daily-row.is-rso .sales-daily-row__code {
+    background: linear-gradient(135deg, #0ea5e9, #6366f1);
+    border: 0;
+    color: #ffffff;
+    min-width: 38px;
+    text-align: center;
+    letter-spacing: 0.08em;
+}

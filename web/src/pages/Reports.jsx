@@ -1,17 +1,44 @@
+/* Reports Console — on-demand legacy report runner.
+ *
+ * Catalog chips (sov-chip row) switch the active report; the active
+ * report shows as a dbx-link-style identity tile above the run
+ * controls. All run mechanics kept 1:1: AbortController cancel,
+ * elapsed timer, cached refresh (`fresh: 1`), FY-optional dates,
+ * pre-matured instalment number, client-side result pagination.
+ *
+ * ONE BrandLoader, gated on catalogReady (the catalog request has
+ * settled) — never a blank chip strip while the list loads.
+ *
+ * Styles: styles/payments-pages.css (.pmx) + global .sov-* primitives.
+ */
+
 import { useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 
 import { reportsApi, runReport } from '../api/reports.js';
+import { usePageHeaderSet } from '../context/PageHeaderContext.jsx';
+import { BrandLoader, AppButton, Pager, SectionCard as Section } from '../components/shared/index.js';
 import {
-    IconPlay, IconStop, IconRefresh, IconRotate,
+    IconBox, IconCard, IconCoins, IconFile, IconPlay, IconRefresh, IconReports,
+    IconRotate, IconStop, IconTags, IconUserCheck, IconUsers,
 } from '../components/ui/Icons.jsx';
-import { Pagination } from '../components/ui/Pagination.jsx';
-import { DateDisplayField } from '../components/ui/DateDisplayField.jsx';
 import { cleanUiText, getApiErrorMessage } from '../utils/errorText.js';
-import { prettyDate } from '../utils/numberFormat.js';
+import { fullN, prettyDate } from '../utils/numberFormat.js';
+import '../styles/payments-pages.css';
 
 const todayYMD = () => new Date().toISOString().slice(0, 10);
 const PAGE_SIZE = 20;
+
+/* Existing icons only (reuse mandate) — one identity per report. */
+const REPORT_ICONS = {
+    'stock-all-branches':           IconBox,
+    'payment-wise-collection':      IconCard,
+    'rso-daily-performance':        IconUsers,
+    'tag-wise-sale-details-ho':     IconTags,
+    'sale-summary-prev-fy':         IconReports,
+    'new-customer-create-datewise': IconUserCheck,
+    'rso-wise-new-prematured':      IconCoins,
+};
 
 const fmtCellValue = (v) => {
     if (v === null || v === undefined) return '-';
@@ -40,8 +67,35 @@ const fmtElapsed = (ms) => {
     return `${Math.floor(s / 60)}m ${s % 60}s`;
 };
 
+const RowsSelect = ({ value, onChange, options = [20, 50, 100] }) => (
+    <select
+        className="sov-date"
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        aria-label="Rows per page"
+    >
+        {options.map((n) => <option key={n} value={n}>{n} / page</option>)}
+    </select>
+);
+
+const RunSkeleton = () => (
+    <div className="pmx-skel" aria-hidden>
+        <span className="sk-cell" /><span className="sk-cell" /><span className="sk-cell" />
+        <span className="sk-cell" /><span className="sk-cell" /><span className="sk-cell" />
+    </div>
+);
+
 export const Reports = () => {
+    usePageHeaderSet({
+        label: 'Reports',
+        title: 'Reports Console',
+        tag: 'Choose a report and date range, then run live business results when you need them.',
+    });
+
     const [catalog, setCatalog]     = useState([]);
+    /* True once the catalog request settles — gates the ONE Brand loader so
+       the page never sits blank (empty chip strip) while the list loads. */
+    const [catalogReady, setCatalogReady] = useState(false);
     const [activeKey, setActiveKey] = useState(null);
     const [from, setFrom]           = useState('');
     const [to,   setTo]             = useState('');
@@ -62,7 +116,8 @@ export const Reports = () => {
                 setCatalog(d.reports || []);
                 if (d.reports?.length) setActiveKey(d.reports[0].key);
             })
-            .catch((err) => toast.error(getApiErrorMessage(err, 'Could not load reports.')));
+            .catch((err) => toast.error(getApiErrorMessage(err, 'Could not load reports.')))
+            .finally(() => setCatalogReady(true));
     }, []);
 
     const active = useMemo(
@@ -160,203 +215,235 @@ export const Reports = () => {
     const onCancel = () => abortRef.current?.abort();
     const clearDates = () => { setFrom(''); setTo(''); };
 
+    const ActiveIcon = (active && REPORT_ICONS[active.key]) || IconFile;
+    const pages = result ? Math.max(1, Math.ceil(result.rowCount / perPage)) : 1;
+    const numericCols = useMemo(() => {
+        if (!result?.columns) return {};
+        const map = {};
+        for (const c of result.columns) map[c] = isNumericColumn(result.rows || [], c);
+        return map;
+    }, [result]);
+
     return (
-        <div className="page reports-page">
-                <section className="greet rise d1">
-                    <div className="label">Reports - Business Console</div>
-                    <h1 className="name">Reports Console</h1>
-                    <p className="tag">Choose a report and date range, then run live business results when you need them.</p>
-                </section>
+        <div className="page pmx pmx--reports">
+            {/* ONE Brand loader while the catalog loads — never a blank
+               chip strip. */}
+            {!catalogReady ? (
+                <BrandLoader label="Loading reports…" className="sov-pageloader" />
+            ) : (
+            <>
+            {catalog.length === 0 && (
+                <div className="sov-empty">No reports available for your role.</div>
+            )}
 
-                {/* Tab strip - horizontally scrollable on mobile */}
-                <nav className="tab-strip rise d2" role="tablist">
-                    {catalog.map((r) => (
-                        <button
-                            key={r.key}
-                            role="tab"
-                            aria-selected={r.key === activeKey}
-                            className={`tab ${r.key === activeKey ? 'is-active' : ''}`}
-                            onClick={() => { setActiveKey(r.key); setResult(null); setError(null); }}
-                        >
-                            {r.name}
-                        </button>
-                    ))}
-                </nav>
+            {/* Catalog — sov-chip row (was the old tab strip) */}
+            {catalog.length > 0 && (
+                <div className="sov-toolbar" role="tablist" aria-label="Report catalog">
+                    <div className="sov-toolbar__presets">
+                        {catalog.map((r) => (
+                            <button
+                                key={r.key}
+                                type="button"
+                                role="tab"
+                                aria-selected={r.key === activeKey}
+                                className={`sov-chip ${r.key === activeKey ? 'is-on' : ''}`}
+                                onClick={() => { setActiveKey(r.key); setResult(null); setError(null); }}
+                            >
+                                {r.name}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            )}
 
-                {active && (
-                    <section className="panel rise d3" style={{ marginTop: 18 }}>
-                        <div className="report-head">
-                            <div>
-                                <h3>{active.name}</h3>
-                                <p>{active.desc}</p>
-                            </div>
-                            <div className="report-controls">
-                                {active.needsDates && (
-                                    <>
-                                        <DateDisplayField label="From" value={from} onChange={setFrom} disabled={busy} />
-                                        <DateDisplayField label="To" value={to} onChange={setTo} disabled={busy} />
-                                    </>
-                                )}
-                                {active.needsPrematuredInstNo && (
-                                    <label className="date-field num-field">
-                                        <span>Pre-matured inst. no.</span>
+            {active && (
+                <Section
+                    id="pmx-report-runner"
+                    title="Run Report"
+                    sub={`${fullN(catalog.length)} reports in catalog`}
+                    right={!busy ? (
+                        <AppButton variant="primary" size="sm" onClick={() => onRun()} icon={<IconPlay size={13} />}>
+                            Run report
+                        </AppButton>
+                    ) : (
+                        <AppButton variant="secondary" size="sm" onClick={onCancel} icon={<IconStop size={13} />}>
+                            Cancel
+                        </AppButton>
+                    )}
+                >
+                    {/* Active report identity — dbx-link-style tile */}
+                    <div className="pmx-rpt">
+                        <span className="pmx-rpt__icon" aria-hidden><ActiveIcon size={17} /></span>
+                        <span className="pmx-rpt__body">
+                            <span className="pmx-rpt__name">{active.name}</span>
+                            <span className="pmx-rpt__desc">{active.desc}</span>
+                        </span>
+                    </div>
+
+                    {/* Run controls — 36px rhythm */}
+                    {(active.needsDates || active.needsPrematuredInstNo || active.cached) && (
+                        <div className="pmx-runbar">
+                            {active.needsDates && (
+                                <>
+                                    <div className="pmx-field">
+                                        <label htmlFor="pmx-rpt-from">From</label>
                                         <input
-                                            type="number"
-                                            min={1}
-                                            step={1}
-                                            value={instNo}
+                                            id="pmx-rpt-from"
+                                            type="date" className="sov-date" value={from}
                                             disabled={busy}
-                                            onChange={(e) => {
-                                                const v = e.target.value;
-                                                setInstNo(v === '' ? '' : Math.max(1, parseInt(v, 10) || 1));
-                                            }}
-                                            aria-label="Pre-matured instalment number"
+                                            onChange={(e) => setFrom(e.target.value)}
                                         />
-                                    </label>
-                                )}
-                                {active.cached && !busy && (
-                                    <button className="btn btn-ghost"
-                                            onClick={() => onRun({ fresh: true })}
-                                            style={{ padding: '10px 16px', fontSize: 11 }}>
-                                        <IconRefresh size={13}/> Refresh
-                                    </button>
-                                )}
-                                {!busy ? (
-                                    <button className="btn btn-primary"
-                                            onClick={() => onRun()}
-                                            style={{ padding: '12px 22px', fontSize: 12 }}>
-                                        <IconPlay /> Run report
-                                    </button>
-                                ) : (
-                                    <button className="btn btn-ghost"
-                                            onClick={onCancel}
-                                            style={{ padding: '12px 22px', fontSize: 12 }}>
-                                        <IconStop /> Cancel
-                                    </button>
-                                )}
+                                    </div>
+                                    <div className="pmx-field">
+                                        <label htmlFor="pmx-rpt-to">To</label>
+                                        <input
+                                            id="pmx-rpt-to"
+                                            type="date" className="sov-date" value={to}
+                                            disabled={busy}
+                                            onChange={(e) => setTo(e.target.value)}
+                                        />
+                                    </div>
+                                </>
+                            )}
+                            {active.needsPrematuredInstNo && (
+                                <div className="pmx-field">
+                                    <label htmlFor="pmx-rpt-inst">Pre-matured inst. no.</label>
+                                    <input
+                                        id="pmx-rpt-inst"
+                                        type="number"
+                                        className="sov-date pmx-numinput"
+                                        min={1}
+                                        step={1}
+                                        value={instNo}
+                                        disabled={busy}
+                                        onChange={(e) => {
+                                            const v = e.target.value;
+                                            setInstNo(v === '' ? '' : Math.max(1, parseInt(v, 10) || 1));
+                                        }}
+                                        aria-label="Pre-matured instalment number"
+                                    />
+                                </div>
+                            )}
+                            {active.cached && !busy && (
+                                <div className="pmx-runbar__actions">
+                                    <AppButton variant="ghost" size="sm" onClick={() => onRun({ fresh: true })} icon={<IconRefresh size={13} />}>
+                                        Refresh
+                                    </AppButton>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {active.datesOptional && !busy && (
+                        <div className="pmx-hint">
+                            <span>
+                                <strong>Tip:</strong> Leave both dates empty to use the <b>current financial year</b>.
+                                To view a specific financial year, enter any date from that year.
+                            </span>
+                            {(from || to) && (
+                                <button type="button" onClick={clearDates}>
+                                    Clear - use current FY
+                                </button>
+                            )}
+                        </div>
+                    )}
+
+                    {/* Running state with elapsed timer + skeleton */}
+                    {busy && (
+                        <div className="pmx-running">
+                            <div className="pmx-running__head">
+                                <span className="pmx-spinner" aria-hidden />
+                                <div>
+                                    <div className="pmx-running__title">Preparing report...</div>
+                                    <div className="pmx-running__sub">
+                                        Large reports can take a minute or more. Please keep this page open.
+                                    </div>
+                                </div>
+                                <span className="pmx-elapsed">{fmtElapsed(elapsed)}</span>
+                            </div>
+                            <RunSkeleton />
+                        </div>
+                    )}
+
+                    {/* Error */}
+                    {error && !busy && (
+                        <div className="pmx-errblock" role="alert">
+                            <div className="pmx-errblock__head">
+                                <span className="pmx-errblock__title">{error.message}</span>
+                                {error.status && <span className="pmx-pill pmx-pill--rose">HTTP {error.status}</span>}
+                                {error.code && <span className="pmx-pill pmx-pill--muted">{error.code}</span>}
+                            </div>
+                            {error.detail && <pre>{error.detail}</pre>}
+                            <div>
+                                <AppButton variant="secondary" size="sm" onClick={() => onRun()} icon={<IconRotate size={13} />}>
+                                    Retry
+                                </AppButton>
                             </div>
                         </div>
+                    )}
 
-                        {active.datesOptional && !busy && (
-                            <div className="fy-hint">
-                                <span>
-                                    <strong>Tip:</strong> Leave both dates empty to use the <b>current financial year</b>.
-                                    To view a specific financial year, enter any date from that year.
+                    {/* Result meta */}
+                    {result && !busy && (
+                        <div className="pmx-runmeta">
+                            <span><strong>{fullN(result.rowCount)}</strong> rows</span>
+                            <span>Report <strong>{fullN(result.executionMs)}</strong> ms</span>
+                            <span>Total <strong>{fullN(result._totalMs)}</strong> ms</span>
+                            {result.cached && (
+                                <span className="pmx-pill pmx-pill--indigo">
+                                    cached · {Math.round(result.cacheAgeMs / 1000)}s old
                                 </span>
-                                {(from || to) && (
-                                    <button type="button" className="btn-text" onClick={clearDates}>
-                                        Clear - use current FY
-                                    </button>
-                                )}
-                            </div>
-                        )}
+                            )}
+                        </div>
+                    )}
 
-                        {/* Running state with elapsed timer + skeleton */}
-                        {busy && (
-                            <div className="running-card">
-                                <div className="running-head">
-                                    <div className="spinner" aria-hidden />
-                                    <div>
-                                        <div className="running-title">Preparing report...</div>
-                                        <div className="running-sub">
-                                            Large reports can take a minute or more. Please keep this page open.
-                                        </div>
-                                    </div>
-                                    <div className="elapsed">{fmtElapsed(elapsed)}</div>
-                                </div>
-                                <Skeleton />
-                            </div>
-                        )}
-
-                        {/* Error */}
-                        {error && !busy && (
-                            <div className="error-block">
-                                <div className="err-head">
-                                    <span className="err-title">{error.message}</span>
-                                    {error.status && <span className="err-pill">HTTP {error.status}</span>}
-                                    {error.code && <span className="err-pill">{error.code}</span>}
-                                </div>
-                                {error.detail && <pre className="err-detail">{error.detail}</pre>}
-                                <div className="err-foot">
-                                    <button className="btn btn-ghost" onClick={() => onRun()}
-                                            style={{ padding: '8px 16px', fontSize: 11 }}>
-                                        <IconRotate size={13}/> Retry
-                                    </button>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Result meta */}
-                        {result && !busy && (
-                            <div className="result-meta">
-                                <span><strong>{result.rowCount}</strong> rows</span>
-                                <span>Report&nbsp;{result.executionMs}&nbsp;ms</span>
-                                <span>Total&nbsp;{result._totalMs}&nbsp;ms</span>
-                                {result.cached && <span className="meta-pill">cached - {Math.round(result.cacheAgeMs/1000)}s old</span>}
-                            </div>
-                        )}
-
-                        {/* Table */}
-                        {result && !busy && result.rowCount > 0 && (
-                            <>
-                                <div className="table-wrap result-fade">
-                                    <table className="data-table">
-                                        <thead>
-                                            <tr>
+                    {/* Result table — inner scroll, sticky header */}
+                    {result && !busy && result.rowCount > 0 && (
+                        <>
+                            <div className="pmx-rawwrap">
+                                <table className="pmx-rawtable">
+                                    <thead>
+                                        <tr>
+                                            {result.columns.map((c) => (
+                                                <th key={c} className={numericCols[c] ? 'num' : ''}>{c}</th>
+                                            ))}
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {pagedRows.map((row, i) => (
+                                            <tr key={i}>
                                                 {result.columns.map((c) => (
-                                                    <th key={c} className={isNumericColumn(result.rows, c) ? 'num' : ''}>{c}</th>
+                                                    <td key={c} className={numericCols[c] ? 'num' : ''}>
+                                                        {fmtCellValue(row[c])}
+                                                    </td>
                                                 ))}
                                             </tr>
-                                        </thead>
-                                        <tbody>
-                                            {pagedRows.map((row, i) => (
-                                                <tr key={i}>
-                                                    {result.columns.map((c) => (
-                                                        <td key={c} className={isNumericColumn(result.rows, c) ? 'num' : ''}>
-                                                            {fmtCellValue(row[c])}
-                                                        </td>
-                                                    ))}
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
-                                <Pagination
-                                    page={page}
-                                    pages={Math.max(1, Math.ceil(result.rowCount / perPage))}
-                                    total={result.rowCount}
-                                    perPage={perPage}
-                                    onPage={setPage}
-                                    onPerPage={(v) => { setPage(1); setPerPage(v); }}
-                                />
-                            </>
-                        )}
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div className="pmx-tablefoot">
+                                <span className="pmx-tablefoot__count">
+                                    Showing {fullN((page - 1) * perPage + 1)}–{fullN(Math.min(page * perPage, result.rowCount))} of {fullN(result.rowCount)}
+                                </span>
+                                <Pager page={page} pages={pages} onPage={setPage} />
+                                <RowsSelect value={perPage} onChange={(v) => { setPage(1); setPerPage(v); }} />
+                            </div>
+                        </>
+                    )}
 
-                        {result && !busy && result.rowCount === 0 && (
-                            <div className="empty">No rows for this selection.</div>
-                        )}
+                    {result && !busy && result.rowCount === 0 && (
+                        <div className="sov-empty">No rows for this selection.</div>
+                    )}
 
-                        {!result && !busy && !error && (
-                            <div className="empty">Click <b>Run report</b> to load data.</div>
-                        )}
-                    </section>
-                )}
+                    {!result && !busy && !error && (
+                        <div className="sov-empty">Click <b>Run report</b> to load data.</div>
+                    )}
+                </Section>
+            )}
+            </>
+            )}
         </div>
     );
 };
-
-const Skeleton = () => (
-    <div className="skeleton">
-        {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="sk-row">
-                <div className="sk-cell sk-cell-w1" />
-                <div className="sk-cell sk-cell-w2" />
-                <div className="sk-cell sk-cell-w3" />
-                <div className="sk-cell sk-cell-w2" />
-                <div className="sk-cell sk-cell-w1" />
-            </div>
-        ))}
-    </div>
-);
 
 export default Reports;

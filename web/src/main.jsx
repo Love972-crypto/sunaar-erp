@@ -10,6 +10,9 @@ import './styles/globals.css';
 import './styles/responsive-system.css';
 import './components/shared/shared.css';
 import './styles/daily-ledger.css';
+import './styles/auth.css';
+import './styles/shell.css';
+import './styles/sales-overview.css';
 
 ReactDOM.createRoot(document.getElementById('root')).render(
     <React.StrictMode>

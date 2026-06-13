@@ -52,6 +52,10 @@ router.post('/rso-status',      allowSet, ctrl.setRsoActive);      // mark an RS
 /* incentive config (Phase 2) — VIEW for set-roles; EDIT admin-only */
 router.get ('/incentive', allowView,  ctrl.getIncentive);
 router.put ('/incentive', allowAdmin, ctrl.saveIncentive);
+
+/* staff incentive config — SM / FM / Other Staff (Sale/Diamond/Antique/Kitty slabs) */
+router.get ('/staff-incentive', allowView,  ctrl.getStaffIncentive);
+router.put ('/staff-incentive', allowAdmin, ctrl.saveStaffIncentive);
 router.get ('/incentive-payout',  allowView,  ctrl.getIncentivePayout);
 router.post('/incentive-finalize', allowAdmin, ctrl.finalizeIncentive);   // snapshot the month's payout
 router.get ('/incentive/special-template', allowSet,  ctrl.incentiveSpecialTemplate);

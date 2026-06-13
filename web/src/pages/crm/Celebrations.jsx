@@ -1,0 +1,638 @@
+/* Celebrations — birthday & anniversary wishing register (v2, combined).
+ *
+ * ONE list (no birthday/anniversary toggle): each row is a customer's
+ * celebration DAY. If a customer's birthday AND anniversary fall on the same
+ * day they appear together → one call to wish both. CRM staff tap-to-call,
+ * set the call status, correct a wrong date (override + exportable to fix the
+ * source), and upload a celebration photo (PostgreSQL BYTEA).
+ *
+ * Access: all staff — RSO sees own customers, manager own branch, admin all
+ * (enforced server-side). Reuses the .crx shared pieces. Styles: crm-pages.css.
+ */
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import toast from 'react-hot-toast';
+
+import { celebrationsApi } from '../../api/celebrations.js';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
+import { getApiErrorMessage } from '../../utils/errorText.js';
+import { toCsv, downloadCsv } from '../../utils/csv.js';
+import {
+    BrandLoader, SectionCard as Section, Pager, AppSearchBar, AppButton,
+} from '../../components/shared/index.js';
+import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
+import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
+import {
+    IconCake, IconHeart, IconPhone, IconImage, IconUpload, IconCheck, IconX,
+    IconCheckCircle, IconRefresh, IconEdit, IconDownload,
+} from '../../components/ui/Icons.jsx';
+import {
+    CrmKpiCard, CrmErrorBanner, CrmEmptyState, CrmBars, RsoCell, TONES, todayYMD, fmtN, safePct,
+} from './components/CrmShared.jsx';
+import '../../styles/crm-pages.css';
+
+const PER_PAGE = 50;
+
+const firstOfMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`; };
+const lastOfMonth  = () => {
+    const d = new Date(); const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(last).padStart(2, '0')}`;
+};
+
+const STATUS_OPTS = [
+    { value: 'pending',      label: 'Pending' },
+    { value: 'wished',       label: 'Wished' },
+    { value: 'no_answer',    label: 'No answer' },
+    { value: 'wrong_number', label: 'Wrong number' },
+    { value: 'wrong_date',   label: 'Wrong DOB/DOA' },
+    { value: 'skip',         label: 'Skip' },
+];
+
+const ageText = (o) =>
+    (o.turning > 0 && o.turning < 130)
+        ? (o.type === 'anniversary' ? `${o.turning} yr` : `turns ${o.turning}`)
+        : (o.type === 'anniversary' ? 'Anniv' : 'B’day');
+
+/* Auth-scoped photo → object URL; revoked on unmount. */
+function CelebPhoto({ id, className, onClick, alt = 'Celebration photo' }) {
+    const [url, setUrl] = useState(null);
+    useEffect(() => {
+        let alive = true; let made = null;
+        celebrationsApi.photoObjectUrl(id)
+            .then((u) => { if (alive) { setUrl(u); made = u; } else URL.revokeObjectURL(u); })
+            .catch(() => {});
+        return () => { alive = false; if (made) URL.revokeObjectURL(made); };
+    }, [id]);
+    if (!url) return <span className={`celeb-thumb celeb-thumb--loading ${className || ''}`} aria-hidden />;
+    return <img src={url} alt={alt} className={`celeb-thumb ${className || ''}`} onClick={onClick} />;
+}
+
+export default function Celebrations() {
+    usePageHeaderSet({
+        label: 'CRM',
+        title: 'Celebrations',
+        tag: 'Birthdays & anniversaries — call to wish, track, and celebrate.',
+    });
+    useAuth(); // staff-only via the route; data scoped server-side
+
+    const [sp, setSp] = useSearchParams();
+    const [from, setFrom] = useState(sp.get('from') || todayYMD());
+    const [to,   setTo]   = useState(sp.get('to')   || todayYMD());
+    const [q, setQ] = useState(sp.get('q') || '');
+    const [qDeb, setQDeb] = useState(q.trim());
+    const [branchId, setBranchId] = useState(sp.get('branchId') || '');
+    const [page, setPage] = useState(Number(sp.get('page')) || 1);
+
+    const [data, setData] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const [err, setErr] = useState(null);
+    const [seenShops, setSeenShops] = useState({});
+    const [issues, setIssues] = useState(null);   // wrong/corrected-date analysis (all-time)
+
+    useEffect(() => { const id = setTimeout(() => setQDeb(q.trim()), 300); return () => clearTimeout(id); }, [q]);
+    useEffect(() => { setPage(1); }, [from, to, qDeb, branchId]);
+
+    useEffect(() => {
+        const next = new URLSearchParams(sp);
+        next.set('from', from); next.set('to', to);
+        if (qDeb) next.set('q', qDeb); else next.delete('q');
+        if (branchId) next.set('branchId', branchId); else next.delete('branchId');
+        next.set('page', String(page));
+        setSp(next, { replace: true });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [from, to, qDeb, branchId, page]);
+
+    const load = async () => {
+        setBusy(true); setErr(null);
+        try {
+            const d = await celebrationsApi.list({ from, to, branchId, q: qDeb, page, perPage: PER_PAGE });
+            setData(d);
+            if (!branchId) {
+                setSeenShops((prev) => {
+                    const nextShops = { ...prev };
+                    for (const r of d.rows || []) if (r.branch_id && r.showroom_code) nextShops[r.branch_id] = r.showroom_code;
+                    return nextShops;
+                });
+            }
+        } catch (e) {
+            const m = getApiErrorMessage(e, 'Could not load celebrations.');
+            setErr(m); toast.error(m);
+        } finally { setBusy(false); }
+    };
+    useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [from, to, qDeb, branchId, page]);
+
+    const loadIssues = () => celebrationsApi.issues().then(setIssues).catch(() => {});
+    useEffect(() => { loadIssues(); }, []);
+
+    const rows  = data?.rows || [];
+    const total = Number(data?.total) || 0;
+    const kpis  = data?.kpis || { total: 0, wished: 0, celebrated: 0, pending: 0 };
+    const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
+
+    const preset = (from === todayYMD() && to === todayYMD()) ? 'today'
+        : (from === firstOfMonth() && to === lastOfMonth()) ? 'month' : 'custom';
+
+    const shopOptions = useMemo(() => ([
+        { value: '', label: 'All showrooms' },
+        ...Object.entries(seenShops)
+            .sort((a, b) => String(a[1]).localeCompare(String(b[1])))
+            .map(([id, code]) => ({ value: id, label: code })),
+    ]), [seenShops]);
+
+    /* ── Wrong / corrected DOB-DOA analysis (showroom + RSO) ── */
+    const issueShopBars = useMemo(() => {
+        const list = issues?.byShowroom || [];
+        const sum = list.reduce((a, s) => a + (s.total || 0), 0);
+        return list.map((s) => ({
+            key: s.branch_id, label: s.showroom_code, value: fmtN(s.total),
+            pct: safePct(s.total, sum), tone: TONES.rose,
+            meta: `${s.flagged} flagged · ${s.corrected} fixed`,
+            title: `${s.showroom_code}: ${s.total} wrong/corrected dates`,
+        }));
+    }, [issues]);
+    const issueRsoBars = useMemo(() => {
+        const list = issues?.byRso || [];
+        const sum = list.reduce((a, r) => a + (r.total || 0), 0);
+        return list.map((r) => ({
+            key: r.rso_emp_code || 'none',
+            label: r.rso_name ? `${r.rso_name}${r.rso_emp_code ? ` (${r.rso_emp_code})` : ''}` : 'Unassigned',
+            value: fmtN(r.total), pct: safePct(r.total, sum), tone: TONES.amber,
+            meta: `${r.flagged} flagged · ${r.corrected} fixed`,
+        }));
+    }, [issues]);
+
+    const exportIssues = () => {
+        if (!issues?.rows?.length) return;
+        const flat = (r) => ({
+            showroom: r.showroom_code, cust_id: r.customer_id, name: r.customer_name, mobile: r.mobile,
+            rso_emp: r.rso_emp_code, rso_name: r.rso_name,
+            issue: [r.flagged ? 'Flagged wrong' : null, r.corrected ? 'Corrected' : null].filter(Boolean).join(' + '),
+            birthday: r.birthday_corrected || r.birthday_sp || '',
+            birthday_original: r.birthday_corrected ? (r.birthday_sp || '') : '',
+            anniversary: r.anniversary_corrected || r.anniversary_sp || '',
+            anniversary_original: r.anniversary_corrected ? (r.anniversary_sp || '') : '',
+        });
+        const cols = [
+            { key: 'showroom', label: 'Showroom' }, { key: 'cust_id', label: 'Cust ID' },
+            { key: 'name', label: 'Name' }, { key: 'mobile', label: 'Mobile' },
+            { key: 'rso_emp', label: 'RSO Emp Code' }, { key: 'rso_name', label: 'RSO Name' },
+            { key: 'issue', label: 'Issue' },
+            { key: 'birthday', label: 'Birthday' }, { key: 'birthday_original', label: 'Birthday Original (server)' },
+            { key: 'anniversary', label: 'Anniversary' }, { key: 'anniversary_original', label: 'Anniversary Original (server)' },
+        ];
+        downloadCsv('celebration-date-issues.csv', toCsv(issues.rows.map(flat), cols));
+        toast.success(`${issues.rows.length} rows downloaded.`);
+    };
+
+    /* ── Export the whole window (incl. RSO + dates + corrections) so the
+          owner can push date fixes back to JewelDB. ── */
+    const exportCsv = async () => {
+        if (!total) return;
+        const tid = toast.loading(`Preparing ${fmtN(total)} rows…`);
+        try {
+            const all = await celebrationsApi.list({ from, to, branchId, q: qDeb, page: 1, perPage: total });
+            const flat = (r) => ({
+                showroom: r.showroom_code, cust_id: r.customer_id, name: r.customer_name, mobile: r.mobile,
+                rso_emp: r.rso_emp_code, rso_name: r.rso_name,
+                day: r.celebration_md,
+                occasions: (r.occasions || []).map((o) => (o.type === 'anniversary' ? 'Anniversary' : 'Birthday')).join(' + '),
+                birthday: r.birthday || '', anniversary: r.anniversary || '',
+                bday_corr: r.birthday_corrected ? 'YES' : '', bday_orig: r.birthday_corrected ? (r.birthday_sp || '') : '',
+                anniv_corr: r.anniversary_corrected ? 'YES' : '', anniv_orig: r.anniversary_corrected ? (r.anniversary_sp || '') : '',
+                status: r.call_status, celebrated: r.celebrated ? 'YES' : '',
+            });
+            const cols = [
+                { key: 'showroom',   label: 'Showroom' },
+                { key: 'cust_id',    label: 'Cust ID' },
+                { key: 'name',       label: 'Name' },
+                { key: 'mobile',     label: 'Mobile' },
+                { key: 'rso_emp',    label: 'RSO Emp Code' },
+                { key: 'rso_name',   label: 'RSO Name' },
+                { key: 'day',        label: 'Celebration Day' },
+                { key: 'occasions',  label: 'Occasion(s)' },
+                { key: 'birthday',   label: 'Birthday' },
+                { key: 'anniversary', label: 'Anniversary' },
+                { key: 'bday_corr',  label: 'Birthday Corrected?' },
+                { key: 'bday_orig',  label: 'Original Birthday (server)' },
+                { key: 'anniv_corr', label: 'Anniversary Corrected?' },
+                { key: 'anniv_orig', label: 'Original Anniversary (server)' },
+                { key: 'status',     label: 'Call Status' },
+                { key: 'celebrated', label: 'Celebrated' },
+            ];
+            downloadCsv(`celebrations-${from}-to-${to}.csv`, toCsv((all.rows || []).map(flat), cols));
+            toast.success(`${all.rows?.length || 0} rows downloaded.`, { id: tid });
+        } catch (e) {
+            toast.error(getApiErrorMessage(e, 'Could not prepare download.'), { id: tid });
+        }
+    };
+
+    /* ── inline call-status (optimistic + KPI refresh) ── */
+    const setStatus = async (row, call_status) => {
+        const key = `${row.branch_id}-${row.customer_id}-${row.celebration_date}`;
+        setData((d) => ({ ...d, rows: d.rows.map((r) =>
+            (`${r.branch_id}-${r.customer_id}-${r.celebration_date}` === key ? { ...r, call_status } : r)) }));
+        try {
+            await celebrationsApi.update({
+                branchId: row.branch_id, custId: row.customer_id, celebrationDate: row.celebration_date,
+                call_status, celebrated: row.celebrated, notes: row.notes ?? null,
+            });
+            load();
+            loadIssues();
+        } catch (e) { toast.error(getApiErrorMessage(e, 'Could not update status.')); load(); }
+    };
+
+    /* ── celebrate drawer ── */
+    const [celebRow, setCelebRow] = useState(null);
+    const [file, setFile] = useState(null);
+    const [preview, setPreview] = useState(null);
+    const [celChecked, setCelChecked] = useState(false);
+    const [notes, setNotes] = useState('');
+    const [saving, setSaving] = useState(false);
+    const fileRef = useRef(null);
+
+    const openCeleb = (row) => {
+        setCelebRow(row); setFile(null);
+        if (preview) URL.revokeObjectURL(preview);
+        setPreview(null); setCelChecked(!!row.celebrated); setNotes(row.notes || '');
+    };
+    const closeCeleb = () => {
+        if (saving) return;
+        if (preview) URL.revokeObjectURL(preview);
+        setCelebRow(null); setFile(null); setPreview(null);
+    };
+    const onPick = (f) => {
+        if (!f) return;
+        if (!/^image\/(jpe?g|png|webp)$/i.test(f.type) && !/\.(jpe?g|png|webp)$/i.test(f.name || '')) {
+            toast.error('Only JPG / PNG / WEBP images.'); return;
+        }
+        if (preview) URL.revokeObjectURL(preview);
+        setFile(f); setPreview(URL.createObjectURL(f)); setCelChecked(true);
+    };
+    const saveCeleb = async () => {
+        if (!celebRow) return;
+        setSaving(true);
+        try {
+            if (file) {
+                await celebrationsApi.uploadPhoto({
+                    branchId: celebRow.branch_id, custId: celebRow.customer_id,
+                    celebrationDate: celebRow.celebration_date, file,
+                });
+            }
+            await celebrationsApi.update({
+                branchId: celebRow.branch_id, custId: celebRow.customer_id, celebrationDate: celebRow.celebration_date,
+                call_status: celebRow.call_status || 'pending',
+                celebrated: celChecked || !!file,
+                notes: notes.trim() || null,
+            });
+            toast.success('Saved.');
+            closeCeleb();
+            load();
+        } catch (e) { toast.error(getApiErrorMessage(e, 'Could not save.')); }
+        finally { setSaving(false); }
+    };
+
+    /* ── edit-dates drawer (correct a wrong birthday / anniversary) ── */
+    const [editRow, setEditRow] = useState(null);
+    const [editBday, setEditBday] = useState('');
+    const [editAnniv, setEditAnniv] = useState('');
+    const [savingEdit, setSavingEdit] = useState(false);
+
+    const openEdit = (row) => { setEditRow(row); setEditBday(row.birthday || ''); setEditAnniv(row.anniversary || ''); };
+    const closeEdit = () => { if (!savingEdit) setEditRow(null); };
+    const saveEdit = async () => {
+        if (!editRow) return;
+        const changes = [];
+        if ((editBday || '') !== (editRow.birthday || '')) changes.push({ field: 'birthday', value: editBday || '' });
+        if ((editAnniv || '') !== (editRow.anniversary || '')) changes.push({ field: 'anniversary', value: editAnniv || '' });
+        if (!changes.length) { setEditRow(null); return; }
+        setSavingEdit(true);
+        try {
+            for (const ch of changes) {
+                await celebrationsApi.correctDate({ branchId: editRow.branch_id, custId: editRow.customer_id, ...ch });
+            }
+            toast.success('Date(s) corrected. Export to fix the source.');
+            setEditRow(null);
+            load();
+            loadIssues();
+        } catch (e) { toast.error(getApiErrorMessage(e, 'Could not correct date.')); }
+        finally { setSavingEdit(false); }
+    };
+
+    return (
+        <div className="page crx">
+            {/* ── Toolbar ── */}
+            <div className="sov-toolbar" role="group" aria-label="Celebrations filters">
+                <div className="sov-toolbar__presets">
+                    <button type="button" className={`sov-chip ${preset === 'today' ? 'is-on' : ''}`}
+                        onClick={() => { setFrom(todayYMD()); setTo(todayYMD()); }}>Today</button>
+                    <button type="button" className={`sov-chip ${preset === 'month' ? 'is-on' : ''}`}
+                        onClick={() => { setFrom(firstOfMonth()); setTo(lastOfMonth()); }}>This Month</button>
+                </div>
+                <div className="sov-toolbar__dates">
+                    <input type="date" className="sov-date" value={from} max={to}
+                        onChange={(e) => e.target.value && setFrom(e.target.value)} aria-label="From date" />
+                    <span className="sov-toolbar__arrow" aria-hidden>→</span>
+                    <input type="date" className="sov-date" value={to} min={from}
+                        onChange={(e) => e.target.value && setTo(e.target.value)} aria-label="To date" />
+                </div>
+                <div className="sov-toolbar__end">
+                    <AppButton variant="secondary" size="sm" onClick={exportCsv} disabled={!total}
+                               icon={<IconDownload size={13} />}>Export CSV</AppButton>
+                    <button type="button" className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
+                        onClick={load} disabled={busy} aria-label="Refresh" title="Refresh">
+                        <IconRefresh size={15} />
+                    </button>
+                </div>
+            </div>
+
+            {err && <CrmErrorBanner message={err} onRetry={load} />}
+
+            {!data ? (
+                !err && <BrandLoader label="Loading celebrations…" className="sov-pageloader" />
+            ) : (
+            <>
+                {/* ── KPIs ── */}
+                <div className="sov-kpis">
+                    <CrmKpiCard accent="indigo" icon={<IconCake size={16} />}
+                        label="To Wish" value={fmtN(kpis.total)} sub="in this window" />
+                    <CrmKpiCard accent="amber" icon={<IconPhone size={16} />}
+                        label="To Call" value={fmtN(kpis.pending)} sub="pending wishes" />
+                    <CrmKpiCard accent="emerald" icon={<IconCheck size={16} />}
+                        label="Wished" value={fmtN(kpis.wished)} sub={`${safePct(kpis.wished, kpis.total)}% done`} />
+                    <CrmKpiCard accent="violet" icon={<IconCheckCircle size={16} />}
+                        label="Celebrated" value={fmtN(kpis.celebrated)} sub="marked / photo added" />
+                </div>
+
+                {/* ── Data issues (wrong / corrected dates) — showroom + RSO ── */}
+                <Section
+                    id="celeb-issues"
+                    title="Data Issues — wrong / corrected dates"
+                    sub={issues
+                        ? `${fmtN(issues.totals.affected)} customers · ${fmtN(issues.totals.flagged)} flagged · ${fmtN(issues.totals.corrected)} corrected · all-time`
+                        : 'loading…'}
+                    defaultOpen={false}
+                    right={issues?.rows?.length ? (
+                        <AppButton variant="secondary" size="sm" onClick={exportIssues} icon={<IconDownload size={13} />}>
+                            Export issues
+                        </AppButton>
+                    ) : null}
+                >
+                    {!issues ? (
+                        <BrandLoader label="Loading…" />
+                    ) : issues.totals.affected === 0 ? (
+                        <CrmEmptyState>
+                            No wrong / corrected dates yet. Flag a wrong DOB/DOA (call status) or correct one (✎) —
+                            it shows up here, by showroom and RSO.
+                        </CrmEmptyState>
+                    ) : (
+                        <div className="celeb-issues">
+                            <div className="celeb-issues__block">
+                                <h4>Showroom-wise</h4>
+                                <CrmBars rows={issueShopBars} />
+                            </div>
+                            <div className="celeb-issues__block">
+                                <h4>RSO-wise</h4>
+                                <CrmBars rows={issueRsoBars} />
+                            </div>
+                        </div>
+                    )}
+                </Section>
+
+                {/* ── Register ── */}
+                <Section
+                    id="celeb-list"
+                    title="Celebrations"
+                    sub={`${fmtN(total)} to wish${qDeb ? ` · matching “${qDeb}”` : ''}`}
+                    defaultOpen
+                    right={
+                        <div className="crx-tools">
+                            <AppSearchBar value={q} onChange={setQ}
+                                placeholder="Search name, mobile or ID…" ariaLabel="Search customers" />
+                            {shopOptions.length > 2 && (
+                                <span className="crx-shopfilter" aria-label="Filter by showroom">
+                                    <SearchableSelect value={branchId} onChange={setBranchId}
+                                        options={shopOptions} placeholder="All showrooms" allowClear={false} />
+                                </span>
+                            )}
+                            <Pager page={page} pages={totalPages} busy={busy} onPage={setPage} />
+                        </div>
+                    }
+                >
+                    <div className={`sov-table sov-table--celebs ${busy ? 'is-busy' : ''}`} role="table" aria-label="Celebrations">
+                        <div className="sov-tr sov-tr--head" role="row">
+                            <span role="columnheader" className="hide-md">Showroom</span>
+                            <span role="columnheader">Customer</span>
+                            <span role="columnheader" className="hide-sm">RSO</span>
+                            <span role="columnheader">Occasion</span>
+                            <span role="columnheader">Call status</span>
+                            <span role="columnheader">Celebrate</span>
+                        </div>
+
+                        {rows.map((row) => (
+                            <div className="sov-tr" role="row" key={`${row.branch_id}-${row.customer_id}-${row.celebration_date}`}>
+                                <span className="hide-md" role="cell">
+                                    <span className="sov-code">{row.showroom_code || '—'}</span>
+                                </span>
+                                <span role="cell">
+                                    <span className="celeb-cust">
+                                        <span className="sov-entity__name" title={row.customer_name || ''}>
+                                            {row.customer_name || '—'}
+                                        </span>
+                                        <span className="celeb-cust__sub">
+                                            <span className="sov-code sov-code--soft">{row.customer_id}</span>
+                                            {row.mobile
+                                                ? <a className="celeb-tel" href={`tel:${row.mobile}`} title={`Call ${row.mobile}`}>
+                                                    <IconPhone size={11} />{row.mobile}
+                                                  </a>
+                                                : <span className="celeb-tel celeb-tel--none">No mobile</span>}
+                                        </span>
+                                    </span>
+                                </span>
+                                <span className="hide-sm" role="cell">
+                                    <RsoCell name={row.rso_name} empCode={row.rso_emp_code} raw={row.rso_name_raw} />
+                                </span>
+                                <span role="cell">
+                                    <span className="celeb-occ">
+                                        <span className="celeb-occ__date">{row.celebration_md}</span>
+                                        <span className="celeb-occ__badges">
+                                            {(row.occasions || []).map((o, i) => (
+                                                <span key={i} className={`celeb-badge celeb-badge--${o.type}`}
+                                                    title={`${o.type === 'anniversary' ? 'Anniversary' : 'Birthday'}: ${o.date}${o.corrected ? ' (corrected)' : ''}`}>
+                                                    {o.type === 'anniversary' ? <IconHeart size={11} /> : <IconCake size={11} />}
+                                                    {ageText(o)}
+                                                    {o.corrected && <span className="celeb-corr" title="Date corrected">•</span>}
+                                                </span>
+                                            ))}
+                                            <button type="button" className="celeb-editbtn"
+                                                onClick={() => openEdit(row)}
+                                                title="Correct birthday / anniversary" aria-label="Correct date">
+                                                <IconEdit size={12} />
+                                            </button>
+                                        </span>
+                                    </span>
+                                </span>
+                                <span role="cell">
+                                    <select className="celeb-status" data-status={row.call_status}
+                                        value={row.call_status} onChange={(e) => setStatus(row, e.target.value)}
+                                        aria-label="Call status">
+                                        {STATUS_OPTS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                                    </select>
+                                </span>
+                                <span role="cell">
+                                    <span className="celeb-cell">
+                                        {row.celebrated && row.has_photo ? (
+                                            <CelebPhoto id={row.celebration_id} onClick={() => openCeleb(row)} />
+                                        ) : row.celebrated ? (
+                                            <button type="button" className="celeb-done" onClick={() => openCeleb(row)}
+                                                title="Celebrated — add a photo">
+                                                <IconCheckCircle size={14} /> Done
+                                            </button>
+                                        ) : (
+                                            <button type="button" className="celeb-btn" onClick={() => openCeleb(row)}>
+                                                <IconImage size={13} /> Celebrate
+                                            </button>
+                                        )}
+                                    </span>
+                                </span>
+                            </div>
+                        ))}
+
+                        {!rows.length && <CrmEmptyState>No celebrations in this window.</CrmEmptyState>}
+                    </div>
+
+                    {total > 0 && (
+                        <div className="crx-pagerwrap">
+                            <Pager page={page} pages={totalPages} busy={busy} onPage={setPage} />
+                        </div>
+                    )}
+                </Section>
+            </>
+            )}
+
+            {/* ── Celebrate drawer ── */}
+            <FormDrawer
+                open={!!celebRow} title="Celebrate" sub="Mark celebrated and add a celebration photo."
+                onClose={closeCeleb} width={460}
+                footer={(
+                    <div className="entity-form-foot">
+                        <div className="entity-form-foot__actions">
+                            <AppButton variant="ghost" size="md" onClick={closeCeleb}
+                                       disabled={saving} icon={<IconX size={13} />}>Cancel</AppButton>
+                            <AppButton variant="primary" size="md" onClick={saveCeleb}
+                                       loading={saving} icon={<IconCheck size={13} />}>
+                                {saving ? 'Saving…' : 'Save'}
+                            </AppButton>
+                        </div>
+                    </div>
+                )}
+            >
+                {celebRow && (
+                    <div className="drawer-form">
+                        <div className="celeb-ctx">
+                            <div className="celeb-ctx__top">
+                                <span className="sov-code">{celebRow.showroom_code}</span>
+                                <span className="celeb-ctx__name">{celebRow.customer_name || '—'}</span>
+                            </div>
+                            <p className="celeb-ctx__meta">
+                                <span>{celebRow.celebration_md}</span>
+                                {(celebRow.occasions || []).map((o, i) => (
+                                    <span key={i} className={`celeb-badge celeb-badge--${o.type}`}>
+                                        {o.type === 'anniversary' ? <IconHeart size={11} /> : <IconCake size={11} />}{ageText(o)}
+                                    </span>
+                                ))}
+                                {celebRow.mobile && (
+                                    <a className="celeb-tel" href={`tel:${celebRow.mobile}`}>
+                                        <IconPhone size={12} />{celebRow.mobile}
+                                    </a>
+                                )}
+                            </p>
+                        </div>
+
+                        <label className="celeb-check">
+                            <input type="checkbox" checked={celChecked} onChange={(e) => setCelChecked(e.target.checked)} />
+                            Mark as celebrated
+                        </label>
+
+                        <div className="celeb-uploadwrap">
+                            {preview ? (
+                                <img src={preview} alt="Preview" className="celeb-thumb celeb-thumb--lg" />
+                            ) : celebRow.has_photo ? (
+                                <CelebPhoto id={celebRow.celebration_id} className="celeb-thumb--lg" />
+                            ) : null}
+                            <div className="celeb-drop" role="button" tabIndex={0}
+                                 onClick={() => fileRef.current?.click()}
+                                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') fileRef.current?.click(); }}>
+                                <IconUpload size={18} />
+                                {file ? file.name : (celebRow.has_photo ? 'Replace celebration photo' : 'Upload celebration photo (JPG / PNG)')}
+                            </div>
+                            <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp"
+                                   style={{ display: 'none' }}
+                                   onChange={(e) => { onPick(e.target.files?.[0]); e.target.value = ''; }} />
+                        </div>
+
+                        <label className="celeb-field">
+                            <span className="celeb-field__lbl">Notes (optional)</span>
+                            <textarea className="celeb-notes" rows={3} value={notes}
+                                      onChange={(e) => setNotes(e.target.value)}
+                                      placeholder="e.g. wished on call, gift sent, visited showroom…" />
+                        </label>
+                    </div>
+                )}
+            </FormDrawer>
+
+            {/* ── Edit-dates drawer ── */}
+            <FormDrawer
+                open={!!editRow} title="Correct dates"
+                sub="Fix a wrong birthday / anniversary. Saved as an override + exportable to fix the source."
+                onClose={closeEdit} width={440}
+                footer={(
+                    <div className="entity-form-foot">
+                        <div className="entity-form-foot__actions">
+                            <AppButton variant="ghost" size="md" onClick={closeEdit}
+                                       disabled={savingEdit} icon={<IconX size={13} />}>Cancel</AppButton>
+                            <AppButton variant="primary" size="md" onClick={saveEdit}
+                                       loading={savingEdit} icon={<IconCheck size={13} />}>
+                                {savingEdit ? 'Saving…' : 'Save'}
+                            </AppButton>
+                        </div>
+                    </div>
+                )}
+            >
+                {editRow && (
+                    <div className="drawer-form celeb-dateedit">
+                        <div className="celeb-ctx">
+                            <div className="celeb-ctx__top">
+                                <span className="sov-code">{editRow.showroom_code}</span>
+                                <span className="celeb-ctx__name">{editRow.customer_name || '—'}</span>
+                                <span className="sov-code sov-code--soft">{editRow.customer_id}</span>
+                            </div>
+                        </div>
+                        <label>
+                            Birthday
+                            <input type="date" max={todayYMD()} value={editBday}
+                                   onChange={(e) => setEditBday(e.target.value)} />
+                            {editRow.birthday_corrected && (
+                                <span className="celeb-orig">Server has: <strong>{editRow.birthday_sp || '—'}</strong> (this is a local correction)</span>
+                            )}
+                        </label>
+                        <label>
+                            Anniversary
+                            <input type="date" max={todayYMD()} value={editAnniv}
+                                   onChange={(e) => setEditAnniv(e.target.value)} />
+                            {editRow.anniversary_corrected && (
+                                <span className="celeb-orig">Server has: <strong>{editRow.anniversary_sp || '—'}</strong> (this is a local correction)</span>
+                            )}
+                        </label>
+                        <p className="celeb-orig">
+                            The fix is saved here so the page is correct, and the original server value is kept.
+                            Use <strong>Export CSV</strong> to send corrections to whoever fixes JewelDB — the
+                            permanent fix. Clear a field to revert to the server value.
+                        </p>
+                    </div>
+                )}
+            </FormDrawer>
+        </div>
+    );
+}

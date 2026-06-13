@@ -1,0 +1,719 @@
+/* ============================================================
+   STOCK pages (.stx) — Overview / Category dashboards /
+   Product & Category Norms / Daily Ledger.
+
+   Same Anvatrix language as Sales Overview (.sov): white cards
+   on the shell canvas, indigo interaction tint, tiny uppercase
+   table heads, zebra rgba(99,102,241,0.035), --fs-* fluid type.
+
+   Scoping contract:
+   • Page roots ADD `.stx` next to their legacy classes.
+   • Reused global classes (.sov-toolbar/.sov-chip/.sov-date/
+     .sov-iconbtn/.sov-kpis/.sov-table/.sov-tr/.sov-code/
+     .sov-entity/.sov-sharebar/.sov-legend/.sov-empty) come from
+     sales-overview.css + components/shared/section-card.css —
+     NOT redefined here.
+   • Norms grids + Daily Ledger keep their legacy markup; this
+     file re-paints them via `.stx …` overrides only (save flows
+     and geometry untouched).
+
+   ONE aging colour scale, everywhere aging appears:
+     Normal #10b981 · Monitor #14b8a6 · Push #f59e0b ·
+     Clearance #f97316 · Dead #f43f5e
+   ============================================================ */
+
+.page.stx {
+    --stx-normal:    #10b981;
+    --stx-monitor:   #14b8a6;
+    --stx-push:      #f59e0b;
+    --stx-clearance: #f97316;
+    --stx-dead:      #f43f5e;
+    --accent: #4f46e5;
+
+    display: flex;
+    flex-direction: column;
+    gap: clamp(12px, 1.6vw, 18px);
+    padding-top: clamp(12px, 1.6vw, 18px);
+    padding-bottom: 28px;
+}
+
+.stx .stx-pageloader { padding: 64px 0; }
+
+/* ---------- Toolbar add-ons (base toolbar = .sov-toolbar) ---------- */
+
+.stx .stx-lastrun {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-2xs);
+    font-weight: 400;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #9aa3b5;
+    white-space: nowrap;
+}
+
+/* compact labelled select — sort / rows-per-page (36px rhythm) */
+.stx .stx-selectwrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.stx .stx-selectwrap > span {
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #9aa3b5;
+}
+
+.stx .stx-select {
+    height: 32px;
+    padding: 0 26px 0 10px;
+    border: 1px solid rgba(18, 28, 60, 0.12);
+    border-radius: 9px;
+    background: #fbfcfe url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238a93a8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 9px center;
+    appearance: none;
+    -webkit-appearance: none;
+    font-family: var(--font);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    color: #101426;
+    outline: none;
+    cursor: pointer;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.stx .stx-select:focus {
+    border-color: #6366f1;
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
+}
+
+/* tools cluster in SectionCard headers */
+.stx .stx-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+/* ---------- Alerts ---------- */
+
+.stx .stx-alerts { display: flex; flex-direction: column; gap: 8px; }
+
+.stx .stx-alert {
+    padding: 9px 14px;
+    border-radius: 12px;
+    font-family: var(--font);
+    font-size: var(--fs-sm);
+    font-weight: 400;
+    background: rgba(99, 102, 241, 0.07);
+    border: 1px solid rgba(99, 102, 241, 0.18);
+    color: #3c4357;
+}
+
+.stx .stx-alert.is-warn,
+.stx .stx-alert.is-warning {
+    background: rgba(245, 158, 11, 0.09);
+    border-color: rgba(245, 158, 11, 0.30);
+    color: #92400e;
+}
+
+.stx .stx-alert.is-bad,
+.stx .stx-alert.is-danger {
+    background: rgba(244, 63, 94, 0.08);
+    border-color: rgba(244, 63, 94, 0.28);
+    color: #9f1239;
+}
+
+/* ---------- Risk chip (dead %) — same scale as aging ---------- */
+
+.stx .stx-risk {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-family: var(--font);
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.stx .stx-risk::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: currentColor;
+}
+
+.stx .stx-risk.is-good { color: #047857; background: rgba(16, 185, 129, 0.12); }
+.stx .stx-risk.is-warn { color: #92400e; background: rgba(245, 158, 11, 0.14); }
+.stx .stx-risk.is-bad  { color: #be123c; background: rgba(244, 63, 94, 0.12); }
+
+/* ---------- Aging mix strip (5 buckets) + health strip (F/A/D) ----- */
+
+.stx .stx-agemix {
+    display: flex;
+    height: 9px;
+    border-radius: 5px;
+    overflow: hidden;
+    background: rgba(18, 28, 60, 0.05);
+    min-width: 70px;
+}
+
+.stx .stx-agemix--lg { height: 14px; border-radius: 7px; }
+
+.stx .stx-agemix > span { display: block; height: 100%; }
+
+.stx .seg-normal    { background: var(--stx-normal); }
+.stx .seg-monitor   { background: var(--stx-monitor); }
+.stx .seg-push      { background: var(--stx-push); }
+.stx .seg-clearance { background: var(--stx-clearance); }
+.stx .seg-dead      { background: var(--stx-dead); }
+.stx .seg-fresh     { background: var(--stx-normal); }
+.stx .seg-aging     { background: var(--stx-push); }
+
+/* bucket dot in age-profile rows */
+.stx .stx-bdot {
+    display: inline-block;
+    flex: 0 0 auto;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+}
+
+/* dead-by-category chip cluster (overview rows) */
+.stx .stx-deadcats {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+}
+
+.stx .stx-deadcat {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.stx .stx-deadcat em {
+    font-style: normal;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    opacity: 0.75;
+}
+
+.stx .stx-deadcat.is-good  { color: #047857; background: rgba(16, 185, 129, 0.10); }
+.stx .stx-deadcat.is-warn  { color: #92400e; background: rgba(245, 158, 11, 0.13); }
+.stx .stx-deadcat.is-bad   { color: #be123c; background: rgba(244, 63, 94, 0.11); }
+.stx .stx-deadcat.is-empty { color: #9aa3b5; background: rgba(18, 28, 60, 0.05); }
+
+/* ---------- Table column templates (rows = global .sov-tr) -------- */
+
+/* Overview · category age profile */
+.stx .stx-t--cats .sov-tr { grid-template-columns: minmax(118px, 1fr) 96px 70px 86px 64px 96px minmax(130px, 1.1fr); }
+/* Overview · showrooms / vendors */
+.stx .stx-t--branches .sov-tr,
+.stx .stx-t--vendors  .sov-tr { grid-template-columns: minmax(150px, 1.3fr) 104px 74px 64px 64px minmax(190px, 1.4fr); }
+/* Category · age buckets */
+.stx .stx-t--buckets .sov-tr { grid-template-columns: minmax(150px, 1fr) 80px 96px 104px minmax(110px, 1fr); }
+/* Category · karat profile */
+.stx .stx-t--karat .sov-tr { grid-template-columns: minmax(96px, 0.9fr) 70px 96px 104px minmax(96px, 1fr) 96px 64px; }
+/* Category · products / showrooms (value share + health mix) */
+.stx .stx-t--products .sov-tr,
+.stx .stx-t--cstock   .sov-tr { grid-template-columns: minmax(150px, 1.3fr) 104px 70px 92px 92px minmax(110px, 1fr) 64px; }
+/* Category · vendors (no health mix — dead chip + both ages) */
+.stx .stx-t--cvendors .sov-tr { grid-template-columns: minmax(170px, 1.5fr) 104px 70px 92px 96px 64px 64px; }
+/* Category · dead stock action list */
+.stx .stx-t--dead .sov-tr { grid-template-columns: minmax(120px, 1fr) 76px minmax(110px, 1fr) minmax(110px, 1fr) 80px 96px 76px; }
+/* Ledger · day movement */
+.stx .stx-t--flows .sov-tr { grid-template-columns: 10px minmax(120px, 0.9fr) minmax(90px, 1fr) 90px 110px; }
+
+.stx .sov-tr .num { min-width: 0; }
+
+/* TOTAL footer row */
+.stx .sov-tr--total {
+    margin-top: 4px;
+    background: rgba(99, 102, 241, 0.07) !important;
+    border-radius: 10px;
+}
+
+.stx .sov-tr--total > span { font-weight: 600; color: #101426; }
+
+.stx .stx-totallabel {
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #4f46e5;
+}
+
+/* skeleton block under section heads while a list loads */
+.stx .stx-skel { display: flex; flex-direction: column; gap: 10px; padding: 6px 0 2px; }
+.stx .stx-skel .sk-cell { height: 16px; }
+
+/* ---------- Raw tag drill-down (kept, demoted) --------------------- */
+
+.stx .stx-rawwrap {
+    overflow-x: auto;
+    border: 1px solid rgba(18, 28, 60, 0.08);
+    border-radius: 12px;
+    background: #fbfcfe;
+}
+
+.stx .stx-rawtable {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-family: var(--font);
+}
+
+.stx .stx-rawtable th {
+    position: sticky;
+    top: 0;
+    padding: 7px 10px;
+    background: #f3f4fb;
+    text-align: left;
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #8a93a8;
+    white-space: nowrap;
+}
+
+.stx .stx-rawtable td {
+    padding: 7px 10px;
+    font-size: var(--fs-xs);
+    color: #3c4357;
+    white-space: nowrap;
+    border-top: 1px solid rgba(18, 28, 60, 0.05);
+}
+
+.stx .stx-rawtable tbody tr:nth-child(even) td { background: rgba(99, 102, 241, 0.035); }
+
+/* ============================================================
+   DAILY LEDGER reskin — markup unchanged, paint only
+   ============================================================ */
+
+.stx .ledger-rows { display: flex; flex-direction: column; gap: 8px; }
+.stx .ledger-rows.is-busy { opacity: 0.55; pointer-events: none; }
+
+.stx .ledger-row {
+    background: #ffffff;
+    border: 1px solid rgba(18, 28, 60, 0.07);
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+}
+
+.stx .ledger-row.is-open { border-color: rgba(99, 102, 241, 0.35); }
+
+.stx .ledger-row__head { background: none; }
+.stx .ledger-row__head:hover:not(:disabled) { background: rgba(99, 102, 241, 0.07); }
+.stx .ledger-row__head:focus-visible { outline: 2px solid #6366f1; outline-offset: -2px; }
+
+.stx .ledger-row__code {
+    min-width: 44px;
+    padding: 3px 8px;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    border: 0;
+    border-radius: 7px;
+    color: #ffffff;
+    font-family: var(--font);
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+}
+
+.stx .ledger-row.is-open .ledger-row__code {
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    border: 0;
+}
+
+.stx .ledger-row__main strong {
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    color: #1b2030;
+}
+
+.stx .ledger-row__main span { font-size: var(--fs-xs); font-weight: 400; color: #7a8398; }
+
+.stx .ledger-row__chev { color: #8a93a8; }
+.stx .ledger-row.is-open .ledger-row__chev { color: #4f46e5; }
+
+.stx .ledger-row__body { background: #fbfcfe; border-top: 1px solid rgba(18, 28, 60, 0.06); }
+
+/* category cells — re-key accents to the canonical palette */
+.stx .ledger-cat-grid .ledger-cat-cell:nth-child(1) { --ledger-cat-color: #f59e0b !important; }
+.stx .ledger-cat-grid .ledger-cat-cell:nth-child(2) { --ledger-cat-color: #06b6d4 !important; }
+.stx .ledger-cat-grid .ledger-cat-cell:nth-child(3) { --ledger-cat-color: #f43f5e !important; }
+.stx .ledger-cat-grid .ledger-cat-cell:nth-child(4) { --ledger-cat-color: #8b5cf6 !important; }
+
+.stx .ledger-cat-cell {
+    background: color-mix(in srgb, var(--ledger-cat-color) 5%, #ffffff);
+    border: 1px solid color-mix(in srgb, var(--ledger-cat-color) 24%, rgba(18, 28, 60, 0.07));
+    border-radius: 12px;
+}
+
+.stx .ledger-cat-cell__dot { background: var(--ledger-cat-color) !important; }
+.stx .ledger-cat-cell__pcs { color: #101426; }
+.stx .ledger-cat-cell__flow-in  { color: #047857; }
+.stx .ledger-cat-cell__flow-out { color: #be123c; }
+.stx .ledger-cat-cell__weight { border-top-color: color-mix(in srgb, var(--ledger-cat-color) 22%, rgba(18, 28, 60, 0.08)); }
+
+.stx .ledger-cat-total {
+    background: rgba(99, 102, 241, 0.06);
+    border: 1px solid rgba(99, 102, 241, 0.16);
+    border-radius: 12px;
+}
+
+.stx .ledger-cat-total__label { color: #4f46e5; }
+
+/* recon pill — emerald / amber / rose family */
+.stx .ledger-recon-pill { border-radius: 999px; }
+.stx .ledger-recon-pill.is-ok   { --pill-color: #047857; --pill-bg: rgba(16, 185, 129, 0.12); border-color: rgba(16, 185, 129, 0.25); }
+.stx .ledger-recon-pill.is-warn { --pill-color: #92400e; --pill-bg: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.30); }
+.stx .ledger-recon-pill.is-fail { --pill-color: #be123c; --pill-bg: rgba(244, 63, 94, 0.12);  border-color: rgba(244, 63, 94, 0.28); }
+.stx .ledger-recon-pill.is-skip { --pill-color: #7a8398; --pill-bg: rgba(18, 28, 60, 0.06);   border-color: rgba(18, 28, 60, 0.10); }
+
+.stx .ledger-row.is-total {
+    background: rgba(99, 102, 241, 0.06);
+    border: 1px solid rgba(99, 102, 241, 0.18);
+    border-top: 1px solid rgba(99, 102, 241, 0.18);
+    margin-top: 4px;
+}
+
+/* anomalies card */
+.stx .ledger-anomalies-card {
+    background: #ffffff;
+    border: 1px solid rgba(18, 28, 60, 0.07);
+    border-left: 3px solid #10b981;
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+}
+
+.stx .ledger-anomalies-card.has-issues { border-left-color: #f43f5e; }
+.stx .ledger-anomalies-card__head:focus-visible { outline: 2px solid #6366f1; outline-offset: -2px; }
+.stx .ledger-anomalies-card__icon { color: #047857; }
+.stx .ledger-anomalies-card.has-issues .ledger-anomalies-card__icon { color: #be123c; }
+.stx .ledger-anomalies-card__summary { font-size: var(--fs-sm); font-weight: 500; color: #1b2030; }
+.stx .ledger-anomalies-card__body { background: #fbfcfe; border-top-color: rgba(18, 28, 60, 0.06); }
+.stx .ledger-anomalies-row { border-radius: 10px; border-color: rgba(18, 28, 60, 0.07); }
+.stx .ledger-anomalies-row__tag { font-family: var(--font); }
+
+/* ============================================================
+   NORMS pages reskin (.stx on .stock-norms-page roots) —
+   paint + field rhythm only; grid geometry & handlers untouched
+   ============================================================ */
+
+.stx .norms-sidebar,
+.stx .norms-main {
+    background: #ffffff;
+    border: 1px solid rgba(18, 28, 60, 0.07);
+    border-radius: 16px;
+    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04), 0 10px 28px -20px rgba(18, 28, 60, 0.14);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+.stx .norms-sidebar > header h3 {
+    font-size: var(--fs-2xs);
+    letter-spacing: 0.14em;
+    color: #8a93a8;
+}
+
+.stx .norms-main-head {
+    background: #ffffff;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border-bottom: 1px solid rgba(18, 28, 60, 0.07);
+    border-radius: 16px 16px 0 0;
+}
+
+.stx .norms-main-head h3 {
+    font-size: var(--fs-md);
+    letter-spacing: 0.04em;
+    text-transform: none;
+    color: #101426;
+}
+
+.stx .norms-main-head p { color: #7a8398; font-weight: 400; }
+
+/* product list cards */
+.stx .np-item {
+    background: #fbfcfe;
+    border: 1px solid rgba(18, 28, 60, 0.08);
+    border-radius: 12px;
+}
+
+.stx .np-item:hover {
+    background: rgba(99, 102, 241, 0.06);
+    border-color: rgba(99, 102, 241, 0.30);
+    transform: none;
+}
+
+/* Selected product — SUBTLE selection (gradient tiles are for sidebar nav
+   only, never content cards): soft indigo tint + border + left accent bar,
+   text and stat chips stay fully readable. */
+.stx .np-item.is-active {
+    position: relative;
+    background: rgba(99, 102, 241, 0.07);
+    border-color: rgba(99, 102, 241, 0.45);
+    box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.25);
+}
+
+.stx .np-item.is-active::before {
+    content: '';
+    position: absolute;
+    left: 0; top: 8px; bottom: 8px;
+    width: 3px;
+    border-radius: 2px;
+    background: linear-gradient(180deg, #4f46e5, #7c3aed);
+}
+
+.stx .np-item:focus-visible,
+.stx .np-item.is-active:focus-visible {
+    outline: 2px solid #6366f1;
+    outline-offset: 2px;
+}
+
+.stx .np-stat { font-family: var(--font); }
+.stx .np-stat-act { background: rgba(99, 102, 241, 0.12); }
+
+/* search field (36px rhythm) */
+.stx .norms-search input {
+    min-height: 36px;
+    border: 1px solid rgba(18, 28, 60, 0.12);
+    border-radius: 9px;
+    background: #fbfcfe;
+    font-family: var(--font);
+}
+
+.stx .norms-search input:focus {
+    border-color: #6366f1;
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
+}
+
+/* Product / MFG tabs → chip language */
+.stx .norm-type-tabs {
+    background: #ffffff;
+    border: 1px solid rgba(18, 28, 60, 0.10);
+    border-radius: 999px;
+    padding: 3px;
+    margin-bottom: 0;
+}
+
+.stx .norm-type-tab { border-radius: 999px; letter-spacing: 0.05em; font-size: var(--fs-xs); }
+
+.stx .norm-type-tab.is-active {
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #ffffff;
+    box-shadow: 0 4px 12px -4px rgba(99, 102, 241, 0.55);
+}
+
+/* grid head + sticky columns → white / indigo-grey */
+.stx .norms-grid thead th {
+    background: #ffffff;
+    border-bottom: 1px solid rgba(18, 28, 60, 0.10);
+    font-size: var(--fs-2xs);
+    letter-spacing: 0.10em;
+    color: #8a93a8;
+}
+
+.stx .norms-grid thead .ng-group { background: #f3f4fb; color: #8a93a8; }
+.stx .norms-grid .ng-branch { background: #ffffff; }
+
+.stx .ng-branch-code {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #ffffff;
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+}
+
+.stx .ng-branch-name { color: #9aa3b5; }
+
+.stx .norms-grid thead th.ng-slab-col,
+.stx .ng-slab,
+.stx .mfg-sum-row td.ng-slab {
+    background: #fbfcfe !important;
+    background-color: #fbfcfe !important;
+    box-shadow: 2px 0 0 rgba(18, 28, 60, 0.08);
+}
+
+.stx .norms-grid tbody tr:hover td { background: rgba(99, 102, 241, 0.04); }
+.stx .norms-grid tbody tr:hover .ng-slab { background-color: #f3f4fd !important; }
+
+.stx .ng-slab-range { font-family: var(--font); color: #1b2030; }
+.stx .ng-slab-avg { font-family: var(--font); font-style: normal; color: #9aa3b5; }
+
+/* inputs — 36px rhythm + indigo focus / dirty states */
+.stx .ng-cell input,
+.stx .ng-cell .ng-stack-norm {
+    min-height: 36px;
+    font-family: var(--font);
+    border-radius: 8px;
+}
+
+.stx .ng-cell input:focus,
+.stx .ng-cell .ng-stack-norm:focus {
+    background: #ffffff;
+    border-color: #6366f1;
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
+}
+
+.stx .ng-cell.is-dirty input,
+.stx .ng-cell.is-dirty .ng-stack-norm {
+    background: rgba(99, 102, 241, 0.10);
+    border-color: rgba(99, 102, 241, 0.45);
+}
+
+.stx .ng-cell.is-dirty input:focus,
+.stx .ng-cell.is-dirty .ng-stack-norm:focus {
+    border-color: #6366f1;
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.16);
+}
+
+.stx .ng-stack .ng-stack-norm-ro,
+.stx .ng-stack .ng-stack-act,
+.stx .ng-stack .ng-stack-diff { font-family: var(--font); }
+
+.stx .ng-stack .ng-stack-act {
+    color: #4f46e5;
+    background: rgba(99, 102, 241, 0.10);
+    border: 1px solid rgba(99, 102, 241, 0.16);
+    box-shadow: none;
+}
+
+.stx .ng-stack .ng-stack-diff.is-pos  { color: #047857; background: rgba(16, 185, 129, 0.12); }
+.stx .ng-stack .ng-stack-diff.is-neg  { color: #be123c; background: rgba(244, 63, 94, 0.11); }
+.stx .ng-stack .ng-stack-diff.is-warn { color: #92400e; background: rgba(245, 158, 11, 0.14); }
+
+/* totals row — keep the established neutral surface (shared.css owns the
+   background via its !important neutralisation layer); re-tint the gold
+   top border to indigo only. */
+.stx .ng-totals-row td {
+    border-top: 1px solid rgba(99, 102, 241, 0.25);
+}
+
+/* MFG group / compare rows — gold tints → indigo family. Group totals +
+   sum cells keep the shared.css neutral white surface (don't fight it). */
+.stx .mfg-group-row td { background: rgba(99, 102, 241, 0.07) !important; }
+.stx .mfg-group-row td.mfg-group-label { background: #eef0fd !important; background-color: #eef0fd !important; }
+.stx .mfg-group-label { background: #eef0fd; color: #4f46e5; }
+.stx .mfg-group-row td strong { color: #4338ca !important; }
+
+.stx .mfg-compare-head td {
+    background: #f3f4fb !important;
+    border-top: 2px solid rgba(99, 102, 241, 0.25);
+    border-bottom: 1px solid rgba(99, 102, 241, 0.14);
+}
+
+.stx .mfg-compare-head .ng-slab strong { color: #4f46e5; }
+.stx .mfg-compare-title strong { color: #101426; }
+.stx .mfg-sum-cell { font-family: var(--font); }
+
+.stx .mfg-parent-pill {
+    color: #4f46e5;
+    background: rgba(99, 102, 241, 0.10);
+    border: 1px solid rgba(99, 102, 241, 0.16);
+    font-family: var(--font);
+}
+
+/* legend strip */
+.stx .ng-legend {
+    background: #fbfcfe;
+    border: 1px solid rgba(18, 28, 60, 0.07);
+    border-radius: 10px;
+}
+
+.stx .ng-legend-warn {
+    background: rgba(245, 158, 11, 0.09);
+    border-color: rgba(245, 158, 11, 0.30);
+    color: #92400e;
+}
+
+/* stock-turn divisor field + hidden-products panel */
+.stx .norms-divisor-field input,
+.stx .norms-date-picker .date-display-input-wrap {
+    border-radius: 9px;
+    background: #fbfcfe;
+}
+
+.stx .cn-hidden-panel {
+    background: #fbfcfe;
+    border: 1px solid rgba(18, 28, 60, 0.08);
+    border-radius: 12px;
+}
+
+/* mobile branch cards inherit the white-card language */
+.stx .mobile-branch-group,
+.stx .mobile-norm-card,
+.stx .mobile-mfg-type,
+.stx .mobile-mfg-checks-card {
+    background: #ffffff;
+    border-color: rgba(18, 28, 60, 0.08);
+}
+
+.stx .mobile-branch-group-head strong { color: #1b2030; }
+
+/* ---------- Responsive collapse (1100 / 760) ----------------------- */
+
+@media (max-width: 1100px) {
+    .stx .stx-t--cats     .sov-tr { grid-template-columns: minmax(110px, 1fr) 92px 70px 90px minmax(110px, 1fr); }
+    .stx .stx-t--branches .sov-tr,
+    .stx .stx-t--vendors  .sov-tr { grid-template-columns: minmax(140px, 1.3fr) 100px 70px minmax(170px, 1.3fr); }
+    .stx .stx-t--karat    .sov-tr { grid-template-columns: minmax(90px, 0.9fr) 64px 90px 100px minmax(90px, 1fr) 90px; }
+    .stx .stx-t--products .sov-tr,
+    .stx .stx-t--cstock   .sov-tr { grid-template-columns: minmax(140px, 1.3fr) 100px 64px 88px 90px minmax(100px, 1fr); }
+    .stx .stx-t--cvendors .sov-tr { grid-template-columns: minmax(150px, 1.5fr) 100px 64px 88px 92px 60px; }
+    .stx .stx-t--dead     .sov-tr { grid-template-columns: minmax(110px, 1fr) 70px minmax(100px, 1fr) 76px 92px 70px; }
+    .stx .stx-t--flows    .sov-tr { grid-template-columns: 10px minmax(110px, 0.9fr) minmax(80px, 1fr) 84px 104px; }
+}
+
+@media (max-width: 760px) {
+    .stx .stx-t--cats     .sov-tr { grid-template-columns: minmax(96px, 1fr) 86px 84px; }
+    .stx .stx-t--branches .sov-tr,
+    .stx .stx-t--vendors  .sov-tr { grid-template-columns: minmax(110px, 1.4fr) 92px 64px; }
+    .stx .stx-t--buckets  .sov-tr { grid-template-columns: minmax(104px, 1fr) 88px 74px; }
+    .stx .stx-t--karat    .sov-tr { grid-template-columns: minmax(80px, 1fr) 56px 84px 88px; }
+    .stx .stx-t--products .sov-tr,
+    .stx .stx-t--cstock   .sov-tr { grid-template-columns: minmax(104px, 1.3fr) 92px 84px; }
+    .stx .stx-t--cvendors .sov-tr { grid-template-columns: minmax(104px, 1.4fr) 92px 84px; }
+    .stx .stx-t--dead     .sov-tr { grid-template-columns: minmax(96px, 1fr) 64px 86px 64px; }
+    .stx .stx-t--flows    .sov-tr { grid-template-columns: 10px minmax(86px, 1fr) 80px 96px; }
+
+    .stx .stx-tools { width: 100%; }
+    .stx .stx-deadcats { gap: 3px 4px; }
+}
+
+/* iPhone SE class (≤374px): the ≤760 templates assume ≥390px of card
+   width — at 320 the dense grids (karat, dead-stock, flows…) clipped
+   17–68px of figures. Shrink tracks/gap/padding so every stock grid fits
+   the 270px card interior with columns still aligned. */
+@media (max-width: 374px) {
+    .stx .sov-tr { gap: 6px; padding-left: 8px; padding-right: 8px; }
+    .stx .stx-t--cats     .sov-tr { grid-template-columns: minmax(78px, 1fr) 74px 72px; }
+    .stx .stx-t--branches .sov-tr,
+    .stx .stx-t--vendors  .sov-tr { grid-template-columns: minmax(92px, 1.4fr) 80px 56px; }
+    .stx .stx-t--buckets  .sov-tr { grid-template-columns: minmax(84px, 1fr) 80px 64px; }
+    .stx .stx-t--karat    .sov-tr { grid-template-columns: minmax(60px, 1fr) 44px 62px 62px; }
+    .stx .stx-t--products .sov-tr,
+    .stx .stx-t--cstock   .sov-tr { grid-template-columns: minmax(88px, 1.3fr) 76px 66px; }
+    .stx .stx-t--cvendors .sov-tr { grid-template-columns: minmax(88px, 1.4fr) 76px 66px; }
+    .stx .stx-t--dead     .sov-tr { grid-template-columns: minmax(78px, 1fr) 44px 64px 44px; }
+    .stx .stx-t--flows    .sov-tr { grid-template-columns: 8px minmax(70px, 1fr) 68px 78px; }
+}

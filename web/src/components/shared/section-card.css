@@ -1,0 +1,94 @@
+/* ============================================================
+   SectionCard + Pager — shared report-page building blocks
+   (Anvatrix language: white card, collapsible header, compact
+   pagination). Class names keep the .sov- prefix they shipped
+   with on the Sales Overview so existing pages restyle for free.
+   ============================================================ */
+
+.sov-card {
+    background: #ffffff;
+    border: 1px solid rgba(18, 28, 60, 0.07);
+    border-radius: 16px;
+    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04), 0 10px 28px -20px rgba(18, 28, 60, 0.14);
+}
+
+.sov-card__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    padding: 12px clamp(12px, 1.8vw, 18px);
+}
+
+.sov-card.is-closed .sov-card__head { padding-bottom: 12px; }
+
+.sov-card__toggle {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 9px;
+    border: 0;
+    background: none;
+    padding: 0;
+    cursor: pointer;
+    text-align: left;
+}
+
+.sov-card__chev {
+    align-self: center;
+    display: inline-flex;
+    color: #8a93a8;
+    transition: color 0.15s ease;
+}
+
+.sov-card__toggle:hover .sov-card__chev { color: #4f46e5; }
+
+.sov-card__title {
+    font-family: var(--font);
+    font-size: var(--fs-md);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: #101426;
+}
+
+.sov-card__sub {
+    font-size: var(--fs-2xs);
+    font-weight: 400;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #9aa3b5;
+}
+
+.sov-card__right { display: flex; align-items: center; gap: 10px; }
+
+.sov-card__body {
+    padding: 2px clamp(12px, 1.8vw, 18px) clamp(12px, 1.8vw, 16px);
+}
+
+/* ---------- Pager ---------- */
+
+.sov-pager { display: inline-flex; align-items: center; gap: 8px; }
+
+.sov-pager__btn {
+    padding: 6px 12px;
+    border: 1px solid rgba(18, 28, 60, 0.10);
+    border-radius: 8px;
+    background: #ffffff;
+    color: #3c4357;
+    font-family: var(--font);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    cursor: pointer;
+    transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.sov-pager__btn:hover:not(:disabled) { border-color: rgba(99, 102, 241, 0.40); color: #4f46e5; }
+.sov-pager__btn:disabled { opacity: 0.45; cursor: default; }
+
+.sov-pager__info {
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    color: #7a8398;
+    font-variant-numeric: tabular-nums;
+}

@@ -67,4 +67,13 @@ router.post  ('/users',                       allow, c.createUser);
 router.put   ('/users/:accountType/:id',      allow, c.updateUser);
 router.delete('/users/:accountType/:id',      allow, c.deleteUser);
 
+// Staff (non-login: Floor Manager + Other Staff) — roster for incentive/scoring
+router.get   ('/staff',            allow, c.listStaff);
+router.get   ('/staff/export',     allow, c.exportStaff);
+router.get   ('/staff/template',   allow, c.staffTemplate);
+router.post  ('/staff/bulk',       allow, c.uploader.single('file'), c.bulkStaff);
+router.post  ('/staff',            allow, c.createStaff);
+router.put   ('/staff/:id',        allow, c.updateStaff);
+router.delete('/staff/:id',        allow, c.deleteStaff);
+
 export default router;

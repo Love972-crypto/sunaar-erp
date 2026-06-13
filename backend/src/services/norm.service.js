@@ -1689,6 +1689,12 @@ export const getMfgTypeGrid = async (productId, requestedDate) => {
         }
     }
 
+    /* Top slab — same semantics as getProductGrid: highest max_weight,
+       inclusive at its upper bound. The UI uses meta.topSlabId to label
+       the open-ended slab. */
+    const slabsSortedMfg = [...slabs].sort((a, b) => Number(a.max_weight) - Number(b.max_weight));
+    const topSlabIdMfg   = slabsSortedMfg.length ? slabsSortedMfg[slabsSortedMfg.length - 1].id : null;
+
     return {
         product: productRows[0],
         slabs, branches, mfgTypes,

@@ -1,31 +1,34 @@
+/* CRM Conversion Funnel — kitni jaldi convert hote hain.
+ *
+ * Answers, in order: cohort kitna walked-in, kitne EVER converted
+ * (bill ya kitty), 30-din ki bill conversion, kitty-only commitment —
+ * fir time-to-first-purchase histogram aur month-wise cohort grid.
+ *
+ * Data: /crm/conversion (cohort months + histogram buckets),
+ * branch-scoped server-side. Locked definitions live in
+ * docs/CONNECTION_AND_CONVERSION.md — don't reinterpret here.
+ *
+ * UI contract: .sov toolbar/tables + master KpiCard/SectionCard, ONE
+ * BrandLoader gated on data EXISTENCE. Styles: styles/crm-pages.css.
+ */
+
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { crmApi } from '../../api/crm.js';
-import { IconCalendar, IconClock, IconReports, IconShield } from '../../components/ui/Icons.jsx';
-import { AsyncContentRegion, CardGridSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { prettyMonth } from '../../utils/numberFormat.js';
+import { BrandLoader, SectionCard as Section } from '../../components/shared/index.js';
+import { IconUsers, IconUserCheck, IconClock, IconCoins } from '../../components/ui/Icons.jsx';
 import {
-    CrmBarList,
-    CrmEmptyState,
-    CrmErrorBanner,
-    CrmExpandableRow,
-    CrmKpiCard,
-    CrmKpiGrid,
-    CrmMetricGrid,
-    CrmPanel,
-    CrmRangeControls,
-    CrmRows,
-    CrmTrendSummary,
-    SectionHeader,
-    firstOfMonthYMD,
-    fmtN,
-    safePct,
-    todayYMD,
+    CrmToolbar, CrmKpiCard, CrmErrorBanner, CrmEmptyState,
+    CrmBars, ShareBar, SoftChip,
+    TONES, firstOfMonthYMD, todayYMD,
+    fmtN, safePct, pctStr, formatDate,
 } from './components/CrmShared.jsx';
+import '../../styles/crm-pages.css';
 
 const BUCKET_LABEL = {
     same_day: 'Same day',
@@ -40,23 +43,16 @@ const BUCKET_LABEL = {
 };
 
 const BUCKET_ORDER = [
-    'same_day',
-    '1_to_7',
-    '8_to_30',
-    '31_to_90',
-    '91_to_365',
-    '365_plus',
-    'pre_walkin',
-    'kitty_only',
-    'never',
+    'same_day', '1_to_7', '8_to_30', '31_to_90', '91_to_365', '365_plus',
+    'pre_walkin', 'kitty_only', 'never',
 ];
 
 const bucketTone = (key) => {
-    if (key === 'never') return 'var(--ruby)';
-    if (key === 'kitty_only') return 'var(--sapphire)';
-    if (key === 'same_day') return 'var(--emerald)';
-    if (key === 'pre_walkin') return 'var(--text-muted)';
-    return 'var(--gold-deep)';
+    if (key === 'never') return TONES.rose;
+    if (key === 'kitty_only') return TONES.sky;
+    if (key === 'same_day') return TONES.emerald;
+    if (key === 'pre_walkin') return TONES.slate;
+    return TONES.amber;
 };
 
 export default function CrmConversion() {
@@ -72,7 +68,6 @@ export default function CrmConversion() {
     const [data, setData] = useState(null);
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState(null);
-    const [openMonths, setOpenMonths] = useState({});
 
     useEffect(() => {
         const sp = new URLSearchParams(searchParams);
@@ -102,6 +97,7 @@ export default function CrmConversion() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [from, to]);
 
+    /* ── derived ── */
     const cohort = data?.cohort || [];
     const histogram = data?.histogram || [];
     const histogramMap = useMemo(
@@ -111,194 +107,162 @@ export default function CrmConversion() {
     const histogramTotal = histogram.reduce((acc, h) => acc + (Number(h.n) || 0), 0);
 
     const totals = useMemo(() => cohort.reduce((acc, row) => ({
-        walked: acc.walked + (Number(row.walked_in) || 0),
-        ever: acc.ever + (Number(row.ever_converted) || 0),
-        bill: acc.bill + (Number(row.bill_converted) || 0),
-        kitty: acc.kitty + (Number(row.kitty_only) || 0),
-        conv7: acc.conv7 + (Number(row.conv_7d) || 0),
-        conv30: acc.conv30 + (Number(row.conv_30d) || 0),
-        conv90: acc.conv90 + (Number(row.conv_90d) || 0),
+        walked:  acc.walked  + (Number(row.walked_in) || 0),
+        ever:    acc.ever    + (Number(row.ever_converted) || 0),
+        bill:    acc.bill    + (Number(row.bill_converted) || 0),
+        kitty:   acc.kitty   + (Number(row.kitty_only) || 0),
+        conv7:   acc.conv7   + (Number(row.conv_7d) || 0),
+        conv30:  acc.conv30  + (Number(row.conv_30d) || 0),
+        conv90:  acc.conv90  + (Number(row.conv_90d) || 0),
         conv365: acc.conv365 + (Number(row.conv_365d) || 0),
-    }), {
-        walked: 0,
-        ever: 0,
-        bill: 0,
-        kitty: 0,
-        conv7: 0,
-        conv30: 0,
-        conv90: 0,
-        conv365: 0,
-    }), [cohort]);
+    }), { walked: 0, ever: 0, bill: 0, kitty: 0, conv7: 0, conv30: 0, conv90: 0, conv365: 0 }), [cohort]);
 
+    const rangeLabel = `${formatDate(from)} → ${formatDate(to)}`;
+
+    /* ── render ── */
     return (
-        <div className="page sales-page crm-conversion-page">
-            <CrmRangeControls
-                from={from}
-                to={to}
-                onFromChange={setFrom}
-                onToChange={setTo}
-                onRefresh={load}
-                busy={busy}
+        <div className="page crx crm-conversion-page">
+
+            <CrmToolbar
+                from={from} to={to} onFrom={setFrom} onTo={setTo}
+                onRefresh={load} busy={busy}
+                ariaLabel="Walk-in window"
             />
 
             {err && <CrmErrorBanner message={err} onRetry={load} />}
 
-            <SectionHeader accent="var(--accent)">Conversion Pulse</SectionHeader>
-            <CrmKpiGrid className="crm-kpi-grid">
+            {/* ONE Brand loader until data EXISTS — the KPI strip sums the
+               cohort and would flash zeros during the first load. */}
+            {!data ? (
+                !err && <BrandLoader label="Loading conversion funnel…" className="sov-pageloader" />
+            ) : (
+            <>
+            {/* ── KPI row — the funnel verdict ── */}
+            <div className="sov-kpis">
                 <CrmKpiCard
-                    label="Walked-in cohort"
+                    accent="indigo"
+                    icon={<IconUsers size={16} />}
+                    label="Walked-in Cohort"
                     value={fmtN(totals.walked)}
                     sub={`${cohort.length} walk-in months`}
-                    accent="var(--sapphire)"
-                    icon={<IconReports />}
                 />
                 <CrmKpiCard
-                    label="Ever converted"
-                    value={`${safePct(totals.ever, totals.walked).toFixed(1)}%`}
-                    sub={`${fmtN(totals.ever)} customers | bill or kitty`}
-                    accent="var(--emerald)"
-                    icon={<IconShield />}
+                    accent="emerald"
+                    icon={<IconUserCheck size={16} />}
+                    label="Ever Converted"
+                    value={pctStr(totals.ever, totals.walked)}
+                    sub={`${fmtN(totals.ever)} customers · bill or kitty`}
                 />
                 <CrmKpiCard
-                    label="30-day bill conversion"
-                    value={`${safePct(totals.conv30, totals.walked).toFixed(1)}%`}
+                    accent="amber"
+                    icon={<IconClock size={16} />}
+                    label="30-Day Bill Conversion"
+                    value={pctStr(totals.conv30, totals.walked)}
                     sub={`${fmtN(totals.conv30)} customers bought within 30 days`}
-                    accent="var(--gold-deep)"
-                    icon={<IconClock />}
                 />
                 <CrmKpiCard
+                    accent="cyan"
+                    icon={<IconCoins size={16} />}
                     label="Kitty-only"
                     value={fmtN(totals.kitty)}
-                    sub="Committed, not redeemed yet"
-                    accent="var(--sapphire)"
-                    icon={<IconCalendar />}
+                    sub="committed, not redeemed yet"
                 />
-            </CrmKpiGrid>
+            </div>
 
-            <AsyncContentRegion
-                busy={busy}
-                ready={!!data}
-                minHeight={520}
-                skeleton={<CardGridSkeleton cards={8} />}
+            {/* ── Time-to-first-purchase — the speed read ── */}
+            <Section
+                id="crx-histogram"
+                title="Time-to-First-Purchase"
+                sub={`${fmtN(histogramTotal)} customers · ${rangeLabel}`}
             >
-                {data && (
-                    <>
-                        <CrmPanel
-                            title="Cohort Cadence"
-                            meta={
-                                <CrmTrendSummary
-                                    label={`TOTAL | ${cohort.length} ${cohort.length === 1 ? 'MONTH' : 'MONTHS'}`}
-                                    value={`${safePct(totals.ever, totals.walked).toFixed(1)}%`}
-                                    stats={[
-                                        { value: <strong>{fmtN(totals.walked)}</strong>, label: 'walked' },
-                                        { value: <strong>{fmtN(totals.ever)}</strong>, label: 'ever' },
-                                        { value: <strong>{fmtN(totals.bill)}</strong>, label: 'bill' },
-                                        { value: <strong>{fmtN(totals.kitty)}</strong>, label: 'kitty-only' },
-                                    ]}
-                                />
-                            }
-                        >
-                            <CrmRows>
-                                {cohort.map((row) => {
-                                    const month = row.walkin_month;
-                                    return (
-                                        <CrmExpandableRow
-                                            key={month}
-                                            id={`crm-cohort-${month}`}
-                                            badge={String(month || '').slice(5) || '-'}
-                                            title={prettyMonth(month)}
-                                            subtitle={`${fmtN(row.walked_in)} walked | ${fmtN(row.ever_converted)} ever | ${fmtN(row.kitty_only)} kitty-only`}
-                                            value={`${Number(row.pct_ever || 0).toFixed(1)}%`}
-                                            valueSub="Ever"
-                                            isOpen={!!openMonths[month]}
-                                            onToggle={() => setOpenMonths((s) => ({ ...s, [month]: !s[month] }))}
-                                        >
-                                            <CrmMetricGrid
-                                                items={[
-                                                    { label: 'Walked-in', value: fmtN(row.walked_in) },
-                                                    { label: 'Ever converted', value: fmtN(row.ever_converted), tone: 'var(--emerald)' },
-                                                    { label: 'Ever rate', value: `${Number(row.pct_ever || 0).toFixed(1)}%` },
-                                                    { label: 'Bill converted', value: fmtN(row.bill_converted) },
-                                                    { label: 'Kitty-only', value: fmtN(row.kitty_only), tone: 'var(--sapphire)' },
-                                                    { label: 'Within 7 days', value: fmtN(row.conv_7d) },
-                                                    { label: 'Within 30 days', value: fmtN(row.conv_30d) },
-                                                    { label: 'Within 90 days', value: fmtN(row.conv_90d) },
-                                                    { label: 'Within 365 days', value: fmtN(row.conv_365d) },
-                                                ]}
-                                            />
-                                            <CrmBarList
-                                                rows={[
-                                                    {
-                                                        key: '7d',
-                                                        label: 'Within 7 days',
-                                                        value: fmtN(row.conv_7d),
-                                                        pct: safePct(row.conv_7d, row.walked_in),
-                                                        tone: 'var(--emerald)',
-                                                    },
-                                                    {
-                                                        key: '30d',
-                                                        label: 'Within 30 days',
-                                                        value: fmtN(row.conv_30d),
-                                                        pct: safePct(row.conv_30d, row.walked_in),
-                                                        tone: 'var(--gold-deep)',
-                                                    },
-                                                    {
-                                                        key: '90d',
-                                                        label: 'Within 90 days',
-                                                        value: fmtN(row.conv_90d),
-                                                        pct: safePct(row.conv_90d, row.walked_in),
-                                                        tone: 'var(--sapphire)',
-                                                    },
-                                                    {
-                                                        key: 'never',
-                                                        label: 'Not converted',
-                                                        value: fmtN(Math.max((Number(row.walked_in) || 0) - (Number(row.ever_converted) || 0), 0)),
-                                                        pct: safePct(Math.max((Number(row.walked_in) || 0) - (Number(row.ever_converted) || 0), 0), row.walked_in),
-                                                        tone: 'var(--ruby)',
-                                                    },
-                                                ]}
-                                            />
-                                        </CrmExpandableRow>
-                                    );
-                                })}
-                                {!cohort.length && <CrmEmptyState>No cohort data for this window.</CrmEmptyState>}
-                            </CrmRows>
-                        </CrmPanel>
-
-                        <CrmPanel
-                            title="Time-to-First-Purchase"
-                            meta={
-                                <CrmTrendSummary
-                                    label="HISTOGRAM TOTAL"
-                                    value={fmtN(histogramTotal)}
-                                    stats={[
-                                        { value: <strong>{fmtN(histogramMap.same_day || 0)}</strong>, label: 'same day' },
-                                        { value: <strong>{fmtN(histogramMap.never || 0)}</strong>, label: 'never' },
-                                        { value: <strong>{fmtN(histogramMap.kitty_only || 0)}</strong>, label: 'kitty-only' },
-                                    ]}
-                                />
-                            }
-                        >
-                            {histogramTotal > 0 ? (
-                                <CrmBarList
-                                    rows={BUCKET_ORDER.map((key) => {
-                                        const n = histogramMap[key] || 0;
-                                        return {
-                                            key,
-                                            label: BUCKET_LABEL[key],
-                                            value: fmtN(n),
-                                            pct: safePct(n, histogramTotal),
-                                            tone: bucketTone(key),
-                                        };
-                                    })}
-                                />
-                            ) : (
-                                <CrmEmptyState>No histogram data for this window.</CrmEmptyState>
-                            )}
-                        </CrmPanel>
-                    </>
+                {histogramTotal > 0 ? (
+                    <CrmBars
+                        rows={BUCKET_ORDER.map((key) => {
+                            const n = histogramMap[key] || 0;
+                            return {
+                                key,
+                                label: BUCKET_LABEL[key],
+                                value: fmtN(n),
+                                pct: safePct(n, histogramTotal),
+                                tone: bucketTone(key),
+                            };
+                        })}
+                    />
+                ) : (
+                    <CrmEmptyState>No histogram data for this window.</CrmEmptyState>
                 )}
-            </AsyncContentRegion>
+            </Section>
+
+            {/* ── Cohort cadence (month-wise) ── */}
+            <Section
+                id="crx-cohort"
+                title="Cohort Cadence"
+                sub={`${cohort.length} walk-in months · conversion by window`}
+            >
+                <div className={`sov-table sov-table--cohort ${busy ? 'is-busy' : ''}`} role="table" aria-label="Walk-in cohort conversion">
+                    <div className="sov-tr sov-tr--head" role="row">
+                        <span role="columnheader">Cohort</span>
+                        <span role="columnheader" className="num">Walked</span>
+                        <span role="columnheader" className="num hide-sm">Ever</span>
+                        <span role="columnheader" className="num">Ever %</span>
+                        <span role="columnheader" className="num hide-md">Bill</span>
+                        <span role="columnheader" className="num hide-md">Kitty-only</span>
+                        <span role="columnheader" className="num hide-md">≤7d</span>
+                        <span role="columnheader" className="num hide-sm">≤30d</span>
+                        <span role="columnheader" className="num hide-md">≤90d</span>
+                        <span role="columnheader" className="num hide-md">≤365d</span>
+                        <span role="columnheader" className="num hide-sm">Not conv</span>
+                    </div>
+
+                    {cohort.map((row) => {
+                        const month = row.walkin_month;
+                        const walked = Number(row.walked_in) || 0;
+                        const ever = Number(row.ever_converted) || 0;
+                        const notConv = Math.max(walked - ever, 0);
+                        const pctEver = Number(row.pct_ever) || safePct(ever, walked);
+                        return (
+                            <div key={month} className="sov-tr" role="row">
+                                <span className="sov-entity" role="cell">
+                                    <SoftChip>{String(month || '').slice(5) || '—'}</SoftChip>
+                                    <span className="sov-entity__name">{prettyMonth(month)}</span>
+                                </span>
+                                <span className="num" role="cell">{fmtN(walked)}</span>
+                                <span className="num hide-sm" role="cell">{fmtN(ever)}</span>
+                                <span className="num" role="cell">
+                                    <ShareBar pct={pctEver} />
+                                    {pctEver.toFixed(1)}%
+                                </span>
+                                <span className="num hide-md" role="cell">{fmtN(row.bill_converted)}</span>
+                                <span className="num hide-md" role="cell">{fmtN(row.kitty_only)}</span>
+                                <span className="num hide-md" role="cell">{fmtN(row.conv_7d)}</span>
+                                <span className="num hide-sm" role="cell">{fmtN(row.conv_30d)}</span>
+                                <span className="num hide-md" role="cell">{fmtN(row.conv_90d)}</span>
+                                <span className="num hide-md" role="cell">{fmtN(row.conv_365d)}</span>
+                                <span className="num crx-neg hide-sm" role="cell">{fmtN(notConv)}</span>
+                            </div>
+                        );
+                    })}
+
+                    {cohort.length > 0 && (
+                        <div className="sov-tr crx-total" role="row">
+                            <span className="crx-total__label" role="cell">Total · {cohort.length} months</span>
+                            <span className="num" role="cell">{fmtN(totals.walked)}</span>
+                            <span className="num hide-sm" role="cell">{fmtN(totals.ever)}</span>
+                            <span className="num" role="cell">{pctStr(totals.ever, totals.walked)}</span>
+                            <span className="num hide-md" role="cell">{fmtN(totals.bill)}</span>
+                            <span className="num hide-md" role="cell">{fmtN(totals.kitty)}</span>
+                            <span className="num hide-md" role="cell">{fmtN(totals.conv7)}</span>
+                            <span className="num hide-sm" role="cell">{fmtN(totals.conv30)}</span>
+                            <span className="num hide-md" role="cell">{fmtN(totals.conv90)}</span>
+                            <span className="num hide-md" role="cell">{fmtN(totals.conv365)}</span>
+                            <span className="num hide-sm" role="cell">{fmtN(Math.max(totals.walked - totals.ever, 0))}</span>
+                        </div>
+                    )}
+                    {!cohort.length && <CrmEmptyState>No cohort data for this window.</CrmEmptyState>}
+                </div>
+            </Section>
+            </>
+            )}
         </div>
     );
 }

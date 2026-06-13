@@ -158,6 +158,26 @@ export const saveVendorProductPhoto = async ({ buffer, vendorId, productId, inde
     };
 };
 
+/**
+ * Generic image → WebP optimizer for non-vendor features (e.g. CRM
+ * celebration photos). Honours EXIF orientation, caps the longest edge,
+ * returns a compact WebP buffer ready to INSERT into a BYTEA column.
+ */
+export const optimizeImageToWebp = async (buffer, { maxEdge = 1280, quality = 82 } = {}) => {
+    const out = await sharp(buffer)
+        .rotate()
+        .resize({ width: maxEdge, height: maxEdge, fit: 'inside', withoutEnlargement: true })
+        .webp({ quality })
+        .toBuffer({ resolveWithObject: true });
+    return {
+        buffer:    out.data,
+        mime:      'image/webp',
+        sizeBytes: out.data.length,
+        width:     out.info.width,
+        height:    out.info.height,
+    };
+};
+
 /** Delete one photo from disk if it lives there. New-style `db/...` paths
  *  are no-ops (nothing to delete on disk — the DB row carries the bytes
  *  and the caller's DELETE FROM vendors.product_photos drops them). */

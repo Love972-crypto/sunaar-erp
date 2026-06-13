@@ -1,128 +1,155 @@
 /* ───────────────────────────────────────────────────────────────────────
-   Vendor Turn — rotation analysis per vendor.
-   Page: /sales/vendor-turn
+   Vendor Turn — rotation analysis per vendor (Sir's formula).
+   Page: /sales/vendor-turn · Root: "page sales-page sdx vtx"
 
-   Layout (card-list pattern, matches StockDashboard / VendorsList / etc.):
-     - Compact controls row: window-from / window-to / min lifetime pieces
-     - KPI strip (8 tiles)
-     - Vendor scorecard panel:
-         * EntityToolbar: search + sort popover + reload + CSV
-         * EntityCard list (expandable rows — no data-table)
-         * Pagination
+   Anvatrix v2 language (mirrors Sales Overview / drill pages):
+     - slim .sov-toolbar: window dates · min pieces · search · verdict
+       chips · category chips · refresh · XLSX export
+     - shared KpiCard row (vendors analysed, Fast/OK/Slow, stuck capital)
+     - Vendor Scorecard SectionCard: sortable .sov-tr grid rows with
+       verdict pill, expandable detail (metrics + aging bar + lazy
+       per-vendor category breakdown), shared Pager + rows select
+     - ONE BrandLoader on first load (gated on !data); refetches dim
 
-   Each card shows summary on collapse; expands to reveal the 5-tier aging
-   bar (Normal / Monitor / Push / Clearance / Dead — same scheme as Stock
-   Overview, Dead = 365+ days) plus all per-vendor metrics.
+   Data contract unchanged: salesApi.vendorTurn / vendorTurnBreakdown /
+   vendorTurnExportXlsx with the same payloads (from, to, page, perPage,
+   q, sortBy, minPieces, verdicts, mainCategories).
+   Styles: styles/vendor-turn.css (.vtx) + reused .sov- and .sdx- globals.
    ─────────────────────────────────────────────────────────────────── */
 import { useEffect, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
 import toast from 'react-hot-toast';
 
 import { salesApi } from '../../api/sales.js';
-import {
-    IconReports, IconSearch, IconRotate, IconDownload,
-    IconBox, IconLayers, IconRing, IconShield, IconClock,
-    IconInfo, IconChevD,
-} from '../../components/ui/Icons.jsx';
-import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
-import {
-    AppPagination, AppButton, AppInput,
-    EntityToolbar, EntityFilterPopover, EntityCard,
-    EntityEmptyState, EntitySkeletonList,
-} from '../../components/shared/index.js';
-import { getApiErrorMessage } from '../../utils/errorText.js';
+import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
-import { compactRs, fullRs, compactN, fullN } from '../../utils/numberFormat.js';
+import { getApiErrorMessage } from '../../utils/errorText.js';
+import {
+    compactRs, fullRs, compactN, fullN, prettyDate,
+} from '../../utils/numberFormat.js';
+import {
+    KpiCard, BrandLoader, SectionCard as Section, Pager, AppSearchBar, AppButton,
+} from '../../components/shared/index.js';
+import {
+    IconReports, IconRefresh, IconDownload, IconInfo, IconChevD,
+    IconBox, IconRing, IconShield, IconClock, IconRotate,
+} from '../../components/ui/Icons.jsx';
 
+import '../../styles/sales-drill.css';
+import '../../styles/vendor-turn.css';
+
+/* ─── Date helpers ──────────────────────────────────────────────────── */
 const todayYMD = () => {
     const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-/* First day of the current month — default window-from. The window
-   only narrows the "Revenue in window" column; lifetime metrics are
-   unaffected, so a tight default keeps the window meaningful. */
+/* First day of the current month — default window-from. The window only
+   narrows the "Revenue in window" columns; lifetime metrics ignore it. */
 const currentMonthStartYMD = () => {
     const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-01`;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
 };
 
 const PAGE_SIZE = 25;
-const fmtN  = (n) => Number(n || 0).toLocaleString('en-IN');
-const fmtPct = (n) => `${Number(n || 0).toFixed(n >= 100 ? 0 : 1)}%`;
+const fmtN   = (n) => Number(n || 0).toLocaleString('en-IN');
+const fmtPct = (n) => `${Number(n || 0).toFixed(Number(n || 0) >= 100 ? 0 : 1)}%`;
 
-/* Verdict bucket — single source of truth, must match SQL-side counters.
-   Thresholds align with the 5-tier stock aging:
-     fast = turn >= 3 AND rotation 1-90d
-     slow = turn < 1.5 OR rotation > 270d OR dead_pct >= 25
-*/
+/* Rotation: null = no usable age data (post-fix API) · 0 with sold>0 =
+   genuine same-day seller · 0 with sold=0 = legacy no-data sentinel
+   (pre-deploy API). Render "—" only for true no-data. */
+const rotationLabel = (r) => {
+    const rot = r.avgRotationDays;
+    if (rot == null) return '—';
+    if (rot === 0 && !(r.soldLifetime > 0)) return '—';
+    return `${fmtN(rot)} d`;
+};
+
+/* Verdict — server row.verdict is the source of truth (SQL `labelled`
+   CTE). This fallback mirrors the same thresholds for any race where a
+   row arrives unlabelled: green = turn ≥ 3 AND measured rotation ≤ 90d;
+   red = turn < 1.5 OR rotation > 270d OR dead ≥ 25%. */
 const verdictOf = (r) => {
-    if (r.turnPctPerMonth >= 3 && r.avgRotationDays >= 1 && r.avgRotationDays <= 90) return 'green';
-    if (r.avgRotationDays > 270 || r.turnPctPerMonth < 1.5 || r.deadStockPct >= 25) return 'red';
+    if (r.verdict) return r.verdict;
+    const rot = r.avgRotationDays;
+    const measured = rot != null && (rot > 0 || r.soldLifetime > 0);
+    if (r.turnPctPerMonth >= 3 && measured && rot <= 90) return 'green';
+    if ((measured && rot > 270) || r.turnPctPerMonth < 1.5 || r.deadStockPct >= 25) return 'red';
     return 'amber';
 };
+
 const VERDICT_META = {
-    green: { label: 'Fast', tone: 'good', toneClass: 'is-resolved', advice: 'Maintain or expand orders' },
-    amber: { label: 'OK',   tone: 'warn', toneClass: 'is-active',   advice: 'Hold — review category mix' },
-    red:   { label: 'Slow', tone: 'bad',  toneClass: 'is-active',   advice: 'Reduce orders or liquidate stock' },
+    green: { label: 'Fast', advice: 'Maintain or expand orders' },
+    amber: { label: 'OK',   advice: 'Hold — review category mix' },
+    red:   { label: 'Slow', advice: 'Reduce orders or liquidate stock' },
 };
 
-/* 5-tier age buckets — must match insights.service.js AGE_BUCKETS. */
-const AGE_BUCKETS = [
-    { key: 'piecesNormal',    label: 'Normal',    range: '<90d',     color: 'var(--success)'   },
-    { key: 'piecesMonitor',   label: 'Monitor',   range: '90-179d',  color: 'var(--gold)'      },
-    { key: 'piecesPush',      label: 'Push',      range: '180-269d', color: 'var(--gold-deep)' },
-    { key: 'piecesClearance', label: 'Clearance', range: '270-364d', color: 'var(--ruby)'      },
-    { key: 'piecesDead',      label: 'Dead',      range: '365d+',    color: 'var(--danger)'    },
+const VERDICT_OPTIONS = [
+    { value: 'green', label: 'Fast' },
+    { value: 'amber', label: 'OK' },
+    { value: 'red',   label: 'Slow' },
 ];
 
-/* ─── CALCULATION GUIDE ─────────────────────────────────────────────
-   Builds a self-contained printable HTML document explaining every
-   metric on this page, with worked examples populated from the
-   currently-loaded data (so the user sees their own numbers in the
-   math, not generic placeholders). Opens in a new tab so the user
-   can read or hit "Save as PDF" via the browser print dialog —
-   zero new dependencies, works in every browser.
-   ─────────────────────────────────────────────────────────────── */
+/* Canonical category palette (LOCKED app-wide). */
+const CATEGORY_OPTIONS = [
+    { value: 'gold-plain',        label: 'Gold Plain', color: '#f59e0b' },
+    { value: 'diamond-jewellery', label: 'Diamond',    color: '#06b6d4' },
+    { value: 'pjws',              label: 'PJWS',       color: '#f43f5e' },
+    { value: 'others',            label: 'Others',     color: '#8b5cf6' },
+];
 
-/* Escape user-supplied strings going into the guide HTML (vendor
-   names from the DB) to prevent any HTML/JS injection. */
+/* 5-tier age buckets — same ranges as Stock Overview; health-ramp colors. */
+const AGE_BUCKETS = [
+    { key: 'piecesNormal',    label: 'Normal',    range: '<90d',     color: '#059669' },
+    { key: 'piecesMonitor',   label: 'Monitor',   range: '90-179d',  color: '#f59e0b' },
+    { key: 'piecesPush',      label: 'Push',      range: '180-269d', color: '#ea580c' },
+    { key: 'piecesClearance', label: 'Clearance', range: '270-364d', color: '#e11d48' },
+    { key: 'piecesDead',      label: 'Dead',      range: '365d+',    color: '#881337' },
+];
+
+/* Full sort menu — same server `sortBy` values as before. */
+const SORT_OPTIONS = [
+    { value: 'turn',         label: "Turn % / month (Sir's formula)" },
+    { value: 'rotation',     label: 'Rotation days (fastest first)' },
+    { value: 'sellthru',     label: 'Sell-through %' },
+    { value: 'received',     label: 'Pieces received (lifetime)' },
+    { value: 'sold',         label: 'Pieces sold (lifetime)' },
+    { value: 'in_stock',     label: 'Pieces in stock (today)' },
+    { value: 'stuck',        label: '% stuck (in stock vs received)' },
+    { value: 'dead',         label: '% dead stock (365+ days)' },
+    { value: 'stockvalue',   label: 'Stuck capital (₹)' },
+    { value: 'revenue',      label: 'Lifetime revenue' },
+    { value: 'window',       label: 'Revenue in window' },
+    { value: 'relationship', label: 'Relationship age' },
+];
+
+/* ─── CALCULATION GUIDE — printable HTML doc with live numbers ──────── */
+
 const esc = (val) => String(val ?? '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
-/* Choose 1 fast + 1 slow vendor from the loaded rows so the guide
-   shows real, recognisable numbers. Falls back to whichever rows
-   exist when one verdict isn't represented on the current page. */
-const pickGuideExamples = (rows = []) => {
-    const fast = rows.find((r) => verdictOf(r) === 'green');
-    const slow = rows.find((r) => verdictOf(r) === 'red');
-    return {
-        fast: fast || rows[0] || null,
-        slow: slow || rows[rows.length - 1] || null,
-    };
-};
-
-const fmtIN = (n) => Number(n || 0).toLocaleString('en-IN');
 const fmtCr = (n) => {
     const v = Number(n || 0);
-    if (v >= 1e7)  return `₹${(v / 1e7).toFixed(2)} Cr`;
-    if (v >= 1e5)  return `₹${(v / 1e5).toFixed(2)} L`;
-    return `₹${fmtIN(v)}`;
+    if (v >= 1e7) return `₹${(v / 1e7).toFixed(2)} Cr`;
+    if (v >= 1e5) return `₹${(v / 1e5).toFixed(2)} L`;
+    return `₹${fmtN(v)}`;
 };
+
+const pickGuideExamples = (rows = []) => ({
+    fast: rows.find((r) => verdictOf(r) === 'green') || rows[0] || null,
+    slow: rows.find((r) => verdictOf(r) === 'red') || rows[rows.length - 1] || null,
+});
 
 const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
     const today = new Date().toLocaleDateString('en-IN', { dateStyle: 'medium' });
     const { fast, slow } = pickGuideExamples(rows);
 
-    /* Build "Live examples" table with up to 5 representative rows. */
     const exampleRows = [];
     rows.slice(0, 25).forEach((r) => {
         const v = verdictOf(r);
         if (v === 'green' && exampleRows.filter((x) => x.verdict === 'green').length < 2) exampleRows.push({ ...r, verdict: v });
-        if (v === 'red'   && exampleRows.filter((x) => x.verdict === 'red'  ).length < 2) exampleRows.push({ ...r, verdict: v });
+        if (v === 'red'   && exampleRows.filter((x) => x.verdict === 'red').length < 2)   exampleRows.push({ ...r, verdict: v });
         if (v === 'amber' && exampleRows.filter((x) => x.verdict === 'amber').length < 1) exampleRows.push({ ...r, verdict: v });
     });
 
@@ -135,29 +162,35 @@ const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
         return `<span style="background:${map.bg};color:${map.fg};padding:3px 10px;border-radius:4px;font-size:12px;font-weight:600;letter-spacing:0.04em;">${map.label}</span>`;
     };
 
+    const guideRotation = (r) => {
+        const rot = r.avgRotationDays;
+        if (rot == null || (rot === 0 && !(r.soldLifetime > 0))) return '—';
+        return `${rot}d`;
+    };
+
     const fastBlock = fast ? `
         <p style="margin:6px 0 0">Using <strong>${esc(fast.vendor)}</strong> from your current data
         (relationship: ${fast.monthsRel} months, since ${fast.firstArrival ? String(fast.firstArrival).slice(0, 7) : '—'}):</p>
         <div class="example">
-            sold (NET, via SUM(qty)) = <strong>${fmtIN(fast.soldLifetime)} pieces</strong> (refunds already deducted)<br>
-            received = sold (${fmtIN(fast.soldLifetime)}) + in_stock (${fmtIN(fast.inStock)}) = <strong>${fmtIN(fast.received)} pieces</strong><br>
-            sell_through = ${fmtIN(fast.soldLifetime)} / ${fmtIN(fast.received)} × 100 = <strong>${(fast.sellThroughPct || 0).toFixed(1)}%</strong><br>
+            sold (NET, via SUM(qty)) = <strong>${fmtN(fast.soldLifetime)} pieces</strong> (refunds already deducted)<br>
+            received = sold (${fmtN(fast.soldLifetime)}) + in_stock (${fmtN(fast.inStock)}) = <strong>${fmtN(fast.received)} pieces</strong><br>
+            sell_through = ${fmtN(fast.soldLifetime)} / ${fmtN(fast.received)} × 100 = <strong>${(fast.sellThroughPct || 0).toFixed(1)}%</strong><br>
             turn / month  = ${(fast.sellThroughPct || 0).toFixed(1)} ÷ ${fast.monthsRel} = <strong>${(fast.turnPctPerMonth || 0).toFixed(2)}%/month</strong><br>
-            rotation days = <strong>${fast.avgRotationDays} d</strong> (average age_in_ho on positive-qty rows only)<br>
+            rotation days = <strong>${guideRotation(fast)}</strong> (average age_in_ho on positive-qty rows only)<br>
             dead % = <strong>${(fast.deadStockPct || 0).toFixed(1)}%</strong> (pieces sitting 365+ days in current stock)<br>
-            <strong>Verdict: ${verdictBadge('green')}</strong> — Turn ≥ 3 AND Rotation 1-90 days, both pass.
+            <strong>Verdict: ${verdictBadge('green')}</strong> — Turn ≥ 3 AND measured rotation ≤ 90 days, both pass.
         </div>` : '<p><em>No fast vendor in current view to use as an example.</em></p>';
 
     const slowBlock = slow ? `
         <p style="margin:6px 0 0">Using <strong>${esc(slow.vendor)}</strong> from your current data
         (relationship: ${slow.monthsRel} months, since ${slow.firstArrival ? String(slow.firstArrival).slice(0, 7) : '—'}):</p>
         <div class="example">
-            sold (NET, via SUM(qty)) = <strong>${fmtIN(slow.soldLifetime)} pieces</strong> (refunds already deducted)<br>
-            received = ${fmtIN(slow.soldLifetime)} + ${fmtIN(slow.inStock)} = <strong>${fmtIN(slow.received)} pieces</strong><br>
+            sold (NET, via SUM(qty)) = <strong>${fmtN(slow.soldLifetime)} pieces</strong> (refunds already deducted)<br>
+            received = ${fmtN(slow.soldLifetime)} + ${fmtN(slow.inStock)} = <strong>${fmtN(slow.received)} pieces</strong><br>
             sell_through = <strong>${(slow.sellThroughPct || 0).toFixed(1)}%</strong> (looks fine by itself…)<br>
             but turn / month = ${(slow.sellThroughPct || 0).toFixed(1)} ÷ ${slow.monthsRel} = <strong>${(slow.turnPctPerMonth || 0).toFixed(2)}%/month</strong><br>
-            and rotation days = <strong>${slow.avgRotationDays} d</strong> (≫ 270d threshold)<br>
-            and dead % = <strong>${(slow.deadStockPct || 0).toFixed(1)}%</strong> (≫ 25% threshold)<br>
+            and rotation days = <strong>${guideRotation(slow)}</strong> (vs the 270d threshold)<br>
+            and dead % = <strong>${(slow.deadStockPct || 0).toFixed(1)}%</strong> (vs the 25% threshold)<br>
             <strong>Verdict: ${verdictBadge('red')}</strong> — Any one of the three "Slow" triggers fires.
         </div>` : '<p><em>No slow vendor in current view.</em></p>';
 
@@ -167,38 +200,38 @@ const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
 <title>Vendor Turn — Calculation Guide</title>
 <style>
     *,*::before,*::after { box-sizing: border-box; }
-    html,body { margin: 0; padding: 0; background: #f5f5f7; font-family: 'Oswald', 'Segoe UI', system-ui, sans-serif; color: #1d1d1f; }
-    .toolbar { position: sticky; top: 0; background: #fff; border-bottom: 1px solid #e5e5ea; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; z-index: 10; }
-    .toolbar button { background: #c5a572; color: #fff; border: none; padding: 8px 18px; border-radius: 6px; font-weight: 600; font-family: inherit; cursor: pointer; font-size: 14px; }
-    .toolbar button:hover { background: #b08d56; }
-    .page { max-width: 820px; margin: 24px auto; background: #fff; padding: 56px 64px; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+    html,body { margin: 0; padding: 0; background: #f5f6fa; font-family: 'Oswald', 'Segoe UI', system-ui, sans-serif; color: #101426; }
+    .toolbar { position: sticky; top: 0; background: #fff; border-bottom: 1px solid #e4e7f0; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; z-index: 10; }
+    .toolbar button { background: linear-gradient(135deg, #4f46e5, #7c3aed); color: #fff; border: none; padding: 8px 18px; border-radius: 8px; font-weight: 600; font-family: inherit; cursor: pointer; font-size: 14px; }
+    .toolbar button:hover { filter: brightness(1.08); }
+    .page { max-width: 820px; margin: 24px auto; background: #fff; padding: 56px 64px; border-radius: 16px; box-shadow: 0 1px 3px rgba(18,28,60,0.08); }
     h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.01em; }
-    h2 { font-size: 18px; margin: 32px 0 12px; padding-bottom: 6px; border-bottom: 2px solid #c5a572; }
-    h3 { font-size: 15px; margin: 18px 0 6px; color: #404044; }
+    h2 { font-size: 18px; margin: 32px 0 12px; padding-bottom: 6px; border-bottom: 2px solid #4f46e5; }
+    h3 { font-size: 15px; margin: 18px 0 6px; color: #3c4357; }
     p, li { font-size: 13px; line-height: 1.55; color: #2d2d31; }
-    .meta { color: #6e6e73; font-size: 12px; margin-bottom: 24px; }
-    .lead { background: #fff8eb; border-left: 3px solid #c5a572; padding: 14px 18px; border-radius: 6px; margin: 16px 0 24px; font-size: 13px; }
-    .metric { border: 1px solid #e5e5ea; border-radius: 8px; padding: 16px 18px; margin: 12px 0; }
+    .meta { color: #7a8398; font-size: 12px; margin-bottom: 24px; }
+    .lead { background: #eef2ff; border-left: 3px solid #4f46e5; padding: 14px 18px; border-radius: 8px; margin: 16px 0 24px; font-size: 13px; }
+    .metric { border: 1px solid #e4e7f0; border-radius: 10px; padding: 16px 18px; margin: 12px 0; }
     .metric h3 { margin-top: 0; }
-    .formula { background: #f5f5f7; padding: 10px 14px; border-radius: 6px; font-family: 'Courier New', monospace; font-size: 12.5px; margin: 8px 0; color: #1d1d1f; }
-    .example { background: #ecfdf5; border-left: 3px solid #10b981; padding: 12px 16px; border-radius: 6px; font-family: 'Courier New', monospace; font-size: 12px; margin: 8px 0; line-height: 1.7; }
+    .formula { background: #f5f6fa; padding: 10px 14px; border-radius: 8px; font-family: 'Courier New', monospace; font-size: 12.5px; margin: 8px 0; color: #101426; }
+    .example { background: #ecfdf5; border-left: 3px solid #10b981; padding: 12px 16px; border-radius: 8px; font-family: 'Courier New', monospace; font-size: 12px; margin: 8px 0; line-height: 1.7; }
     table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 12px; }
-    th, td { border: 1px solid #e5e5ea; padding: 8px 10px; text-align: left; }
-    th { background: #f5f5f7; font-weight: 600; }
+    th, td { border: 1px solid #e4e7f0; padding: 8px 10px; text-align: left; }
+    th { background: #f5f6fa; font-weight: 600; }
     td.num, th.num { text-align: right; }
     ul { padding-left: 22px; margin: 8px 0; }
     .kpi-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 8px 0 20px; }
-    .kpi { background: #fafafa; border: 1px solid #e5e5ea; padding: 10px 12px; border-radius: 6px; }
-    .kpi .lab { color: #6e6e73; font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; }
+    .kpi { background: #fafbfe; border: 1px solid #e4e7f0; padding: 10px 12px; border-radius: 8px; }
+    .kpi .lab { color: #7a8398; font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; }
     .kpi .val { font-size: 18px; font-weight: 600; margin-top: 2px; }
     .rules { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin: 12px 0; }
-    .rule { padding: 14px 16px; border-radius: 8px; }
+    .rule { padding: 14px 16px; border-radius: 10px; }
     .rule.fast  { background: #ecfdf5; border-left: 4px solid #10b981; }
     .rule.ok    { background: #fffbeb; border-left: 4px solid #f59e0b; }
     .rule.slow  { background: #fef2f2; border-left: 4px solid #ef4444; }
     .rule h3 { margin-top: 0; }
     .rule .formula { background: rgba(0,0,0,0.04); }
-    footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid #e5e5ea; font-size: 11px; color: #6e6e73; text-align: center; }
+    footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid #e4e7f0; font-size: 11px; color: #7a8398; text-align: center; }
     @media print {
         html, body { background: #fff; }
         .toolbar { display: none; }
@@ -209,13 +242,13 @@ const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
 </style>
 </head><body>
 <div class="toolbar">
-    <span style="font-size:13px;color:#6e6e73;">Vendor Turn — Calculation Guide</span>
+    <span style="font-size:13px;color:#7a8398;">Vendor Turn — Calculation Guide</span>
     <button onclick="window.print()">Save as PDF / Print</button>
 </div>
 <div class="page">
 
 <h1>Vendor Turn — How the Numbers Are Calculated</h1>
-<p class="meta">Generated ${today} · Window: ${esc(from)} → ${esc(to)} · ${fmtIN(summary.vendorCount)} vendors in current view</p>
+<p class="meta">Generated ${today} · Window: ${esc(from)} → ${esc(to)} · ${fmtN(summary.vendorCount)} vendors in current view</p>
 
 <div class="lead">
     <strong>Sir's formula:</strong> Sell-through % ÷ Months of relationship = Turn % per month.<br>
@@ -226,13 +259,13 @@ const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
 
 <h2>Current snapshot — for context</h2>
 <div class="kpi-strip">
-    <div class="kpi"><div class="lab">Vendors</div><div class="val">${fmtIN(summary.vendorCount)}</div></div>
-    <div class="kpi"><div class="lab">Received (lifetime)</div><div class="val">${fmtIN(summary.totalReceived)}</div></div>
-    <div class="kpi"><div class="lab">Sold (lifetime)</div><div class="val">${fmtIN(summary.totalSold)}</div></div>
+    <div class="kpi"><div class="lab">Vendors</div><div class="val">${fmtN(summary.vendorCount)}</div></div>
+    <div class="kpi"><div class="lab">Received (lifetime)</div><div class="val">${fmtN(summary.totalReceived)}</div></div>
+    <div class="kpi"><div class="lab">Sold (lifetime)</div><div class="val">${fmtN(summary.totalSold)}</div></div>
     <div class="kpi"><div class="lab">Lifetime revenue</div><div class="val">${fmtCr(summary.totalRevenue)}</div></div>
-    <div class="kpi"><div class="lab">Current stock</div><div class="val">${fmtIN(summary.totalInStock)}</div></div>
+    <div class="kpi"><div class="lab">Current stock</div><div class="val">${fmtN(summary.totalInStock)}</div></div>
     <div class="kpi"><div class="lab">Stuck capital</div><div class="val">${fmtCr(summary.totalStockValue)}</div></div>
-    <div class="kpi"><div class="lab">Dead (365+ days)</div><div class="val">${fmtIN(summary.totalDead)}</div></div>
+    <div class="kpi"><div class="lab">Dead (365+ days)</div><div class="val">${fmtN(summary.totalDead)}</div></div>
     <div class="kpi"><div class="lab">Avg turn / month</div><div class="val">${(summary.avgTurn || 0).toFixed(2)}%</div></div>
 </div>
 
@@ -243,7 +276,7 @@ const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
     <li><strong>inventory.stock_snapshots</strong> (latest <code>snapshot_date</code>) — every unsold piece with VENDERNAME, AGE_HO, Stock_Value. Refreshes nightly via its own pipeline.</li>
     <li><strong>Vendor matching:</strong> case-insensitive UPPER(TRIM(name)) on both sides — 99% of vendors overlap cleanly.</li>
     <li><strong>Date filter:</strong> only narrows the "Revenue in window" and "Pieces sold in window" columns. All lifetime metrics ignore it.</li>
-    <li><strong>Live:</strong> the page re-reads PG every page open / tab focus / 60s / Reload click. No caches, no materialized views.</li>
+    <li><strong>Live:</strong> the page re-reads PG on every page open / tab focus / 60s / Reload click. No caches, no materialized views.</li>
 </ul>
 
 <h2>Every metric — formula and live example</h2>
@@ -252,7 +285,7 @@ const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
     <h3>1. Received (lifetime)</h3>
     <div class="formula">Received = Sold (lifetime) + In stock (today)</div>
     <p>Total pieces this vendor has ever <em>net</em> shipped you. Since
-       <strong>Sold</strong> is now <code>SUM(qty)</code> (refunds net out automatically),
+       <strong>Sold</strong> is <code>SUM(qty)</code> (refunds net out automatically),
        <strong>Received</strong> already reflects returned pieces as still
        being in your inventory.</p>
 </div>
@@ -263,76 +296,35 @@ const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
     <p><strong>Net pieces sold.</strong> A sale carries <code>qty = +1</code>;
        a customer return carries <code>qty = -1</code>. Summing them gives
        net sold automatically — no separate refund calculation needed.</p>
-    <p>Example: vendor billed 545 pieces, customer returned 20 →
-       <code>SUM(qty) = 545 − 20 = 525</code> NET sold.</p>
-    <p><strong>Live:</strong> the page reads PG on every load, so a sale or
-       return that landed seconds ago is included.</p>
 </div>
 
 <div class="metric">
     <h3>3. In stock (today)</h3>
     <div class="formula">In stock = SUM(NULLIF("QTY", '')::numeric) FROM inventory.stock_snapshots
 WHERE snapshot_date = MAX(snapshot_date) AND "VENDERNAME" = X</div>
-    <p>From the most recent daily snapshot in PostgreSQL. We sum the
-       <code>QTY</code> column (instead of <code>COUNT(*)</code>) so that
-       bundle / set rows where one ticket represents multiple pieces are
-       counted correctly. At this client every snapshot row currently has
-       <code>QTY = 1</code>, so the two are equal — but the sum future-proofs
-       the metric and stays consistent with sales-side <code>SUM(qty)</code>.</p>
-    <p>The snapshot pipeline refreshes nightly; the date of the latest
-       snapshot is shown in the page footer chip so freshness is always
+    <p>From the most recent daily snapshot in PostgreSQL. The latest
+       snapshot date is shown in the result line so freshness is always
        visible.</p>
 </div>
 
 <div class="metric">
     <h3>4. Months of relationship — first arrival math</h3>
-    <p>How long ago the <strong>very first piece</strong> from this vendor
-       arrived in HO. We compute the arrival from <em>two independent
-       sources</em> and take whichever is older:</p>
     <div class="formula">first_arrival = LEAST(sales_arrival, stock_arrival)
 
-   sales_arrival = MIN(sale_date − age_in_ho)
-                   over sold pieces with qty &gt; 0 and age_in_ho &gt;= 0
-   stock_arrival = MIN(snapshot_date − AGE_HO)
-                   over current-stock pieces (AGE_HO is positive integer)
+   sales_arrival = MIN(sale_date − age_in_ho)   over sold pieces (qty &gt; 0, age ≥ 0)
+   stock_arrival = MIN(snapshot_date − AGE_HO)  over current-stock pieces
 
-months_of_relationship = ROUND( (today − first_arrival) ÷ 30 )</div>
-    <p><strong>Why two sources?</strong> A vendor may have shipped a piece
-       that already sold long ago (so it's only visible on the sales side)
-       OR may have shipped a piece that's still sitting in stock (only
-       visible on the stock side). Pieces can't be sold before they
-       arrive, so taking the OLDER of the two arrival dates is always
-       correct — whichever source remembers further back wins.</p>
-    <p><strong>No upper age limit — any age, any year.</strong> Whether the
-       system is queried in 2026 or 3030, an 8-year-old or 80-year-old row
-       still counts. Only impossible values are excluded: negative
-       <code>age_in_ho</code> (would mean a piece sold <em>before</em> it
-       arrived, physically impossible — usually corrupt source data), and
-       non-numeric <code>AGE_HO</code> strings on the stock side. The data
-       is the data.</p>
-
-    <p style="margin-top:14px"><strong>Worked example — ROYAL JEWELLERS
-       (reference vendor, numbers pulled live 2026-05-26):</strong></p>
-    <div class="example">
-        SALES side — oldest sale row had age_in_ho = 565 days<br>
-        &nbsp; → sales_arrival = sale_date − 565 d = <strong>25-Jul-2024</strong><br><br>
-        STOCK side — oldest still-in-stock piece has AGE_HO = 339 days<br>
-        &nbsp;&nbsp;&nbsp;on today's snapshot (25-May-2026)<br>
-        &nbsp; → stock_arrival = 25-May-2026 − 339 d = <strong>20-Jun-2025</strong><br><br>
-        first_arrival = LEAST(25-Jul-2024, 20-Jun-2025) = <strong>25-Jul-2024</strong><br>
-        months_of_relationship = ROUND( (today − 25-Jul-2024) ÷ 30 ) = <strong>22 months</strong>
-    </div>
-    <p>Notice the SALES side wins here even though intuition says "stock
-       should be older because pieces arrive before they sell." That's true
-       <em>per piece</em>, but the OLDEST stock piece can be newer than
-       the OLDEST sale once the very-first pieces have already sold and
-       are gone from inventory. <code>LEAST()</code> handles both cases.</p>
+months_of_relationship = ROUND( (today − first_arrival) ÷ 30 ), minimum 1</div>
+    <p>How long ago the <strong>very first piece</strong> from this vendor
+       arrived. Both sources are checked and the OLDER one wins — a piece
+       can't sell before it arrives. No upper age limit: an 8-year-old row
+       counts as 8 years. A vendor with no usable age data on either side
+       shows "—" for first arrival and is treated as a 1-month relationship.</p>
 </div>
 
 <div class="metric">
     <h3>5. Sell-through %</h3>
-    <div class="formula">sell_through_pct = (Sold ÷ Received) × 100
-                  = (NET sold ÷ (NET sold + In stock today)) × 100</div>
+    <div class="formula">sell_through_pct = (Sold ÷ Received) × 100</div>
     <p>Of every piece this vendor ever shipped, what percent has
        actually <strong>net</strong> sold (after returns are deducted)?</p>
 </div>
@@ -341,57 +333,31 @@ months_of_relationship = ROUND( (today − first_arrival) ÷ 30 )</div>
     <h3>6. Turn % per month — Sir's formula</h3>
     <div class="formula">turn_pct_per_month = sell_through_pct ÷ months_of_relationship</div>
     <p>The main metric. How much of total received stock cycles through
-       per month of relationship. Higher = faster vendor. Auto-recomputes
-       whenever Sell-through or Months changes.</p>
+       per month of relationship. Higher = faster vendor.</p>
 </div>
 
 <div class="metric">
     <h3>7. Rotation days (truth check)</h3>
-    <div class="formula">rotation = AVG(age_in_ho)
-              FILTER (WHERE qty &gt; 0 AND age_in_ho &gt;= 0)</div>
-    <p>Average days a sold piece sat in HO before it was sold. Returns
-       (<code>qty &lt; 0</code>) and negative-age rows (physically
-       impossible — sold before arrival) are excluded so they don't
-       skew the days-to-sell average. No upper cap — a piece that
-       genuinely sat for 8 years counts as 8 years. Lower number = faster
-       vendor. This catches vendors who look good on turn but actually
-       sell slowly.</p>
+    <div class="formula">rotation = AVG(age_in_ho) FILTER (WHERE qty &gt; 0 AND age_in_ho ≥ 0)</div>
+    <p>Average days a sold piece sat in HO before it was sold. Lower =
+       faster. <strong>0 days is a real measurement</strong> — it means the
+       vendor's pieces sell the same day they arrive (e.g. bullion lines).
+       "—" means no sold piece carried usable age data, so rotation cannot
+       be measured for that vendor.</p>
 </div>
 
 <div class="metric">
     <h3>8. Stock aging — 5 buckets (Dead = 365+ days, matches Stock Overview)</h3>
-    <div class="formula">Normal     "AGE_HO" &lt; 90          → fresh, expected
-Monitor    "AGE_HO" 90-179         → first warning
-Push       "AGE_HO" 180-269        → actively push for sale
-Clearance  "AGE_HO" 270-364        → discount / liquidate
-Dead       "AGE_HO" ≥ 365          → capital trap
+    <div class="formula">Normal &lt;90d · Monitor 90-179d · Push 180-269d · Clearance 270-364d · Dead 365d+
 
 dead_stock_pct = (pieces_dead ÷ in_stock) × 100</div>
-    <p>Same scheme as the Stock Overview page so both reports speak one
-       language.</p>
 </div>
 
 <div class="metric">
-    <h3>9. Stuck capital (₹)</h3>
-    <div class="formula">SUM("Stock_Value") for all current pieces of this vendor</div>
-    <p>How much money is tied up in this vendor's unsold pieces today.</p>
-</div>
-
-<div class="metric">
-    <h3>10. Lifetime revenue (₹) — NET</h3>
-    <div class="formula">SUM(finalsalepricewithtax) over ALL rows for this vendor</div>
-    <p>Net revenue across the relationship. Refund rows carry negative
-       <code>finalsalepricewithtax</code>, so the sum is automatically
-       reduced by every refund — no separate deduction needed.</p>
-</div>
-
-<div class="metric">
-    <h3>11. Revenue in window (₹) — NET</h3>
-    <div class="formula">SUM(finalsalepricewithtax)
-           FILTER (WHERE sale_date BETWEEN [Window from] AND [Window to])</div>
-    <p>The <em>only</em> column affected by the date filter. Also net of
-       returns made within that same window. Use it to answer
-       "What did this vendor contribute to net revenue in FY 25-26?"</p>
+    <h3>9. Stuck capital / revenue (₹) — NET</h3>
+    <div class="formula">stuck capital = SUM("Stock_Value") on current pieces
+lifetime revenue = SUM(finalsalepricewithtax) on ALL rows (refunds negative)
+window revenue   = same, FILTER (sale_date BETWEEN window from AND to)</div>
 </div>
 
 <h2>Verdict classification — Fast / OK / Slow</h2>
@@ -400,8 +366,8 @@ dead_stock_pct = (pieces_dead ÷ in_stock) × 100</div>
         <h3>${verdictBadge('green')} Fast</h3>
         <div class="formula">Turn / mo ≥ 3
 AND
-Rotation 1-90 days</div>
-        <p style="font-size:12px;">Both must hold. Maintain or expand orders.</p>
+measured rotation ≤ 90 days</div>
+        <p style="font-size:12px;">Both must hold. Same-day rotation (0 d) counts — it is the fastest possible. Maintain or expand orders.</p>
     </div>
     <div class="rule ok">
         <h3>${verdictBadge('amber')} OK</h3>
@@ -442,13 +408,13 @@ ${slowBlock}
 ${exampleRows.map((r) => `
     <tr>
         <td>${esc(r.vendor)}</td>
-        <td class="num">${fmtIN(r.received)}</td>
-        <td class="num">${fmtIN(r.soldLifetime)}</td>
-        <td class="num">${fmtIN(r.inStock)}</td>
+        <td class="num">${fmtN(r.received)}</td>
+        <td class="num">${fmtN(r.soldLifetime)}</td>
+        <td class="num">${fmtN(r.inStock)}</td>
         <td class="num">${r.monthsRel}</td>
         <td class="num">${(r.sellThroughPct || 0).toFixed(1)}%</td>
         <td class="num">${(r.turnPctPerMonth || 0).toFixed(2)}</td>
-        <td class="num">${r.avgRotationDays > 0 ? `${r.avgRotationDays}d` : '—'}</td>
+        <td class="num">${guideRotation(r)}</td>
         <td class="num">${r.inStock > 0 ? `${(r.deadStockPct || 0).toFixed(1)}%` : '—'}</td>
         <td>${verdictBadge(r.verdict)}</td>
     </tr>`).join('')}
@@ -463,13 +429,12 @@ ${exampleRows.map((r) => `
 };
 
 const openCalculationGuide = ({ summary, rows, from, to }) => {
-    /* Open the window FIRST, synchronously inside the click handler, so the
-       browser keeps the "user gesture" context that authorises pop-ups.
-       Do NOT pass 'noopener' — by spec that makes window.open return null,
-       which we'd misread as a blocked pop-up. */
+    /* Open the window FIRST, synchronously inside the click handler, so
+       the browser keeps the "user gesture" context that authorises
+       pop-ups. Do NOT pass 'noopener' — that makes window.open return
+       null, which we'd misread as a blocked pop-up. */
     const win = window.open('about:blank', '_blank');
     if (!win) return false;
-    /* Now do the (heavier) HTML build and write it into the new window. */
     const html = buildGuideHtml({ summary, rows, from, to });
     win.document.open();
     win.document.write(html);
@@ -478,476 +443,239 @@ const openCalculationGuide = ({ summary, rows, from, to }) => {
     return true;
 };
 
-/* Sort options — `label` shown in the popover (longer / descriptive),
-   `short` shown on the trigger button (must stay compact to keep the
-   toolbar on a single row). */
-const SORT_OPTIONS = [
-    { value: 'turn',         label: "Turn % / month (Sir's formula)",   short: 'Turn %' },
-    { value: 'rotation',     label: 'Rotation days (fastest first)',    short: 'Rotation' },
-    { value: 'sellthru',     label: 'Sell-through %',                   short: 'Sell-thru' },
-    { value: 'received',     label: 'Pieces received (lifetime)',       short: 'Received' },
-    { value: 'sold',         label: 'Pieces sold (lifetime)',           short: 'Sold' },
-    { value: 'in_stock',     label: 'Pieces in stock (today)',          short: 'In stock' },
-    { value: 'stuck',        label: '% stuck (in stock vs received)',   short: '% stuck' },
-    { value: 'dead',         label: '% dead stock (365+ days)',         short: '% dead' },
-    { value: 'stockvalue',   label: 'Stuck capital (₹)',                short: 'Stuck ₹' },
-    { value: 'revenue',      label: 'Lifetime revenue',                 short: 'Revenue' },
-    { value: 'window',       label: 'Revenue in window',                short: 'Window ₹' },
-    { value: 'relationship', label: 'Relationship age',                 short: 'Saath' },
-];
+/* ─── Small pieces ──────────────────────────────────────────────────── */
 
-/* Status pill — reuses sales-status-pill for theme parity. */
-const VerdictChip = ({ kind }) => {
+const VerdictPill = ({ kind }) => {
     const m = VERDICT_META[kind] || VERDICT_META.amber;
     return (
-        <span className={`sales-status-pill ${m.toneClass}`} title={m.advice}>
-            <span className={`sales-status-dot ${m.toneClass}`} />
+        <span className={`vtx-pill vtx-pill--${kind in VERDICT_META ? kind : 'amber'}`} title={m.advice}>
+            <span className="vtx-pill__dot" aria-hidden />
             {m.label}
         </span>
     );
 };
 
-/* Compact stacked aging bar — 5 segments proportional to bucket counts.
-   Hover tooltip shows exact counts. Token-only colors. */
-const AgingStack = ({ row }) => {
+/* Stacked 5-bucket aging bar + count legend (current stock pieces). */
+const AgingBar = ({ row }) => {
     const total = AGE_BUCKETS.reduce((s, b) => s + (row[b.key] || 0), 0);
-    if (total === 0) {
-        return <span style={{ color: 'var(--text-muted)' }}>No stock today</span>;
-    }
-    const tooltip = AGE_BUCKETS
-        .map((b) => `${b.label} (${b.range}): ${row[b.key] || 0}`)
-        .join('\n');
+    if (total === 0) return <div className="vtx-aging-legend">No stock today.</div>;
+    const tip = AGE_BUCKETS.map((b) => `${b.label} (${b.range}): ${fmtN(row[b.key] || 0)}`).join('\n');
     return (
-        <div title={tooltip}
-             style={{
-                display: 'flex', width: '100%', height: 12,
-                borderRadius: 'var(--radius-xs)',
-                overflow: 'hidden',
-                background: 'var(--color-canvas-very-subtle)',
-                border: '1px solid var(--border)',
-            }}>
-            {AGE_BUCKETS.map((b) => {
-                const v = row[b.key] || 0;
-                if (v === 0) return null;
-                const pct = (v / total) * 100;
-                return (
-                    <div key={b.key} style={{
-                        width: `${pct}%`,
-                        background: b.color,
-                        transition: 'width 200ms var(--ease-ios)',
-                    }} />
-                );
-            })}
+        <>
+            <div className="vtx-aging" title={tip} aria-hidden>
+                {AGE_BUCKETS.map((b) => {
+                    const v = row[b.key] || 0;
+                    if (v === 0) return null;
+                    return <span key={b.key} style={{ width: `${(v / total) * 100}%`, background: b.color }} />;
+                })}
+            </div>
+            <div className="vtx-aging-legend">
+                {AGE_BUCKETS.map((b) => (
+                    <span key={b.key}>
+                        <i style={{ background: b.color }} aria-hidden />
+                        {b.label} {b.range} <strong>{fmtN(row[b.key] || 0)}</strong>
+                    </span>
+                ))}
+            </div>
+        </>
+    );
+};
+
+/* One category breakdown line (or its empty / head variant). */
+const CatRow = ({ option, data }) => {
+    if (!data) {
+        return (
+            <div className="vtx-catrow is-empty">
+                <span className="vtx-catrow__name">
+                    <span className="vtx-catdot" style={{ background: option.color }} aria-hidden />
+                    {option.label}
+                </span>
+                <span className="vtx-catrow__empty">No activity in this category</span>
+            </div>
+        );
+    }
+    const v = data.verdict || verdictOf(data);
+    return (
+        <div className="vtx-catrow">
+            <span className="vtx-catrow__name" title={option.label}>
+                <span className="vtx-catdot" style={{ background: option.color }} aria-hidden />
+                {option.label}
+            </span>
+            <span><VerdictPill kind={v} /></span>
+            <span className="num strong">{(data.turnPctPerMonth || 0).toFixed(2)}</span>
+            <span className="num">{fmtPct(data.sellThroughPct)}</span>
+            <span className="num hide-md">{rotationLabel(data)}</span>
+            <span className="num hide-md">{fmtN(data.inStock)}</span>
+            <span className="num hide-sm" title={fullRs(data.valueWindow)}>
+                {data.valueWindow > 0 ? compactRs(data.valueWindow) : '—'}
+            </span>
         </div>
     );
 };
 
-/* Bucket legend chips — render in card body alongside the stack. */
-const AgingLegend = ({ row }) => (
-    <div style={{
-        display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)',
-        marginTop: 'var(--space-2)',
-    }}>
-        {AGE_BUCKETS.map((b) => {
-            const v = row[b.key] || 0;
-            return (
-                <span key={b.key} style={{
-                    display: 'inline-flex', alignItems: 'center', gap: 6,
-                    padding: '4px 8px', borderRadius: 'var(--radius-xs)',
-                    background: 'var(--color-canvas-very-subtle)',
-                    border: '1px solid var(--border)',
-                    fontSize: 'var(--fs-label)',
-                }}>
-                    <span style={{
-                        width: 8, height: 8, borderRadius: '50%',
-                        background: b.color, display: 'inline-block',
-                    }} />
-                    <span style={{ color: 'var(--text-muted)' }}>{b.label}</span>
-                    <strong>{fmtN(v)}</strong>
-                </span>
-            );
-        })}
-    </div>
-);
-
-/* Sort popover — short label on the trigger keeps the toolbar single-row;
-   full descriptive label still appears inside the popover chips. */
-/* Verdict + Category multi-select option lists — kept outside the
-   unified popover so other helpers (active-filter chips in result-meta,
-   CSV labels, etc.) can reuse them. */
-const VERDICT_OPTIONS = [
-    { value: 'green', label: 'Fast' },
-    { value: 'amber', label: 'OK'   },
-    { value: 'red',   label: 'Slow' },
-];
-
-const CATEGORY_OPTIONS = [
-    { value: 'diamond-jewellery', label: 'Diamond Jewellery' },
-    { value: 'gold-plain',        label: 'Gold Plain' },
-    { value: 'pjws',              label: 'PJWS' },
-    { value: 'others',            label: 'Others' },
-];
-
-/* Unified filters + sort popover — three sections in one trigger button.
-   Compresses what used to be 3 separate popovers into a single toolbar
-   item, so the toolbar fits on one row at typical desktop widths. */
-const VendorFiltersPopover = ({
-    verdicts, onVerdictsChange,
-    categories, onCategoriesChange,
-    sort, onSortChange,
-}) => {
-    const sortLabel = SORT_OPTIONS.find((o) => o.value === sort)?.short || 'Turn %';
-
-    /* Badge count: 1 per active multi-select filter + always count sort as
-       implicitly "set" (it's a required choice, not a filter on/off). */
-    const activeFilters =
-        (verdicts.length > 0 && verdicts.length < VERDICT_OPTIONS.length ? 1 : 0) +
-        (categories.length > 0 && categories.length < CATEGORY_OPTIONS.length ? 1 : 0);
-
-    const triggerLabel = activeFilters > 0
-        ? `Filters · Sort: ${sortLabel}`
-        : `Sort: ${sortLabel}`;
-
+/* Expanded detail panel: metric grid + aging bar + category breakdown. */
+const VendorDetail = ({ row, breakdown, breakdownLoading }) => {
+    const metrics = [
+        { k: 'Received (lifetime)',  v: fmtN(row.received) },
+        { k: 'Sold (lifetime)',      v: fmtN(row.soldLifetime) },
+        { k: 'In stock (today)',     v: fmtN(row.inStock) },
+        { k: 'Relationship',         v: <>{fmtN(row.monthsRel)} <small>mo</small></> },
+        { k: 'First arrival',        v: row.firstArrival ? prettyDate(String(row.firstArrival).slice(0, 10)) : '—' },
+        { k: 'Sell-through',         v: fmtPct(row.sellThroughPct) },
+        { k: "Turn / month (Sir's)", v: <>{(row.turnPctPerMonth || 0).toFixed(2)} <small>%</small></> },
+        { k: 'Rotation (sold avg)',  v: rotationLabel(row) },
+        /* Sold-out vendor (in_stock 0): the stock metrics aren't broken,
+           they're NOT APPLICABLE — say so instead of bare dashes. */
+        { k: 'Avg age — stock',      v: row.inStock > 0 ? `${fmtN(row.avgAgeToday)} d` : <small className="vtx-na">sold out</small> },
+        { k: 'Stuck %',              v: row.inStock > 0 ? fmtPct(row.stuckPct) : <small className="vtx-na">sold out</small> },
+        { k: 'Dead % (365+)',        v: row.inStock > 0 ? fmtPct(row.deadStockPct) : <small className="vtx-na">sold out</small> },
+        { k: 'Stuck capital',        v: row.stockValue > 0
+            ? <span title={fullRs(row.stockValue)}>{compactRs(row.stockValue)}</span>
+            : <small className="vtx-na">{row.inStock > 0 ? '₹0' : 'sold out'}</small> },
+        { k: 'Lifetime revenue',     v: row.valueLifetime > 0 ? <span title={fullRs(row.valueLifetime)}>{compactRs(row.valueLifetime)}</span> : '—' },
+        /* ₹0 in window = vendor had no sales in the picked dates — show that
+           plainly, a dash reads as "data missing". */
+        { k: 'Window revenue',       v: row.valueWindow > 0
+            ? <span title={fullRs(row.valueWindow)}>{compactRs(row.valueWindow)} <small>({fmtN(row.soldWindow)} pcs)</small></span>
+            : <span>₹0 <small className="vtx-na">no sales in window</small></span> },
+    ];
+    const showSkeleton = !!breakdownLoading && !breakdown;
     return (
-        <EntityFilterPopover
-            title="Filters & sort"
-            triggerLabel={triggerLabel}
-            sections={[
-                {
-                    key: 'verdict',
-                    label: 'Verdict',
-                    selected: verdicts,
-                    options: VERDICT_OPTIONS,
-                    onChange: onVerdictsChange,
-                },
-                {
-                    key: 'category',
-                    label: 'Main category',
-                    selected: categories,
-                    options: CATEGORY_OPTIONS,
-                    onChange: onCategoriesChange,
-                },
-                {
-                    key: 'sort',
-                    label: 'Sort by',
-                    selected: [sort],
-                    options: SORT_OPTIONS,
-                    onChange: (next) => {
-                        const selected = next[next.length - 1];
-                        if (selected) onSortChange(selected);
-                    },
-                },
-            ]}
-        />
+        <div className="vtx-detail">
+            <dl className="vtx-detail__grid">
+                {metrics.map((m) => (
+                    <div key={m.k} className="vtx-metric">
+                        <dt>{m.k}</dt>
+                        <dd>{m.v}</dd>
+                    </div>
+                ))}
+            </dl>
+
+            <div className="vtx-caption">Stock aging · <b>{fmtN(row.inStock)} pcs today</b></div>
+            <AgingBar row={row} />
+
+            <div className="vtx-caption">Category breakdown</div>
+            <div className="vtx-cats">
+                {showSkeleton && Array.from({ length: 4 }).map((_, i) => (
+                    <div key={i} className="vtx-catskel" aria-hidden />
+                ))}
+                {!showSkeleton && CATEGORY_OPTIONS.map((opt) => {
+                    const cat = (breakdown || []).find((c) => c.slug === opt.value);
+                    return <CatRow key={opt.value} option={opt} data={cat?.data || null} />;
+                })}
+            </div>
+        </div>
     );
 };
 
-/* Build the row-details list shared by both VendorCard and CategorySubCard
-   expansions — same metrics for both, just driven by a different `row`. */
-const buildMetricDetails = (row) => [
-    /* Headline numbers — duplicated from the subtitle for clarity when expanded. */
-    { label: 'Received (lifetime)',      value: fmtN(row.received) },
-    { label: 'Sold (lifetime)',          value: fmtN(row.soldLifetime) },
-    { label: 'In stock (today)',         value: fmtN(row.inStock) },
-    { label: 'Relationship (months)',    value: fmtN(row.monthsRel) },
-    /* Computed performance metrics. */
-    { label: 'Sell-through %',           value: fmtPct(row.sellThroughPct) },
-    { label: "Turn % / month (Sir's)",   value: `${(row.turnPctPerMonth || 0).toFixed(2)} %` },
-    { label: 'Rotation days (sold avg)', value: row.avgRotationDays > 0 ? `${row.avgRotationDays} d` : '—' },
-    { label: 'Avg age — current stock',  value: row.inStock > 0 ? `${row.avgAgeToday} d` : '—' },
-    { label: 'Dead %  (365+ days)',      value: row.inStock > 0 ? fmtPct(row.deadStockPct) : '—' },
-    /* Money. */
-    { label: 'Stuck capital',            value: row.stockValue > 0 ? <span title={fullRs(row.stockValue)}>{compactRs(row.stockValue)}</span> : '—' },
-    { label: 'Lifetime revenue',         value: row.valueLifetime > 0 ? <span title={fullRs(row.valueLifetime)}>{compactRs(row.valueLifetime)}</span> : '—' },
-    { label: 'Revenue in window',        value: row.valueWindow > 0
-                                                ? <span title={fullRs(row.valueWindow)}>{compactRs(row.valueWindow)} <small style={{ color: 'var(--text-muted)' }}>({fmtN(row.soldWindow)} pcs)</small></span>
-                                                : '—' },
-];
-
-/* Skeleton placeholder shown while the 4-category breakdown is being
-   fetched. Mirrors the sub-card layout so layout doesn't jump when
-   real data arrives. */
-const CategorySubCardSkeleton = () => (
-    <div style={{
-        background: 'var(--bg-soft, var(--color-canvas-very-subtle))',
-        border: '1px solid var(--border)',
-        borderRadius: 'var(--radius-sm)',
-        padding: 'var(--space-2) var(--space-3)',
-        display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
-        opacity: 0.6,
-    }} aria-hidden>
-        <span style={{
-            flex: 1, height: 14,
-            background: 'var(--color-canvas-subtle)',
-            borderRadius: 'var(--radius-xs)',
-        }} />
-        <span style={{
-            width: 60, height: 14,
-            background: 'var(--color-canvas-subtle)',
-            borderRadius: 'var(--radius-xs)',
-        }} />
-    </div>
-);
-
-/* NESTED sub-card — one per main category inside a vendor card.
-   - Collapsed: category name + verdict + tiny headline.
-   - Expanded:  same metric grid + aging visualisation as the parent.
-   - Null data: "No activity in this category" placeholder (no expand).
-   Independent open-state per sub-card; doesn't affect the parent card. */
-const CategorySubCard = ({ slug, label, data }) => {
-    const [open, setOpen] = useState(false);
-
-    /* No-activity placeholder — flat, not expandable. */
-    if (!data) {
-        return (
-            <div style={{
-                background: 'var(--bg-soft, var(--color-canvas-very-subtle))',
-                border: '1px solid var(--border)',
-                borderRadius: 'var(--radius-sm)',
-                padding: 'var(--space-2) var(--space-3)',
-                display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
-                color: 'var(--text-muted)',
-                fontSize: 'var(--fs-label)',
-            }}>
-                <strong style={{
-                    color: 'var(--text)',
-                    fontWeight: 'var(--font-weight-control)',
-                    flex: '0 0 auto',
-                    minWidth: 140,
-                }}>{label}</strong>
-                <span style={{ flex: 1 }}>No activity in this category</span>
-                <span aria-hidden>—</span>
-            </div>
-        );
-    }
-
-    const v = data.verdict || verdictOf(data);
-    const meta = VERDICT_META[v];
-    const headline = `${fmtN(data.received)} received · ${fmtN(data.soldLifetime)} sold · ${fmtN(data.inStock)} in stock`;
-    const details = buildMetricDetails(data);
-
+/* One vendor scorecard row — header line + optional expanded detail. */
+const VendorRow = ({ row, isOpen, onToggle, breakdown, breakdownLoading }) => {
+    const v = row.verdict || verdictOf(row);
+    const since = row.firstArrival
+        ? ` · since ${prettyDate(String(row.firstArrival).slice(0, 10))}`
+        : '';
     return (
-        <article
-            data-tone={meta.tone}
-            data-slug={slug}
-            style={{
-                background: 'var(--bg-soft, var(--color-canvas-very-subtle))',
-                border: '1px solid var(--border)',
-                borderRadius: 'var(--radius-sm)',
-                overflow: 'hidden',
-            }}
-        >
+        <div className={`vtx-rowwrap ${isOpen ? 'is-open' : ''}`}>
             <button
                 type="button"
-                onClick={() => setOpen((s) => !s)}
-                aria-expanded={open}
-                aria-label={`${open ? 'Collapse' : 'Expand'} ${label} breakdown`}
-                style={{
-                    width: '100%',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 'var(--space-2)',
-                    padding: 'var(--space-2) var(--space-3)',
-                    background: 'transparent',
-                    border: 'none',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    fontFamily: 'inherit',
-                    color: 'var(--text)',
-                    minHeight: 44, /* a11y touch target */
-                }}
+                className="sov-tr sov-tr--click"
+                role="row"
+                aria-expanded={isOpen}
+                onClick={onToggle}
+                title={`${isOpen ? 'Collapse' : 'Expand'} ${row.vendor}`}
             >
-                <strong style={{
-                    fontWeight: 'var(--font-weight-control)',
-                    flex: '0 0 auto',
-                    minWidth: 140,
-                }}>{label}</strong>
-                <VerdictChip kind={v} />
-                <span style={{
-                    flex: 1,
-                    color: 'var(--text-muted)',
-                    fontSize: 'var(--fs-label)',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                }}>{headline}</span>
-                <span aria-hidden style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    color: 'var(--text-muted)',
-                    transition: 'transform 200ms var(--ease-ios)',
-                    transform: open ? 'rotate(180deg)' : 'rotate(0deg)',
-                }}>
-                    <IconChevD size={14} />
+                <span className="vtx-vendor" role="cell">
+                    <strong>{row.vendor}</strong>
+                    <small>{fmtN(row.monthsRel)} mo{since} · {fmtN(row.received)} recd</small>
                 </span>
-            </button>
-            <AnimatePresence initial={false}>
-                {open && (
-                    <motion.div
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: 'auto', opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
-                        style={{ overflow: 'hidden' }}
-                    >
-                        <div style={{
-                            padding: '0 var(--space-3) var(--space-3)',
-                            borderTop: '1px solid var(--border)',
-                            paddingTop: 'var(--space-3)',
-                        }}>
-                            <dl className="entity-card__meta">
-                                {details.map((d) => (
-                                    <div key={d.label} className="entity-card__meta-row">
-                                        <dt>{d.label}</dt>
-                                        <dd>{d.value ?? '—'}</dd>
-                                    </div>
-                                ))}
-                            </dl>
-                            <div style={{
-                                marginTop: 'var(--space-3)',
-                                fontSize: 'var(--fs-label)',
-                                color: 'var(--text-muted)',
-                                display: 'flex', justifyContent: 'space-between',
-                                gap: 'var(--space-2)',
-                                flexWrap: 'wrap',
-                                marginBottom: 'var(--space-1)',
-                            }}>
-                                <span>Stock aging — {label} ({fmtN(data.inStock)} pieces)</span>
-                                <span>{meta.advice}</span>
-                            </div>
-                            <AgingStack row={data} />
-                            <AgingLegend row={data} />
-                        </div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
-        </article>
-    );
-};
-
-/* One vendor row, collapsed → summary; expanded → details + aging
-   visualization + 4 nested category sub-cards (lazy-fetched).
-   Prefer server-provided verdict (single source of truth) but fall back
-   to client compute so the card still works in any race condition. */
-const VendorCard = ({ row, isOpen, onToggle, breakdown, breakdownLoading }) => {
-    const v = row.verdict || verdictOf(row);
-    const meta = VERDICT_META[v];
-
-    const headline = `${fmtN(row.received)} received · ${fmtN(row.soldLifetime)} sold · ${fmtN(row.inStock)} in stock`;
-    const eyebrow = `${row.monthsRel} mo${row.firstArrival ? ` · since ${String(row.firstArrival).slice(0, 7)}` : ''}`;
-
-    const details = buildMetricDetails(row);
-
-    /* Category breakdown block — divider + heading + (skeleton | sub-cards).
-       Rendered inside the `actions` slot of EntityCard so it sits below
-       the overall aging visualisation. */
-    const renderBreakdown = () => {
-        const showLoading = !!breakdownLoading && !breakdown;
-        const cats = breakdown || [];
-        return (
-            <div style={{ marginTop: 'var(--space-3)' }}>
-                <div style={{
-                    display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
-                    marginBottom: 'var(--space-2)',
-                }}>
-                    <span style={{
-                        flex: '0 0 auto',
-                        fontSize: 'var(--fs-label)',
-                        color: 'var(--text-muted)',
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.04em',
-                        fontWeight: 'var(--font-weight-control)',
-                    }}>Category Breakdown</span>
-                    <span aria-hidden style={{
-                        flex: 1, height: 1,
-                        background: 'var(--border)',
-                    }} />
-                </div>
-                <div style={{
-                    display: 'flex', flexDirection: 'column',
-                    gap: 'var(--space-1-5, var(--space-2))',
-                }}>
-                    {showLoading && Array.from({ length: 4 }).map((_, i) => (
-                        <CategorySubCardSkeleton key={i} />
-                    ))}
-                    {!showLoading && cats.map((c) => (
-                        <CategorySubCard
-                            key={c.slug}
-                            slug={c.slug}
-                            label={c.label}
-                            data={c.data}
+                <span role="cell"><VerdictPill kind={v} /></span>
+                <span className="num" role="cell">
+                    <span className="vtx-turnval">{(row.turnPctPerMonth || 0).toFixed(2)}<small>%/mo</small></span>
+                </span>
+                <span className="num hide-sm" role="cell">
+                    <span className="sov-sharebar" aria-hidden>
+                        <span
+                            className="sov-sharebar__fill"
+                            style={{ width: `${Math.max(0, Math.min(100, row.sellThroughPct || 0))}%` }}
                         />
-                    ))}
-                </div>
-            </div>
-        );
-    };
-
-    return (
-        <EntityCard
-            id={`vendor-${row.vendor}`}
-            className="vendor-turn-card"
-            tone={meta.tone}
-            isOpen={isOpen}
-            onToggle={onToggle}
-            eyebrow={eyebrow}
-            title={row.vendor}
-            subtitle={headline}
-            status={<VerdictChip kind={v} />}
-            details={details}
-            actions={(
-                <div>
-                    <div style={{
-                        fontSize: 'var(--fs-label)',
-                        color: 'var(--text-muted)',
-                        marginBottom: 'var(--space-1)',
-                        display: 'flex', justifyContent: 'space-between',
-                    }}>
-                        <span>Stock aging breakdown ({fmtN(row.inStock)} pieces today)</span>
-                        <span>{meta.advice}</span>
-                    </div>
-                    <AgingStack row={row} />
-                    <AgingLegend row={row} />
-                    {renderBreakdown()}
-                </div>
+                    </span>
+                    {fmtPct(row.sellThroughPct)}
+                </span>
+                <span className="num hide-md" role="cell">{rotationLabel(row)}</span>
+                <span className="num hide-sm" role="cell">
+                    <span className="strong">{fmtN(row.inStock)}</span>
+                    {row.inStock > 0
+                        ? <span className={`vtx-sub ${row.deadStockPct >= 25 ? 'vtx-sub--hot' : ''}`}>{fmtPct(row.deadStockPct)} dead</span>
+                        : <span className="vtx-sub">no stock</span>}
+                </span>
+                <span className="num hide-md" role="cell" title={fullRs(row.stockValue)}>
+                    {row.stockValue > 0 ? compactRs(row.stockValue) : '₹0'}
+                </span>
+                <span className="num hide-sm" role="cell" title={fullRs(row.valueWindow)}>
+                    {row.valueWindow > 0 ? compactRs(row.valueWindow) : '₹0'}
+                    <span className="vtx-sub">{row.valueWindow > 0 ? `${fmtN(row.soldWindow)} pcs` : 'no sales in window'}</span>
+                </span>
+                <span className="vtx-chev" role="cell" aria-hidden><IconChevD size={14} /></span>
+            </button>
+            {isOpen && (
+                <VendorDetail
+                    row={row}
+                    breakdown={breakdown}
+                    breakdownLoading={breakdownLoading}
+                />
             )}
-        />
+        </div>
     );
 };
+
+/* Sortable column-header button. */
+const SortHead = ({ label, sort, current, onSort, className = '' }) => (
+    <span role="columnheader" className={className} aria-sort={current === sort ? 'descending' : 'none'}>
+        <button
+            type="button"
+            className={`vtx-th ${current === sort ? 'is-on' : ''}`}
+            onClick={() => onSort(sort)}
+            title={`Sort by ${label}`}
+        >
+            {label}
+            {current === sort && <span className="vtx-th__dir" aria-hidden>▼</span>}
+        </button>
+    </span>
+);
+
+/* ─── Page ──────────────────────────────────────────────────────────── */
 
 export const VendorTurnDashboard = () => {
     usePageHeaderSet({
         label: 'Sales',
         title: 'Vendor Turn',
+        tag: "Sell-through ÷ months of relationship — Sir's rotation formula per vendor.",
     });
 
     const { user } = useAuth();
     const allowExport = canExportStock(user);
 
-    const [from, setFrom]             = useState(currentMonthStartYMD());
-    const [to, setTo]                 = useState(todayYMD());
-    const [q, setQ]                   = useState('');
-    const [dQ, setDQ]                 = useState('');
-    const [minPieces, setMinPieces]   = useState(50);
-    const [sortBy, setSortBy]         = useState('turn');
-    /* Verdict filter — empty array = no filter. */
-    const [selectedVerdicts, setSelectedVerdicts] = useState([]);
-    /* Main-category filter — empty array = no filter (Overall). */
+    const [from, setFrom]           = useState(currentMonthStartYMD());
+    const [to, setTo]               = useState(todayYMD());
+    const [q, setQ]                 = useState('');
+    const [dQ, setDQ]               = useState('');
+    const [minPieces, setMinPieces] = useState(50);
+    const [sortBy, setSortBy]       = useState('turn');
+    const [selectedVerdicts, setSelectedVerdicts]     = useState([]);
     const [selectedCategories, setSelectedCategories] = useState([]);
-    const [page, setPage]             = useState(1);
-    const [perPage, setPerPage]       = useState(PAGE_SIZE);
+    const [page, setPage]           = useState(1);
+    const [perPage, setPerPage]     = useState(PAGE_SIZE);
 
     const [data, setData]             = useState(null);
     const [busy, setBusy]             = useState(false);
     const [busyExport, setBusyExport] = useState(false);
     const [openCards, setOpenCards]   = useState(() => new Set());
-    /* Per-vendor category breakdown cache. Keyed by vendor name.
-       Lazy-loaded on first expand; persists for the rest of the page
-       lifetime so re-expanding is instant. */
+    /* Per-vendor category breakdown cache, keyed by vendor name.
+       Lazy-loaded on first expand; invalidated when the window moves. */
     const [breakdownCache, setBreakdownCache]     = useState({});
     const [breakdownLoading, setBreakdownLoading] = useState({});
 
-    /* Debounce search to avoid a roundtrip per keystroke. */
+    /* Debounce search so we don't roundtrip per keystroke. */
     useEffect(() => {
         const t = setTimeout(() => setDQ(q.trim()), 250);
         return () => clearTimeout(t);
@@ -970,11 +698,8 @@ export const VendorTurnDashboard = () => {
 
     useEffect(() => { setPage(1); load(1); /* eslint-disable-line */ },
         [from, to, dQ, minPieces, sortBy, perPage, selectedVerdicts, selectedCategories]);
-    useEffect(() => { if (page > 1) load(page); /* eslint-disable-line */ }, [page]);
 
-    /* Live refresh on tab focus / visibility — pulls the latest sales sync
-       so today's sold pieces flip the rotation numbers without manual
-       Reload. Also re-fires every 60s while the tab is foregrounded. */
+    /* Live refresh on tab focus / visibility + every 60s foregrounded. */
     useAutoRefresh(() => load(page));
     useEffect(() => {
         const id = setInterval(() => {
@@ -982,14 +707,12 @@ export const VendorTurnDashboard = () => {
         }, 60_000);
         return () => clearInterval(id);
         /* eslint-disable-next-line react-hooks/exhaustive-deps */
-    }, [page, from, to, dQ, minPieces, sortBy, selectedVerdicts, selectedCategories]);
+    }, [page, from, to, dQ, minPieces, sortBy, perPage, selectedVerdicts, selectedCategories]);
 
     const handlePage = (nextPage) => { setPage(nextPage); load(nextPage); };
 
-    /* On first expand of a vendor card, fetch the 4-category breakdown
-       lazily. Subsequent expand/collapse uses the cached value. Failed
-       fetches are stored as `[]` so we don't spam the API on every retry
-       — user can click Reload to retry. */
+    /* Lazy 4-category breakdown on first expand; cached afterwards.
+       Failed fetches store [] so retry happens via Reload, not spam. */
     const ensureBreakdown = async (vendorName) => {
         if (!vendorName) return;
         if (breakdownCache[vendorName] || breakdownLoading[vendorName]) return;
@@ -1009,35 +732,30 @@ export const VendorTurnDashboard = () => {
         }
     };
 
-    const toggleCard = (id) => {
+    const toggleCard = (vendor) => {
         setOpenCards((current) => {
             const next = new Set(current);
-            if (next.has(id)) {
-                next.delete(id);
-            } else {
-                next.add(id);
-                /* Trigger lazy breakdown fetch on FIRST expand. The id
-                   format is `vendor-${vendor_name}` — strip the prefix. */
-                if (id.startsWith('vendor-')) {
-                    ensureBreakdown(id.slice('vendor-'.length));
-                }
+            if (next.has(vendor)) next.delete(vendor);
+            else {
+                next.add(vendor);
+                ensureBreakdown(vendor);
             }
             return next;
         });
     };
 
-    /* When the active date window changes, the category breakdowns may be
-       affected (value_window / soldWindow specifically). Invalidate cache
-       so re-expanding a vendor refetches with the new window. */
+    /* Window change affects valueWindow/soldWindow inside breakdowns. */
     useEffect(() => {
         setBreakdownCache({});
         /* eslint-disable-next-line react-hooks/exhaustive-deps */
     }, [from, to]);
 
-    /* Multi-sheet Excel download — Overall + Diamond + Gold-plain + PJWS +
-       Others. The "Overall" sheet honours the active category filter; the
-       four per-category sheets are always populated. Server builds the
-       workbook so the browser never has to page through thousands of rows. */
+    const toggleIn = (list, value, set) => {
+        set(list.includes(value) ? list.filter((x) => x !== value) : [...list, value]);
+    };
+
+    /* Multi-sheet Excel — Overall (honours category filter) + the 4
+       per-category sheets. Server builds the workbook. */
     const exportXlsx = async () => {
         if (!allowExport) return;
         setBusyExport(true);
@@ -1051,8 +769,6 @@ export const VendorTurnDashboard = () => {
                 toast.error('Nothing to export.');
                 return;
             }
-            /* Trigger browser download from the Blob. Anchor+click is the
-               broadly-supported pattern (works in Safari, Edge, Chrome). */
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
@@ -1068,384 +784,279 @@ export const VendorTurnDashboard = () => {
     };
 
     const s = data?.summary || {};
-    const loadingFirstPage = !data && busy;
     const rows = data?.rows || [];
-    const ready = !!data;
+    const rangeLabel = `${prettyDate(from)} → ${prettyDate(to)}`;
+
+    /* Freshness chips (data.refreshedAt + data.stockSnapshotDate). */
+    const freshness = (() => {
+        if (!data?.refreshedAt) return null;
+        const sec = Math.max(0, Math.round((Date.now() - new Date(data.refreshedAt).getTime()) / 1000));
+        const ago = sec < 5 ? 'just now'
+            : sec < 60 ? `${sec}s ago`
+            : sec < 3600 ? `${Math.floor(sec / 60)}m ago`
+            : `${Math.floor(sec / 3600)}h ago`;
+        const stock = data.stockSnapshotDate
+            ? prettyDate(String(data.stockSnapshotDate).slice(0, 10))
+            : null;
+        return { ago, stock };
+    })();
 
     return (
-        <div className="page sales-page">
+        <div className="page sales-page sdx vtx">
 
-            {/* Compact controls row — bare container (no .panel class) so the
-                global 26px panel padding doesn't fight us. Token-based glass. */}
-            <section className="rise d1" style={{
-                margin: '0 0 var(--space-2) 0',
-                padding: 'var(--space-2) var(--space-3)',
-                background: 'var(--glass-fill)',
-                border: '1px solid var(--glass-border)',
-                borderRadius: 'var(--radius-md)',
-                backdropFilter: 'blur(20px) saturate(170%)',
-                WebkitBackdropFilter: 'blur(20px) saturate(170%)',
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                gap: 'var(--space-2)',
-                alignItems: 'center',
-            }}>
-                <SalesDateField label="Window from" value={from} onChange={setFrom} />
-                <SalesDateField label="Window to"   value={to}   onChange={setTo} />
-
-                {/* Min Pieces — manually styled as a date-field sibling so the
-                    label (uppercase, with icon) matches the date pickers. */}
-                <label className="date-field" title="Hides low-volume vendors below this threshold (noise filter)">
-                    <span><IconBox size={11}/> &nbsp;Min lifetime pieces</span>
+            {/* ── Toolbar: window · min pieces · search · chips · actions ── */}
+            <div className="sov-toolbar" role="group" aria-label="Vendor turn filters">
+                <label className="vtx-fld" title="Window only narrows the Revenue-in-window columns — lifetime turn metrics ignore it">
+                    <span className="vtx-fld__lab">Window from</span>
                     <input
-                        type="number"
-                        min="0" step="10"
-                        value={minPieces}
-                        onChange={(e) => setMinPieces(Math.max(0, Number(e.target.value) || 0))}
-                        style={{
-                            padding: 'var(--space-2) var(--space-3)',
-                            border: 'var(--app-border-width) solid var(--border)',
-                            borderRadius: 'var(--radius-xs)',
-                            background: 'var(--surface)',
-                            fontSize: 'var(--fs-body)',
-                            fontFamily: 'inherit',
-                            fontWeight: 'var(--font-weight-control)',
-                            width: '100%',
-                            boxSizing: 'border-box',
-                            color: 'var(--text)',
-                        }}
+                        type="date" className="sov-date" value={from} max={to}
+                        onChange={(e) => e.target.value && setFrom(e.target.value)}
+                        aria-label="Window from"
                     />
                 </label>
-            </section>
+                <label className="vtx-fld">
+                    <span className="vtx-fld__lab">Window to</span>
+                    <input
+                        type="date" className="sov-date" value={to} min={from} max={todayYMD()}
+                        onChange={(e) => e.target.value && setTo(e.target.value)}
+                        aria-label="Window to"
+                    />
+                </label>
+                <label className="vtx-fld" title="Hides low-volume vendors below this lifetime-pieces threshold (noise filter)">
+                    <span className="vtx-fld__lab">Min pieces</span>
+                    <input
+                        type="number" className="sov-date vtx-num" min="0" step="10"
+                        value={minPieces}
+                        onChange={(e) => setMinPieces(Math.max(0, Number(e.target.value) || 0))}
+                        aria-label="Minimum lifetime pieces"
+                    />
+                </label>
+                <label className="vtx-fld">
+                    <span className="vtx-fld__lab">Vendor</span>
+                    <AppSearchBar
+                        value={q}
+                        onChange={setQ}
+                        placeholder="Search vendor…"
+                        ariaLabel="Search vendor"
+                    />
+                </label>
 
-            {/* KPI strip — counts use compact notation (k / L / Cr) so the
-                numbers stay readable. Full value on hover via title=. */}
-            <section className="kpi-grid rise d2" style={{ marginBottom: 'var(--section-gap)' }}>
-                <article className="kpi-card">
-                    <div className="label">Vendors</div>
-                    <div className="value" title={fullN(s.vendorCount)}>{fmtN(s.vendorCount)}</div>
-                    <p className="hint">Filtered ({fmtN(data?.minPieces ?? minPieces)}+ pieces).</p>
-                    <span className="sales-kpi-icon" aria-hidden><IconReports /></span>
-                </article>
-                <article className="kpi-card">
-                    <div className="label">Received (lifetime)</div>
-                    <div className="value" title={fullN(s.totalReceived)}>{compactN(s.totalReceived)}</div>
-                    <p className="hint">Sold + currently in stock.</p>
-                    <span className="sales-kpi-icon" aria-hidden><IconBox /></span>
-                </article>
-                <article className="kpi-card" style={{ borderTop: 'var(--app-border-width) solid var(--success)' }}>
-                    <div className="label">Sold (lifetime)</div>
-                    <div className="value" title={fullN(s.totalSold)}>{compactN(s.totalSold)}</div>
-                    <p className="hint">Revenue <strong title={fullRs(s.totalRevenue)}>{compactRs(s.totalRevenue)}</strong>.</p>
-                    <span className="sales-kpi-icon" aria-hidden><IconLayers /></span>
-                </article>
-                <article className="kpi-card" style={{ borderTop: 'var(--app-border-width) solid var(--gold)' }}>
-                    <div className="label">Current stock</div>
-                    <div className="value" title={fullN(s.totalInStock)}>{compactN(s.totalInStock)}</div>
-                    <p className="hint">Stuck capital <strong title={fullRs(s.totalStockValue)}>{compactRs(s.totalStockValue)}</strong>.</p>
-                    <span className="sales-kpi-icon" aria-hidden><IconRing /></span>
-                </article>
-                <article className="kpi-card" style={{ borderTop: 'var(--app-border-width) solid var(--danger)' }}>
-                    <div className="label">Dead stock (365+ days)</div>
-                    <div className="value" title={fullN(s.totalDead)}>{compactN(s.totalDead)}</div>
-                    <p className="hint">
-                        {s.totalInStock > 0
-                            ? `${((s.totalDead / s.totalInStock) * 100).toFixed(1)}% of stock`
-                            : 'No stock loaded'}
-                        {' · Clearance '}<strong title={fullN(s.totalClearance)}>{compactN(s.totalClearance)}</strong>
-                        {', Push '}<strong title={fullN(s.totalPush)}>{compactN(s.totalPush)}</strong>
-                    </p>
-                    <span className="sales-kpi-icon" aria-hidden><IconShield /></span>
-                </article>
-                <article className="kpi-card">
-                    <div className="label">Avg turn / month</div>
-                    <div className="value">{(s.avgTurn || 0).toFixed(2)}<span style={{ fontSize: '0.5em', opacity: 0.6 }}> %</span></div>
-                    <p className="hint">Sir's formula, vendors with 100+ pcs.</p>
-                    <span className="sales-kpi-icon" aria-hidden><IconClock /></span>
-                </article>
-                <article className="kpi-card">
-                    <div className="label">Avg rotation days</div>
-                    <div className="value">{fmtN(s.avgRotation)}<span style={{ fontSize: '0.5em', opacity: 0.6 }}> d</span></div>
-                    <p className="hint">Sold pieces, days-to-sell.</p>
-                    <span className="sales-kpi-icon" aria-hidden><IconClock /></span>
-                </article>
-
-                {/* Verdict mix — proportional stacked bar with inline legend.
-                    Much cleaner than 3 stacked pills, and shows the ratio
-                    visually so sir can read it in one glance. */}
-                <article className="kpi-card">
-                    <div className="label">Verdict mix</div>
-                    {(() => {
-                        const g = s.countGreen || 0, a = s.countAmber || 0, r = s.countRed || 0;
-                        const total = g + a + r;
-                        const pct = (n) => total > 0 ? (n / total) * 100 : 0;
-                        return (
-                            <>
-                                <div className="value" title={`Total ${fmtN(total)} vendors`}>
-                                    {fmtN(total)}
-                                    <span style={{ fontSize: '0.5em', opacity: 0.6 }}> vendors</span>
-                                </div>
-                                {/* Proportional stacked bar */}
-                                {total > 0 && (
-                                    <div title={`${g} Fast · ${a} OK · ${r} Slow`}
-                                         style={{
-                                            display: 'flex', width: '100%', height: 8,
-                                            borderRadius: 'var(--radius-xs)',
-                                            overflow: 'hidden',
-                                            background: 'rgba(255,255,255,0.1)',
-                                            margin: 'var(--space-2) 0 var(--space-1-5)',
-                                         }}>
-                                        {g > 0 && <div style={{ width: `${pct(g)}%`, background: 'var(--success)' }} />}
-                                        {a > 0 && <div style={{ width: `${pct(a)}%`, background: 'var(--gold)' }} />}
-                                        {r > 0 && <div style={{ width: `${pct(r)}%`, background: 'var(--danger)' }} />}
-                                    </div>
-                                )}
-                                {/* Inline color-coded legend */}
-                                <p className="hint" style={{
-                                    display: 'flex', gap: 'var(--space-2)',
-                                    flexWrap: 'wrap', marginTop: 0,
-                                }}>
-                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                        <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--success)' }} />
-                                        <strong>{g}</strong> Fast
-                                    </span>
-                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                        <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--gold)' }} />
-                                        <strong>{a}</strong> OK
-                                    </span>
-                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                        <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--danger)' }} />
-                                        <strong>{r}</strong> Slow
-                                    </span>
-                                </p>
-                            </>
-                        );
-                    })()}
-                    <span className="sales-kpi-icon" aria-hidden><IconReports /></span>
-                </article>
-            </section>
-
-            {/* Vendor scorecard panel */}
-            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
-                <div className="panel-head">
-                    <h3>Vendor scorecard</h3>
+                <div className="sov-toolbar__end">
+                    {freshness && (
+                        <span className="sov-toolbar__sync" title="Sales are read live from PostgreSQL; stock is the latest nightly snapshot.">
+                            live {freshness.ago}{freshness.stock ? ` · stock ${freshness.stock}` : ''}
+                        </span>
+                    )}
+                    <button
+                        type="button"
+                        className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
+                        onClick={() => load(page)}
+                        disabled={busy}
+                        aria-label="Reload data"
+                        title="Reload data"
+                    >
+                        <IconRefresh size={15} />
+                    </button>
+                    {allowExport && (
+                        <AppButton
+                            variant="primary"
+                            size="sm"
+                            icon={<IconDownload size={13} />}
+                            loading={busyExport}
+                            onClick={exportXlsx}
+                            disabled={!data?.total}
+                            title="Download Excel — multi-sheet workbook: Overall + Diamond + Gold Plain + PJWS + Others"
+                        >
+                            Excel
+                        </AppButton>
+                    )}
                 </div>
 
-                <EntityToolbar
-                    search={(
-                        <AppInput
-                            value={q}
-                            onChange={setQ}
-                            placeholder="Search vendor..."
-                            prefix={<IconSearch size={14} />}
-                            aria-label="Search vendor"
-                        />
-                    )}
-                    actions={(
-                        <>
-                            {/* One unified popover for Verdict + Category + Sort.
-                                Primary action: Excel export. Secondary actions
-                                (Guide, Reload) are icon-only to save row space. */}
-                            <VendorFiltersPopover
-                                verdicts={selectedVerdicts}
-                                onVerdictsChange={setSelectedVerdicts}
-                                categories={selectedCategories}
-                                onCategoriesChange={setSelectedCategories}
-                                sort={sortBy}
-                                onSortChange={setSortBy}
-                            />
-                            <AppButton
-                                variant="ghost"
-                                size="sm"
-                                icon={<IconInfo size={14} />}
-                                onClick={() => {
-                                    const opened = openCalculationGuide({
-                                        summary: s, rows, from, to,
-                                    });
-                                    if (!opened) {
-                                        toast.error('Pop-up blocked. Allow pop-ups for this site to view the guide.');
-                                    }
-                                }}
-                                disabled={!data?.total}
-                                title="Calculation Guide — printable explanation with your live data"
-                                aria-label="Calculation Guide"
-                            />
-                            <AppButton
-                                variant="ghost"
-                                size="sm"
-                                icon={<IconRotate size={14} />}
-                                loading={busy}
-                                onClick={() => load(page)}
-                                title="Reload data"
-                                aria-label="Reload"
-                            />
-                            {allowExport && (
-                                <AppButton
-                                    variant="primary"
-                                    size="sm"
-                                    icon={<IconDownload size={13} />}
-                                    loading={busyExport}
-                                    onClick={exportXlsx}
-                                    disabled={!data?.total}
-                                    title="Download Excel — multi-sheet workbook: Overall + Diamond Jewellery + Gold Plain + PJWS + Others"
-                                >
-                                    Download Excel
-                                </AppButton>
-                            )}
-                        </>
-                    )}
-                />
+                {/* second line: verdict + category filter chips */}
+                <div className="vtx-chips" role="group" aria-label="Verdict and category filters">
+                    {VERDICT_OPTIONS.map((o) => {
+                        const on = selectedVerdicts.includes(o.value);
+                        const count = o.value === 'green' ? s.countGreen
+                            : o.value === 'amber' ? s.countAmber : s.countRed;
+                        return (
+                            <button
+                                key={o.value}
+                                type="button"
+                                className={`sov-chip vtx-von-${o.value} ${on ? 'is-on' : ''}`}
+                                aria-pressed={on}
+                                onClick={() => toggleIn(selectedVerdicts, o.value, setSelectedVerdicts)}
+                                title={`${VERDICT_META[o.value].label} — ${VERDICT_META[o.value].advice}`}
+                            >
+                                <span className={`vtx-chipdot vtx-chipdot--${o.value}`} aria-hidden />
+                                {o.label}
+                                {data ? <span className="vtx-chipcount">{fmtN(count)}</span> : null}
+                            </button>
+                        );
+                    })}
+                    <span className="vtx-chips__sep" aria-hidden />
+                    {CATEGORY_OPTIONS.map((o) => {
+                        const on = selectedCategories.includes(o.value);
+                        return (
+                            <button
+                                key={o.value}
+                                type="button"
+                                className={`sov-chip ${on ? 'is-on' : ''}`}
+                                aria-pressed={on}
+                                onClick={() => toggleIn(selectedCategories, o.value, setSelectedCategories)}
+                                title={`Scope the analysis to ${o.label}`}
+                            >
+                                <span className="vtx-chipdot" style={{ background: on ? '#fff' : o.color }} aria-hidden />
+                                {o.label}
+                            </button>
+                        );
+                    })}
+                </div>
+            </div>
 
-                {ready && (
-                    <div className="stock-result-meta" style={{ margin: 'var(--space-2) 0' }}>
-                        <span><strong>{fmtN(data.total)}</strong> vendors</span>
-                        {dQ && <span>matching &quot;{dQ}&quot;</span>}
-                        {selectedVerdicts.length > 0 && selectedVerdicts.length < 3 && (
-                            <span title="Click × to clear the verdict filter">
-                                <strong>Verdict:</strong>
-                                &nbsp;{selectedVerdicts.map((v) => VERDICT_META[v]?.label).join(' + ')}
-                                <button type="button"
-                                        onClick={() => setSelectedVerdicts([])}
-                                        aria-label="Clear verdict filter"
-                                        style={{
-                                            background: 'transparent',
-                                            border: 'none',
-                                            color: 'var(--text-muted)',
-                                            cursor: 'pointer',
-                                            padding: '0 0 0 6px',
-                                            marginLeft: 'var(--space-1)',
-                                            fontSize: '14px',
-                                            lineHeight: 1,
-                                            fontFamily: 'inherit',
-                                        }}>
-                                    ×
-                                </button>
-                            </span>
-                        )}
-                        {selectedCategories.length > 0 && selectedCategories.length < CATEGORY_OPTIONS.length && (
-                            <span title="Click × to clear the category filter">
-                                <strong>Category:</strong>
-                                &nbsp;{selectedCategories
-                                    .map((c) => CATEGORY_OPTIONS.find((o) => o.value === c)?.label)
-                                    .filter(Boolean)
-                                    .join(' + ')}
-                                <button type="button"
-                                        onClick={() => setSelectedCategories([])}
-                                        aria-label="Clear category filter"
-                                        style={{
-                                            background: 'transparent',
-                                            border: 'none',
-                                            color: 'var(--text-muted)',
-                                            cursor: 'pointer',
-                                            padding: '0 0 0 6px',
-                                            marginLeft: 'var(--space-1)',
-                                            fontSize: '14px',
-                                            lineHeight: 1,
-                                            fontFamily: 'inherit',
-                                        }}>
-                                    ×
-                                </button>
-                            </span>
-                        )}
-                        <span>Showing {fmtN(rows.length)} on this page</span>
-                        {data?.refreshedAt && (() => {
-                            const salesAgoSec = Math.max(0,
-                                Math.round((Date.now() - new Date(data.refreshedAt).getTime()) / 1000));
-                            const ago = (s) => {
-                                if (s < 5)    return 'just now';
-                                if (s < 60)   return `${s}s ago`;
-                                if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-                                return `${Math.floor(s / 3600)}h ago`;
-                            };
-                            const stockDate = data.stockSnapshotDate
-                                ? new Date(data.stockSnapshotDate)
-                                : null;
-                            const stockLabel = stockDate
-                                ? stockDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
-                                : null;
-                            return (
-                                <>
-                                    {/* Sales freshness chip. <i> dodges the
-                                        `.stock-result-meta span` cascade that
-                                        would otherwise pill-style the 6px dot. */}
-                                    <span title={`Sales read straight from PostgreSQL on every page load.\nLast read: ${new Date(data.refreshedAt).toLocaleString('en-IN')}`}>
-                                        <i aria-hidden style={{
-                                            display: 'inline-block',
-                                            width: 6, height: 6, minHeight: 0,
-                                            padding: 0, margin: 0,
-                                            background: 'var(--success)',
-                                            border: 'none', borderRadius: '50%',
-                                            marginRight: 6, verticalAlign: 'middle',
-                                        }} />
-                                        Sales: live · {ago(salesAgoSec)}
-                                    </span>
-                                    {/* Stock freshness chip — reflects the latest
-                                        inventory.stock_snapshots snapshot_date. The
-                                        upstream snapshot pipeline refreshes nightly. */}
-                                    {stockLabel && (
-                                        <span title={`Stock snapshot from inventory.stock_snapshots — refreshes nightly via its own pipeline.\nLatest snapshot date: ${stockDate.toLocaleString('en-IN')}`}>
-                                            <i aria-hidden style={{
-                                                display: 'inline-block',
-                                                width: 6, height: 6, minHeight: 0,
-                                                padding: 0, margin: 0,
-                                                background: 'var(--gold, #c8a15a)',
-                                                border: 'none', borderRadius: '50%',
-                                                marginRight: 6, verticalAlign: 'middle',
-                                            }} />
-                                            Stock: snapshot {stockLabel}
-                                        </span>
-                                    )}
-                                </>
-                            );
-                        })()}
+            {/* ONE BrandLoader for the whole page, gated on data EXISTENCE —
+                never on `busy` (that would flash on every refetch). */}
+            {!data ? (
+                <BrandLoader label="Loading vendor turn…" className="vtx-pageloader" />
+            ) : (
+            <>
+            {/* ── KPI row — existing response fields only ── */}
+            <div className="sov-kpis">
+                <KpiCard
+                    accent="indigo"
+                    icon={<IconReports size={16} />}
+                    label="Vendors analysed"
+                    value={fmtN(s.vendorCount)}
+                    title={`Vendors with at least ${fmtN(data?.minPieces ?? minPieces)} lifetime pieces in the current filters`}
+                    sub={`${compactN(s.totalReceived)} received · ${compactN(s.totalSold)} sold lifetime`}
+                />
+                <KpiCard
+                    accent="emerald"
+                    icon={<IconRotate size={16} />}
+                    label="Fast vendors"
+                    value={fmtN(s.countGreen)}
+                    title="Turn ≥ 3%/month AND measured rotation ≤ 90 days"
+                    sub="Turn ≥ 3 · rotation ≤ 90d"
+                />
+                <KpiCard
+                    accent="amber"
+                    icon={<IconClock size={16} />}
+                    label="OK vendors"
+                    value={fmtN(s.countAmber)}
+                    title="Between the Fast and Slow thresholds"
+                    sub={`Avg turn ${Number(s.avgTurn || 0).toFixed(2)}%/mo (100+ pcs)`}
+                />
+                <KpiCard
+                    accent="rose"
+                    icon={<IconShield size={16} />}
+                    label="Slow vendors"
+                    value={fmtN(s.countRed)}
+                    title="Turn < 1.5%/month OR rotation > 270 days OR dead ≥ 25%"
+                    sub="Turn < 1.5 · rot > 270d · dead ≥ 25%"
+                />
+                <KpiCard
+                    accent="violet"
+                    icon={<IconRing size={16} />}
+                    label="Stuck capital (stock today)"
+                    value={compactRs(s.totalStockValue)}
+                    title={fullRs(s.totalStockValue)}
+                    sub={`${compactN(s.totalInStock)} pcs · ${fullN(s.totalDead)} dead (365+) · ${fullN(s.totalClearance)} clearance`}
+                />
+            </div>
+
+            {/* ── Vendor scorecard ── */}
+            <Section
+                id="vtx-scorecard"
+                title="Vendor Scorecard"
+                sub={`${fmtN(data.total)} vendors · window ${rangeLabel}`}
+                right={(
+                    <div className="sdx-tools">
+                        <select
+                            className="sov-date"
+                            value={sortBy}
+                            onChange={(e) => setSortBy(e.target.value)}
+                            aria-label="Sort vendors by"
+                            title="Sort vendors"
+                        >
+                            {SORT_OPTIONS.map((o) => (
+                                <option key={o.value} value={o.value}>{o.label}</option>
+                            ))}
+                        </select>
+                        <button
+                            type="button"
+                            className="sov-iconbtn"
+                            onClick={() => {
+                                const opened = openCalculationGuide({ summary: s, rows, from, to });
+                                if (!opened) toast.error('Pop-up blocked. Allow pop-ups for this site to view the guide.');
+                            }}
+                            disabled={!data?.total}
+                            aria-label="Calculation guide"
+                            title="Calculation Guide — printable explanation with your live data"
+                        >
+                            <IconInfo size={15} />
+                        </button>
+                    </div>
+                )}
+            >
+                <div className="sdx-meta" style={{ marginBottom: 8 }}>
+                    <span><strong>{fmtN(data.total)}</strong> vendors</span>
+                    {dQ && <span>matching “{dQ}”</span>}
+                    <span>min <strong>{fmtN(data?.minPieces ?? minPieces)}</strong> pieces</span>
+                    <span>showing <strong>{fmtN(rows.length)}</strong> on this page</span>
+                    {freshness?.stock && <span>stock snapshot <strong>{freshness.stock}</strong></span>}
+                </div>
+
+                {rows.length === 0 ? (
+                    <div className="sov-empty">
+                        No vendors match these filters. Try loosening the search or lowering min pieces.
+                    </div>
+                ) : (
+                    <div className={`vtx-table ${busy ? 'is-busy' : ''}`} role="table" aria-label="Vendor turn scorecard">
+                        <div className="sov-tr sov-tr--head" role="row">
+                            <span role="columnheader">Vendor</span>
+                            <span role="columnheader">Verdict</span>
+                            <SortHead label="Turn %/mo" sort="turn" current={sortBy} onSort={setSortBy} className="num" />
+                            <SortHead label="Sell-through" sort="sellthru" current={sortBy} onSort={setSortBy} className="num hide-sm" />
+                            <SortHead label="Rotation" sort="rotation" current={sortBy} onSort={setSortBy} className="num hide-md" />
+                            <SortHead label="In stock" sort="in_stock" current={sortBy} onSort={setSortBy} className="num hide-sm" />
+                            <SortHead label="Stuck ₹" sort="stockvalue" current={sortBy} onSort={setSortBy} className="num hide-md" />
+                            <SortHead label="Window ₹" sort="window" current={sortBy} onSort={setSortBy} className="num hide-sm" />
+                            <span role="columnheader" aria-hidden />
+                        </div>
+
+                        {rows.map((row) => (
+                            <VendorRow
+                                key={row.vendor}
+                                row={row}
+                                isOpen={openCards.has(row.vendor)}
+                                onToggle={() => toggleCard(row.vendor)}
+                                breakdown={breakdownCache[row.vendor]}
+                                breakdownLoading={breakdownLoading[row.vendor]}
+                            />
+                        ))}
                     </div>
                 )}
 
-                {loadingFirstPage && <EntitySkeletonList count={5} />}
-
-                {!loadingFirstPage && ready && rows.length === 0 && (
-                    <EntityEmptyState
-                        title="No vendors match these filters"
-                        hint="Try loosening the search or reducing min pieces."
-                    />
+                {data.total > 0 && (
+                    <div className="vtx-foot">
+                        <select
+                            className="sov-date"
+                            value={perPage}
+                            onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
+                            aria-label="Rows per page"
+                        >
+                            {[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n} / page</option>)}
+                        </select>
+                        <Pager
+                            page={data.page}
+                            pages={data.pages}
+                            busy={busy}
+                            onPage={handlePage}
+                        />
+                    </div>
                 )}
-
-                {!loadingFirstPage && ready && rows.length > 0 && (
-                    <>
-                        <div className={`entity-list ${busy ? 'is-busy' : ''}`}
-                             role="list"
-                             style={{
-                                display: 'flex', flexDirection: 'column',
-                                gap: 'var(--space-2)',
-                             }}>
-                            {rows.map((row) => {
-                                const id = `vendor-${row.vendor}`;
-                                return (
-                                    <VendorCard
-                                        key={id}
-                                        row={row}
-                                        isOpen={openCards.has(id)}
-                                        onToggle={() => toggleCard(id)}
-                                        breakdown={breakdownCache[row.vendor]}
-                                        breakdownLoading={breakdownLoading[row.vendor]}
-                                    />
-                                );
-                            })}
-                        </div>
-
-                        {data.total > 0 && (
-                            <AppPagination
-                                currentPage={data.page}
-                                totalPages={data.pages}
-                                totalItems={data.total}
-                                pageSize={data.perPage}
-                                onPageChange={handlePage}
-                                onPageSizeChange={(val) => { setPage(1); setPerPage(val); }}
-                            />
-                        )}
-                    </>
-                )}
-            </section>
+            </Section>
+            </>
+            )}
         </div>
     );
 };

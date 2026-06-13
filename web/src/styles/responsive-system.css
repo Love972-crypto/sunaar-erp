@@ -187,7 +187,10 @@ html {
 }
 
 body {
+    /* clip, not hidden — hidden coerces overflow-y to auto and makes body
+       a phantom scroll container that breaks position:sticky app-wide. */
     overflow-x: hidden;
+    overflow-x: clip;
     font-family: var(--font-ui);
     font-size: var(--fs-body);
     font-weight: var(--fw-body);
@@ -823,11 +826,22 @@ textarea {
     .shell-main,
     .shell-content,
     .page {
+        /* clip, NOT hidden. overflow-x:hidden computes overflow-y to auto,
+           turning every layer of the shell into a scroll container — the
+           innermost (.page) then becomes the scrollport for all sticky
+           toolbars, and since .page never scrolls (the window does),
+           sticky dies and top offsets displace toolbars over content.
+           clip clips horizontally without creating a scroll container. */
         overflow-x: hidden;
+        overflow-x: clip;
     }
 
     .shell-content {
-        padding-top: 3.4rem !important;
+        /* MUST equal the fixed topbar height (60px geometry contract).
+           Was 3.4rem (54.4px) from the pre-reskin era when the mobile
+           topbar shrank — the reskin pins the topbar at 60px everywhere,
+           so a smaller pad slides the first 6px of content under it. */
+        padding-top: 60px !important;
     }
 
     .shell-topbar,
@@ -836,7 +850,7 @@ textarea {
         left: 0 !important;
         right: 0 !important;
         min-width: 0;
-        height: 3.4rem;
+        height: 60px;
         padding: 0.5rem var(--page-pad-x) !important;
         gap: 0.5rem;
         z-index: var(--z-header);

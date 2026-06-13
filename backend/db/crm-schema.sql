@@ -261,3 +261,94 @@ COMMENT ON TABLE  crm.customers IS
     'Customer profiles from SP_DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO. Dedup by (branch_id, cust_id). unique_customer_id stable across showroom renames.';
 COMMENT ON VIEW   crm.v_customers IS
     'Customers with current branch code projected — use this for any UI / dashboard so renames cascade automatically.';
+
+/* ─── Mobile validity (Data Fill Rate) ─────────────────────────────────
+   A "valid" Indian mobile (same rule as customer_reference.ingest_referral):
+     - exactly 10 digits after stripping non-digits
+     - first digit 6-9
+     - no single digit repeated 6+ times total (kills 9999999999,
+       9922000000, 9182888888 … junk numbers)
+   IMMUTABLE so it can sit inside COUNT(*) FILTER (WHERE …) efficiently. */
+CREATE OR REPLACE FUNCTION crm.valid_mobile(p TEXT)
+RETURNS BOOLEAN LANGUAGE plpgsql IMMUTABLE AS $fn$
+DECLARE
+    m TEXT := regexp_replace(COALESCE(p, ''), '\D', '', 'g');
+    d INT;
+BEGIN
+    IF m !~ '^[6-9][0-9]{9}$' THEN RETURN FALSE; END IF;
+    FOR d IN 0..9 LOOP
+        IF (length(m) - length(replace(m, d::text, ''))) >= 6 THEN RETURN FALSE; END IF;
+    END LOOP;
+    RETURN TRUE;
+END $fn$;
+
+/* ─── Date corrections (override layer) ────────────────────────────────
+   crm.customers.birthday / anniversary come from the SP, and the sync
+   UPSERT RE-WRITES them every run (`birthday = COALESCE(EXCLUDED.birthday,
+   …)`). So a fix made directly in PG would be wiped on the next sync.
+   These *_corrected columns are an OVERRIDE the sync never touches; the
+   Celebrations page reads COALESCE(corrected, sp). The original SP value
+   stays in birthday/anniversary so the correction can be exported and
+   pushed back to JewelDB (the permanent fix at source). */
+ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS corrected_birthday      DATE;
+ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS corrected_anniversary   DATE;
+ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS dates_corrected_by      INTEGER;
+ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS dates_corrected_by_name TEXT;
+ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS dates_corrected_at      TIMESTAMPTZ;
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Celebrations — birthday / anniversary wishing register.
+
+   ONE row per (branch_id, cust_id, celebration_date) — the actual calendar
+   day being celebrated (this year's occurrence). A customer whose birthday
+   AND anniversary fall on the SAME day shares ONE row, so CRM makes ONE
+   call to wish both. State: call_status, celebrated flag, optional
+   celebration photo (BYTEA, served via GET /api/crm/celebrations/photo/:id),
+   notes. Names/dates join from crm.customers. Branch- + RSO-scoped.
+   ═══════════════════════════════════════════════════════════════════════ */
+/* v2 migration: the first cut keyed by (occasion, occasion_year). Re-key to
+   (celebration_date) so same-day birthday+anniversary merge into one call.
+   Brand-new table → safe to drop the old shape (no real wishing data yet). */
+DO $celeb_mig$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = 'crm' AND table_name = 'celebrations'
+                  AND column_name = 'occasion') THEN
+        DROP TABLE crm.celebrations;
+    END IF;
+END $celeb_mig$;
+
+CREATE TABLE IF NOT EXISTS crm.celebrations (
+    id                BIGSERIAL    PRIMARY KEY,
+    branch_id         INTEGER      NOT NULL REFERENCES core.branches(id) ON DELETE RESTRICT,
+    cust_id           TEXT         NOT NULL,
+    celebration_date  DATE         NOT NULL,                 -- day being celebrated (this year's occurrence)
+    call_status       TEXT         NOT NULL DEFAULT 'pending'
+                          CHECK (call_status IN ('pending','wished','no_answer','wrong_number','wrong_date','skip')),
+    celebrated        BOOLEAN      NOT NULL DEFAULT FALSE,
+    photo_data        BYTEA,                                 -- celebration pic (optimized WebP); NULL = none
+    photo_mime        TEXT,
+    photo_size_bytes  INTEGER,
+    photo_uploaded_at TIMESTAMPTZ,
+    notes             TEXT,
+    wished_by         INTEGER,                               -- soft FK identity.admins / hr.employees
+    wished_by_name    TEXT,
+    wished_at         TIMESTAMPTZ,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    UNIQUE (branch_id, cust_id, celebration_date)
+);
+CREATE INDEX IF NOT EXISTS idx_crm_celeb_lookup
+    ON crm.celebrations (branch_id, cust_id, celebration_date);
+CREATE INDEX IF NOT EXISTS idx_crm_celeb_status
+    ON crm.celebrations (celebration_date, call_status);
+
+/* Keep the call_status CHECK in sync when statuses are added (e.g.
+   'wrong_date' — flag a wrong DOB/DOA discovered on the call). Drop+re-add
+   is the idempotent way to evolve a CHECK on an already-created table. */
+ALTER TABLE crm.celebrations DROP CONSTRAINT IF EXISTS celebrations_call_status_check;
+ALTER TABLE crm.celebrations ADD  CONSTRAINT celebrations_call_status_check
+    CHECK (call_status IN ('pending','wished','no_answer','wrong_number','wrong_date','skip'));
+
+COMMENT ON TABLE crm.celebrations IS
+    'Birthday/anniversary wishing state per (customer, celebration day). Same-day birthday+anniversary share one row (one call). call status, celebrated flag, optional photo (BYTEA). Names/dates join from crm.customers.';

@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { targetsApi, downloadBlob } from '../../api/targets.js';
-import { PageContainer, AppButton, AppPagination } from '../../components/shared/index.js';
+import { PageContainer, AppButton, SectionCard, Pager, BrandLoader } from '../../components/shared/index.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { IconChevR, IconChevD } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
@@ -12,6 +12,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { compactRs, prettyMonth } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import '../../styles/targets.css';
+import '../../styles/targets-pages.css';
 
 const ADMIN_ROLES = ['super_admin', 'admin'];
 /* Sale = ₹ only. Diamond / Antique-PJWS / Kitty: multiple ₹-or-% tiers. */
@@ -29,6 +30,12 @@ const prevMonth = (yyyyMM) => {
     return `${d.y}-${String(d.m).padStart(2, '0')}`;
 };
 const blankTier = (method) => ({ method, param: '' });
+/* DB numerics arrive as "9.0000" strings — show clean numbers in inputs. */
+const numClean = (v) => {
+    if (v == null || v === '') return '';
+    const n = Number(v);
+    return Number.isFinite(n) ? String(n) : String(v);
+};
 
 export default function SetShowroomTargets() {
     const { user } = useAuth();
@@ -71,8 +78,8 @@ export default function SetShowroomTargets() {
             for (const b of br) ss[b.id] = { sale: '', diamond: [], antique: [], kitty: [] };
             for (const r of (store.rows || [])) {
                 if (!ss[r.branch_id]) ss[r.branch_id] = { sale: '', diamond: [], antique: [], kitty: [] };
-                if (r.head_slug === 'sale') ss[r.branch_id].sale = r.param ?? '';
-                else if (ss[r.branch_id][r.head_slug]) ss[r.branch_id][r.head_slug].push({ method: r.method, param: r.param ?? '' });
+                if (r.head_slug === 'sale') ss[r.branch_id].sale = numClean(r.param);
+                else if (ss[r.branch_id][r.head_slug]) ss[r.branch_id][r.head_slug].push({ method: r.method, param: numClean(r.param) });
             }
             for (const b of br) for (const h of CAT_HEADS)
                 if (ss[b.id][h.slug].length === 0) ss[b.id][h.slug] = [blankTier(h.defMethod)];
@@ -157,9 +164,9 @@ export default function SetShowroomTargets() {
     const pageBranches = filtered.slice((page - 1) * perPage, (page - 1) * perPage + perPage);
 
     return (
-        <PageContainer>
+        <PageContainer className="tgx">
             <div className="tva-toolbar">
-                <input type="month" className="tva-input" style={{ width: 'auto' }}
+                <input type="month" className="sov-date"
                     value={month} onChange={(e) => setParams({ month: e.target.value })} aria-label="Select month" />
                 {scheme && <span className={`tva-status tva-status--${scheme.status}`}>{isLocked ? 'Locked' : 'Draft'} · {prettyMonth(month)}</span>}
                 <span className="tva-toolbar__spacer" />
@@ -170,32 +177,34 @@ export default function SetShowroomTargets() {
             </div>
 
             {isLocked && (
-                <div className="tva-card" style={{ padding: 'var(--space-3) var(--space-5)' }}>
+                <div className="tva-note">
                     This month is <strong>locked</strong>. {isAdmin ? 'You can still amend targets as an admin.' : 'Ask an admin to unlock to edit.'}
                 </div>
             )}
 
-            {loading ? <div className="tva-empty">Loading…</div> : (
-                <section className="tva-card">
-                    <div className="tva-card__head">
-                        <h2 className="tva-card__title">Showroom targets</h2>
-                        <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap', alignItems: 'center' }}>
-                            <input type="search" className="tva-input" placeholder="Search showroom…"
-                                value={q} onChange={(e) => setQ(e.target.value)} style={{ width: '12rem', textAlign: 'left' }} />
+            {loading ? <BrandLoader label="Loading showroom targets…" className="tgx-loader" /> : (
+                <SectionCard
+                    id="tgx-store-targets"
+                    title="Showroom targets"
+                    sub={`${filtered.length} showrooms · ${prettyMonth(month)}`}
+                    right={
+                        <div className="tgx-tools">
+                            <input type="search" className="tva-input tva-search" placeholder="Search showroom…"
+                                value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search showroom" />
                             <AppButton variant="ghost" size="sm" onClick={downloadTemplate}>Excel template</AppButton>
                             <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={onImportFile} />
                             {!editing && canEdit && <AppButton variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>}
                             {editing && (
                                 <>
-                                    {isAdmin && <AppButton variant="ghost" size="sm" onClick={() => setConfirmClear(true)}>Clear all</AppButton>}
+                                    {isAdmin && <AppButton variant="ghost" size="sm" className="tgx-btn-danger" onClick={() => setConfirmClear(true)}>Clear all</AppButton>}
                                     <AppButton variant="ghost" size="sm" loading={importing} onClick={() => fileRef.current?.click()} disabled={importing}>Import Excel</AppButton>
                                     <AppButton variant="ghost" size="sm" onClick={() => { setEditing(false); load(); }}>Cancel</AppButton>
                                     <AppButton variant="primary" size="sm" loading={saving} onClick={saveStore}>Save showrooms</AppButton>
                                 </>
                             )}
                         </div>
-                    </div>
-
+                    }
+                >
                     <div className="tva-rso-list">
                         {pageBranches.length === 0 ? (
                             <div className="tva-empty">{dq ? `No showroom matches “${q}”.` : 'No showrooms.'}</div>
@@ -206,7 +215,7 @@ export default function SetShowroomTargets() {
                             return (
                                 <div className={`tva-rso-card ${open ? 'is-open' : ''}`} key={b.id}>
                                     <button type="button" className="tva-store-head" onClick={() => toggle(b.id)} aria-expanded={open}>
-                                        <span className="tva-rso-emp">{b.code}</span>
+                                        <span className="tva-rso-emp tgx-code">{b.code}</span>
                                         <span className="tva-rso-name"><span className="tva-rso-name__text">{branchName(b)}</span></span>
                                         <span className="tva-rso-sum">
                                             {st.sale !== '' && st.sale != null ? `Sale ${compactRs(Number(st.sale))}` : 'Sale —'} · {cc} cat target{cc === 1 ? '' : 's'}
@@ -263,18 +272,21 @@ export default function SetShowroomTargets() {
                     </div>
 
                     {filtered.length > perPage && (
-                        <AppPagination
-                            currentPage={page} totalPages={totalPages} totalItems={filtered.length} pageSize={perPage}
-                            onPageChange={(p) => setPage(p)}
-                            onPageSizeChange={(n) => { setPerPage(n); setPage(1); }}
-                            pageSizeOptions={[10, 25, 50]}
-                        />
+                        <div className="tgx-pgr">
+                            <Pager page={page} pages={totalPages} onPage={(p) => setPage(p)} />
+                            <label className="tgx-rows">
+                                Rows
+                                <select value={perPage} onChange={(e) => { setPerPage(Number(e.target.value)); setPage(1); }}>
+                                    {[10, 25, 50].map((n) => <option key={n} value={n}>{n}</option>)}
+                                </select>
+                            </label>
+                        </div>
                     )}
                     <p className="tva-card__hint" style={{ marginTop: 'var(--space-3)' }}>
                         Sale is ₹ only. Diamond / Antique-PJWS / Kitty can be ₹ or % of total sale, and can have multiple
                         entries (e.g. Diamond 9% / 10% / 12.5%). Incentive is set separately, later.
                     </p>
-                </section>
+                </SectionCard>
             )}
 
             <ConfirmDialog

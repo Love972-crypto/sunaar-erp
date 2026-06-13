@@ -1,4 +1,13 @@
+/* Vendor List — staff CRUD for vendor accounts (.vnx redesign).
+ *
+ * Toolbar (search + filters + Add) → SectionCard with a sov-style grid
+ * table; rows expand in place for full detail. FormDrawer create/edit,
+ * ConfirmDialogs for activate/deactivate + empty-categories — ALL
+ * original handlers, payloads and validation preserved.
+ * Styles: styles/vendors-pages.css (.vnx namespace).
+ */
 import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { vendorApi } from '../../api/vendor.api.js';
@@ -9,20 +18,23 @@ import {
     AppButton,
     AppDropdown,
     AppInput,
-    AppPagination,
+    AppSearchBar,
+    BrandLoader,
     EntityActiveFilters,
-    EntityCard,
-    EntityEmptyState,
     EntityFilterPopover,
-    EntitySkeletonList,
     EntityToolbar,
+    Pager,
+    SectionCard,
 } from '../../components/shared/index.js';
 import {
     IconPlus, IconCheck, IconX,
-    IconEdit, IconSearch, IconRefresh,
+    IconEdit, IconPlay, IconStop,
 } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { fullN } from '../../utils/numberFormat.js';
+
+import '../../styles/vendors-pages.css';
 
 const PER_PAGE = 20;
 
@@ -33,7 +45,7 @@ const STATUS_OPTIONS = [
 
 /* Fallback labels for the 4 canonical main-category slugs. The API is
  * the source of truth; this map keeps the UI usable if the API hasn't
- * loaded yet (e.g. while rendering a card before the master list
+ * loaded yet (e.g. while rendering a row before the master list
  * arrives). */
 const FALLBACK_CATEGORY_LABELS = {
     'gold-plain':        'Gold Plain',
@@ -77,6 +89,135 @@ const validate = (vendor, { isEdit = false } = {}) => {
     return errors;
 };
 
+/* Compact category-chip strip — canonical palette, one identity
+   everywhere (RULEBOOK §2). */
+const CatChips = ({ slugs, labelFor }) => {
+    if (!slugs.length) {
+        return (
+            <span
+                className="vnx-pill vnx-pill--rose"
+                title="Admin must assign at least one main category before this vendor can upload products."
+            >
+                No categories
+            </span>
+        );
+    }
+    return (
+        <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 4, minWidth: 0 }}>
+            {slugs.map((slug) => (
+                <span key={slug} className={`vnx-cat vnx-cat--${slug}`}>{labelFor(slug)}</span>
+            ))}
+        </span>
+    );
+};
+
+/* One vendor row + expandable detail panel (BranchesList pattern). */
+const VendorRow = ({ row, labelFor, isOpen, onToggle, onEdit, onConfirmStatus }) => {
+    const detailId = `vendor-${row.id}-detail`;
+    const active = row.is_active !== false;
+    const cats = Array.isArray(row.main_categories) ? row.main_categories : [];
+    return (
+        <div className={`vnx-rg${isOpen ? ' is-open' : ''}`}>
+            <div
+                className="vnx-tr vnx-tr--click"
+                role="row"
+                tabIndex={0}
+                aria-expanded={isOpen}
+                aria-controls={detailId}
+                onClick={onToggle}
+                onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); }
+                }}
+            >
+                <span role="cell" className="vnx-entity__col">
+                    <span className="vnx-entity__name" title={row.vendor_name}>{row.vendor_name}</span>
+                    <span className="vnx-entity__sub">{row.contact_person || '—'}</span>
+                </span>
+                <span role="cell" className="vnx-entity__col hide-md">
+                    <span className="vnx-when" title={row.email}>{row.email || '—'}</span>
+                </span>
+                <span role="cell" className="hide-md">
+                    <span className="vnx-when">{row.mobile || '—'}</span>
+                </span>
+                <span role="cell" className="hide-sm">
+                    <CatChips slugs={cats} labelFor={labelFor} />
+                </span>
+                <span role="cell">
+                    <span className={`vnx-pill ${active ? 'vnx-pill--emerald' : 'vnx-pill--slate'}`}>
+                        {active ? 'Active' : 'Inactive'}
+                    </span>
+                </span>
+                <span role="cell" className="vnx-acts" onClick={(e) => e.stopPropagation()}>
+                    <button
+                        type="button"
+                        className="vnx-act"
+                        title="Edit vendor"
+                        aria-label={`Edit ${row.vendor_name}`}
+                        onClick={() => onEdit(row)}
+                    >
+                        <IconEdit size={13} />
+                    </button>
+                    <button
+                        type="button"
+                        className={`vnx-act${active ? ' vnx-act--danger' : ''}`}
+                        title={active ? 'Deactivate vendor' : 'Activate vendor'}
+                        aria-label={`${active ? 'Deactivate' : 'Activate'} ${row.vendor_name}`}
+                        onClick={() => onConfirmStatus(row)}
+                    >
+                        {active ? <IconStop size={12} /> : <IconPlay size={12} />}
+                    </button>
+                </span>
+            </div>
+            <AnimatePresence initial={false}>
+                {isOpen && (
+                    <motion.div
+                        key="xp"
+                        id={detailId}
+                        className="vnx-xp"
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
+                    >
+                        <div className="vnx-xp__inner">
+                            <dl className="vnx-xp__grid">
+                                <div>
+                                    <dt>Contact person</dt>
+                                    <dd>{row.contact_person || '—'}</dd>
+                                </div>
+                                <div>
+                                    <dt>Email</dt>
+                                    <dd>{row.email || '—'}</dd>
+                                </div>
+                                <div>
+                                    <dt>Mobile</dt>
+                                    <dd>{row.mobile || '—'}</dd>
+                                </div>
+                                <div>
+                                    <dt>Main categories</dt>
+                                    <dd><CatChips slugs={cats} labelFor={labelFor} /></dd>
+                                </div>
+                                <div>
+                                    <dt>Vendor ID</dt>
+                                    <dd>{row.id ? `#${row.id}` : '—'}</dd>
+                                </div>
+                                <div>
+                                    <dt>Last login</dt>
+                                    <dd>
+                                        {row.last_login_at
+                                            ? new Date(row.last_login_at).toLocaleString()
+                                            : 'Never'}
+                                    </dd>
+                                </div>
+                            </dl>
+                        </div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+        </div>
+    );
+};
+
 export const VendorsList = () => {
     usePageHeaderSet({
         label: 'Vendors',
@@ -85,7 +226,9 @@ export const VendorsList = () => {
     });
 
     const [data, setData]       = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } });
-    const [busy, setBusy]       = useState(false);
+    /* busy starts TRUE so the first paint shows the loader, not a
+       one-frame empty state (the load effect fires right after mount). */
+    const [busy, setBusy]       = useState(true);
     const [loadError, setLoadError] = useState('');
     const [q, setQ]             = useState('');
     const [statusFilter, setStatusF] = useState([]);
@@ -296,7 +439,7 @@ export const VendorsList = () => {
 
     const hasQuery = !!q.trim();
     const hasFilters = statusFilter.length > 0 || categoryFilter.length > 0;
-    const showSkeleton = busy && rows.length === 0 && !loadError;
+    const showLoader = busy && rows.length === 0 && !loadError;
     const showError = !!loadError && rows.length === 0;
     const showEmpty = !busy && !showError && filteredRows.length === 0;
 
@@ -319,44 +462,19 @@ export const VendorsList = () => {
         },
     ];
 
-    /* Compact category-chip strip rendered inside each vendor card's
-     * subtitle slot. If the vendor has no categories assigned, show a
-     * danger pill so admins can spot unfinished setups at a glance. */
-    const renderVendorSubtitle = (row) => {
-        const cats = Array.isArray(row.main_categories) ? row.main_categories : [];
-        return (
-            <div className="vendor-card-sub">
-                {row.email && <span className="vendor-card-sub__email">{row.email}</span>}
-                <div className="vendor-card-sub__chips">
-                    {cats.length === 0 ? (
-                        <span
-                            className="pill pill-danger"
-                            title="Admin must assign at least one main category before this vendor can upload products."
-                        >
-                            No categories assigned
-                        </span>
-                    ) : (
-                        cats.map((slug) => (
-                            <span key={slug} className="pill pill-mid">{categoryLabel(slug)}</span>
-                        ))
-                    )}
-                </div>
-            </div>
-        );
-    };
-
     const editingHasNoCats = drawer.open
         && (!Array.isArray(form.main_categories) || form.main_categories.length === 0);
 
     return (
-        <div className="page">
+        <div className="page vnx">
             <EntityToolbar
                 search={(
-                    <AppInput
-                        placeholder="Search vendor name, contact, email or mobile..."
+                    <AppSearchBar
+                        placeholder="Search vendor name, contact, email or mobile…"
                         value={q}
                         onChange={(value) => { setPage(1); setQ(value); }}
-                        prefix={<IconSearch size={14} />}
+                        width="100%"
+                        ariaLabel="Search vendors"
                     />
                 )}
                 actions={(
@@ -380,133 +498,92 @@ export const VendorsList = () => {
 
             <EntityActiveFilters groups={filterGroups} />
 
-            <div className="entity-list-wrap">
-                {showSkeleton && <EntitySkeletonList count={6} />}
+            <SectionCard
+                id="vnx-vendors-list"
+                title="Vendors"
+                sub={showLoader ? 'loading…' : `${fullN(data.pagination.total)} accounts`}
+                right={(
+                    <div className="vnx-cardtools">
+                        <select
+                            className="vnx-pp"
+                            value={perPage}
+                            onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
+                            aria-label="Rows per page"
+                        >
+                            {[20, 50, 100].map((n) => (
+                                <option key={n} value={n}>{n} / page</option>
+                            ))}
+                        </select>
+                        <Pager
+                            page={data.pagination.page}
+                            pages={data.pagination.pages}
+                            busy={busy}
+                            onPage={setPage}
+                        />
+                    </div>
+                )}
+            >
+                {showLoader && <BrandLoader label="Loading vendors…" className="vnx-pageloader" />}
                 {showError && (
-                    <EntityEmptyState
-                        title="Could not load vendors"
-                        hint={loadError}
-                        action={(
-                            <AppButton
-                                variant="secondary"
-                                size="sm"
-                                icon={<IconRefresh size={13} />}
-                                onClick={load}
-                            >
-                                Retry
-                            </AppButton>
-                        )}
-                    />
+                    <div className="vnx-empty" role="alert">
+                        <strong>Could not load vendors</strong>
+                        {loadError}
+                        <div style={{ marginTop: 10 }}>
+                            <AppButton variant="secondary" size="sm" onClick={load}>Retry</AppButton>
+                        </div>
+                    </div>
                 )}
                 {showEmpty && (
-                    <EntityEmptyState
-                        title={hasQuery || hasFilters ? 'No vendors match your filters' : 'No vendors added yet'}
-                        hint={hasQuery || hasFilters
+                    <div className="vnx-empty">
+                        <strong>
+                            {hasQuery || hasFilters ? 'No vendors match your filters' : 'No vendors added yet'}
+                        </strong>
+                        {hasQuery || hasFilters
                             ? 'Try a shorter search term or clear one of the filters above.'
                             : 'Add your first vendor to start receiving product uploads.'}
-                        action={!hasQuery && !hasFilters ? (
-                            <AppButton
-                                variant="primary"
-                                size="sm"
-                                icon={<IconPlus size={13} />}
-                                onClick={openAdd}
-                            >
-                                Add Vendor
-                            </AppButton>
-                        ) : null}
-                    />
+                        {!hasQuery && !hasFilters && (
+                            <div style={{ marginTop: 10 }}>
+                                <AppButton
+                                    variant="primary"
+                                    size="sm"
+                                    icon={<IconPlus size={13} />}
+                                    onClick={openAdd}
+                                >
+                                    Add Vendor
+                                </AppButton>
+                            </div>
+                        )}
+                    </div>
                 )}
                 {filteredRows.length > 0 && (
                     <div
-                        className={`entity-list${busy ? ' is-busy' : ''}`}
-                        role="list"
+                        className={`vnx-table vnx-table--vendlist${busy ? ' is-busy' : ''}`}
+                        role="table"
+                        aria-label="Vendors"
                         aria-busy={busy || undefined}
                     >
-                        {filteredRows.map((row) => {
-                            const cats = Array.isArray(row.main_categories) ? row.main_categories : [];
-                            return (
-                                <EntityCard
-                                    key={row.id}
-                                    id={row.id}
-                                    isOpen={openIds.has(row.id)}
-                                    onToggle={() => toggleOpen(row.id)}
-                                    eyebrow={row.contact_person || 'Vendor'}
-                                    title={row.vendor_name}
-                                    subtitle={renderVendorSubtitle(row)}
-                                    status={(
-                                        <span className={`pill ${row.is_active ? 'pill-success' : 'pill-muted'}`}>
-                                            {row.is_active ? 'Active' : 'Inactive'}
-                                        </span>
-                                    )}
-                                    details={[
-                                        { label: 'Contact person', value: row.contact_person || '-' },
-                                        { label: 'Email',          value: row.email          || '-' },
-                                        { label: 'Mobile',         value: row.mobile         || '-' },
-                                        {
-                                            label: 'Main categories',
-                                            value: cats.length === 0 ? (
-                                                <span className="pill pill-danger">
-                                                    None assigned - vendor cannot upload products
-                                                </span>
-                                            ) : (
-                                                <div className="vendor-card-sub__chips">
-                                                    {cats.map((slug) => (
-                                                        <span key={slug} className="pill pill-mid">
-                                                            {categoryLabel(slug)}
-                                                        </span>
-                                                    ))}
-                                                </div>
-                                            ),
-                                        },
-                                        {
-                                            label: 'Status',
-                                            value: <span className={`pill ${row.is_active ? 'pill-success' : 'pill-muted'}`}>{row.is_active ? 'Active' : 'Inactive'}</span>,
-                                        },
-                                        { label: 'Vendor ID', value: row.id ? `#${row.id}` : '-' },
-                                        {
-                                            label: 'Last login',
-                                            value: row.last_login_at
-                                                ? new Date(row.last_login_at).toLocaleString()
-                                                : 'Never',
-                                        },
-                                    ]}
-                                    actions={(
-                                        <>
-                                            <AppButton
-                                                variant="secondary"
-                                                size="sm"
-                                                icon={<IconEdit size={13} />}
-                                                onClick={() => openEdit(row)}
-                                            >
-                                                Edit
-                                            </AppButton>
-                                            <AppButton
-                                                variant="secondary"
-                                                size="sm"
-                                                icon={row.is_active ? <IconX size={13} /> : <IconCheck size={13} />}
-                                                onClick={() => setConfirm({ open: true, row })}
-                                                className={row.is_active ? 'is-danger-subtle' : ''}
-                                            >
-                                                {row.is_active ? 'Deactivate' : 'Activate'}
-                                            </AppButton>
-                                        </>
-                                    )}
-                                />
-                            );
-                        })}
+                        <div className="vnx-tr vnx-tr--head" role="row">
+                            <span role="columnheader">Vendor</span>
+                            <span role="columnheader" className="hide-md">Email</span>
+                            <span role="columnheader" className="hide-md">Mobile</span>
+                            <span role="columnheader" className="hide-sm">Categories</span>
+                            <span role="columnheader">Status</span>
+                            <span role="columnheader" style={{ textAlign: 'right' }}>Actions</span>
+                        </div>
+                        {filteredRows.map((row) => (
+                            <VendorRow
+                                key={row.id}
+                                row={row}
+                                labelFor={categoryLabel}
+                                isOpen={openIds.has(row.id)}
+                                onToggle={() => toggleOpen(row.id)}
+                                onEdit={openEdit}
+                                onConfirmStatus={(r) => setConfirm({ open: true, row: r })}
+                            />
+                        ))}
                     </div>
                 )}
-                {filteredRows.length > 0 && data.pagination.total > 0 && categoryFilter.length === 0 && (
-                    <AppPagination
-                        currentPage={data.pagination.page}
-                        totalPages={data.pagination.pages}
-                        totalItems={data.pagination.total}
-                        pageSize={data.pagination.perPage}
-                        onPageChange={setPage}
-                        onPageSizeChange={(value) => { setPage(1); setPerPage(value); }}
-                    />
-                )}
-            </div>
+            </SectionCard>
 
             <FormDrawer
                 open={drawer.open}

@@ -18,6 +18,7 @@ import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canEditNorms, canExportStock, filterAllowedBranches } from '../../utils/permissions.js';
 import { IconEye, IconEyeOff } from '../../components/ui/Icons.jsx';
 import { prettyDate } from '../../utils/numberFormat.js';
+import '../../styles/stock-pages.css';
 
 /* Maps norm main_category → stock drill cat (used by StockDrilldownModal). */
 const STOCK_CAT_BY_MAIN = {
@@ -407,7 +408,7 @@ export const StockCategoryNorms = () => {
     };
 
     return (
-        <div className="page stock-norms-page stock-matrix-page stock-overview-page">
+        <div className="page stx stock-norms-page stock-matrix-page stock-overview-page">
             <div className="norms-layout rise d2">
                 <section className="norms-main stock-matrix-main is-full">
                     <header className="norms-main-head">

@@ -31,9 +31,16 @@ const classifyErr = (err) => {
     return 500;
 };
 
-const friendlyMessage = (status) => {
+const friendlyMessage = (status, err) => {
     if (status === 400) return 'Invalid input.';
     if (status === 503) return 'Database is temporarily unreachable. Please retry.';
+    /* The single most common "real bug" here is the upstream stored procedure
+       going missing/renamed on JewelDB (EREQUEST "Could not find stored
+       procedure"). Say so plainly instead of a generic error so the owner
+       knows it's a SQL-Server fix, not an app retry. */
+    if (/could not find stored procedure/i.test(err?.message || '')) {
+        return 'Report data source is unavailable — the stored procedure is missing on JewelDB (SQL Server). It must be restored there before this report can run.';
+    }
     return 'Could not run report.';
 };
 
@@ -45,7 +52,7 @@ const handle = (fn) => async (req, res) => {
         const status = classifyErr(err);
         console.error(`reports controller error (HTTP ${status}):`, err.message);
         res.status(status).json({
-            message: friendlyMessage(status),
+            message: friendlyMessage(status, err),
             detail:  err.message,
             code:    err.code || err.originalError?.code || null,
         });

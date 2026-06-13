@@ -35,6 +35,11 @@ CREATE SCHEMA IF NOT EXISTS vendors;
 CREATE SCHEMA IF NOT EXISTS targets;
 CREATE SCHEMA IF NOT EXISTS collections;
 CREATE SCHEMA IF NOT EXISTS kitty;
+/* Owner-named domains (2026-06-13): Google review exports + the showroom
+   customer-reference (referral) register. Tables live in
+   google-reviews-schema.sql / customer-reference-schema.sql. */
+CREATE SCHEMA IF NOT EXISTS google_reviews;
+CREATE SCHEMA IF NOT EXISTS customer_reference;
 
 /* Move tables out of `public` exactly once. Guard each ALTER with a
    look-up so re-runs after the move are no-ops (and so fresh installs

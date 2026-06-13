@@ -5,6 +5,7 @@ import { parseSheet, rowsToCsv } from '../services/bulkImport.service.js';
 import * as branchSvc   from '../services/branch.service.js';
 import * as categorySvc from '../services/category.service.js';
 import * as userSvc     from '../services/user.service.js';
+import * as staffSvc    from '../services/staff.service.js';
 import { relinkStockHelpers } from '../services/stockStorage.service.js';
 import * as normSvc from '../services/norm.service.js';
 
@@ -545,6 +546,87 @@ export const exportUsers = async (_req, res) => {
         ]);
         res.setHeader('Content-Type', 'text/csv; charset=utf-8');
         res.setHeader('Content-Disposition', `attachment; filename="users-${new Date().toISOString().slice(0,10)}.csv"`);
+        res.send(csv);
+    } catch (err) { fail(res, err); }
+};
+
+// ═══════════════════════════════════════════════════════════════════════
+//   Staff — non-login Floor Managers + Other Staff (for incentive/scoring)
+// ═══════════════════════════════════════════════════════════════════════
+export const listStaff = async (req, res) => {
+    try {
+        const { page, perPage, limit, offset } = pagination(req.query);
+        const { rows, total } = await staffSvc.listStaff({
+            q:         req.query.q || '',
+            role:      req.query.role || '',
+            branch_id: req.query.branch_id || '',
+            is_active: req.query.is_active || '',
+            limit, offset,
+        });
+        ok(res, paged(rows, total, { page, perPage }));
+    } catch (err) { fail(res, err); }
+};
+
+export const createStaff = async (req, res) => {
+    try {
+        ok(res, await staffSvc.createStaff(req.body));
+    } catch (err) {
+        if (err.code === '23505') return res.status(409).json({ message: 'A staff member with this employee code already exists.' });
+        fail(res, err);
+    }
+};
+
+export const updateStaff = async (req, res) => {
+    try {
+        const row = await staffSvc.updateStaff(req.params.id, req.body);
+        if (!row) return res.status(404).json({ message: 'Staff member not found.' });
+        ok(res, row);
+    } catch (err) {
+        if (err.code === '23505') return res.status(409).json({ message: 'A staff member with this employee code already exists.' });
+        fail(res, err);
+    }
+};
+
+export const deleteStaff = async (req, res) => {
+    try {
+        const okDel = await staffSvc.deleteStaff(req.params.id);
+        if (!okDel) return res.status(404).json({ message: 'Staff member not found.' });
+        ok(res, { ok: true });
+    } catch (err) { fail(res, err); }
+};
+
+export const bulkStaff = async (req, res) => {
+    try {
+        if (!req.file) return res.status(400).json({ message: 'File required.' });
+        const rows = parseSheet(req.file.buffer, req.file.originalname);
+        const result = await staffSvc.bulkInsertStaff(rows);
+        ok(res, { ...result, total: rows.length });
+    } catch (err) { fail(res, err); }
+};
+
+export const staffTemplate = (_req, res) => {
+    // Branch Code maps to an existing showroom (e.g. CHK, MMK). Role is
+    // "Floor Manager" or "Other Staff" (blank → Other Staff). Imported ACTIVE.
+    const csv =
+        `Employee Code,Branch Code,Name,Role\r\n` +
+        `FM01,CHK,Amit Verma,Floor Manager\r\n` +
+        `OS01,MMK,Sunil Rana,Other Staff\r\n`;
+    sendCsv(res, 'staff-template.csv', csv);
+};
+
+export const exportStaff = async (_req, res) => {
+    try {
+        const { rows } = await staffSvc.listStaff({ limit: Number.MAX_SAFE_INTEGER, offset: 0 });
+        const csv = rowsToCsv(rows, [
+            { key: 'emp_code',    header: 'Employee Code' },
+            { key: 'full_name',   header: 'Name' },
+            { key: 'role_display',header: 'Role' },
+            { key: 'branch_code', header: 'Branch' },
+            { key: 'is_active',   header: 'Active' },
+            { key: 'created_at',  header: 'Created' },
+        ]);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="staff-${new Date().toISOString().slice(0,10)}.csv"`);
         res.send(csv);
     } catch (err) { fail(res, err); }
 };

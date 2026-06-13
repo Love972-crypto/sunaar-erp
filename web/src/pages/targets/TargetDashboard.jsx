@@ -3,13 +3,14 @@ import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 
 import { targetsApi } from '../../api/targets.js';
-import { PageContainer, AppButton, AppPagination } from '../../components/shared/index.js';
-import { IconChevR, IconChevD } from '../../components/ui/Icons.jsx';
+import { PageContainer, AppButton, KpiCard, SectionCard, Pager, BrandLoader } from '../../components/shared/index.js';
+import { IconChevR, IconChevD, IconTarget, IconGem, IconSparkle, IconStore } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { compactRs, prettyMonth } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import '../../styles/targets.css';
+import '../../styles/targets-pages.css';
 
 const STORE_HEADS = [
     { slug: 'sale',    label: 'Sale' },
@@ -38,13 +39,28 @@ const activeMonth = () => {
     return `${y}-${String(m).padStart(2, '0')}`;
 };
 
+/* Previous calendar month of a 'YYYY-MM' string (for MoM comparison). */
+const prevMonthOf = (ym) => {
+    const [y, m] = String(ym).split('-').map(Number);
+    const py = m === 1 ? y - 1 : y;
+    const pm = m === 1 ? 12 : m - 1;
+    return `${py}-${String(pm).padStart(2, '0')}`;
+};
+
+/* Pills keep status semantics (target met / close / behind). */
 const tone = (pct) => (pct == null ? 'na' : pct >= 100 ? 'good' : pct >= 80 ? 'mid' : 'bad');
 const pctClass = (pct) => `tva-pill--${tone(pct)}`;
+/* Bars use the group's health bands: <60% rose, 60–90% amber, ≥90% emerald. */
+const barTone = (pct) => (pct == null ? 'na' : pct >= 90 ? 'good' : pct >= 60 ? 'mid' : 'bad');
 
+/* Achievement bar — span-based so it can live inside buttons and KPI subs. */
 const Bar = ({ pct }) => (
-    <div className="tva-bar">
-        <div className={`tva-bar__fill tva-bar__fill--${tone(pct)}`} style={{ width: `${Math.min(100, Math.max(0, pct || 0))}%` }} />
-    </div>
+    <span className="tgx-bar" aria-hidden>
+        <span
+            className={`tgx-bar__fill tgx-bar__fill--${barTone(pct)}`}
+            style={{ width: `${Math.min(100, Math.max(0, pct || 0))}%` }}
+        />
+    </span>
 );
 
 /** One head inside the expanded panel. target is the resolved ₹ value. */
@@ -63,10 +79,10 @@ const HeadMini = ({ label, head }) => {
             ? (head.actual_ratio == null ? '—' : `${head.actual_ratio}%`)
             : (pct == null ? '—' : `${pct}%`);
     const sub = pending
-        ? `target ${compactRs(head.target)} · pending`
+        ? <>target <span className="tgx-tgt">{compactRs(head.target)}</span> · pending</>
         : head.is_ratio
-            ? `of total sale · target ${head.param}% · ${compactRs(head.actual)}`
-            : `${compactRs(head.actual)} / ${compactRs(head.target)}`;
+            ? <>of total sale · target {head.param}% · <span className="tgx-ach">{compactRs(head.actual)}</span></>
+            : <><span className="tgx-ach">{compactRs(head.actual)}</span> <span className="tgx-tgt">/ {compactRs(head.target)}</span></>;
     return (
         <div className="tva-mini">
             <div className="tva-mini__top">
@@ -102,7 +118,7 @@ const PerfRow = ({ row, kind, heads, open, onToggle }) => {
     return (
         <div className={`tva-rso-card ${open ? 'is-open' : ''}`}>
             <button type="button" className="tva-perf-head" onClick={onToggle} aria-expanded={open}>
-                <span className="tva-perf-id">{id}</span>
+                <span className={`tva-perf-id tgx-code${kind === 'rso' ? ' tgx-code--emp' : ''}`}>{id}</span>
                 <span className="tva-perf-name">
                     <span className="tva-rso-name__text">{name}</span>
                     {kind === 'rso' && row.branch_code && <span className="tva-perf-branch">{row.branch_code}</span>}
@@ -115,7 +131,11 @@ const PerfRow = ({ row, kind, heads, open, onToggle }) => {
                     ) : (
                         <>
                             <span className={`tva-pill ${pctClass(salePct)}`}>{salePct}%</span>
-                            <span className="tva-perf-metric__val">{compactRs(sale?.actual || 0)} / {compactRs(sale?.target || 0)}</span>
+                            <span className="tva-perf-metric__val">
+                                <span className="tgx-ach">{compactRs(sale?.actual || 0)}</span>
+                                {' '}
+                                <span className="tgx-tgt">/ {compactRs(sale?.target || 0)}</span>
+                            </span>
                         </>
                     )}
                 </span>
@@ -140,9 +160,16 @@ const PerfRow = ({ row, kind, heads, open, onToggle }) => {
 const sumHead = (rows, slug, field) => rows.reduce((acc, r) => acc + Number(r.heads?.[slug]?.[field] || 0), 0);
 const round1 = (n) => Math.round(n * 10) / 10;
 
+const KPI_META = {
+    sale:    { accent: 'indigo', icon: <IconTarget size={16} /> },
+    diamond: { accent: 'cyan',   icon: <IconGem size={16} /> },
+    antique: { accent: 'violet', icon: <IconSparkle size={16} /> },
+};
+
 /** KPI card — always showroom-based. % (mix) head → current overall mix %;
- *  ₹ head → achievement %. Bar/colour always = achievement vs target. */
-const Kpi = ({ label, stores, slug }) => {
+ *  ₹ head → achievement %. Bar/colour always = achievement vs target.
+ *  `prevStores` (last month, same scope) drives a MoM delta on the actual ₹. */
+const Kpi = ({ label, stores, prevStores, slug }) => {
     const actual = sumHead(stores, slug, 'actual');
     const target = sumHead(stores, slug, 'target');           // effective ₹
     const saleActual = sumHead(stores, 'sale', 'actual');
@@ -150,23 +177,60 @@ const Kpi = ({ label, stores, slug }) => {
     const achievement = target > 0 ? round1((actual / target) * 100) : null;   // bar + colour
     const mix = saleActual > 0 ? round1((actual / saleActual) * 100) : null;
     const value = isRatio ? mix : achievement;
+    const meta = KPI_META[slug] || KPI_META.sale;
+
+    // MoM: this month's actual ₹ vs last month's actual ₹ (same role scope).
+    const prevActual = prevStores ? sumHead(prevStores, slug, 'actual') : null;
+    const momPct = (prevActual && prevActual > 0)
+        ? round1(((actual - prevActual) / prevActual) * 100) : null;
+
     return (
-        <div className="tva-kpi">
-            <div className="tva-kpi__label">{label}{isRatio && <span className="tva-tag" style={{ marginLeft: 'var(--space-2)' }}>% of sale</span>}</div>
-            <div className="tva-kpi__value">{value == null ? '—' : `${value}%`}</div>
-            <div className="tva-kpi__sub">{isRatio ? `${compactRs(actual)} of total sale` : `${compactRs(actual)} / ${compactRs(target)}`}</div>
-            <Bar pct={achievement} />
-        </div>
+        <KpiCard
+            accent={meta.accent}
+            icon={meta.icon}
+            label={isRatio ? `${label} · % of sale` : label}
+            value={value == null ? '—' : `${value}%`}
+            deltas={momPct == null ? [] : [{ value: momPct, label: 'vs LM' }]}
+            sub={
+                <span className="tgx-kpi-sub">
+                    <span>
+                        {isRatio
+                            ? <><span className="tgx-ach">{compactRs(actual)}</span> of total sale</>
+                            : <><span className="tgx-ach">{compactRs(actual)}</span> <span className="tgx-tgt">/ {compactRs(target)}</span></>}
+                    </span>
+                    <Bar pct={achievement} />
+                </span>
+            }
+        />
     );
 };
 
 const bySaleDesc = (a, b) => (b.heads?.sale?.achievement_pct ?? -1) - (a.heads?.sale?.achievement_pct ?? -1);
+
+/* One compact leaderboard line — RSO chip + name + actual sale ₹ + (when a
+   sale target exists) the achievement% pill. */
+const LeaderRow = ({ rank, r }) => {
+    const s = r.heads?.sale;
+    const pct = s?.achievement_pct ?? null;
+    return (
+        <div className="tgx-leader-row">
+            {rank != null && <span className="tgx-leader-rank">{rank}</span>}
+            <span className="tgx-code tgx-code--emp">{r.emp_code}</span>
+            <span className="tgx-leader-name">
+                {r.rso_name}{r.branch_code ? <em> · {r.branch_code}</em> : null}
+            </span>
+            <span className="tgx-leader-amt tgx-ach">{compactRs(s?.actual || 0)}</span>
+            {pct != null && <span className={`tva-pill ${pctClass(pct)}`}>{pct}%</span>}
+        </div>
+    );
+};
 
 export default function TargetDashboard() {
     const { user } = useAuth();
     const canSet = SET_ROLES.includes(user?.role);
     const [month, setMonth] = useState(activeMonth());
     const [data, setData]   = useState(null);
+    const [prevData, setPrevData] = useState(null);   // last month (same scope) → MoM
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
 
@@ -177,8 +241,8 @@ export default function TargetDashboard() {
     const [openKeys, setOpenKeys] = useState(() => new Set());
 
     usePageHeaderSet({
-        label: 'Performance', title: 'Target vs Achievement',
-        tag: 'Showroom & RSO targets against live sales — month to date.',
+        label: 'Sales', title: 'Achievement',
+        tag: 'Showroom & RSO targets vs live sales, with last-month trend.',
     });
 
     useEffect(() => {
@@ -191,11 +255,35 @@ export default function TargetDashboard() {
         return () => { alive = false; };
     }, [month]);
 
+    /* Last month, same role scope → drives the MoM deltas. Best-effort:
+       a failure just hides the deltas (never blocks the page). */
+    useEffect(() => {
+        let alive = true;
+        setPrevData(null);
+        targetsApi.dashboard(prevMonthOf(month))
+            .then((d) => { if (alive) setPrevData(d); })
+            .catch(() => { if (alive) setPrevData(null); });
+        return () => { alive = false; };
+    }, [month]);
+
     useEffect(() => { setPage(1); }, [q, tab, month]);
 
     const scheme = data?.scheme;
     const stores = useMemo(() => [...(data?.stores || [])].sort(bySaleDesc), [data]);
+    const prevStores = prevData?.stores || null;
     const allRsos = data?.rsos || [];
+
+    /* RSO leaderboard — ranked by ACTUAL sale ₹ (always available; RSO sale
+       TARGETS are often not set, so we don't gate on achievement%). The row
+       still shows the achievement% pill when a target exists. */
+    const rankedRsos = useMemo(
+        () => (data?.rsos || [])
+            .filter((r) => Number(r.heads?.sale?.actual) > 0)
+            .sort((a, b) => Number(b.heads?.sale?.actual || 0) - Number(a.heads?.sale?.actual || 0)),
+        [data],
+    );
+    const topRsos    = rankedRsos.slice(0, 5);
+    const bottomRsos = rankedRsos.length > 5 ? rankedRsos.slice(-5).reverse() : [];
 
     const toggle = (key) => setOpenKeys((s) => { const n = new Set(s); n.has(key) ? n.delete(key) : n.add(key); return n; });
 
@@ -209,14 +297,15 @@ export default function TargetDashboard() {
         return [...filtered].sort(bySaleDesc);
     }, [tab, stores, allRsos, q]);
 
+    const totalPages = Math.max(1, Math.ceil(rows.length / perPage));
     const pageRows = rows.slice((page - 1) * perPage, (page - 1) * perPage + perPage);
     const heads = tab === 'showrooms' ? STORE_HEADS : RSO_HEADS;
     const onTrack = stores.filter((s) => (s.heads?.sale?.achievement_pct ?? 0) >= 100).length;
 
     return (
-        <PageContainer>
+        <PageContainer className="tgx">
             <div className="tva-toolbar">
-                <input type="month" className="tva-input" style={{ width: 'auto' }}
+                <input type="month" className="sov-date"
                     value={month} max={currentMonth()} onChange={(e) => setMonth(e.target.value)} aria-label="Select month" />
                 {scheme && (
                     <span className={`tva-status tva-status--${scheme.status}`}>
@@ -227,7 +316,7 @@ export default function TargetDashboard() {
                 {canSet && <Link to={`/targets/set/showroom?month=${month}`}><AppButton variant="primary" size="sm">Set Targets</AppButton></Link>}
             </div>
 
-            {loading && <div className="tva-empty">Loading…</div>}
+            {loading && <BrandLoader label="Loading targets…" className="tgx-loader" />}
             {!loading && error && <div className="tva-empty">{error}</div>}
 
             {!loading && !error && !scheme && (
@@ -242,27 +331,68 @@ export default function TargetDashboard() {
             {!loading && !error && scheme && (
                 <>
                     {/* KPI summary — scoped to what the role can see (own showroom for 'user'). */}
-                    <div className="tva-kpis">
-                        <Kpi label="Sale" stores={stores} slug="sale" />
-                        <Kpi label="Diamond" stores={stores} slug="diamond" />
-                        <Kpi label="Antique / PJWS" stores={stores} slug="antique" />
-                        <div className="tva-kpi">
-                            <div className="tva-kpi__label">Showrooms on track</div>
-                            <div className="tva-kpi__value">{onTrack}<span style={{ fontSize: 'var(--fs-body)', color: 'var(--color-neutral-400)' }}> / {stores.length}</span></div>
-                            <div className="tva-kpi__sub">≥ 100% of sale target</div>
-                            <Bar pct={stores.length ? (onTrack / stores.length) * 100 : null} />
-                        </div>
+                    <div className="kpi-strip tgx-kpis">
+                        <Kpi label="Sale" stores={stores} prevStores={prevStores} slug="sale" />
+                        <Kpi label="Diamond" stores={stores} prevStores={prevStores} slug="diamond" />
+                        <Kpi label="Antique / PJWS" stores={stores} prevStores={prevStores} slug="antique" />
+                        <KpiCard
+                            accent="emerald"
+                            icon={<IconStore size={16} />}
+                            label="Showrooms on track"
+                            value={<>{onTrack}<span className="tgx-kpi-of"> / {stores.length}</span></>}
+                            sub={
+                                <span className="tgx-kpi-sub">
+                                    <span>≥ 100% of sale target</span>
+                                    <Bar pct={stores.length ? (onTrack / stores.length) * 100 : null} />
+                                </span>
+                            }
+                        />
                     </div>
 
-                    <section className="tva-card">
-                        <div className="tva-tabs">
-                            <button className={tab === 'showrooms' ? 'is-active' : ''} onClick={() => setTab('showrooms')}>Showrooms ({stores.length})</button>
-                            <button className={tab === 'rsos' ? 'is-active' : ''} onClick={() => setTab('rsos')}>Salespeople ({allRsos.length})</button>
-                        </div>
+                    {/* RSO leaderboard — at-a-glance best & worst by sale % */}
+                    {rankedRsos.length > 1 && (
+                        <SectionCard
+                            id="tgx-leader"
+                            title="RSO Leaderboard"
+                            sub={`top & bottom by sale · ${prettyMonth(month)}`}
+                            defaultOpen
+                        >
+                            <div className="tgx-leader-cols">
+                                <div className="tgx-leader-col">
+                                    <div className="tgx-leader-cap tgx-leader-cap--top">Top performers</div>
+                                    {topRsos.map((r, i) => <LeaderRow key={r.rso_key} rank={i + 1} r={r} />)}
+                                </div>
+                                {bottomRsos.length > 0 && (
+                                    <div className="tgx-leader-col">
+                                        <div className="tgx-leader-cap tgx-leader-cap--bottom">Needs attention</div>
+                                        {bottomRsos.map((r) => <LeaderRow key={r.rso_key} r={r} />)}
+                                    </div>
+                                )}
+                            </div>
+                        </SectionCard>
+                    )}
 
-                        <div className="tva-card__head">
-                            <input type="search" className="tva-input tva-search" placeholder={tab === 'showrooms' ? 'Search showroom…' : 'Search name / emp code…'}
-                                value={q} onChange={(e) => setQ(e.target.value)} />
+                    <SectionCard
+                        id="tgx-perf"
+                        title={tab === 'showrooms' ? 'Showroom Performance' : 'RSO Performance'}
+                        sub={`${rows.length} ${tab === 'showrooms' ? 'showrooms' : 'RSOs'} · ${prettyMonth(month)}`}
+                        right={
+                            <input type="search" className="tva-input tva-search"
+                                placeholder={tab === 'showrooms' ? 'Search showroom…' : 'Search name / emp code…'}
+                                value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
+                        }
+                    >
+                        <div className="tgx-tabs" role="tablist" aria-label="Performance view">
+                            <button type="button" role="tab" aria-selected={tab === 'showrooms'}
+                                className={`sov-chip ${tab === 'showrooms' ? 'is-on' : ''}`}
+                                onClick={() => setTab('showrooms')}>
+                                Showrooms ({stores.length})
+                            </button>
+                            <button type="button" role="tab" aria-selected={tab === 'rsos'}
+                                className={`sov-chip ${tab === 'rsos' ? 'is-on' : ''}`}
+                                onClick={() => setTab('rsos')}>
+                                Salespeople ({allRsos.length})
+                            </button>
                         </div>
 
                         {rows.length === 0 ? (
@@ -277,16 +407,19 @@ export default function TargetDashboard() {
                                     })}
                                 </div>
                                 {rows.length > perPage && (
-                                    <AppPagination
-                                        currentPage={page} totalPages={Math.max(1, Math.ceil(rows.length / perPage))}
-                                        totalItems={rows.length} pageSize={perPage}
-                                        onPageChange={setPage} onPageSizeChange={(n) => { setPerPage(n); setPage(1); }}
-                                        pageSizeOptions={[25, 50, 100]}
-                                    />
+                                    <div className="tgx-pgr">
+                                        <Pager page={page} pages={totalPages} onPage={setPage} />
+                                        <label className="tgx-rows">
+                                            Rows
+                                            <select value={perPage} onChange={(e) => { setPerPage(Number(e.target.value)); setPage(1); }}>
+                                                {[25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
+                                            </select>
+                                        </label>
+                                    </div>
                                 )}
                             </>
                         )}
-                    </section>
+                    </SectionCard>
                 </>
             )}
         </PageContainer>

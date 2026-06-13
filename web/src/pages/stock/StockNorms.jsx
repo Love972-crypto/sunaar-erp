@@ -19,6 +19,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canEditNorms, canExportStock, filterAllowedBranches } from '../../utils/permissions.js';
 import { prettyDate } from '../../utils/numberFormat.js';
+import '../../styles/stock-pages.css';
 
 /* Per-main-category metadata: heading, blurb, icon, weight unit.
    Diamond is bucketed by CARAT (ct), everything else by GRAMS (g). */
@@ -1185,7 +1186,7 @@ export const StockNorms = () => {
     }, [mfgGrid, mfgDirty]);
 
     return (
-        <div className="page stock-norms-page stock-matrix-page stock-overview-page">
+        <div className="page stx stock-norms-page stock-matrix-page stock-overview-page">
             <div className="norms-layout rise d2">
                 {/* ─── Left: Product list ─── */}
                 <aside className="norms-sidebar">

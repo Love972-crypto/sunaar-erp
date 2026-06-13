@@ -87,7 +87,7 @@ const MiniTimeline = ({ events }) => {
                             <div style={{
                                 fontSize: 12, marginTop: 4,
                                 padding: '6px 10px',
-                                background: 'var(--bg-soft)',
+                                background: '#f6f8fc',
                                 borderRadius: 6,
                             }}>
                                 {step.remarks}

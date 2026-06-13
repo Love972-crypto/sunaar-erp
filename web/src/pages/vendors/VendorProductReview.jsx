@@ -1,3 +1,9 @@
+/* Vendor Catalog (staff product review) — browse approved vendor
+ * products, add to cart, send orders. .vnx redesign: approval-queue
+ * banner → toolbar → SectionCard photo grid (vp-card reskin) → cart
+ * FAB + drawers. Cart context, lightbox, qty steppers, role gates and
+ * the locked status filter are 100% unchanged.
+ */
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -10,17 +16,18 @@ import { usePendingApprovalCount } from '../../context/PendingApprovalProvider.j
 import { VendorCartDrawer } from '../../components/vendor/VendorCartDrawer.jsx';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
 import {
-    AppButton, AppInput, AppPagination,
-    EntityActiveFilters, EntityEmptyState,
-    EntityFilterPopover, EntityToolbar,
+    AppButton, AppSearchBar, BrandLoader, Pager, SectionCard,
+    EntityActiveFilters, EntityFilterPopover, EntityToolbar,
 } from '../../components/shared/index.js';
 import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
-import { IconSearch, IconRefresh, IconPlus, IconX, IconShield } from '../../components/ui/Icons.jsx';
+import { IconRefresh, IconPlus, IconX, IconShield, IconCart } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { CATEGORY_DISPLAY, catLabel } from '../../constants/categories.js';
+
+import '../../styles/vendors-pages.css';
 
 const PER_PAGE = 20;
 
@@ -30,8 +37,8 @@ const PER_PAGE = 20;
    status filter is locked to ['approved'] and not exposed in the UI. */
 
 const STATUS_TONE = {
-    approved:     'pill-success',
-    ordered:      'pill-deep',
+    approved: 'emerald',
+    ordered:  'violet',
 };
 
 const APPROVAL_ROLES = ['super_admin', 'admin', 'inventory'];
@@ -54,7 +61,10 @@ export const VendorProductReview = () => {
     });
 
     const [data, setData]       = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } });
-    const [busy, setBusy]       = useState(false);
+    /* busy starts TRUE so the first paint shows the loader, not a
+       one-frame "Catalog is empty" flash (the load effect fires on mount). */
+    const [busy, setBusy]       = useState(true);
+    const [hasLoaded, setHasLoaded] = useState(false);
     const [loadError, setLoadError] = useState('');
     const [q, setQ]             = useState('');
     /* statusF is locked to ['approved'] — catalog is browse-and-order only. */
@@ -63,17 +73,16 @@ export const VendorProductReview = () => {
     const [vendorF, setVendorF] = useState([]);
     const [page, setPage]       = useState(1);
     const [perPage, setPerPage] = useState(PER_PAGE);
-    const [openIds, setOpenIds] = useState(() => new Set());
     const [vendors, setVendors] = useState([]);
     /* Categories actually represented by active vendors. Derived from the
-       union of vendors.main_categories — Phase C: only show category chips
-       for categories that at least one vendor is assigned to. */
+       union of vendors.main_categories — only show category chips for
+       categories that at least one vendor is assigned to. */
     const [activeCategorySlugs, setActiveCategorySlugs] = useState([]);
 
     const [lightbox, setLightbox] = useState(null);
     const [detailRow, setDetailRow] = useState(null);
 
-    /* Cart now lives in a global CartContext (localStorage-backed) so
+    /* Cart lives in a global CartContext (localStorage-backed) so
        selections survive navigation. Local helpers proxy to it for
        readability. */
     const inCart  = (id) => cart.has(id);
@@ -112,6 +121,7 @@ export const VendorProductReview = () => {
                 page, perPage,
             });
             setData(res);
+            setHasLoaded(true);
         } catch (err) {
             const m = getApiErrorMessage(err, 'Could not load vendor products.');
             setLoadError(m); toast.error(m);
@@ -121,20 +131,12 @@ export const VendorProductReview = () => {
     useEffect(() => { load(); /* eslint-disable-line */ }, [q, statusF, catF, vendorF, page, perPage]);
     useAutoRefresh(load);
 
-    /* Cart vendor mix + totals are computed in CartContext. The floating
-       FAB pulls those values directly. */
-
-    const toggleOpen = (id) => setOpenIds((prev) => {
-        const next = new Set(prev); next.has(id) ? next.delete(id) : next.add(id);
-        return next;
-    });
-
     const rows = data.data || [];
     /* statusF is locked, so it doesn't count as a user filter. */
     const hasFilters = q.trim() || catF.length || vendorF.length;
-    const showSkeleton = busy && rows.length === 0 && !loadError;
+    const showLoader = !hasLoaded && !loadError;
     const showError = !!loadError && rows.length === 0;
-    const showEmpty = !busy && !showError && rows.length === 0;
+    const showEmpty = hasLoaded && !busy && !showError && rows.length === 0;
 
     const filterGroups = useMemo(() => [
         {
@@ -155,58 +157,36 @@ export const VendorProductReview = () => {
     ], [catF, vendorF, vendors, canFilterVendors, activeCategorySlugs]);
 
     return (
-        <div className="page">
+        <div className="page vnx">
             {isApprover && pendingCount > 0 && (
                 <button
                     type="button"
+                    className="vnx-banner"
                     onClick={() => navigate('/vendors/approval-queue')}
-                    style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 12,
-                        width: '100%',
-                        marginBottom: 'var(--space-3, 14px)',
-                        padding: '10px 14px',
-                        borderRadius: 10,
-                        border: '1px solid var(--glass-border)',
-                        background: 'linear-gradient(180deg, rgba(184, 138, 74, 0.10), rgba(184, 138, 74, 0.04))',
-                        color: 'var(--text)',
-                        cursor: 'pointer',
-                        textAlign: 'left',
-                        font: 'inherit',
-                    }}
                     aria-label={`${pendingCount} products waiting for your approval`}
                 >
-                    <span
-                        aria-hidden
-                        style={{
-                            display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                            width: 32, height: 32, borderRadius: 8,
-                            background: 'var(--accent, #b88a4a)', color: '#fff', flexShrink: 0,
-                        }}
-                    >
+                    <span className="vnx-banner__icon" aria-hidden>
                         <IconShield size={16} />
                     </span>
-                    <span style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 0 }}>
-                        <span style={{ fontSize: 13, fontWeight: 600 }}>
+                    <span className="vnx-banner__body">
+                        <span className="vnx-banner__title">
                             {pendingCount} product{pendingCount === 1 ? '' : 's'} waiting for your approval
                         </span>
-                        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                        <span className="vnx-banner__sub">
                             Open the approval queue to review and approve / reject.
                         </span>
                     </span>
-                    <span style={{ fontSize: 12, color: 'var(--accent, #b88a4a)', fontWeight: 600 }}>
-                        Open queue →
-                    </span>
+                    <span className="vnx-banner__cta">Open queue →</span>
                 </button>
             )}
             <EntityToolbar
                 search={(
-                    <AppInput
-                        placeholder="Search product name, design code or vendor name..."
+                    <AppSearchBar
+                        placeholder="Search product name, design code or vendor name…"
                         value={q}
                         onChange={(value) => { setPage(1); setQ(value); }}
-                        prefix={<IconSearch size={14} />}
+                        width="100%"
+                        ariaLabel="Search catalog"
                     />
                 )}
                 actions={(
@@ -219,34 +199,50 @@ export const VendorProductReview = () => {
             />
             <EntityActiveFilters groups={filterGroups} />
 
-            <div className="entity-list-wrap">
-                {showSkeleton && (
-                    <div className="vp-grid" aria-hidden>
-                        {Array.from({ length: 8 }).map((_, i) => (
-                            <div key={i} className="vp-card" style={{ minHeight: 340 }}>
-                                <div className="vp-card__photo" style={{ background: 'linear-gradient(120deg, var(--bg-soft), var(--surface), var(--bg-soft))' }} />
-                            </div>
-                        ))}
+            <SectionCard
+                id="vnx-catalog"
+                title="Catalog"
+                sub={showLoader ? 'loading…' : `${data.pagination.total} approved products`}
+                right={(
+                    <div className="vnx-cardtools">
+                        <select
+                            className="vnx-pp"
+                            value={perPage}
+                            onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
+                            aria-label="Items per page"
+                        >
+                            {[20, 40, 80].map((n) => (
+                                <option key={n} value={n}>{n} / page</option>
+                            ))}
+                        </select>
+                        <Pager
+                            page={data.pagination.page}
+                            pages={data.pagination.pages}
+                            busy={busy}
+                            onPage={setPage}
+                        />
                     </div>
                 )}
+            >
+                {showLoader && <BrandLoader label="Loading vendor catalog…" className="vnx-pageloader" />}
                 {showError && (
-                    <EntityEmptyState
-                        title="Could not load vendor products"
-                        hint={loadError}
-                        action={(
+                    <div className="vnx-empty" role="alert">
+                        <strong>Could not load vendor products</strong>
+                        {loadError}
+                        <div style={{ marginTop: 10 }}>
                             <AppButton variant="secondary" size="sm" icon={<IconRefresh size={13} />} onClick={load}>
                                 Retry
                             </AppButton>
-                        )}
-                    />
+                        </div>
+                    </div>
                 )}
                 {showEmpty && (
-                    <EntityEmptyState
-                        title={hasFilters ? 'No products match your filters' : 'Catalog is empty'}
-                        hint={hasFilters
+                    <div className="vnx-empty">
+                        <strong>{hasFilters ? 'No products match your filters' : 'Catalog is empty'}</strong>
+                        {hasFilters
                             ? 'Try a shorter search or clear one of the filters.'
                             : 'When vendors publish products, they will appear here for ordering.'}
-                    />
+                    </div>
                 )}
 
                 {rows.length > 0 && (
@@ -268,7 +264,7 @@ export const VendorProductReview = () => {
                                         ) : (
                                             <div className="vp-card__photo-empty">No photo</div>
                                         )}
-                                        <span className={`vp-card__status pill ${STATUS_TONE[row.status] || 'pill-muted'}`}>
+                                        <span className={`vp-card__status vnx-pill vnx-pill--${STATUS_TONE[row.status] || 'slate'}`}>
                                             {row.status_display}
                                         </span>
                                     </div>
@@ -277,22 +273,20 @@ export const VendorProductReview = () => {
                                             <div className="vp-card__title" title={row.name}>{row.name}</div>
                                             <div className="vp-card__tag">{row.vendor_tag_id}</div>
                                         </div>
-                                        <div className="vp-card__meta" style={{ fontSize: 11 }}>
-                                            <span>{row.vendor_name}</span>
+                                        <div className="vp-card__meta">
+                                            <span className="vnx-entity__name" title={row.vendor_name}>{row.vendor_name}</span>
                                         </div>
                                         <div className="vp-card__meta">
-                                            <span>{catLabel(row.master_category)}</span>
-                                            <span>·</span>
+                                            <span className={`vnx-cat vnx-cat--${row.master_category}`}>
+                                                {catLabel(row.master_category)}
+                                            </span>
                                             <span>Net {Number(row.net_weight).toFixed(2)} g</span>
                                             {row.master_category === 'diamond-jewellery' && row.diamond_carat && (
-                                                <>
-                                                    <span>·</span>
-                                                    <span>{Number(row.diamond_carat).toFixed(2)} ct</span>
-                                                </>
+                                                <span>{Number(row.diamond_carat).toFixed(2)} ct</span>
                                             )}
                                         </div>
                                         <div className="vp-card__meta">
-                                            <span className="pill pill-mid" style={{ fontSize: 11 }}>
+                                            <span className="vnx-pill vnx-pill--indigo">
                                                 {row.stock_pcs ?? 1} pcs available
                                             </span>
                                         </div>
@@ -359,25 +353,15 @@ export const VendorProductReview = () => {
                         })}
                     </div>
                 )}
-
-                {rows.length > 0 && data.pagination.total > 0 && (
-                    <AppPagination
-                        currentPage={data.pagination.page}
-                        totalPages={data.pagination.pages}
-                        totalItems={data.pagination.total}
-                        pageSize={data.pagination.perPage}
-                        onPageChange={setPage}
-                        onPageSizeChange={(value) => { setPage(1); setPerPage(value); }}
-                    />
-                )}
-            </div>
+            </SectionCard>
 
             {/* Floating cart button — persists items across navigation. */}
             {cart.itemCount > 0 && (
                 <button type="button" className="cart-fab" onClick={() => setCartOpen(true)}>
-                    <span>🛒 Cart</span>
+                    <IconCart size={15} />
+                    <span>Cart</span>
                     <span className="cart-fab__count">{cart.itemCount}</span>
-                    <span style={{ opacity: 0.85, fontSize: 11 }}>· {cart.totalPcs} pcs</span>
+                    <span className="cart-fab__sub">· {cart.totalPcs} pcs</span>
                 </button>
             )}
 
@@ -450,7 +434,7 @@ const ProductDetailDrawer = ({
             footer={isOrderable ? (
                 <div className="entity-form-foot">
                     <div className="entity-form-foot__actions" style={{ width: '100%', justifyContent: 'space-between' }}>
-                        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                        <span style={{ fontSize: 12, color: '#7a8398' }}>
                             {detail?.stock_pcs ?? 1} pcs available
                         </span>
                         {!inCart ? (
@@ -485,20 +469,20 @@ const ProductDetailDrawer = ({
             {loading && !detail && (
                 <div style={{ display: 'grid', gap: 12 }}>
                     <div style={{ aspectRatio: '4/3', borderRadius: 10,
-                                  background: 'linear-gradient(120deg, var(--bg-soft), var(--surface), var(--bg-soft))' }} />
-                    <div style={{ height: 16, width: '60%', background: 'var(--bg-soft)', borderRadius: 6 }} />
-                    <div style={{ height: 12, width: '40%', background: 'var(--bg-soft)', borderRadius: 6 }} />
+                                  background: 'linear-gradient(120deg, #eef0f7, #f7f8fc, #eef0f7)' }} />
+                    <div style={{ height: 16, width: '60%', background: '#eef0f7', borderRadius: 6 }} />
+                    <div style={{ height: 12, width: '40%', background: '#eef0f7', borderRadius: 6 }} />
                 </div>
             )}
 
             {detail && (
-                <div style={{ display: 'grid', gap: 'var(--space-3, 16px)' }}>
+                <div style={{ display: 'grid', gap: 16 }}>
                     {/* Photo gallery */}
                     {detail.photos?.length > 0 ? (
                         <div>
                             <div style={{
-                                aspectRatio: '4/3', overflow: 'hidden', borderRadius: 10,
-                                background: 'var(--bg-soft)', cursor: 'zoom-in',
+                                aspectRatio: '4/3', overflow: 'hidden', borderRadius: 12,
+                                background: '#f1f3fa', cursor: 'zoom-in',
                             }} onClick={() => onOpenPhoto(detail.photos[0].url, detail.name, detail.name)}>
                                 <img src={detail.photos[0].url} alt={detail.name}
                                      style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
@@ -512,9 +496,9 @@ const ProductDetailDrawer = ({
                                         <button key={p.id} type="button"
                                                 onClick={() => onOpenPhoto(p.url, detail.name, detail.name)}
                                                 style={{
-                                                    width: 64, height: 64, borderRadius: 8,
-                                                    border: '1px solid var(--glass-border)',
-                                                    background: 'var(--bg-soft)', padding: 0,
+                                                    width: 64, height: 64, borderRadius: 10,
+                                                    border: '1px solid rgba(18, 28, 60, 0.10)',
+                                                    background: '#f1f3fa', padding: 0,
                                                     overflow: 'hidden', cursor: 'zoom-in', flexShrink: 0,
                                                 }}>
                                             <img src={p.url} alt=""
@@ -526,23 +510,23 @@ const ProductDetailDrawer = ({
                         </div>
                     ) : (
                         <div style={{
-                            aspectRatio: '4/3', borderRadius: 10, background: 'var(--bg-soft)',
+                            aspectRatio: '4/3', borderRadius: 12, background: '#f1f3fa',
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            color: 'var(--text-muted)', fontSize: 13,
+                            color: '#9aa3b5', fontSize: 13,
                         }}>No photos uploaded</div>
                     )}
 
                     {/* Status banner */}
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <span className={`pill ${STATUS_TONE[detail.status] || 'pill-muted'}`}>
+                        <span className={`vnx-pill vnx-pill--${STATUS_TONE[detail.status] || 'slate'}`}>
                             {detail.status_display}
                         </span>
-                        <span className="pill pill-mid">
+                        <span className="vnx-pill vnx-pill--indigo">
                             {detail.stock_pcs ?? 1} pcs in stock
                         </span>
                         {detail.status_reason && (
-                            <span className="pill pill-danger" title={detail.status_reason}>
-                                ⚠ {detail.status_reason}
+                            <span className="vnx-pill vnx-pill--rose" title={detail.status_reason}>
+                                {detail.status_reason}
                             </span>
                         )}
                     </div>
@@ -606,8 +590,8 @@ const DetailGrid = ({ title, items }) => (
         }}>
             {items.map(([label, value]) => (
                 <Fragment key={label}>
-                    <dt style={{ fontSize: 11, color: 'var(--text-muted)', alignSelf: 'center' }}>{label}</dt>
-                    <dd style={{ margin: 0, fontSize: 13, color: 'var(--text)' }}>{value ?? '—'}</dd>
+                    <dt style={{ fontSize: 11, color: '#8a93a8', alignSelf: 'center' }}>{label}</dt>
+                    <dd style={{ margin: 0, fontSize: 13, color: '#1b2030' }}>{value ?? '—'}</dd>
                 </Fragment>
             ))}
         </dl>

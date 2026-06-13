@@ -1,3 +1,11 @@
+/* Vendor Orders list — vendor mode (sees only own) vs manager mode
+ * (cross-vendor). Detects via useAuth().user.role === 'vendor'.
+ *
+ * .vnx redesign: clickable KpiCard status strip (toggle filter) →
+ * toolbar (search · dates · filters) → SectionCard grid table with
+ * 44px photo thumbs; row click opens the OrderPeekDrawer. SSE wiring,
+ * stats math and all handlers unchanged.
+ */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -6,12 +14,11 @@ import { vendorOrderApi } from '../../api/vendorOrder.api.js';
 import { vendorApi } from '../../api/vendor.api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import {
-    AppButton, AppInput, AppPagination,
-    EntityActiveFilters, EntityEmptyState,
-    EntityFilterPopover, EntitySkeletonList, EntityToolbar,
+    AppButton, AppSearchBar, BrandLoader, KpiCard, Pager, SectionCard,
+    EntityActiveFilters, EntityFilterPopover, EntityToolbar,
 } from '../../components/shared/index.js';
 import {
-    IconSearch, IconRefresh, IconBox,
+    IconRefresh, IconBox,
     IconClock, IconRotate, IconCheck, IconX,
 } from '../../components/ui/Icons.jsx';
 import { compactN, fullN } from '../../utils/numberFormat.js';
@@ -21,6 +28,8 @@ import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
 import { OrderPeekDrawer } from '../../components/vendor/OrderPeekDrawer.jsx';
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
+
+import '../../styles/vendors-pages.css';
 
 const PER_PAGE = 20;
 
@@ -33,19 +42,17 @@ const STATUS_OPTIONS = [
     { value: 'completed',            label: 'Completed' },
 ];
 
+/* Locked order-state tones (vnx-pill): draft slate · sent amber ·
+   confirmed indigo · completed emerald · rejected rose · cancelled slate */
 const STATUS_TONE = {
-    draft_cart:           'pill-muted',
-    sent_to_vendor:       'pill-mid',
-    confirmed_by_vendor:  'pill-success',
-    rejected_by_vendor:   'pill-danger',
-    cancelled_by_manager: 'pill-muted',
-    completed:            'pill-deep',
+    draft_cart:           'slate',
+    sent_to_vendor:       'amber',
+    confirmed_by_vendor:  'indigo',
+    rejected_by_vendor:   'rose',
+    cancelled_by_manager: 'slate',
+    completed:            'emerald',
 };
 
-/**
- * Shared orders list — vendor mode (sees only own) vs manager mode (cross-vendor).
- * Detects via useAuth().user.role === 'vendor'.
- */
 export const VendorOrdersList = () => {
     const { user } = useAuth();
     const isVendor = user?.role === 'vendor';
@@ -61,7 +68,10 @@ export const VendorOrdersList = () => {
     });
 
     const [data, setData]       = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } });
-    const [busy, setBusy]       = useState(false);
+    /* busy starts TRUE so the first paint shows the loader, not a
+       one-frame empty state (the load effect fires right after mount). */
+    const [busy, setBusy]       = useState(true);
+    const [hasLoaded, setHasLoaded] = useState(false);
     const [loadError, setLoadError] = useState('');
     const [q, setQ]             = useState('');
     const [statusF, setStatusF] = useState([]);
@@ -103,6 +113,7 @@ export const VendorOrdersList = () => {
             if (!isVendor && vendorF.length) params.vendor_id = vendorF[0];
             const res = await fn(params);
             setData(res);
+            setHasLoaded(true);
         } catch (err) {
             const m = getApiErrorMessage(err, 'Could not load orders.');
             setLoadError(m); toast.error(m);
@@ -133,24 +144,15 @@ export const VendorOrdersList = () => {
             const isMine = payload.vendor_id != null && payload.vendor_id === userIdRef.current;
             if (!isMine) return; // defensive
             if (type === 'order.sent_to_vendor') {
-                toast.success(`New order received — ${orderNo}`, {
-                    duration: 6000,
-                    icon: '✨',
-                });
+                toast.success(`New order received — ${orderNo}`, { duration: 6000 });
             } else if (type === 'order.cancelled_by_manager') {
-                toast(`Order ${orderNo} was cancelled — review the reason.`, {
-                    duration: 6000,
-                    icon: '⚠️',
-                });
+                toast(`Order ${orderNo} was cancelled — review the reason.`, { duration: 6000 });
             }
         } else {
             if (type === 'order.confirmed_by_vendor') {
                 toast.success(`Vendor confirmed order ${orderNo}`, { duration: 5000 });
             } else if (type === 'order.rejected_by_vendor') {
-                toast(`Vendor rejected order ${orderNo} — review the reason.`, {
-                    duration: 6000,
-                    icon: '⚠️',
-                });
+                toast(`Vendor rejected order ${orderNo} — review the reason.`, { duration: 6000 });
             }
         }
 
@@ -188,9 +190,9 @@ export const VendorOrdersList = () => {
 
     const rows = data.data || [];
     const hasFilters = q.trim() || statusF.length || vendorF.length || dateFrom || dateTo;
-    const showSkeleton = busy && rows.length === 0 && !loadError;
+    const showLoader = !hasLoaded && !loadError;
     const showError = !!loadError && rows.length === 0;
-    const showEmpty = !busy && !showError && rows.length === 0;
+    const showEmpty = hasLoaded && !busy && !showError && rows.length === 0;
 
     const filterGroups = useMemo(() => [
         {
@@ -218,89 +220,81 @@ export const VendorOrdersList = () => {
         : (Number(c.draft_cart || 0) + Number(c.sent_to_vendor || 0)
             + Number(c.confirmed_by_vendor || 0) + Number(c.completed || 0));
 
-    /* Each tile = a KPI card with label, count, accent borderTop, icon
-       and a one-line hint. `key === '__all__'` clears the status filter. */
+    /* Each tile = a clickable shared KpiCard. `key === '__all__'` clears
+       the status filter. Accents follow the locked order-state tones. */
     const tiles = isVendor
         ? [
-            { key: '__all__',             label: 'All Orders',         tone: 'muted', value: allCount,                   accent: 'var(--text-muted)', Icon: IconBox,    hint: 'Every order you have received' },
-            { key: 'sent_to_vendor',      label: 'New (Awaiting You)', tone: 'amber', value: c.sent_to_vendor || 0,      accent: 'var(--gold)',       Icon: IconClock,  hint: 'Confirm or reject these now' },
-            { key: 'confirmed_by_vendor', label: 'In Progress',        tone: 'blue',  value: c.confirmed_by_vendor || 0, accent: 'var(--sapphire)',   Icon: IconRotate, hint: 'Being fulfilled by you' },
-            { key: 'completed',           label: 'Completed',          tone: 'green', value: c.completed || 0,           accent: 'var(--success)',    Icon: IconCheck,  hint: 'Delivered and closed' },
-            { key: 'rejected_by_vendor',  label: 'Rejected',           tone: 'rose',  value: c.rejected_by_vendor || 0,  accent: 'var(--danger)',     Icon: IconX,      hint: 'Declined — reason on file' },
+            { key: '__all__',             label: 'All Orders',         accent: 'indigo',  value: allCount,                   Icon: IconBox,    hint: 'Every order you have received' },
+            { key: 'sent_to_vendor',      label: 'New (Awaiting You)', accent: 'amber',   value: c.sent_to_vendor || 0,      Icon: IconClock,  hint: 'Confirm or reject these now' },
+            { key: 'confirmed_by_vendor', label: 'In Progress',        accent: 'blue',    value: c.confirmed_by_vendor || 0, Icon: IconRotate, hint: 'Being fulfilled by you' },
+            { key: 'completed',           label: 'Completed',          accent: 'emerald', value: c.completed || 0,           Icon: IconCheck,  hint: 'Delivered and closed' },
+            { key: 'rejected_by_vendor',  label: 'Rejected',           accent: 'rose',    value: c.rejected_by_vendor || 0,  Icon: IconX,      hint: 'Declined — reason on file' },
           ]
         : [
-            { key: '__all__',             label: 'All Orders',         tone: 'muted', value: allCount,                   accent: 'var(--text-muted)', Icon: IconBox,    hint: 'Every order across vendors' },
-            { key: 'draft_cart',          label: 'Draft Carts',        tone: 'slate', value: c.draft_cart || 0,          accent: 'var(--text-muted)', Icon: IconBox,    hint: 'Being built — not sent yet' },
-            { key: 'sent_to_vendor',      label: 'Sent · Pending',     tone: 'amber', value: c.sent_to_vendor || 0,      accent: 'var(--gold)',       Icon: IconClock,  hint: 'Waiting on vendor action' },
-            { key: 'confirmed_by_vendor', label: 'Confirmed',          tone: 'blue',  value: c.confirmed_by_vendor || 0, accent: 'var(--sapphire)',   Icon: IconRotate, hint: 'Vendor in production' },
-            { key: 'completed',           label: 'Completed',          tone: 'green', value: c.completed || 0,           accent: 'var(--success)',    Icon: IconCheck,  hint: 'Fulfilled and closed' },
+            { key: '__all__',             label: 'All Orders',         accent: 'indigo',  value: allCount,                   Icon: IconBox,    hint: 'Every order across vendors' },
+            { key: 'draft_cart',          label: 'Draft Carts',        accent: 'violet',  value: c.draft_cart || 0,          Icon: IconBox,    hint: 'Being built — not sent yet' },
+            { key: 'sent_to_vendor',      label: 'Sent · Pending',     accent: 'amber',   value: c.sent_to_vendor || 0,      Icon: IconClock,  hint: 'Waiting on vendor action' },
+            { key: 'confirmed_by_vendor', label: 'Confirmed',          accent: 'blue',    value: c.confirmed_by_vendor || 0, Icon: IconRotate, hint: 'Vendor in production' },
+            { key: 'completed',           label: 'Completed',          accent: 'emerald', value: c.completed || 0,           Icon: IconCheck,  hint: 'Fulfilled and closed' },
           ];
 
     return (
-        <div className="page">
-            {/* Status filter strip — KPI-card pattern. Active card gets a
-                gold tint + inset ring; everything else inherits the same
-                glass look the dashboards use. Clickable filter; the All
-                tile clears the status filter. */}
-            <section
-                className="kpi-grid kpi-filter-strip"
-                role="list"
-                aria-label="Filter by order status"
-            >
+        <div className="page vnx">
+            {/* Status filter strip — clickable KpiCards. Active card gets a
+                subtle indigo tint + 3px left bar (RULEBOOK selection rule). */}
+            <div className="vnx-kpis" role="group" aria-label="Filter by order status">
                 {tiles.map((t) => {
                     const active = t.key === '__all__'
                         ? statusF.length === 0
                         : (statusF.length === 1 && statusF[0] === t.key);
-                    const Icon = t.Icon;
                     const v = Number(t.value || 0);
                     return (
                         <button
                             key={t.key}
                             type="button"
-                            role="listitem"
-                            className={`kpi-card kpi-card--clickable${active ? ' is-active' : ''}`}
-                            style={t.accent ? { borderTop: `2px solid ${t.accent}` } : undefined}
+                            className={`vnx-kpibtn${active ? ' is-on' : ''}`}
                             onClick={() => toggleStatus(t.key)}
                             aria-pressed={active}
                             aria-label={`${t.label}: ${v}. Click to ${active ? 'clear filter' : 'filter to this status'}.`}
                         >
-                            <div className="label">{t.label}</div>
-                            <div className="value" title={fullN(v)}>{compactN(v)}</div>
-                            <p className="hint">{t.hint}</p>
-                            {Icon && (
-                                <span className="sales-kpi-icon" aria-hidden>
-                                    <Icon />
-                                </span>
-                            )}
+                            <KpiCard
+                                accent={t.accent}
+                                icon={<t.Icon size={16} />}
+                                label={t.label}
+                                value={compactN(v)}
+                                title={fullN(v)}
+                                sub={t.hint}
+                            />
                         </button>
                     );
                 })}
-            </section>
+            </div>
 
             <EntityToolbar
                 search={(
-                    <AppInput
-                        placeholder={isVendor ? 'Search order number...' : 'Search order number or vendor name...'}
+                    <AppSearchBar
+                        placeholder={isVendor ? 'Search order number…' : 'Search order number or vendor name…'}
                         value={q}
                         onChange={(value) => { setPage(1); setQ(value); }}
-                        prefix={<IconSearch size={14} />}
+                        width="100%"
+                        ariaLabel="Search orders"
                     />
                 )}
                 actions={(
                     <>
                         <input
                             type="date"
+                            className="vnx-date"
                             value={dateFrom}
                             onChange={(e) => { setPage(1); setDateFrom(e.target.value); }}
                             aria-label="From date"
-                            style={{ padding: '6px 10px', fontSize: 12, border: '1px solid var(--glass-border)', borderRadius: 8, background: 'var(--surface)' }}
                         />
                         <input
                             type="date"
+                            className="vnx-date"
                             value={dateTo}
                             onChange={(e) => { setPage(1); setDateTo(e.target.value); }}
                             aria-label="To date"
-                            style={{ padding: '6px 10px', fontSize: 12, border: '1px solid var(--glass-border)', borderRadius: 8, background: 'var(--surface)' }}
                         />
                         <EntityFilterPopover
                             title="Filter orders"
@@ -312,88 +306,118 @@ export const VendorOrdersList = () => {
             />
             <EntityActiveFilters groups={filterGroups} />
 
-            <div className="entity-list-wrap">
-                {showSkeleton && <EntitySkeletonList count={6} />}
+            <SectionCard
+                id="vnx-orders-list"
+                title="Orders"
+                sub={showLoader ? 'loading…' : `${fullN(data.pagination.total)} in view`}
+                right={(
+                    <div className="vnx-cardtools">
+                        <select
+                            className="vnx-pp"
+                            value={perPage}
+                            onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
+                            aria-label="Rows per page"
+                        >
+                            {[20, 50, 100].map((n) => (
+                                <option key={n} value={n}>{n} / page</option>
+                            ))}
+                        </select>
+                        <Pager
+                            page={data.pagination.page}
+                            pages={data.pagination.pages}
+                            busy={busy}
+                            onPage={setPage}
+                        />
+                    </div>
+                )}
+            >
+                {showLoader && <BrandLoader label="Loading orders…" className="vnx-pageloader" />}
                 {showError && (
-                    <EntityEmptyState
-                        title="Could not load orders"
-                        hint={loadError}
-                        action={(
+                    <div className="vnx-empty" role="alert">
+                        <strong>Could not load orders</strong>
+                        {loadError}
+                        <div style={{ marginTop: 10 }}>
                             <AppButton variant="secondary" size="sm" icon={<IconRefresh size={13} />} onClick={load}>
                                 Retry
                             </AppButton>
-                        )}
-                    />
+                        </div>
+                    </div>
                 )}
                 {showEmpty && (
-                    <EntityEmptyState
-                        title={hasFilters ? 'No orders match your filters' : 'No orders yet'}
-                        hint={hasFilters
+                    <div className="vnx-empty">
+                        <strong>{hasFilters ? 'No orders match your filters' : 'No orders yet'}</strong>
+                        {hasFilters
                             ? 'Try a shorter search or clear one of the filters.'
                             : (isVendor
                                 ? 'Orders sent to you by showroom managers will appear here.'
-                                : 'Add approved products to a cart from Product Review to create your first order.')}
-                    />
-                )}
-
-                {rows.length > 0 && (
-                    <div className={`entity-list vol-list${busy ? ' is-busy' : ''}`}
-                         role="list" aria-busy={busy || undefined}>
-                        {rows.map((row) => (
-                            <article
-                                key={row.id}
-                                className="vol-card"
-                                role="listitem"
-                                tabIndex={0}
-                                onClick={() => openPeek(row.id)}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter' || e.key === ' ') {
-                                        e.preventDefault();
-                                        openPeek(row.id);
-                                    }
-                                }}
-                                aria-label={`Open peek for ${row.order_no}`}
-                            >
-                                <div className="vol-card__thumb" aria-hidden>
-                                    {row.cover_photo_url ? (
-                                        <SafeProductImg src={row.cover_photo_url} alt="" />
-                                    ) : (
-                                        <span className="vol-card__thumb-empty"><IconBox size={20} /></span>
-                                    )}
-                                </div>
-                                <div className="vol-card__body">
-                                    <div className="vol-card__eyebrow">
-                                        {row.order_no}
-                                        {!isVendor && row.vendor_name && <> · {row.vendor_name}</>}
-                                    </div>
-                                    <div className="vol-card__title">
-                                        {row.item_count} item{row.item_count === 1 ? '' : 's'}
-                                        {row.branch_code && <> · {row.branch_code}</>}
-                                    </div>
-                                    <div className="vol-card__meta">
-                                        <span>{new Date(row.created_at).toLocaleString()}</span>
-                                        {row.sent_at && (<><span>·</span><span>sent {new Date(row.sent_at).toLocaleDateString()}</span></>)}
-                                    </div>
-                                </div>
-                                <span className={`pill ${STATUS_TONE[row.status] || 'pill-muted'} vol-card__status`}>
-                                    {row.status_display}
-                                </span>
-                            </article>
-                        ))}
+                                : 'Add approved products to a cart from the Vendor Catalog to create your first order.')}
                     </div>
                 )}
 
-                {rows.length > 0 && data.pagination.total > 0 && (
-                    <AppPagination
-                        currentPage={data.pagination.page}
-                        totalPages={data.pagination.pages}
-                        totalItems={data.pagination.total}
-                        pageSize={data.pagination.perPage}
-                        onPageChange={setPage}
-                        onPageSizeChange={(value) => { setPage(1); setPerPage(value); }}
-                    />
+                {rows.length > 0 && (
+                    <div
+                        className={`vnx-table vnx-table--orders${busy ? ' is-busy' : ''}`}
+                        role="table"
+                        aria-label="Vendor orders"
+                        aria-busy={busy || undefined}
+                    >
+                        <div className="vnx-tr vnx-tr--head" role="row">
+                            <span role="columnheader" aria-label="Photo" />
+                            <span role="columnheader">Order</span>
+                            <span role="columnheader" className="hide-md">Branch</span>
+                            <span role="columnheader" className="num">Items</span>
+                            <span role="columnheader" className="num">Created</span>
+                            <span role="columnheader" className="hide-sm">Sent</span>
+                            <span role="columnheader" style={{ textAlign: 'right' }}>Status</span>
+                        </div>
+                        {rows.map((row) => (
+                            <button
+                                type="button"
+                                key={row.id}
+                                className="vnx-tr vnx-tr--click"
+                                role="row"
+                                onClick={() => openPeek(row.id)}
+                                aria-label={`Open peek for ${row.order_no}`}
+                            >
+                                <span role="cell" className="vnx-thumb" aria-hidden>
+                                    {row.cover_photo_url
+                                        ? <SafeProductImg src={row.cover_photo_url} alt="" />
+                                        : <IconBox size={18} />}
+                                </span>
+                                <span role="cell" className="vnx-entity">
+                                    <span className="vnx-code">{row.order_no}</span>
+                                    {!isVendor && row.vendor_name && (
+                                        <span className="vnx-entity__name" title={row.vendor_name}>
+                                            {row.vendor_name}
+                                        </span>
+                                    )}
+                                </span>
+                                <span role="cell" className="hide-md">
+                                    {row.branch_code
+                                        ? <span className="vnx-code vnx-code--soft" title={row.branch_name}>{row.branch_code}</span>
+                                        : <span className="vnx-muted">—</span>}
+                                </span>
+                                <span role="cell" className="num strong">{fullN(row.item_count)}</span>
+                                <span role="cell" className="num">
+                                    <span className="vnx-when">{new Date(row.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</span>
+                                </span>
+                                <span role="cell" className="hide-sm">
+                                    <span className="vnx-when">
+                                        {row.sent_at
+                                            ? new Date(row.sent_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
+                                            : '—'}
+                                    </span>
+                                </span>
+                                <span role="cell" style={{ textAlign: 'right' }}>
+                                    <span className={`vnx-pill vnx-pill--${STATUS_TONE[row.status] || 'slate'}`}>
+                                        {row.status_display}
+                                    </span>
+                                </span>
+                            </button>
+                        ))}
+                    </div>
                 )}
-            </div>
+            </SectionCard>
 
             <OrderPeekDrawer
                 orderId={peekId}
@@ -405,81 +429,6 @@ export const VendorOrdersList = () => {
                 }}
                 onAfterMutation={() => load()}
             />
-
-            <style>{`
-                .vol-list { display: flex; flex-direction: column; gap: var(--space-2); }
-                .vol-card {
-                    display: grid;
-                    grid-template-columns: 56px 1fr auto;
-                    align-items: center;
-                    gap: var(--space-3);
-                    padding: var(--space-2-5, 10px) var(--space-3);
-                    background: var(--surface);
-                    border: var(--app-border-width, 1px) solid var(--border);
-                    border-radius: var(--radius-md);
-                    cursor: pointer;
-                    transition: border-color 0.18s var(--ease-ios, ease),
-                                box-shadow 0.18s var(--ease-ios, ease),
-                                transform 0.18s var(--ease-ios, ease);
-                    text-align: left;
-                }
-                .vol-card:hover {
-                    border-color: var(--gold, #c5a572);
-                    box-shadow: 0 4px 14px -8px rgba(0,0,0,0.18);
-                }
-                .vol-card:focus-visible {
-                    outline: none;
-                    box-shadow: 0 0 0 2px var(--gold, #c5a572);
-                }
-                .vol-card__thumb {
-                    width: 56px; height: 56px;
-                    border-radius: var(--radius-xs, 6px);
-                    overflow: hidden;
-                    background: var(--bg-soft);
-                    border: 1px solid var(--border);
-                    display: flex; align-items: center; justify-content: center;
-                }
-                .vol-card__thumb img { width: 100%; height: 100%; object-fit: cover; }
-                .vol-card__thumb .safe-img--empty {
-                    width: 100%; height: 100%;
-                    display: flex; align-items: center; justify-content: center;
-                    font-size: 9px; color: var(--text-muted); text-align: center;
-                }
-                .vol-card__thumb-empty {
-                    color: var(--text-muted);
-                    display: inline-flex; align-items: center; justify-content: center;
-                }
-                .vol-card__body { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-                .vol-card__eyebrow {
-                    font-size: 11px; letter-spacing: 0.04em;
-                    color: var(--text-muted); font-weight: 600;
-                    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-                }
-                .vol-card__title {
-                    font-size: var(--fs-body, 14px);
-                    color: var(--text);
-                    line-height: 1.25;
-                    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-                }
-                .vol-card__meta {
-                    margin-top: 2px;
-                    font-size: 11px; color: var(--text-muted);
-                    display: flex; gap: 4px; flex-wrap: wrap; align-items: center;
-                }
-                .vol-card__status { white-space: nowrap; font-size: 11px; }
-
-                @media (max-width: 640px) {
-                    .vol-card {
-                        grid-template-columns: 48px 1fr;
-                        grid-template-rows: auto auto;
-                    }
-                    .vol-card__thumb { width: 48px; height: 48px; }
-                    .vol-card__status {
-                        grid-column: 1 / -1; grid-row: 2;
-                        justify-self: start;
-                    }
-                }
-            `}</style>
         </div>
     );
 };

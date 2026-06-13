@@ -26,6 +26,10 @@ export const crmApi = {
         api.get(`/crm/conversion${buildQS({ from, to })}`,
                 { timeout: 60_000 }).then(r => r.data),
 
+    dataFill:      ({ from, to } = {}) =>
+        api.get(`/crm/data-fill${buildQS({ from, to })}`,
+                { timeout: 60_000 }).then(r => r.data),
+
     /* uniqueCustomerId is "branch_id/customer_id" (e.g. "25/2215") */
     customer:      (uniqueCustomerId) =>
         api.get(`/crm/customer/${encodeURIComponent(uniqueCustomerId)}`,

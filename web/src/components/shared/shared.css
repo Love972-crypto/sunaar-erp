@@ -41,6 +41,7 @@
     font-weight: 600;
     line-height: 1;
     letter-spacing: 0;
+    white-space: nowrap;   /* labels never wrap to two lines (e.g. "Save Reference") */
     cursor: pointer;
     transition:
         transform var(--app-motion-fast) var(--ease-ios),
@@ -243,6 +244,15 @@
     border-radius: var(--r-sm);
     background: transparent;
     cursor: pointer;
+}
+
+/* Touch ergonomics: the visual stays compact but the tappable area meets
+   the 44px minimum (RESPONSIVE_RULES) — the inset bleed participates in
+   hit-testing without shifting layout. */
+.app-input__action::before {
+    content: '';
+    position: absolute;
+    inset: -6px;
 }
 
 .app-field__hint,
@@ -838,6 +848,11 @@
     margin-bottom: var(--space-4);
     padding: var(--space-3) var(--space-4);
     min-height: calc(var(--control-height-md) + var(--space-4));
+    /* Sticks to the WINDOW scrollport just below the fixed 60px topbar.
+       This only works while no ancestor (.page, the shell layers, body)
+       is a scroll container — they all use overflow-x: clip (never
+       hidden) for that reason. If sticky breaks, look for a re-introduced
+       overflow-x: hidden on that chain before touching this offset. */
     position: sticky;
     top: 60px;
     z-index: 25;
@@ -3483,7 +3498,10 @@
 
 @media (max-width: 47.9375rem) {
     .entity-toolbar {
-        top: 56px;
+        /* The topbar is locked to 60px at EVERY width (globals.css
+           geometry lock) — 56px was the old mobile topbar height and
+           tucked the stuck toolbar 4px underneath it. */
+        top: 60px;
         padding: var(--space-3);
         gap: var(--space-2);
     }
@@ -5885,7 +5903,10 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
    any open pagination dropdown underneath. */
 @media (max-width: 47.9375rem) {
     .stock-matrix-page {
+        /* clip, not hidden — hidden would re-point the norms sticky
+           machinery (--stock-sticky-top) at the page box on phones. */
         overflow-x: hidden;
+        overflow-x: clip;
     }
 
     .stock-matrix-page .norms-layout {
@@ -6019,7 +6040,9 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
         inset: 0;
         z-index: calc(var(--z-drawer) - 1);
         pointer-events: none;
-        background: color-mix(in srgb, var(--ink) 24%, transparent);
+        /* Anvatrix scrim — deep indigo, same family as drawer/dialog scrims
+           (the old color-mix on --ink read greenish against the new canvas). */
+        background: rgba(16, 14, 36, 0.34);
         backdrop-filter: blur(var(--space-1));
         -webkit-backdrop-filter: blur(var(--space-1));
     }
@@ -6041,10 +6064,12 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
         display: flex;
         flex-direction: column;
         overflow: hidden;
-        background: var(--surface) !important;
-        border: var(--app-border-width) solid var(--glass-border-hi) !important;
+        /* Anvatrix sheet skin — white surface + neutral indigo-grey border;
+           the old --glass-border-hi resolved to the legacy teal primary. */
+        background: #ffffff !important;
+        border: 1px solid rgba(18, 28, 60, 0.10) !important;
         border-radius: var(--r-modal) var(--r-modal) var(--r-card) var(--r-card) !important;
-        box-shadow: var(--shadow-pop) !important;
+        box-shadow: 0 -20px 56px -18px rgba(18, 28, 60, 0.45) !important;
         z-index: var(--z-drawer) !important;
         transform-origin: bottom center;
     }
@@ -6058,7 +6083,7 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
         width: var(--space-8);
         height: var(--space-1);
         border-radius: var(--r-pill);
-        background: var(--text-faint);
+        background: rgba(18, 28, 60, 0.18);
         transform: translateX(-50%);
     }
 
@@ -6066,8 +6091,8 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     .stock-matrix-page .mobile-branch-switch .ss-search {
         flex: 0 0 auto;
         padding: var(--space-3);
-        background: var(--surface);
-        border-bottom: var(--app-border-width) solid var(--glass-border);
+        background: #fbfcfe;
+        border-bottom: 1px solid rgba(18, 28, 60, 0.07);
     }
 
     .stock-matrix-page .mobile-product-picker .ss-search input,
@@ -6203,7 +6228,10 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
 
 /* Sales pages: shared responsive polish for filters, cards, tables and pagination. */
 .sales-page {
+    /* clip, not hidden — hidden would make the page the sticky scrollport
+       and kill the sticky range rail below (see globals.css body rule). */
     overflow-x: hidden;
+    overflow-x: clip;
 }
 
 /* ─── Phase D — sticky filter rail + sync indicator ──────────────────
@@ -9187,7 +9215,9 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
 
 /* Payments dashboard: Sales Overview parity with payment-specific analysis rows. */
 .sales-page.payments-page {
+    /* clip, not hidden — keep sticky pointed at the window scroller. */
     overflow-x: hidden;
+    overflow-x: clip;
 }
 
 /* Compact toolbar: From, To, Refresh sit on one tight row with the

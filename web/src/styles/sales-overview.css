@@ -1,0 +1,458 @@
+/* ============================================================
+   Sales Overview (.sov) — MD console
+   Light cards on the shell canvas, category-color discipline,
+   grid tables that collapse columns on small screens.
+   Rhythm = card gaps + one padding scale. No stray rules.
+   ============================================================ */
+
+.sov {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(12px, 1.6vw, 18px);
+    padding-top: clamp(12px, 1.6vw, 18px);
+    padding-bottom: 28px;
+}
+
+.sov-pageloader { padding: 64px 0; }
+
+/* ---------- Toolbar ---------- */
+
+.sov-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    padding: 10px 14px;
+    background: #ffffff;
+    border: 1px solid rgba(18, 28, 60, 0.07);
+    border-radius: 14px;
+    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+}
+
+.sov-toolbar__presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.sov-chip {
+    padding: 8px 13px;
+    border: 1px solid rgba(18, 28, 60, 0.10);
+    border-radius: 999px;
+    background: #ffffff;
+    color: #3c4357;
+    font-family: var(--font);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.sov-chip:hover { border-color: rgba(99, 102, 241, 0.40); color: #4f46e5; }
+
+.sov-chip.is-on {
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    border-color: transparent;
+    color: #ffffff;
+    box-shadow: 0 4px 12px -4px rgba(99, 102, 241, 0.55);
+}
+
+.sov-toolbar__dates {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.sov-toolbar__arrow { color: #9aa3b5; font-size: var(--fs-sm); }
+
+.sov-date {
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid rgba(18, 28, 60, 0.12);
+    border-radius: 9px;
+    background: #fbfcfe;
+    font-family: var(--font);
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    color: #101426;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.sov-date:focus {
+    border-color: #6366f1;
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
+}
+
+.sov-toolbar__end {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
+}
+
+.sov-toolbar__sync {
+    font-size: var(--fs-2xs);
+    font-weight: 400;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: #9aa3b5;
+}
+
+.sov-iconbtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border: 1px solid rgba(18, 28, 60, 0.10);
+    border-radius: 9px;
+    background: #ffffff;
+    color: #3c4357;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.sov-iconbtn:hover:not(:disabled) {
+    background: rgba(99, 102, 241, 0.08);
+    border-color: rgba(99, 102, 241, 0.35);
+    color: #4f46e5;
+}
+
+.sov-iconbtn:disabled { opacity: 0.55; cursor: default; }
+
+.sov-iconbtn.is-busy svg { animation: sov-spin 0.9s linear infinite; }
+@keyframes sov-spin { to { transform: rotate(360deg); } }
+
+/* ---------- KPI row ---------- */
+
+.sov-kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(216px, 1fr));
+    gap: clamp(10px, 1.4vw, 16px);
+}
+
+/* (SectionCard + Pager styles moved to components/shared/section-card.css —
+   one shared component everywhere, per the uniformity mandate.) */
+
+/* ---------- Category mix ---------- */
+
+.sov-cats { display: flex; flex-direction: column; gap: 9px; }
+
+.sov-cats__row {
+    display: grid;
+    grid-template-columns: 10px 92px minmax(80px, 1fr) 86px 64px minmax(120px, auto);
+    align-items: center;
+    gap: 10px;
+}
+
+.sov-cats__dot { width: 10px; height: 10px; border-radius: 3px; }
+
+.sov-cats__name {
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    letter-spacing: 0.03em;
+    color: #1b2030;
+    white-space: nowrap;
+}
+
+.sov-cats__bar {
+    height: 9px;
+    border-radius: 5px;
+    background: rgba(18, 28, 60, 0.06);
+    overflow: hidden;
+}
+
+.sov-cats__fill { display: block; height: 100%; border-radius: 5px; }
+
+.sov-cats__val  { font-size: var(--fs-sm); font-weight: 600; color: #101426; text-align: right; }
+.sov-cats__pct  { font-size: var(--fs-xs); font-weight: 500; color: #4a5266; text-align: right; }
+.sov-cats__meta { font-size: var(--fs-xs); font-weight: 300; color: #7a8398; text-align: right; white-space: nowrap; }
+
+/* ---------- Tables (grid rows) ---------- */
+
+.sov-table { display: flex; flex-direction: column; }
+.sov-table.is-busy { opacity: 0.55; pointer-events: none; }
+
+.sov-tr {
+    display: grid;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 10px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    font-family: var(--font);
+    text-align: left;
+}
+
+.sov-tr:nth-child(even):not(.sov-tr--head) { background: rgba(99, 102, 241, 0.035); }
+
+.sov-tr--click { cursor: pointer; transition: background 0.14s ease; width: 100%; }
+.sov-tr--click:hover { background: rgba(99, 102, 241, 0.09); }
+
+.sov-tr--head {
+    padding-top: 4px;
+    padding-bottom: 7px;
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: #8a93a8;
+}
+
+/* TOTAL footer row — same visual contract as the stock pages' total row
+   (indigo tint, bold figures) so every grid speaks one language. */
+.sov-tr--total {
+    margin-top: 4px;
+    background: rgba(99, 102, 241, 0.07) !important;
+    border-radius: 10px;
+}
+
+.sov-tr--total > span { font-weight: 600; color: #101426; }
+
+.sov-totallabel {
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #4f46e5;
+}
+
+/* column templates */
+.sov-table--showrooms .sov-tr { grid-template-columns: minmax(150px, 1.4fr) 92px minmax(96px, 1fr) 64px 64px 86px minmax(90px, 0.9fr); }
+.sov-table--vendors   .sov-tr { grid-template-columns: minmax(170px, 1.6fr) 92px minmax(96px, 1fr) 64px 64px 84px; }
+.sov-table--rsos      .sov-tr { grid-template-columns: minmax(160px, 1.4fr) 100px 92px minmax(96px, 1fr) 58px 86px minmax(90px, 0.9fr); }
+
+.sov-tr .num { text-align: right; font-size: var(--fs-sm); font-weight: 400; color: #3c4357; font-variant-numeric: tabular-nums; }
+.sov-tr .num.strong { font-weight: 600; color: #101426; }
+
+.sov-entity { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
+
+.sov-entity__name {
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    color: #1b2030;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sov-code {
+    flex: 0 0 auto;
+    padding: 3px 8px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #ffffff;
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+}
+
+.sov-code--emp { background: linear-gradient(135deg, #0ea5e9, #6366f1); min-width: 38px; text-align: center; }
+
+.sov-code--soft {
+    background: rgba(99, 102, 241, 0.10);
+    color: #4f46e5;
+}
+
+.sov-rank {
+    flex: 0 0 auto;
+    display: inline-grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: rgba(18, 28, 60, 0.06);
+    color: #4a5266;
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+}
+
+.sov-muted { color: #9aa3b5; }
+
+/* share bar inside numeric cells */
+.sov-sharebar {
+    display: block;
+    height: 5px;
+    margin-bottom: 4px;
+    border-radius: 3px;
+    background: rgba(18, 28, 60, 0.06);
+    overflow: hidden;
+}
+
+.sov-sharebar__fill {
+    display: block;
+    height: 100%;
+    border-radius: 3px;
+    background: linear-gradient(90deg, #6366f1, #8b5cf6);
+}
+
+/* category mix strip */
+.sov-mix {
+    display: flex;
+    height: 9px;
+    border-radius: 5px;
+    overflow: hidden;
+    background: rgba(18, 28, 60, 0.05);
+    min-width: 70px;
+}
+
+.sov-mix__seg { display: block; height: 100%; }
+
+.sov-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    margin-top: 10px;
+    padding: 0 10px;
+}
+
+.sov-legend__item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-2xs);
+    font-weight: 400;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #8a93a8;
+}
+
+.sov-legend__dot { width: 8px; height: 8px; border-radius: 2.5px; }
+
+.sov-empty {
+    padding: 18px 10px;
+    text-align: center;
+    font-size: var(--fs-sm);
+    color: #7a8398;
+}
+
+/* ---------- Search (pager lives in shared/section-card.css) ---------- */
+
+.sov-rso-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+
+.sov-search {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+}
+
+.sov-search input {
+    height: 32px;
+    width: clamp(160px, 22vw, 230px);
+    padding: 0 28px 0 11px;
+    border: 1px solid rgba(18, 28, 60, 0.12);
+    border-radius: 9px;
+    background: #fbfcfe;
+    font-family: var(--font);
+    font-size: var(--fs-xs);
+    color: #101426;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.sov-search input:focus {
+    border-color: #6366f1;
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
+}
+
+.sov-search__clear {
+    position: absolute;
+    right: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #8a93a8;
+    cursor: pointer;
+}
+
+.sov-search__clear:hover { background: rgba(18, 28, 60, 0.06); color: #3c4357; }
+
+/* ---------- Daily trend ---------- */
+
+.sov-daily {
+    display: flex;
+    align-items: flex-end;
+    gap: clamp(4px, 0.8vw, 10px);
+    height: 168px;
+    padding-top: 18px;
+}
+
+.sov-daily__col {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 5px;
+    height: 100%;
+    min-width: 0;
+}
+
+.sov-daily__val {
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    color: #4a5266;
+    white-space: nowrap;
+}
+
+.sov-daily__bar {
+    width: clamp(14px, 60%, 34px);
+    border-radius: 6px 6px 3px 3px;
+    background: linear-gradient(180deg, #8b5cf6 0%, #4f46e5 100%);
+    transition: filter 0.14s ease;
+}
+
+.sov-daily__col:hover .sov-daily__bar { filter: brightness(1.12); }
+
+.sov-daily__day {
+    font-size: var(--fs-2xs);
+    font-weight: 400;
+    color: #9aa3b5;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Responsive column collapse ---------- */
+
+@media (max-width: 1100px) {
+    .sov-tr .hide-md, .sov-tr--head .hide-md { display: none; }
+    .sov-table--showrooms .sov-tr { grid-template-columns: minmax(140px, 1.4fr) 90px minmax(90px, 1fr) 84px minmax(80px, 0.9fr); }
+    .sov-table--vendors   .sov-tr { grid-template-columns: minmax(150px, 1.6fr) 90px minmax(90px, 1fr) 80px; }
+    .sov-table--rsos      .sov-tr { grid-template-columns: minmax(150px, 1.4fr) 90px minmax(90px, 1fr) 84px minmax(80px, 0.9fr); }
+}
+
+@media (max-width: 760px) {
+    .sov-tr .hide-sm, .sov-tr--head .hide-sm { display: none; }
+    .sov-table--showrooms .sov-tr { grid-template-columns: minmax(120px, 1.5fr) 86px minmax(72px, 1fr); }
+    .sov-table--vendors   .sov-tr { grid-template-columns: minmax(130px, 1.6fr) 86px minmax(72px, 1fr); }
+    .sov-table--rsos      .sov-tr { grid-template-columns: minmax(120px, 1.5fr) 86px minmax(72px, 1fr); }
+
+    .sov-cats__row { grid-template-columns: 10px 80px minmax(60px, 1fr) 76px; }
+    .sov-cats__pct, .sov-cats__meta { display: none; }
+
+    .sov-daily { height: 132px; }
+    .sov-daily__val { display: none; }
+    .sov-daily__col:nth-child(even) .sov-daily__day { visibility: hidden; }
+
+    .sov-toolbar { padding: 9px 11px; }
+    .sov-toolbar__end { margin-left: 0; }
+}
+
+/* Very small phones — the 760px templates' fixed mins (120+86+72 + gaps
+   = 318px) overflow a 320px viewport; let the entity column shrink. */
+@media (max-width: 359px) {
+    .sov-tr { gap: 7px; padding: 9px 7px; }
+    .sov-table--showrooms .sov-tr,
+    .sov-table--rsos      .sov-tr { grid-template-columns: minmax(0, 1.5fr) 78px minmax(60px, 1fr); }
+    .sov-table--vendors   .sov-tr { grid-template-columns: minmax(0, 1.6fr) 78px minmax(60px, 1fr); }
+    .sov-cats__row { grid-template-columns: 10px 72px minmax(40px, 1fr) 72px; }
+}

@@ -1,3 +1,16 @@
+/* Stock Category dashboard (gold-plain / diamond / pjws / other).
+ *
+ * Answers, in order: category posture (value, weight, pieces, dead %,
+ * age) → AGE PROFILE (5-bucket, where ₹ sits) → karat/purity cut →
+ * product-wise → vendor-wise → showroom-wise → DEAD-STOCK action list
+ * → raw tag drill-down (kept, demoted behind its toggle).
+ *
+ * 100% of the old page's fetches, searches, sorts, pagination and six
+ * CSV exports are preserved — presentation moved to the approved .sov
+ * pattern (KpiCard row → SectionCard grid tables, ONE aging colour
+ * scale). Styles: styles/stock-pages.css (.stx namespace).
+ */
+
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -5,26 +18,24 @@ import toast from 'react-hot-toast';
 import { stockApi } from '../../api/stock.js';
 import {
     IconCircle, IconBox, IconLayers,
-    IconSearch, IconRotate, IconDownload, IconClock,
+    IconRefresh, IconDownload, IconClock, IconReports, IconScale,
 } from '../../components/ui/Icons.jsx';
-import { DateDisplayField } from '../../components/ui/DateDisplayField.jsx';
-import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
 import {
     AppButton,
-    AppInput,
-    AppPagination,
-    EntityCard,
+    AppSearchBar,
+    BrandLoader,
     EntityEmptyState,
-    EntityFilterPopover,
-    EntitySkeletonList,
-    EntityToolbar,
+    KpiCard,
+    Pager,
+    SectionCard as Section,
 } from '../../components/shared/index.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
-import { prettyDate } from '../../utils/numberFormat.js';
+import { compactRs, fullRs, fullN, prettyDate } from '../../utils/numberFormat.js';
+import '../../styles/stock-pages.css';
 
 const todayYMD = () => {
     const d = new Date();
@@ -32,30 +43,7 @@ const todayYMD = () => {
 };
 
 const PAGE_SIZE = 20;
-
-const fmtN = (n, digits = 2) =>
-    Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: digits });
-
-const fmtCompact = (n, digits = 2) =>
-    new Intl.NumberFormat('en-IN', { notation: 'compact', maximumFractionDigits: digits }).format(Number(n || 0));
-
-const isStockValueColumn = (column) => /stock[\s_-]*value/i.test(String(column || ''));
-
-const fmtCellValue = (v, column) => {
-    if (v === null || v === undefined || v === '') return '-';
-    if (isStockValueColumn(column)) return `Rs ${fmtN(v, 0)}`;
-    if (v instanceof Date) return prettyDate(v);
-    if (typeof v === 'object') return JSON.stringify(v);
-    if (typeof v === 'number') return v.toLocaleString('en-IN', { maximumFractionDigits: 2 });
-    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) {
-        const d = new Date(v);
-        if (!Number.isNaN(d)) return prettyDate(d);
-    }
-    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return prettyDate(v);
-    return String(v);
-};
-
-const safeId = (value) => String(value || 'row').replace(/[^a-z0-9_-]+/gi, '-').slice(0, 80);
+const ROWS_CHOICES = [10, 20, 50];
 
 const META = {
     'gold-plain': {
@@ -100,129 +88,18 @@ const riskTone = (pct = 0) => {
 
 const ageOf = (sortBy, row) => sortBy === 'age_ho' ? (row?.avgAgeHo || 0) : (row?.avgAge || 0);
 
-const MetricSvg = ({ children, size = 15 }) => (
-    <svg width={size} height={size} viewBox="0 0 24 24"
-         fill="none" stroke="currentColor" strokeWidth="1.7"
-         strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-        {children}
-    </svg>
-);
-
-const IconWeight = (props) => (
-    <MetricSvg {...props}>
-        <path d="M8 7a4 4 0 0 1 8 0" />
-        <path d="M6 7h12l2 13H4z" />
-        <path d="M9 12h6" />
-    </MetricSvg>
-);
-
-const IconTagStack = (props) => (
-    <MetricSvg {...props}>
-        <path d="M4 5h10l6 6v8H4z" />
-        <path d="M14 5v6h6" />
-        <path d="M8 15h8" />
-        <path d="M8 18h5" />
-    </MetricSvg>
-);
-
-const IconStockValue = (props) => (
-    <MetricSvg {...props}>
-        <path d="M7 4h10v16H7z" />
-        <path d="M9 8h6" />
-        <path d="M9 12h6" />
-        <path d="M9 16h4" />
-    </MetricSvg>
-);
-
-const IconShowrooms = (props) => (
-    <MetricSvg {...props}>
-        <path d="M4 10h16" />
-        <path d="M5 10l1.2-5h11.6L19 10" />
-        <path d="M6 10v9h12v-9" />
-        <path d="M9 19v-5h6v5" />
-        <path d="M7 10v2" />
-        <path d="M12 10v2" />
-        <path d="M17 10v2" />
-    </MetricSvg>
-);
-
-const IconVendors = (props) => (
-    <MetricSvg {...props}>
-        <path d="M5 19V8l7-4 7 4v11" />
-        <path d="M8 19v-7h8v7" />
-        <path d="M10 15h4" />
-        <path d="M12 4v4" />
-    </MetricSvg>
-);
-
-const IconRisk = (props) => (
-    <MetricSvg {...props}>
-        <path d="M12 4l9 16H3z" />
-        <path d="M12 9v5" />
-        <path d="M12 17h.01" />
-    </MetricSvg>
-);
-
-const CategorySkeleton = () => (
-    <div className="stock-overview-skeleton" aria-hidden>
-        <span className="stock-overview-skeleton__toolbar" />
-        <div className="stock-overview-skeleton__grid">
-            {Array.from({ length: 6 }).map((_, index) => (
-                <span key={index} className="stock-overview-skeleton__card" />
-            ))}
-        </div>
-        <div className="stock-overview-skeleton__reports">
-            <span />
-            <span />
-            <span />
-        </div>
-    </div>
-);
-
-const StockSortControl = ({ value, onChange, options = SORT_COMMON }) => {
-    const current = options.find((option) => option.value === value)?.label || options[0]?.label || 'Sort';
-
-    return (
-        <EntityFilterPopover
-            className="stock-sort-filter"
-            title="Sort records"
-            triggerLabel={`Sort: ${current}`}
-            sections={[{
-                key: 'sort',
-                label: 'Sort by',
-                selected: [value],
-                options,
-                onChange: (next) => {
-                    const selected = next[next.length - 1];
-                    if (selected) onChange(selected);
-                },
-            }]}
-        />
-    );
-};
-
-const StockMetricCard = ({ label, value, suffix, hint, icon, tone, action }) => (
-    <article className="stock-overview-kpi stock-category-kpi" data-tone={tone}>
-        <span className="stock-overview-kpi__copy">
-            <strong>
-                {value}
-                {suffix && <em>{suffix}</em>}
-            </strong>
-            <span className="stock-overview-kpi__label">{label}</span>
-            <span className="stock-overview-kpi__hint">{hint}</span>
-            {action && <span className="stock-category-kpi__action">{action}</span>}
-        </span>
-        <span className="stock-overview-kpi__icon" aria-hidden>{icon}</span>
-    </article>
-);
-
-const StockRiskPill = ({ pct, label = 'Dead' }) => {
-    const safePct = Number(pct || 0);
-    return (
-        <span className={`stock-risk-pill is-${riskTone(safePct)}`}>
-            {label} {fmtN(safePct, 1)}%
-        </span>
-    );
+const fmtCellValue = (v, column) => {
+    if (v === null || v === undefined || v === '') return '-';
+    if (/stock[\s_-]*value/i.test(String(column || ''))) return `₹${fullN(v, 0)}`;
+    if (v instanceof Date) return prettyDate(v);
+    if (typeof v === 'object') return JSON.stringify(v);
+    if (typeof v === 'number') return v.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) {
+        const d = new Date(v);
+        if (!Number.isNaN(d)) return prettyDate(v.slice(0, 10));
+    }
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return prettyDate(v);
+    return String(v);
 };
 
 /* Action-driven ageing scheme — five buckets driven by the same days
@@ -231,11 +108,11 @@ const StockRiskPill = ({ pct, label = 'Dead' }) => {
    `loDays` / `hiDays` are the single source of truth — `range` text is
    derived so the UI never carries a stale hardcoded number. */
 const AGE_BUCKETS_UI = [
-    { key: 'normal',    label: 'Normal',    loDays: 0,   hiDays: 90,   tone: 'fresh'  },
-    { key: 'monitor',   label: 'Monitor',   loDays: 90,  hiDays: 180,  tone: 'watch'  },
-    { key: 'push',      label: 'Push',      loDays: 180, hiDays: 270,  tone: 'push'   },
-    { key: 'clearance', label: 'Clearance', loDays: 270, hiDays: 365,  tone: 'clear'  },
-    { key: 'dead',      label: 'Dead',      loDays: 365, hiDays: null, tone: 'dead'   },
+    { key: 'normal',    label: 'Normal',    loDays: 0,   hiDays: 90,   color: '#10b981' },
+    { key: 'monitor',   label: 'Monitor',   loDays: 90,  hiDays: 180,  color: '#14b8a6' },
+    { key: 'push',      label: 'Push',      loDays: 180, hiDays: 270,  color: '#f59e0b' },
+    { key: 'clearance', label: 'Clearance', loDays: 270, hiDays: 365,  color: '#f97316' },
+    { key: 'dead',      label: 'Dead',      loDays: 365, hiDays: null, color: '#f43f5e' },
 ].map((b) => ({
     ...b,
     range: b.hiDays === null ? `${b.loDays}+ d` : `${b.loDays}–${b.hiDays} d`,
@@ -244,408 +121,69 @@ const AGE_BUCKETS_UI = [
 const DEAD_BUCKET   = AGE_BUCKETS_UI.find((b) => b.key === 'dead');
 const DEAD_LO_DAYS  = DEAD_BUCKET?.loDays ?? 365;
 
-const StockAgeMeter = ({ buckets }) => {
-    const safe = buckets || {};
+/* ─── Tiny page-local pieces (sov vocabulary) ───────────────────────── */
+
+const ShareBar = ({ pct }) => (
+    <span className="sov-sharebar" aria-hidden>
+        <span className="sov-sharebar__fill" style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
+    </span>
+);
+
+const RiskChip = ({ pct }) => (
+    <span className={`stx-risk is-${riskTone(pct)}`}>{fullN(pct, 1)}% dead</span>
+);
+
+/* Fresh / Aging / Dead health strip (rows that carry the three pcts). */
+const HealthMix = ({ row }) => {
+    const parts = [
+        { key: 'fresh', label: 'Fresh', pct: Number(row?.freshPct || 0), value: row?.freshValue },
+        { key: 'aging', label: 'Aging', pct: Number(row?.agingPct || 0), value: row?.agingValue },
+        { key: 'dead',  label: 'Dead',  pct: Number(row?.deadPct  || 0), value: row?.deadValue },
+    ].filter((p) => p.pct > 0);
+    if (!parts.length) return <span className="stx-agemix" aria-hidden />;
+    const title = parts
+        .map((p) => `${p.label} ${fullN(p.pct, 1)}%${p.value != null ? ` (${compactRs(p.value)})` : ''}`)
+        .join(' · ');
     return (
-        <div className="stock-age-meter"
-             aria-label={AGE_BUCKETS_UI.map((b) => `${b.label} ${Number(safe[b.key]?.pct || 0)}%`).join(', ')}>
-            {AGE_BUCKETS_UI.map((b) => {
-                const v = Number(safe[b.key]?.pct || 0);
-                return (
-                    <div key={b.key} className={`stock-age-meter__row is-${b.tone}`}>
-                        <span>{b.label}</span>
-                        <progress value={v} max="100" />
-                        <strong>{fmtN(v, 1)}%</strong>
-                    </div>
-                );
-            })}
-        </div>
+        <span className="stx-agemix" title={title} aria-hidden>
+            {parts.map((p) => <span key={p.key} className={`seg-${p.key}`} style={{ width: `${p.pct}%` }} />)}
+        </span>
     );
 };
 
-const CategoryToolbar = ({ date, setDate, busy, onReload, lastLabel }) => (
-    <section className="stock-overview-toolbar">
-        <DateDisplayField label="Snapshot date" value={date} onChange={setDate} className="stock-date-field" />
-        <AppButton
-            variant="secondary"
-            size="sm"
-            icon={<IconRotate size={13} />}
-            loading={busy}
-            onClick={onReload}
-        >
-            Refresh
-        </AppButton>
-        {lastLabel && (
-            <div className="stock-last-run-pill">
-                <IconClock size={12} />
-                <span>{lastLabel}</span>
-            </div>
-        )}
-    </section>
-);
-
-const CategorySectionHead = ({ title, hint, count }) => (
-    <div className="stock-section-head">
-        <div>
-            <h2>{title}</h2>
-            <p>{hint}</p>
-        </div>
-        {count !== undefined && (
-            <span className="stock-report-count">{fmtN(count, 0)} records</span>
-        )}
+const HealthLegend = () => (
+    <div className="sov-legend" aria-hidden>
+        <span className="sov-legend__item"><span className="sov-legend__dot" style={{ background: '#10b981' }} />Fresh &lt;90 d</span>
+        <span className="sov-legend__item"><span className="sov-legend__dot" style={{ background: '#f59e0b' }} />Aging 90–365 d</span>
+        <span className="sov-legend__item"><span className="sov-legend__dot" style={{ background: '#f43f5e' }} />Dead {DEAD_LO_DAYS}+ d</span>
     </div>
 );
 
-const SectionToolbar = ({
-    search,
-    onSearch,
-    searchPlaceholder,
-    sortBy,
-    onSortBy,
-    sortOptions,
-    busy,
-    onReload,
-    allowExport,
-    exportBusy,
-    onExport,
-}) => (
-    <EntityToolbar
-        className="stock-report-toolbar"
-        search={(
-            <AppInput
-                value={search}
-                onChange={onSearch}
-                placeholder={searchPlaceholder}
-                prefix={<IconSearch size={14} />}
-                aria-label={searchPlaceholder}
-            />
-        )}
-        actions={(
-            <>
-                {sortBy && <StockSortControl value={sortBy} onChange={onSortBy} options={sortOptions} />}
-                <AppButton
-                    variant="secondary"
-                    size="sm"
-                    icon={<IconRotate size={13} />}
-                    loading={busy}
-                    onClick={onReload}
-                >
-                    Reload
-                </AppButton>
-                {allowExport && (
-                    <AppButton
-                        variant="secondary"
-                        size="sm"
-                        icon={<IconDownload size={13} />}
-                        loading={exportBusy}
-                        onClick={onExport}
-                    >
-                        Download CSV
-                    </AppButton>
-                )}
-            </>
-        )}
-    />
+const SortSelect = ({ value, onChange, options }) => (
+    <label className="stx-selectwrap">
+        <span>Sort</span>
+        <select className="stx-select" value={value} onChange={(e) => onChange(e.target.value)} aria-label="Sort records">
+            {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+    </label>
 );
 
-const ResultMeta = ({ total, shown, query, extra }) => (
-    <div className="stock-result-meta">
-        <span><strong>{fmtN(total, 0)}</strong> total</span>
-        {query && <span>Search: {query}</span>}
-        {shown !== undefined && <span>Showing {fmtN(shown, 0)} on this page</span>}
-        {extra && <span>{extra}</span>}
+const RowsSelect = ({ value, onChange }) => (
+    <label className="stx-selectwrap">
+        <span>Rows</span>
+        <select className="stx-select" value={value} onChange={(e) => onChange(Number(e.target.value))} aria-label="Rows per page">
+            {ROWS_CHOICES.map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+    </label>
+);
+
+const SkRows = ({ rows = 5 }) => (
+    <div className="stx-skel" aria-hidden>
+        {Array.from({ length: rows }).map((_, i) => <span key={i} className="sk-cell" />)}
     </div>
 );
 
-const ShareMetric = ({ pct, weight, unit, value, deadPct }) => (
-    <div className="stock-category-share">
-        <span><strong>{fmtN(weight, 2)}</strong><em>{unit}</em></span>
-        <span><strong>Rs {fmtCompact(value)}</strong><em>value</em></span>
-        <span><strong>{fmtN(pct, 1)}%</strong><em>share</em></span>
-        <StockRiskPill pct={deadPct} />
-    </div>
-);
-
-/* Card-tone (good/warn/bad) palette used by the expandable "Age bucket
-   action" cards. Derived from AGE_BUCKETS_UI so ranges stay in sync
-   automatically — only the card-specific tone is maintained here. */
-const CARD_TONE_BY_KEY = {
-    normal:    'good',
-    monitor:   'warn',
-    push:      'warn',
-    clearance: 'warn',
-    dead:      'bad',
-};
-const AGE_BUCKET_CARDS = AGE_BUCKETS_UI.map((b) => ({
-    key:   b.key,
-    label: b.label,
-    range: b.range,
-    tone:  CARD_TONE_BY_KEY[b.key] || 'warn',
-}));
-
-const AgeBucketCard = ({ bucket, data, unit, isOpen, onToggle }) => (
-    <EntityCard
-        id={`age-${bucket.key}`}
-        className="stock-report-card stock-age-card"
-        tone={bucket.tone}
-        isOpen={isOpen}
-        onToggle={onToggle}
-        eyebrow={bucket.label}
-        title={`${fmtN(data?.pct, 1)}%`}
-        subtitle={`${bucket.range} - ${fmtN(data?.weight, 1)} ${unit} - ${fmtN(data?.pieces, 0)} pcs`}
-        status={<span className={`stock-risk-pill is-${bucket.tone}`}>Share {fmtN(data?.pct, 1)}%</span>}
-        details={[
-            { label: 'Bucket', value: bucket.label },
-            { label: 'Age range', value: bucket.range },
-            { label: `Weight (${unit})`, value: fmtN(data?.weight, 2) },
-            { label: 'Pieces', value: fmtN(data?.pieces, 0) },
-            { label: 'Share', value: `${fmtN(data?.pct, 1)}%` },
-            { label: 'Stock value', value: `Rs ${fmtN(data?.value, 0)}` },
-        ]}
-    />
-);
-
-const KaratCard = ({ row, unit, isOpen, onToggle }) => (
-    <EntityCard
-        id={`karat-${safeId(row.karat)}`}
-        className="stock-report-card stock-karat-card"
-        tone={riskTone(row.deadPct)}
-        isOpen={isOpen}
-        onToggle={onToggle}
-        eyebrow="Purity"
-        title={String(row.karat || '-')}
-        subtitle={`${fmtN(row.pieces, 0)} pcs - ${fmtN(row.weight, 2)} ${unit} - avg ${fmtN(row.avgAge, 0)}d`}
-        status={<StockRiskPill pct={row.deadPct} />}
-        details={[
-            { label: 'Pieces', value: fmtN(row.pieces, 0) },
-            { label: `Weight (${unit})`, value: fmtN(row.weight, 2) },
-            { label: 'Stock value', value: `Rs ${fmtN(row.value, 0)}` },
-            { label: 'Share', value: `${fmtN(row.pct, 1)}%` },
-            { label: `Dead (${unit})`, value: fmtN(row.deadWeight, 2) },
-            { label: 'Dead value', value: `Rs ${fmtN(row.deadValue, 0)}` },
-            { label: 'Dead pieces', value: fmtN(row.deadPieces, 0) },
-            { label: 'Dead share', value: `${fmtN(row.deadPct, 1)}%` },
-            { label: 'Average age', value: `${fmtN(row.avgAge, 0)} d` },
-        ]}
-        actions={<ShareMetric pct={row.pct} weight={row.weight} unit={unit} value={row.value} deadPct={row.deadPct} />}
-    />
-);
-
-const ProductCard = ({ row, unit, sortBy, isOpen, onToggle }) => (
-    <EntityCard
-        id={`product-${safeId(row.product)}`}
-        className="stock-report-card stock-category-report-card"
-        tone={riskTone(row.deadPct)}
-        isOpen={isOpen}
-        onToggle={onToggle}
-        eyebrow="Product"
-        title={row.product}
-        subtitle={`${fmtN(row.pieces, 0)} pcs - ${fmtN(row.weight, 2)} ${unit} - avg ${fmtN(ageOf(sortBy, row), 0)}d`}
-        status={<StockRiskPill pct={row.deadPct} />}
-        details={[
-            { label: 'Pieces', value: fmtN(row.pieces, 0) },
-            { label: `Weight (${unit})`, value: fmtN(row.weight, 2) },
-            { label: 'Stock value', value: `Rs ${fmtN(row.value, 0)}` },
-            { label: 'Share', value: `${fmtN(row.pct, 1)}%` },
-            { label: 'Fresh value', value: `Rs ${fmtN(row.freshValue, 0)}` },
-            { label: 'Aging value', value: `Rs ${fmtN(row.agingValue, 0)}` },
-            { label: 'Dead value', value: `Rs ${fmtN(row.deadValue, 0)}` },
-            { label: `Dead (${unit})`, value: fmtN(row.deadWeight, 2) },
-            { label: 'Fresh', value: `${fmtN(row.freshPct, 1)}%` },
-            { label: 'Aging', value: `${fmtN(row.agingPct, 1)}%` },
-            { label: 'Showroom age', value: `${fmtN(row.avgAge, 0)} d` },
-            { label: 'HO age', value: `${fmtN(row.avgAgeHo, 0)} d` },
-        ]}
-        actions={<ShareMetric pct={row.pct} weight={row.weight} unit={unit} value={row.value} deadPct={row.deadPct} />}
-    />
-);
-
-const VendorCard = ({ row, unit, sortBy, isOpen, onToggle }) => (
-    <EntityCard
-        id={`vendor-${safeId(row.name)}`}
-        className="stock-report-card stock-category-report-card"
-        tone={riskTone(row.deadPct)}
-        isOpen={isOpen}
-        onToggle={onToggle}
-        eyebrow="Vendor"
-        title={row.name}
-        subtitle={`${fmtN(row.pieces, 0)} pcs - ${fmtN(row.weight, 2)} ${unit} - avg ${fmtN(ageOf(sortBy, row), 0)}d`}
-        status={<StockRiskPill pct={row.deadPct} />}
-        details={[
-            { label: 'Pieces', value: fmtN(row.pieces, 0) },
-            { label: `Weight (${unit})`, value: fmtN(row.weight, 2) },
-            { label: 'Stock value', value: `Rs ${fmtN(row.value, 0)}` },
-            { label: 'Share', value: `${fmtN(row.pct, 1)}%` },
-            { label: `Dead (${unit})`, value: fmtN(row.deadWeight, 2) },
-            { label: 'Dead value', value: `Rs ${fmtN(row.deadValue, 0)}` },
-            { label: 'Dead pieces', value: fmtN(row.deadPieces, 0) },
-            { label: 'Showroom age', value: `${fmtN(row.avgAge, 0)} d` },
-            { label: 'HO age', value: `${fmtN(row.avgAgeHo, 0)} d` },
-        ]}
-        actions={<ShareMetric pct={row.pct} weight={row.weight} unit={unit} value={row.value} deadPct={row.deadPct} />}
-    />
-);
-
-const ShowroomCard = ({ row, unit, sortBy, isOpen, onToggle }) => (
-    <EntityCard
-        id={`showroom-${safeId(row.branchId || row.code)}`}
-        className="stock-report-card stock-category-report-card"
-        tone={riskTone(row.deadPct)}
-        isOpen={isOpen}
-        onToggle={onToggle}
-        eyebrow={row.code || 'BR'}
-        title={row.name || row.code}
-        subtitle={`${fmtN(row.pieces, 0)} pcs - ${fmtN(row.weight, 2)} ${unit} - avg ${fmtN(ageOf(sortBy, row), 0)}d`}
-        status={<StockRiskPill pct={row.deadPct} />}
-        details={[
-            { label: 'Pieces', value: fmtN(row.pieces, 0) },
-            { label: `Weight (${unit})`, value: fmtN(row.weight, 2) },
-            { label: 'Stock value', value: `Rs ${fmtN(row.value, 0)}` },
-            { label: 'Share', value: `${fmtN(row.pct, 1)}%` },
-            { label: 'Fresh value', value: `Rs ${fmtN(row.freshValue, 0)}` },
-            { label: 'Aging value', value: `Rs ${fmtN(row.agingValue, 0)}` },
-            { label: 'Dead value', value: `Rs ${fmtN(row.deadValue, 0)}` },
-            { label: 'Fresh', value: `${fmtN(row.freshPct, 1)}%` },
-            { label: 'Aging', value: `${fmtN(row.agingPct, 1)}%` },
-            { label: 'Showroom age', value: `${fmtN(row.avgAge, 0)} d` },
-            { label: 'HO age', value: `${fmtN(row.avgAgeHo, 0)} d` },
-        ]}
-        actions={<ShareMetric pct={row.pct} weight={row.weight} unit={unit} value={row.value} deadPct={row.deadPct} />}
-    />
-);
-
-const DeadStockCard = ({ row, unit, sortBy, isOpen, onToggle }) => (
-    <EntityCard
-        id={`dead-${safeId(row.tagId)}`}
-        className="stock-report-card stock-category-report-card"
-        tone="bad"
-        isOpen={isOpen}
-        onToggle={onToggle}
-        eyebrow={row.branch || 'Tag'}
-        title={row.tagId}
-        subtitle={`${row.product || 'Unmapped product'} - ${fmtN(row.weight, 2)} ${unit}`}
-        status={<span className="stock-risk-pill is-bad">{fmtN(sortBy === 'age_ho' ? row.ageHoDays : row.ageDays, 0)} d</span>}
-        details={[
-            { label: 'Showroom', value: row.branch || '-' },
-            { label: 'Vendor', value: row.vendor || '-' },
-            { label: 'Product', value: row.product || '-' },
-            { label: 'MFG type', value: row.mfgType || '-' },
-            { label: unit === 'ct' ? 'Carat' : 'Weight', value: fmtN(row.weight, 2) },
-            { label: 'Stock value', value: `Rs ${fmtN(row.value, 0)}` },
-            { label: 'Showroom age', value: `${fmtN(row.ageDays, 0)} d` },
-            { label: 'HO age', value: `${fmtN(row.ageHoDays, 0)} d` },
-        ]}
-    />
-);
-
-const TagCard = ({ row, columns, isOpen, onToggle }) => (
-    <EntityCard
-        id={`tag-${safeId(row._tag_id)}`}
-        className="stock-report-card stock-category-report-card"
-        tone="good"
-        isOpen={isOpen}
-        onToggle={onToggle}
-        eyebrow={row._branch_code || 'Tag'}
-        title={row._tag_id || '-'}
-        subtitle={row._branch_name_now || row._branch_name || row._branch_code || 'Tag-level row'}
-        details={[
-            { label: 'Tag', value: row._tag_id || '-' },
-            { label: 'Branch', value: row._branch_code || row._branch_code_now || '-' },
-            ...columns.map((column) => ({
-                label: column,
-                value: fmtCellValue(row[column], column),
-            })),
-        ]}
-    />
-);
-
-const PaginatedCardPanel = ({
-    title,
-    hint,
-    rowsData,
-    busy,
-    error,
-    query,
-    debouncedQuery,
-    onQuery,
-    searchPlaceholder,
-    sortBy,
-    onSortBy,
-    sortOptions,
-    onReload,
-    allowExport,
-    exportBusy,
-    onExport,
-    emptyTitle,
-    emptyHint,
-    children,
-    onPageChange,
-    onPageSizeChange,
-}) => {
-    const rows = rowsData?.rows || [];
-    const total = Number(rowsData?.total || 0);
-    const loadingFirstPage = busy && !rowsData;
-
-    return (
-        <section className="stock-report-panel stock-category-panel-block">
-            <CategorySectionHead title={title} hint={hint} count={rowsData ? total : undefined} />
-            <SectionToolbar
-                search={query}
-                onSearch={onQuery}
-                searchPlaceholder={searchPlaceholder}
-                sortBy={sortBy}
-                onSortBy={onSortBy}
-                sortOptions={sortOptions}
-                busy={busy}
-                onReload={onReload}
-                allowExport={allowExport}
-                exportBusy={exportBusy}
-                onExport={onExport}
-            />
-            {rowsData && (
-                <ResultMeta
-                    total={total}
-                    shown={rows.length}
-                    query={debouncedQuery}
-                    extra={sortBy ? `Sorted by ${sortOptions.find((item) => item.value === sortBy)?.label || sortBy}` : undefined}
-                />
-            )}
-            {error && rowsData && <div className="stock-alert is-warn stock-panel-alert">{error}</div>}
-            {loadingFirstPage && <EntitySkeletonList count={5} className="stock-report-skeleton" />}
-            {!loadingFirstPage && error && !rowsData && (
-                <EntityEmptyState
-                    title={`Could not load ${title.toLowerCase()}`}
-                    hint={error}
-                    action={(
-                        <AppButton variant="secondary" size="sm" icon={<IconRotate size={13} />} onClick={onReload}>
-                            Retry
-                        </AppButton>
-                    )}
-                />
-            )}
-            {!loadingFirstPage && rowsData && rows.length === 0 && (
-                <EntityEmptyState title={emptyTitle} hint={emptyHint} />
-            )}
-            {!loadingFirstPage && rowsData && rows.length > 0 && (
-                <>
-                    <div className={`entity-list stock-report-list ${busy ? 'is-busy' : ''}`}>
-                        {children(rows)}
-                    </div>
-                    {total > 0 && (
-                        <AppPagination
-                            currentPage={rowsData.page}
-                            totalPages={rowsData.pages}
-                            totalItems={rowsData.total}
-                            pageSize={rowsData.perPage}
-                            onPageChange={onPageChange}
-                            onPageSizeChange={onPageSizeChange}
-                        />
-                    )}
-                </>
-            )}
-        </section>
-    );
-};
+/* ─── Page ──────────────────────────────────────────────────────────── */
 
 export const StockCategory = () => {
     const { cat } = useParams();
@@ -713,14 +251,8 @@ export const StockCategory = () => {
     const [szError, setSzError] = useState('');
 
     const [busyExport, setBusyExport] = useState(null);
-    const [openCards, setOpenCards] = useState({});
 
     const unit = insights?.unit || (cat === 'diamond' ? 'ct' : 'g');
-    const ready = !!insights && !insightError;
-
-    const toggleCard = (key) => {
-        setOpenCards((current) => ({ ...current, [key]: !current[key] }));
-    };
 
     useEffect(() => {
         const t = setTimeout(() => setDQ(q.trim()), 250);
@@ -1099,403 +631,546 @@ export const StockCategory = () => {
         }
     };
 
+    /* ── derived ── */
     const karatRows = karat?.rows || [];
     const tagRows = data?.rows || [];
     const tagTotal = data?.total || 0;
     const tagPages = data?.pagination?.pages || Math.max(1, Math.ceil(tagTotal / perPage));
-    const tagPerPage = data?.pagination?.perPage || perPage;
+    const tagColumns = data?.columns || [];
+
+    const ageRows = useMemo(() => AGE_BUCKETS_UI.map((b) => ({
+        ...b,
+        data: insights?.age?.[b.key] || {},
+    })), [insights]);
+
+    const ageTotal = useMemo(() => ageRows.reduce((acc, r) => ({
+        pieces: acc.pieces + Number(r.data?.pieces || 0),
+        weight: acc.weight + Number(r.data?.weight || 0),
+        value:  acc.value  + Number(r.data?.value  || 0),
+    }), { pieces: 0, weight: 0, value: 0 }), [ageRows]);
+
+    const maxKarat = useMemo(() => Math.max(1, ...karatRows.map((r) => Number(r.value) || 0)), [karatRows]);
+    const maxSz    = useMemo(() => Math.max(1, ...(sz?.rows   || []).map((r) => Number(r.value) || 0)), [sz]);
+    const maxVen   = useMemo(() => Math.max(1, ...(ven?.rows  || []).map((r) => Number(r.value) || 0)), [ven]);
+    const maxSh    = useMemo(() => Math.max(1, ...(sh?.rows   || []).map((r) => Number(r.value) || 0)), [sh]);
+
+    const exportBtn = (kind) => allowExport && (
+        <button
+            type="button"
+            className={`sov-iconbtn ${busyExport === kind ? 'is-busy' : ''}`}
+            onClick={() => exportSection(kind)}
+            disabled={busyExport === kind}
+            aria-label="Download CSV"
+            title="Download CSV"
+        >
+            <IconDownload size={14} />
+        </button>
+    );
+
+    const reloadBtn = (onClick, sectionBusy) => (
+        <button
+            type="button"
+            className={`sov-iconbtn ${sectionBusy ? 'is-busy' : ''}`}
+            onClick={onClick}
+            disabled={sectionBusy}
+            aria-label="Reload"
+            title="Reload"
+        >
+            <IconRefresh size={14} />
+        </button>
+    );
+
+    const wtLabel = unit === 'ct' ? 'Carat' : 'Weight';
 
     return (
-        <div className="page stock-category-page stock-overview-page">
+        <div className="page stx stock-category-page">
+
+            {/* ── Toolbar — snapshot date · refresh ── */}
+            <div className="sov-toolbar" role="group" aria-label="Snapshot date">
+                <div className="sov-toolbar__dates">
+                    <input
+                        type="date" className="sov-date" value={date} max={todayYMD()}
+                        onChange={(e) => e.target.value && setDate(e.target.value)}
+                        aria-label="Snapshot date"
+                    />
+                </div>
+                <div className="sov-toolbar__end">
+                    <span className="stx-lastrun">{meta.label} snapshot · {prettyDate(date)}</span>
+                    <button
+                        type="button"
+                        className={`sov-iconbtn ${busyIns ? 'is-busy' : ''}`}
+                        onClick={loadInsights}
+                        disabled={busyIns}
+                        aria-label="Refresh"
+                        title="Refresh"
+                    >
+                        <IconRefresh size={15} />
+                    </button>
+                </div>
+            </div>
+
             {insightError && !insights ? (
                 <EntityEmptyState
                     title={`Could not load ${meta.label} dashboard`}
                     hint={insightError}
                     action={(
-                        <AppButton variant="secondary" size="sm" icon={<IconRotate size={13} />} onClick={loadInsights}>
+                        <AppButton variant="secondary" size="sm" icon={<IconRefresh size={13} />} onClick={loadInsights}>
                             Retry
                         </AppButton>
                     )}
                 />
+            ) : !insights ? (
+                <BrandLoader label={`Loading ${meta.label} stock…`} className="stx-pageloader" />
             ) : (
-                <AsyncContentRegion
-                    busy={busyIns}
-                    ready={ready}
-                    minHeight={420}
-                    className="stock-overview-region stock-category-region"
-                    skeleton={<CategorySkeleton />}
-                >
-                    <CategoryToolbar
-                        date={date}
-                        setDate={setDate}
-                        busy={busyIns}
-                        onReload={loadInsights}
-                        lastLabel={`${meta.label} snapshot - ${prettyDate(date)}`}
-                    />
+            <>
+            {insightError && (
+                <div className="stx-alerts"><div className="stx-alert is-warn">{insightError}</div></div>
+            )}
 
-                    {insightError && insights && (
-                        <section className="stock-alert-list">
-                            <div className="stock-alert is-warn">{insightError}</div>
-                        </section>
+            {insights?.alerts?.length > 0 && (
+                <div className="stx-alerts">
+                    {insights.alerts.map((alert, index) => (
+                        <div key={`${alert.level}-${index}`} className={`stx-alert is-${alert.level}`}>
+                            {alert.message}
+                        </div>
+                    ))}
+                </div>
+            )}
+
+            {/* ── KPI row ── */}
+            <div className="sov-kpis">
+                <KpiCard
+                    accent="indigo"
+                    icon={<IconReports size={16} />}
+                    label="Stock Value"
+                    value={compactRs(insights?.totals?.value)}
+                    title={fullRs(insights?.totals?.value)}
+                    sub={`${fullN(insights?.totals?.branches, 0)} showrooms · ${fullN(insights?.totals?.vendors, 0)} vendors`}
+                />
+                <KpiCard
+                    accent="amber"
+                    icon={<IconScale size={16} />}
+                    label={`Total ${wtLabel}`}
+                    value={`${fullN(insights?.totals?.weight, 2)} ${unit}`}
+                    sub="across all branches"
+                />
+                <KpiCard
+                    accent="blue"
+                    icon={<IconBox size={16} />}
+                    label="Total Pieces"
+                    value={fullN(insights?.totals?.pieces)}
+                    sub={`tags counted on ${prettyDate(date)}`}
+                />
+                <KpiCard
+                    accent="rose"
+                    icon={<IconLayers size={16} />}
+                    label="Dead Stock"
+                    value={`${fullN(insights?.age?.dead?.pct, 1)}%`}
+                    title={fullRs(insights?.age?.dead?.value)}
+                    sub={`${compactRs(insights?.age?.dead?.value)} · ${fullN(insights?.age?.dead?.weight, 1)} ${unit} over ${DEAD_LO_DAYS} d`}
+                />
+                <KpiCard
+                    accent="teal"
+                    icon={<IconClock size={16} />}
+                    label="Avg Age"
+                    value={`${fullN(insights?.totals?.avgAge, 0)} d`}
+                    sub={`HO → showroom transit avg ${fullN(insights?.totals?.avgTransit, 0)} d`}
+                />
+            </div>
+
+            {/* ── Age profile — 5-bucket action scheme ── */}
+            <Section
+                id="stx-age"
+                title="Inventory Age Profile"
+                sub={`normal under 90 d · dead beyond ${DEAD_LO_DAYS} d`}
+            >
+                <AgeOverviewStrip rows={ageRows} />
+                <div className="sov-table stx-t--buckets" role="table" aria-label="Age buckets">
+                    <div className="sov-tr sov-tr--head" role="row">
+                        <span role="columnheader">Bucket</span>
+                        <span role="columnheader" className="num hide-sm">Pieces</span>
+                        <span role="columnheader" className="num hide-sm">{wtLabel}</span>
+                        <span role="columnheader" className="num">Value</span>
+                        <span role="columnheader" className="num">Share</span>
+                    </div>
+                    {ageRows.map((b) => (
+                        <div key={b.key} className="sov-tr" role="row">
+                            <span className="sov-entity" role="cell">
+                                <span className="stx-bdot" style={{ background: b.color }} aria-hidden />
+                                <span className="sov-entity__name">{b.label}</span>
+                                <span className="sov-muted" style={{ fontSize: 'var(--fs-2xs)' }}>{b.range}</span>
+                            </span>
+                            <span className="num hide-sm" role="cell">{fullN(b.data?.pieces, 0)}</span>
+                            <span className="num hide-sm" role="cell">{fullN(b.data?.weight, 2)} {unit}</span>
+                            <span className="num strong" role="cell" title={fullRs(b.data?.value)}>{compactRs(b.data?.value)}</span>
+                            <span className="num" role="cell">
+                                <ShareBar pct={Number(b.data?.pct || 0)} />
+                                {fullN(b.data?.pct, 1)}%
+                            </span>
+                        </div>
+                    ))}
+                    <div className="sov-tr sov-tr--total" role="row">
+                        <span className="stx-totallabel" role="cell">Total</span>
+                        <span className="num hide-sm" role="cell">{fullN(ageTotal.pieces, 0)}</span>
+                        <span className="num hide-sm" role="cell">{fullN(ageTotal.weight, 2)} {unit}</span>
+                        <span className="num" role="cell" title={fullRs(ageTotal.value)}>{compactRs(ageTotal.value)}</span>
+                        <span className="num" role="cell">100%</span>
+                    </div>
+                </div>
+            </Section>
+
+            {/* ── Karat / purity ── */}
+            <Section
+                id="stx-karat"
+                title="Karat / Purity Profile"
+                sub={`${fullN(karatRows.length, 0)} purity grades`}
+                right={<div className="stx-tools">{exportBtn('karat')}</div>}
+            >
+                {karatError && !karat && <div className="sov-empty">{karatError}</div>}
+                {busyKarat && !karat && <SkRows rows={4} />}
+                {karat && karatRows.length === 0 && (
+                    <div className="sov-empty">No karat data for {prettyDate(date)}.</div>
+                )}
+                {karat && karatRows.length > 0 && (
+                <div className={`sov-table stx-t--karat ${busyKarat ? 'is-busy' : ''}`} role="table" aria-label="Karat profile">
+                    <div className="sov-tr sov-tr--head" role="row">
+                        <span role="columnheader">Purity</span>
+                        <span role="columnheader" className="num">Pieces</span>
+                        <span role="columnheader" className="num hide-sm">{wtLabel}</span>
+                        <span role="columnheader" className="num">Value</span>
+                        <span role="columnheader" className="num hide-sm">Share</span>
+                        <span role="columnheader" className="num">Dead</span>
+                        <span role="columnheader" className="num hide-md">Age</span>
+                    </div>
+                    {karatRows.map((r) => (
+                        <div key={String(r.karat)} className="sov-tr" role="row">
+                            <span className="sov-entity" role="cell">
+                                <span className="sov-code sov-code--soft">{String(r.karat || '—')}</span>
+                            </span>
+                            <span className="num" role="cell">{fullN(r.pieces, 0)}</span>
+                            <span className="num hide-sm" role="cell">{fullN(r.weight, 2)} {unit}</span>
+                            <span className="num strong" role="cell" title={fullRs(r.value)}>{compactRs(r.value)}</span>
+                            <span className="num hide-sm" role="cell">
+                                <ShareBar pct={(Number(r.value) / maxKarat) * 100} />
+                                {fullN(r.pct, 1)}%
+                            </span>
+                            <span className="num" role="cell"><RiskChip pct={r.deadPct} /></span>
+                            <span className="num hide-md" role="cell">{fullN(r.avgAge, 0)} d</span>
+                        </div>
+                    ))}
+                </div>
+                )}
+            </Section>
+
+            {/* ── Product-wise ── */}
+            <Section
+                id="stx-products"
+                title="Product Analysis"
+                sub={`${fullN(sz?.total ?? 0)} products · ${unit}-based`}
+                right={
+                    <div className="stx-tools">
+                        <AppSearchBar value={szQ} onChange={setSzQ} placeholder="Search product…" ariaLabel="Search product" />
+                        <SortSelect value={szSortBy} onChange={setSzSortBy} options={SORT_COMMON} />
+                        <RowsSelect value={szPerPage} onChange={(v) => { setSzPage(1); setSzPerPage(v); }} />
+                        <Pager page={sz?.page || 1} pages={sz?.pages || 1} busy={busySz} onPage={handleSizePage} />
+                        {reloadBtn(() => loadSz(szPage), busySz)}
+                        {exportBtn('products')}
+                    </div>
+                }
+            >
+                {szError && sz && <div className="stx-alert is-warn">{szError}</div>}
+                {!sz ? (
+                    szError ? <div className="sov-empty">{szError}</div> : <SkRows rows={6} />
+                ) : sz.rows?.length === 0 ? (
+                    <div className="sov-empty">No product data. Try another search or snapshot date.</div>
+                ) : (
+                <>
+                <div className={`sov-table stx-t--products ${busySz ? 'is-busy' : ''}`} role="table" aria-label="Product analysis">
+                    <div className="sov-tr sov-tr--head" role="row">
+                        <span role="columnheader">Product</span>
+                        <span role="columnheader" className="num">Value</span>
+                        <span role="columnheader" className="num hide-sm">Pieces</span>
+                        <span role="columnheader" className="num hide-sm">{wtLabel}</span>
+                        <span role="columnheader" className="num">Dead</span>
+                        <span role="columnheader" className="hide-sm">Health</span>
+                        <span role="columnheader" className="num hide-md">Age</span>
+                    </div>
+                    {(sz.rows || []).map((r) => (
+                        <div key={r.product} className="sov-tr" role="row">
+                            <span className="sov-entity" role="cell">
+                                <span className="sov-entity__name" title={r.product}>{r.product}</span>
+                            </span>
+                            <span className="num strong" role="cell" title={`${fullRs(r.value)} · ${fullN(r.pct, 1)}% share`}>
+                                <ShareBar pct={(Number(r.value) / maxSz) * 100} />
+                                {compactRs(r.value)}
+                            </span>
+                            <span className="num hide-sm" role="cell">{fullN(r.pieces, 0)}</span>
+                            <span className="num hide-sm" role="cell">{fullN(r.weight, 2)} {unit}</span>
+                            <span className="num" role="cell"><RiskChip pct={r.deadPct} /></span>
+                            <span className="hide-sm" role="cell"><HealthMix row={r} /></span>
+                            <span className="num hide-md" role="cell" title={`Showroom ${fullN(r.avgAge, 0)} d · HO ${fullN(r.avgAgeHo, 0)} d`}>
+                                {fullN(ageOf(szSortBy, r), 0)} d
+                            </span>
+                        </div>
+                    ))}
+                </div>
+                <HealthLegend />
+                </>
+                )}
+            </Section>
+
+            {/* ── Vendor-wise ── */}
+            <Section
+                id="stx-vendors"
+                title="Vendor Performance"
+                sub={`${fullN(ven?.total ?? 0)} vendors · weight share + dead stock`}
+                right={
+                    <div className="stx-tools">
+                        <AppSearchBar value={venQ} onChange={setVenQ} placeholder="Search vendor…" ariaLabel="Search vendor" />
+                        <SortSelect value={venSortBy} onChange={setVenSortBy} options={SORT_COMMON.filter((item) => item.value !== 'dead')} />
+                        <RowsSelect value={venPerPage} onChange={(v) => { setVenPage(1); setVenPerPage(v); }} />
+                        <Pager page={ven?.page || 1} pages={ven?.pages || 1} busy={busyVen} onPage={handleVendorPage} />
+                        {reloadBtn(() => loadVen(venPage), busyVen)}
+                        {exportBtn('vendors')}
+                    </div>
+                }
+            >
+                {venError && ven && <div className="stx-alert is-warn">{venError}</div>}
+                {!ven ? (
+                    venError ? <div className="sov-empty">{venError}</div> : <SkRows rows={6} />
+                ) : ven.rows?.length === 0 ? (
+                    <div className="sov-empty">No vendors found. Try another search or snapshot date.</div>
+                ) : (
+                <div className={`sov-table stx-t--cvendors ${busyVen ? 'is-busy' : ''}`} role="table" aria-label="Vendor performance">
+                    <div className="sov-tr sov-tr--head" role="row">
+                        <span role="columnheader">Vendor</span>
+                        <span role="columnheader" className="num">Value</span>
+                        <span role="columnheader" className="num hide-sm">Pieces</span>
+                        <span role="columnheader" className="num hide-sm">{wtLabel}</span>
+                        <span role="columnheader" className="num">Dead</span>
+                        <span role="columnheader" className="num hide-sm">Age</span>
+                        <span role="columnheader" className="num hide-md">HO age</span>
+                    </div>
+                    {(ven.rows || []).map((r, i) => (
+                        <div key={r.name || i} className="sov-tr" role="row">
+                            <span className="sov-entity" role="cell">
+                                <span className="sov-rank">{((ven.page || 1) - 1) * (ven.perPage || venPerPage) + i + 1}</span>
+                                <span className="sov-entity__name" title={r.name}>{r.name}</span>
+                            </span>
+                            <span className="num strong" role="cell" title={`${fullRs(r.value)} · ${fullN(r.pct, 1)}% share · dead ${compactRs(r.deadValue)}`}>
+                                <ShareBar pct={(Number(r.value) / maxVen) * 100} />
+                                {compactRs(r.value)}
+                            </span>
+                            <span className="num hide-sm" role="cell">{fullN(r.pieces, 0)}</span>
+                            <span className="num hide-sm" role="cell">{fullN(r.weight, 2)} {unit}</span>
+                            <span className="num" role="cell"><RiskChip pct={r.deadPct} /></span>
+                            <span className="num hide-sm" role="cell">{fullN(r.avgAge, 0)} d</span>
+                            <span className="num hide-md" role="cell">{fullN(r.avgAgeHo, 0)} d</span>
+                        </div>
+                    ))}
+                </div>
+                )}
+            </Section>
+
+            {/* ── Showroom-wise ── */}
+            <Section
+                id="stx-showrooms"
+                title="Showroom Scorecard"
+                sub={`${fullN(sh?.total ?? 0)} showrooms · weight share + age mix`}
+                right={
+                    <div className="stx-tools">
+                        <AppSearchBar value={shQ} onChange={setShQ} placeholder="Search showroom…" ariaLabel="Search showroom" />
+                        <SortSelect value={shSortBy} onChange={setShSortBy} options={SORT_COMMON.filter((item) => item.value !== 'dead')} />
+                        <RowsSelect value={shPerPage} onChange={(v) => { setShPage(1); setShPerPage(v); }} />
+                        <Pager page={sh?.page || 1} pages={sh?.pages || 1} busy={busySh} onPage={handleShowroomPage} />
+                        {reloadBtn(() => loadSh(shPage), busySh)}
+                        {exportBtn('showrooms')}
+                    </div>
+                }
+            >
+                {shError && sh && <div className="stx-alert is-warn">{shError}</div>}
+                {!sh ? (
+                    shError ? <div className="sov-empty">{shError}</div> : <SkRows rows={6} />
+                ) : sh.rows?.length === 0 ? (
+                    <div className="sov-empty">No showrooms found. Try another search or snapshot date.</div>
+                ) : (
+                <>
+                <div className={`sov-table stx-t--cstock ${busySh ? 'is-busy' : ''}`} role="table" aria-label="Showroom scorecard">
+                    <div className="sov-tr sov-tr--head" role="row">
+                        <span role="columnheader">Showroom</span>
+                        <span role="columnheader" className="num">Value</span>
+                        <span role="columnheader" className="num hide-sm">Pieces</span>
+                        <span role="columnheader" className="num hide-sm">{wtLabel}</span>
+                        <span role="columnheader" className="num">Dead</span>
+                        <span role="columnheader" className="hide-sm">Health</span>
+                        <span role="columnheader" className="num hide-md">Age</span>
+                    </div>
+                    {(sh.rows || []).map((r) => (
+                        <div key={r.branchId || r.code} className="sov-tr" role="row">
+                            <span className="sov-entity" role="cell">
+                                <span className="sov-code">{r.code || 'BR'}</span>
+                                <span className="sov-entity__name" title={r.name}>{r.name || r.code}</span>
+                            </span>
+                            <span className="num strong" role="cell" title={`${fullRs(r.value)} · ${fullN(r.pct, 1)}% share`}>
+                                <ShareBar pct={(Number(r.value) / maxSh) * 100} />
+                                {compactRs(r.value)}
+                            </span>
+                            <span className="num hide-sm" role="cell">{fullN(r.pieces, 0)}</span>
+                            <span className="num hide-sm" role="cell">{fullN(r.weight, 2)} {unit}</span>
+                            <span className="num" role="cell"><RiskChip pct={r.deadPct} /></span>
+                            <span className="hide-sm" role="cell"><HealthMix row={r} /></span>
+                            <span className="num hide-md" role="cell" title={`Showroom ${fullN(r.avgAge, 0)} d · HO ${fullN(r.avgAgeHo, 0)} d`}>
+                                {fullN(ageOf(shSortBy, r), 0)} d
+                            </span>
+                        </div>
+                    ))}
+                </div>
+                <HealthLegend />
+                </>
+                )}
+            </Section>
+
+            {/* ── Dead stock action list ── */}
+            <Section
+                id="stx-dead"
+                title="Dead Stock Action List"
+                sub={`${fullN(dead?.total ?? 0)} tags over ${DEAD_LO_DAYS} d · return / transfer / promote`}
+                right={
+                    <div className="stx-tools">
+                        <AppSearchBar value={deadQ} onChange={setDeadQ} placeholder="Search tag, vendor, product…" ariaLabel="Search dead stock" />
+                        <SortSelect value={deadSortBy} onChange={setDeadSortBy} options={SORT_AGE} />
+                        <RowsSelect value={deadPerPage} onChange={(v) => { setDeadPage(1); setDeadPerPage(v); }} />
+                        <Pager page={dead?.page || 1} pages={dead?.pages || 1} busy={busyDead} onPage={handleDeadPage} />
+                        {reloadBtn(() => loadDead(deadPage), busyDead)}
+                        {exportBtn('dead')}
+                    </div>
+                }
+            >
+                {deadError && dead && <div className="stx-alert is-warn">{deadError}</div>}
+                {!dead ? (
+                    deadError ? <div className="sov-empty">{deadError}</div> : <SkRows rows={6} />
+                ) : dead.rows?.length === 0 ? (
+                    <div className="sov-empty">No dead stock matching this search — healthy result.</div>
+                ) : (
+                <div className={`sov-table stx-t--dead ${busyDead ? 'is-busy' : ''}`} role="table" aria-label="Dead stock action list">
+                    <div className="sov-tr sov-tr--head" role="row">
+                        <span role="columnheader">Tag</span>
+                        <span role="columnheader">Showroom</span>
+                        <span role="columnheader" className="hide-sm">Vendor</span>
+                        <span role="columnheader" className="hide-md">Product</span>
+                        <span role="columnheader" className="num hide-sm">{unit === 'ct' ? 'Carat' : 'Weight'}</span>
+                        <span role="columnheader" className="num">Value</span>
+                        <span role="columnheader" className="num">Age</span>
+                    </div>
+                    {(dead.rows || []).map((r) => (
+                        <div key={r.tagId} className="sov-tr" role="row">
+                            <span className="sov-entity" role="cell">
+                                <span className="sov-entity__name" title={`${r.tagId} · MFG ${r.mfgType || '—'}`}>{r.tagId}</span>
+                            </span>
+                            <span role="cell"><span className="sov-code sov-code--soft">{r.branch || '—'}</span></span>
+                            <span className="hide-sm" role="cell">
+                                <span className="sov-entity__name" title={r.vendor}>{r.vendor || '—'}</span>
+                            </span>
+                            <span className="hide-md" role="cell">
+                                <span className="sov-entity__name" title={r.product}>{r.product || '—'}</span>
+                            </span>
+                            <span className="num hide-sm" role="cell">{fullN(r.weight, 2)} {unit}</span>
+                            <span className="num strong" role="cell" title={fullRs(r.value)}>{compactRs(r.value)}</span>
+                            <span className="num" role="cell">
+                                <span className="stx-risk is-bad">{fullN(deadSortBy === 'age_ho' ? r.ageHoDays : r.ageDays, 0)} d</span>
+                            </span>
+                        </div>
+                    ))}
+                </div>
+                )}
+            </Section>
+
+            {/* ── Tag-level drill-down (raw rows — kept, demoted) ── */}
+            <Section
+                id="stx-tags"
+                title="Tag-Level Drill-Down"
+                sub={showTags && data ? `${fullN(tagTotal, 0)} tags · ${fullN(data.branches, 0)} branches` : 'every raw tag in the snapshot'}
+                defaultOpen={false}
+                right={
+                    <div className="stx-tools">
+                        <AppButton variant="secondary" size="sm" onClick={() => setShowTags((current) => !current)}>
+                            {showTags ? 'Hide tags' : 'Show tags'}
+                        </AppButton>
+                    </div>
+                }
+            >
+                {!showTags ? (
+                    <div className="sov-empty">Raw tag rows stay hidden until you press “Show tags” — they are heavy and rarely needed.</div>
+                ) : (
+                <>
+                    <div className="stx-tools" style={{ marginBottom: 10 }}>
+                        <AppSearchBar value={q} onChange={setQ} placeholder="Search tag, branch or any field…" ariaLabel="Search tags" />
+                        <RowsSelect value={perPage} onChange={(v) => { setPage(1); setPerPage(v); }} />
+                        <Pager page={page} pages={tagPages} busy={busyTbl} onPage={handleTagPage} />
+                        {reloadBtn(() => loadTable(page), busyTbl)}
+                        {exportBtn('tags')}
+                    </div>
+                    {tagError && data && <div className="stx-alert is-warn">{tagError}</div>}
+                    {busyTbl && !data && <SkRows rows={6} />}
+                    {!busyTbl && tagError && !data && <div className="sov-empty">{tagError}</div>}
+                    {!busyTbl && data && tagRows.length === 0 && (
+                        <div className="sov-empty">No {meta.label.toLowerCase()} rows for {prettyDate(date)}.</div>
                     )}
-
-                    {insights?.alerts?.length > 0 && (
-                        <section className="stock-alert-list">
-                            {insights.alerts.map((alert, index) => (
-                                <div key={`${alert.level}-${index}`} className={`stock-alert is-${alert.level}`}>
-                                    {alert.message}
-                                </div>
-                            ))}
-                        </section>
+                    {data && tagRows.length > 0 && (
+                        <div className={`stx-rawwrap ${busyTbl ? 'is-busy' : ''}`}>
+                            <table className="stx-rawtable">
+                                <thead>
+                                    <tr>
+                                        <th>Tag</th>
+                                        <th>Branch</th>
+                                        {tagColumns.map((c) => <th key={c}>{c}</th>)}
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {tagRows.map((row, index) => (
+                                        <tr key={row._tag_id || index}>
+                                            <td><strong>{row._tag_id || '—'}</strong></td>
+                                            <td>{row._branch_code || row._branch_code_now || '—'}</td>
+                                            {tagColumns.map((c) => <td key={c}>{fmtCellValue(row[c], c)}</td>)}
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
                     )}
-
-                    <section className="stock-overview-kpi-grid" aria-label={`${meta.label} totals`}>
-                        <StockMetricCard
-                            label={`Total ${unit === 'ct' ? 'carat' : 'weight'}`}
-                            value={fmtCompact(insights?.totals?.weight, 2)}
-                            suffix={unit}
-                            hint="Across all branches"
-                            icon={<IconWeight size={15} />}
-                            tone="blue"
-                        />
-                        <StockMetricCard
-                            label="Total pieces"
-                            value={fmtCompact(insights?.totals?.pieces, 2)}
-                            hint={`Tags counted on ${prettyDate(date)}`}
-                            icon={<IconTagStack size={15} />}
-                            tone="green"
-                        />
-                        <StockMetricCard
-                            label="Stock value"
-                            value={`Rs ${fmtCompact(insights?.totals?.value)}`}
-                            hint="Inventory value for this category"
-                            icon={<IconStockValue size={15} />}
-                            tone="gold"
-                        />
-                        <StockMetricCard
-                            label="Showrooms"
-                            value={fmtN(insights?.totals?.branches, 0)}
-                            hint="Branches contributing"
-                            icon={<IconShowrooms size={15} />}
-                            tone="violet"
-                        />
-                        <StockMetricCard
-                            label="Vendors"
-                            value={fmtN(insights?.totals?.vendors, 0)}
-                            hint="Distinct manufacturers"
-                            icon={<IconVendors size={15} />}
-                            tone="orange"
-                        />
-                        <StockMetricCard
-                            label="Dead stock"
-                            value={`${fmtN(insights?.age?.dead?.pct, 1)}%`}
-                            hint={`Rs ${fmtCompact(insights?.age?.dead?.value)} - ${fmtN(insights?.age?.dead?.weight, 1)} ${unit}, ${fmtN(insights?.age?.dead?.pieces, 0)} pcs over ${DEAD_LO_DAYS} d`}
-                            icon={<IconRisk size={15} />}
-                            tone="rose"
-                        />
-                        <StockMetricCard
-                            label="Avg age"
-                            value={fmtN(insights?.totals?.avgAge, 0)}
-                            suffix="d"
-                            hint={`Transit avg ${fmtN(insights?.totals?.avgTransit, 0)} d`}
-                            icon={<IconClock size={15} />}
-                            tone="teal"
-                        />
-                    </section>
-
-                    <section className="stock-category-panel">
-                        <CategorySectionHead
-                            title="Inventory age profile"
-                            hint="Stock health by days in showroom. Action-driven scheme — Normal under 90 days, Dead beyond 365 days. Value column shows the ₹ tied up in each bucket."
-                        />
-                        <div className="entity-list stock-report-list stock-age-bucket-list">
-                            {AGE_BUCKET_CARDS.map((bucket) => {
-                                const key = `age-${bucket.key}`;
-                                return (
-                                    <AgeBucketCard
-                                        key={key}
-                                        bucket={bucket}
-                                        data={insights?.age?.[bucket.key] || {}}
-                                        unit={unit}
-                                        isOpen={!!openCards[key]}
-                                        onToggle={() => toggleCard(key)}
-                                    />
-                                );
-                            })}
-                        </div>
-                        <div className="stock-age-meter-panel">
-                            <StockAgeMeter buckets={insights?.age} />
-                        </div>
-                    </section>
-
-                    <section className="stock-category-panel">
-                        <CategorySectionHead
-                            title="Karat / purity profile"
-                            hint="Distribution across purity grades with dead-stock share."
-                            count={karat?.rows?.length}
-                        />
-                        <div className="stock-category-section-actions">
-                            {allowExport && (
-                                <AppButton
-                                    variant="secondary"
-                                    size="sm"
-                                    icon={<IconDownload size={13} />}
-                                    loading={busyExport === 'karat'}
-                                    onClick={() => exportSection('karat')}
-                                >
-                                    Download CSV
-                                </AppButton>
-                            )}
-                        </div>
-                        {busyKarat && !karat && <EntitySkeletonList count={4} className="stock-report-skeleton" />}
-                        {karatError && !karat && (
-                            <EntityEmptyState title="Could not load karat profile" hint={karatError} />
-                        )}
-                        {!busyKarat && karat && karatRows.length === 0 && (
-                            <EntityEmptyState title="No karat data" hint="Try another snapshot date." />
-                        )}
-                        {karat && karatRows.length > 0 && (
-                            <div className={`entity-list stock-report-list stock-karat-list ${busyKarat ? 'is-busy' : ''}`}>
-                                {karatRows.map((row) => {
-                                    const key = `karat-${safeId(row.karat)}`;
-                                    return (
-                                        <KaratCard
-                                            key={key}
-                                            row={row}
-                                            unit={unit}
-                                            isOpen={!!openCards[key]}
-                                            onToggle={() => toggleCard(key)}
-                                        />
-                                    );
-                                })}
-                            </div>
-                        )}
-                    </section>
-
-                    <PaginatedCardPanel
-                        title="Product analysis"
-                        hint={`Stock breakdown by product type (${unit}-based).`}
-                        rowsData={sz}
-                        busy={busySz}
-                        error={szError}
-                        query={szQ}
-                        debouncedQuery={szDebouncedQ}
-                        onQuery={setSzQ}
-                        searchPlaceholder="Search product..."
-                        sortBy={szSortBy}
-                        onSortBy={setSzSortBy}
-                        sortOptions={SORT_COMMON}
-                        onReload={() => loadSz(szPage)}
-                        allowExport={allowExport}
-                        exportBusy={busyExport === 'products'}
-                        onExport={() => exportSection('products')}
-                        emptyTitle="No product data"
-                        emptyHint="Try another search or snapshot date."
-                        onPageChange={handleSizePage}
-                        onPageSizeChange={(value) => { setSzPage(1); setSzPerPage(value); }}
-                    >
-                        {(rows) => rows.map((row) => {
-                            const key = `products-${safeId(row.product)}`;
-                            return (
-                                <ProductCard
-                                    key={key}
-                                    row={row}
-                                    unit={unit}
-                                    sortBy={szSortBy}
-                                    isOpen={!!openCards[key]}
-                                    onToggle={() => toggleCard(key)}
-                                />
-                            );
-                        })}
-                    </PaginatedCardPanel>
-
-                    <PaginatedCardPanel
-                        title="Vendor performance"
-                        hint="Vendors with weight share, dead-stock percent and average age."
-                        rowsData={ven}
-                        busy={busyVen}
-                        error={venError}
-                        query={venQ}
-                        debouncedQuery={venDebouncedQ}
-                        onQuery={setVenQ}
-                        searchPlaceholder="Search vendor..."
-                        sortBy={venSortBy}
-                        onSortBy={setVenSortBy}
-                        sortOptions={SORT_COMMON.filter((item) => item.value !== 'dead')}
-                        onReload={() => loadVen(venPage)}
-                        allowExport={allowExport}
-                        exportBusy={busyExport === 'vendors'}
-                        onExport={() => exportSection('vendors')}
-                        emptyTitle="No vendors found"
-                        emptyHint="Try another search or snapshot date."
-                        onPageChange={handleVendorPage}
-                        onPageSizeChange={(value) => { setVenPage(1); setVenPerPage(value); }}
-                    >
-                        {(rows) => rows.map((row) => {
-                            const key = `vendors-${safeId(row.name)}`;
-                            return (
-                                <VendorCard
-                                    key={key}
-                                    row={row}
-                                    unit={unit}
-                                    sortBy={venSortBy}
-                                    isOpen={!!openCards[key]}
-                                    onToggle={() => toggleCard(key)}
-                                />
-                            );
-                        })}
-                    </PaginatedCardPanel>
-
-                    <PaginatedCardPanel
-                        title="Showroom scorecard"
-                        hint="Per-branch weight share, age mix and HO to showroom transit days."
-                        rowsData={sh}
-                        busy={busySh}
-                        error={shError}
-                        query={shQ}
-                        debouncedQuery={shDebouncedQ}
-                        onQuery={setShQ}
-                        searchPlaceholder="Search showroom..."
-                        sortBy={shSortBy}
-                        onSortBy={setShSortBy}
-                        sortOptions={SORT_COMMON.filter((item) => item.value !== 'dead')}
-                        onReload={() => loadSh(shPage)}
-                        allowExport={allowExport}
-                        exportBusy={busyExport === 'showrooms'}
-                        onExport={() => exportSection('showrooms')}
-                        emptyTitle="No showrooms found"
-                        emptyHint="Try another search or snapshot date."
-                        onPageChange={handleShowroomPage}
-                        onPageSizeChange={(value) => { setShPage(1); setShPerPage(value); }}
-                    >
-                        {(rows) => rows.map((row) => {
-                            const key = `showrooms-${safeId(row.branchId || row.code)}`;
-                            return (
-                                <ShowroomCard
-                                    key={key}
-                                    row={row}
-                                    unit={unit}
-                                    sortBy={shSortBy}
-                                    isOpen={!!openCards[key]}
-                                    onToggle={() => toggleCard(key)}
-                                />
-                            );
-                        })}
-                    </PaginatedCardPanel>
-
-                    <PaginatedCardPanel
-                        title="Dead stock action list"
-                        hint={`Tags over ${DEAD_LO_DAYS} days. Use this list for return, transfer or promotion decisions.`}
-                        rowsData={dead}
-                        busy={busyDead}
-                        error={deadError}
-                        query={deadQ}
-                        debouncedQuery={deadDebouncedQ}
-                        onQuery={setDeadQ}
-                        searchPlaceholder="Search tag, vendor, product..."
-                        sortBy={deadSortBy}
-                        onSortBy={setDeadSortBy}
-                        sortOptions={SORT_AGE}
-                        onReload={() => loadDead(deadPage)}
-                        allowExport={allowExport}
-                        exportBusy={busyExport === 'dead'}
-                        onExport={() => exportSection('dead')}
-                        emptyTitle="No dead stock matching this search"
-                        emptyHint="Healthy result. Try another search if needed."
-                        onPageChange={handleDeadPage}
-                        onPageSizeChange={(value) => { setDeadPage(1); setDeadPerPage(value); }}
-                    >
-                        {(rows) => rows.map((row) => {
-                            const key = `dead-${safeId(row.tagId)}`;
-                            return (
-                                <DeadStockCard
-                                    key={key}
-                                    row={row}
-                                    unit={unit}
-                                    sortBy={deadSortBy}
-                                    isOpen={!!openCards[key]}
-                                    onToggle={() => toggleCard(key)}
-                                />
-                            );
-                        })}
-                    </PaginatedCardPanel>
-
-                    <section className="stock-report-panel stock-category-panel-block">
-                        <CategorySectionHead
-                            title="Tag-level drill-down"
-                            hint="Browse and search every tag in the snapshot."
-                            count={showTags && data ? tagTotal : undefined}
-                        />
-                        <div className="stock-category-section-actions">
-                            <AppButton
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => setShowTags((current) => !current)}
-                            >
-                                {showTags ? 'Hide tags' : 'Show tags'}
-                            </AppButton>
-                        </div>
-                        {showTags && (
-                            <>
-                                <SectionToolbar
-                                    search={q}
-                                    onSearch={setQ}
-                                    searchPlaceholder="Search tag, branch or any field..."
-                                    busy={busyTbl}
-                                    onReload={() => loadTable(page)}
-                                    allowExport={allowExport}
-                                    exportBusy={busyExport === 'tags'}
-                                    onExport={() => exportSection('tags')}
-                                />
-                                {data && (
-                                    <ResultMeta
-                                        total={tagTotal}
-                                        shown={tagRows.length}
-                                        query={debouncedQ}
-                                        extra={`Branches ${fmtN(data.branches, 0)}`}
-                                    />
-                                )}
-                                {tagError && data && <div className="stock-alert is-warn stock-panel-alert">{tagError}</div>}
-                                {busyTbl && !data && <EntitySkeletonList count={5} className="stock-report-skeleton" />}
-                                {!busyTbl && tagError && !data && (
-                                    <EntityEmptyState title="Could not load tags" hint={tagError} />
-                                )}
-                                {!busyTbl && data && tagRows.length === 0 && (
-                                    <EntityEmptyState title={`No ${meta.label.toLowerCase()} rows`} hint={`No rows for ${prettyDate(date)}.`} />
-                                )}
-                                {data && tagRows.length > 0 && (
-                                    <>
-                                        <div className={`entity-list stock-report-list ${busyTbl ? 'is-busy' : ''}`}>
-                                            {tagRows.map((row, index) => {
-                                                const key = `tags-${safeId(row._tag_id || index)}`;
-                                                return (
-                                                    <TagCard
-                                                        key={key}
-                                                        row={row}
-                                                        columns={data.columns || []}
-                                                        isOpen={!!openCards[key]}
-                                                        onToggle={() => toggleCard(key)}
-                                                    />
-                                                );
-                                            })}
-                                        </div>
-                                        <AppPagination
-                                            currentPage={page}
-                                            totalPages={tagPages}
-                                            totalItems={tagTotal}
-                                            pageSize={tagPerPage}
-                                            onPageChange={handleTagPage}
-                                            onPageSizeChange={(value) => { setPage(1); setPerPage(value); }}
-                                        />
-                                    </>
-                                )}
-                            </>
-                        )}
-                    </section>
-
-                </AsyncContentRegion>
+                </>
+                )}
+            </Section>
+            </>
             )}
         </div>
+    );
+};
+
+/* Overall age strip above the bucket table — one wide stacked bar. */
+const AgeOverviewStrip = ({ rows }) => {
+    const parts = rows.filter((b) => Number(b.data?.pct || 0) > 0);
+    return (
+        <>
+            <span className="stx-agemix stx-agemix--lg" style={{ marginBottom: 12, display: 'flex' }} aria-hidden>
+                {parts.map((b) => (
+                    <span
+                        key={b.key}
+                        className={`seg-${b.key}`}
+                        style={{ width: `${Number(b.data?.pct || 0)}%` }}
+                        title={`${b.label} ${fullN(b.data?.pct, 1)}%`}
+                    />
+                ))}
+            </span>
+            <div className="sov-legend" style={{ marginTop: 0, marginBottom: 10 }} aria-hidden>
+                {rows.map((b) => (
+                    <span key={b.key} className="sov-legend__item">
+                        <span className="sov-legend__dot" style={{ background: b.color }} />
+                        {b.label} {b.range}
+                    </span>
+                ))}
+            </div>
+        </>
     );
 };
 

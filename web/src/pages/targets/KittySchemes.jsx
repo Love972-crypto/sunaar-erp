@@ -3,11 +3,12 @@ import { useSearchParams, Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { kittyApi } from '../../api/kitty.js';
-import { PageContainer, AppButton } from '../../components/shared/index.js';
+import { PageContainer, AppButton, SectionCard, BrandLoader } from '../../components/shared/index.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { prettyMonth } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import '../../styles/targets.css';
+import '../../styles/targets-pages.css';
 
 const currentMonth = () =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
@@ -104,9 +105,9 @@ export default function KittySchemes() {
     const schemes = cfg?.schemes || [];
 
     return (
-        <PageContainer>
+        <PageContainer className="tgx">
             <div className="tva-toolbar">
-                <input type="month" className="tva-input" style={{ width: 'auto' }} value={month} max={currentMonth()}
+                <input type="month" className="sov-date" value={month} max={currentMonth()}
                     onChange={(e) => setParams({ month: e.target.value || currentMonth() })} aria-label="Select month" />
                 {lastSync && <span className="tva-status tva-status--locked">Synced · {fmtTs(lastSync.started_at)}</span>}
                 <span className="tva-toolbar__spacer" />
@@ -117,13 +118,15 @@ export default function KittySchemes() {
                     onClick={() => runSync(() => kittyApi.syncMonth(month), `Sync ${prettyMonth(month)}`)}>Sync this month</AppButton>
             </div>
 
-            {loading ? <div className="tva-empty">Loading…</div> : (
+            {loading ? <BrandLoader label="Loading Kitty config…" className="tgx-loader" /> : (
                 <>
                     {/* ── Pre-matured cutoffs ── */}
-                    <section className="tva-card">
-                        <div className="tva-card__head">
-                            <h2 className="tva-card__title">Pre-matured instalment no.</h2>
-                            <div className="tva-card__actions">
+                    <SectionCard
+                        id="tgx-kitty-cutoffs"
+                        title="Pre-matured instalment no."
+                        sub={`${schemes.length} schemes · ${prettyMonth(month)}`}
+                        right={
+                            <div className="tgx-tools">
                                 {!editing
                                     ? <AppButton variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>
                                     : (
@@ -133,8 +136,8 @@ export default function KittySchemes() {
                                         </>
                                     )}
                             </div>
-                        </div>
-
+                        }
+                    >
                         <div className="tva-store-grid">
                             <div className="tva-head-box">
                                 <div className="tva-head-box__title">Same for all</div>
@@ -162,22 +165,24 @@ export default function KittySchemes() {
                             “Same for all” applies everywhere; fill a box only where a scheme differs (e.g. BDN 8, YGS 12 → 7,
                             YGS 8 → 6). Default 6. Achievement uses gross New value, so cutoffs only affect pre-matured figures.
                         </p>
-                    </section>
+                    </SectionCard>
 
                     {/* ── Sync history + backfill ── */}
-                    <section className="tva-card">
-                        <div className="tva-card__head">
-                            <h2 className="tva-card__title">Sync history</h2>
-                            <div className="tva-card__actions">
-                                <input type="month" className="tva-input tva-input--sm" value={bfFrom} max={currentMonth()}
+                    <SectionCard
+                        id="tgx-kitty-sync"
+                        title="Sync history"
+                        sub={`${status?.syncLog?.length || 0} runs`}
+                        right={
+                            <div className="tgx-tools">
+                                <input type="month" className="sov-date" value={bfFrom} max={currentMonth()}
                                     onChange={(e) => setBfFrom(e.target.value)} aria-label="Backfill from" />
                                 <span className="tva-resolved">→</span>
-                                <input type="month" className="tva-input tva-input--sm" value={bfTo} max={currentMonth()}
+                                <input type="month" className="sov-date" value={bfTo} max={currentMonth()}
                                     onChange={(e) => setBfTo(e.target.value)} aria-label="Backfill to" />
                                 <AppButton variant="ghost" size="sm" onClick={onBackfill}>Run backfill</AppButton>
                             </div>
-                        </div>
-
+                        }
+                    >
                         {status?.syncLog?.length ? (
                             <div className="tva-table-wrap">
                                 <table className="tva-table tva-table--left">
@@ -209,7 +214,7 @@ export default function KittySchemes() {
                             The cron syncs the active month automatically every 10 minutes — manual sync is only for an
                             instant refresh or to apply changed cutoffs.
                         </p>
-                    </section>
+                    </SectionCard>
                 </>
             )}
         </PageContainer>

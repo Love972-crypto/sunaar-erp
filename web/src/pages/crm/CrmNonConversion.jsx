@@ -1,29 +1,34 @@
+/* CRM Non-Conversion — the cold-lead call list.
+ *
+ * Walked-in customers with NO bill and NO kitty in the window: naam,
+ * mobile, branch, RSO, kitne din se thande. Row click = Customer 360.
+ *
+ * Data: /crm/non-conversion (paged + searchable q), branch-scoped
+ * server-side. unique_customer_id is "branch_id/customer_id" — the
+ * /crm/customer/* splat route takes it RAW (slashes intact).
+ *
+ * UI contract: .sov toolbar/table + AppSearchBar + shared Pager with
+ * rows/page select; CSV export preserved; ONE BrandLoader gated on
+ * data EXISTENCE. Styles: styles/crm-pages.css.
+ */
+
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { crmApi } from '../../api/crm.js';
-import { AppButton, AppInput, AppPagination } from '../../components/shared/index.js';
-import { IconDownload, IconSearch } from '../../components/ui/Icons.jsx';
-import { AsyncContentRegion, CardGridSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { toCsv, downloadCsv } from '../../utils/csv.js';
+import { BrandLoader, SectionCard as Section, Pager, AppSearchBar, AppButton } from '../../components/shared/index.js';
+import { IconDownload } from '../../components/ui/Icons.jsx';
 import {
-    CrmEmptyState,
-    CrmErrorBanner,
-    CrmExpandableRow,
-    CrmMetricGrid,
-    CrmProfileAction,
-    CrmRangeControls,
-    CrmRows,
-    CrmStatPills,
-    SectionHeader,
-    firstOfMonthYMD,
-    fmtN,
-    formatDate,
-    todayYMD,
+    CrmToolbar, CrmErrorBanner, CrmEmptyState,
+    RsoCell, SoftChip,
+    firstOfMonthYMD, todayYMD,
+    fmtN, formatDate,
 } from './components/CrmShared.jsx';
+import '../../styles/crm-pages.css';
 
 const PER_PAGE = 50;
 
@@ -41,10 +46,10 @@ export default function CrmNonConversion() {
     const [q, setQ] = useState(searchParams.get('q') || '');
     const [qDebounced, setQDebounced] = useState(q.trim());
     const [page, setPage] = useState(Number(searchParams.get('page')) || 1);
+    const [perPage, setPerPage] = useState(PER_PAGE);
     const [data, setData] = useState(null);
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState(null);
-    const [openRows, setOpenRows] = useState({});
 
     useEffect(() => {
         const id = setTimeout(() => setQDebounced(q.trim()), 300);
@@ -53,7 +58,7 @@ export default function CrmNonConversion() {
 
     useEffect(() => {
         setPage(1);
-    }, [from, to, qDebounced]);
+    }, [from, to, qDebounced, perPage]);
 
     useEffect(() => {
         const sp = new URLSearchParams(searchParams);
@@ -71,11 +76,7 @@ export default function CrmNonConversion() {
         setErr(null);
         try {
             const d = await crmApi.nonConversion({
-                from,
-                to,
-                page,
-                perPage: PER_PAGE,
-                q: qDebounced,
+                from, to, page, perPage, q: qDebounced,
             });
             setData(d);
         } catch (e) {
@@ -90,11 +91,12 @@ export default function CrmNonConversion() {
     useEffect(() => {
         load();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [from, to, page, qDebounced]);
+    }, [from, to, page, qDebounced, perPage]);
 
     const rows = data?.rows || [];
     const total = Number(data?.total) || 0;
-    const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
+    const effPerPage = Number(data?.perPage) || perPage;
+    const totalPages = Math.max(1, Math.ceil(total / effPerPage));
 
     const exportCsv = () => {
         if (!rows.length) return;
@@ -112,104 +114,109 @@ export default function CrmNonConversion() {
         toast.success(`${rows.length} rows downloaded.`);
     };
 
+    /* unique_customer_id carries a slash ("25/2215") — the splat route
+       wants it RAW, so no encodeURIComponent here. */
+    const openCustomer = (row) => navigate(`/crm/customer/${row.unique_customer_id}`);
+
     return (
-        <div className="page sales-page crm-non-conversion-page">
-            <CrmRangeControls
-                from={from}
-                to={to}
-                onFromChange={setFrom}
-                onToChange={setTo}
-                onRefresh={load}
-                busy={busy}
-            >
-                <AppButton
-                    variant="secondary"
-                    size="sm"
-                    onClick={exportCsv}
-                    disabled={!rows.length}
-                    icon={<IconDownload size={13} />}
-                >
-                    Export CSV
-                </AppButton>
-            </CrmRangeControls>
+        <div className="page crx crm-non-conversion-page">
+
+            <CrmToolbar
+                from={from} to={to} onFrom={setFrom} onTo={setTo}
+                onRefresh={load} busy={busy}
+                ariaLabel="Walk-in window"
+                end={
+                    <AppButton
+                        variant="secondary"
+                        size="sm"
+                        onClick={exportCsv}
+                        disabled={!rows.length}
+                        icon={<IconDownload size={13} />}
+                    >
+                        Export CSV
+                    </AppButton>
+                }
+            />
 
             {err && <CrmErrorBanner message={err} onRetry={load} />}
 
-            <SectionHeader accent="var(--accent)">Cold Lead List</SectionHeader>
-            <section className="report-controls is-sticky">
-                <div className="sales-toolbar-search">
-                    <AppInput
-                        placeholder="Search name, mobile, or customer ID..."
-                        value={q}
-                        onChange={setQ}
-                        prefix={<IconSearch size={14} />}
-                        aria-label="Search non-conversion customers"
-                    />
-                </div>
-            </section>
-
-            <CrmStatPills
-                items={[
-                    busy ? 'Loading...' : `${fmtN(total)} non-converters`,
-                    qDebounced ? `Matching "${qDebounced}"` : '',
-                    `Page ${fmtN(page)} of ${fmtN(totalPages)}`,
-                ]}
-            />
-
-            <AsyncContentRegion
-                busy={busy}
-                ready={!!data}
-                minHeight={520}
-                skeleton={<CardGridSkeleton cards={8} />}
+            {/* ONE Brand loader until data EXISTS. */}
+            {!data ? (
+                !err && <BrandLoader label="Loading cold leads…" className="sov-pageloader" />
+            ) : (
+            <Section
+                id="crx-coldleads"
+                title="Cold Leads"
+                sub={`${fmtN(total)} non-converters${qDebounced ? ` · matching “${qDebounced}”` : ''}`}
+                right={
+                    <div className="crx-tools">
+                        <AppSearchBar
+                            value={q}
+                            onChange={setQ}
+                            placeholder="Search name, mobile or customer ID…"
+                            ariaLabel="Search non-conversion customers"
+                        />
+                        <select
+                            className="sov-date"
+                            value={perPage}
+                            onChange={(e) => setPerPage(Number(e.target.value))}
+                            aria-label="Rows per page"
+                        >
+                            {[25, 50, 100].map((n) => <option key={n} value={n}>{n} / page</option>)}
+                        </select>
+                        <Pager page={page} pages={totalPages} busy={busy} onPage={setPage} />
+                    </div>
+                }
             >
-                {data && (
-                    <>
-                        <CrmRows>
-                            {rows.map((row) => (
-                                <CrmExpandableRow
-                                    key={row.unique_customer_id}
-                                    id={`crm-non-conversion-${row.unique_customer_id}`}
-                                    badge={row.branch_code || '-'}
-                                    title={row.customer_name || 'Customer'}
-                                    subtitle={`ID ${row.customer_id || '-'} | ${row.mobile || '-'} | RSO ${row.rso_name || '-'}`}
-                                    value={`${fmtN(row.days_since_walkin)}d`}
-                                    valueSub="Since walk-in"
-                                    isOpen={!!openRows[row.unique_customer_id]}
-                                    onToggle={() => setOpenRows((s) => ({
-                                        ...s,
-                                        [row.unique_customer_id]: !s[row.unique_customer_id],
-                                    }))}
-                                >
-                                    <CrmMetricGrid
-                                        items={[
-                                            { label: 'Customer ID', value: row.customer_id || '-' },
-                                            { label: 'Mobile', value: row.mobile || '-' },
-                                            { label: 'Email', value: row.email || '-' },
-                                            { label: 'Branch', value: row.branch_code || '-' },
-                                            { label: 'RSO', value: row.rso_name || '-' },
-                                            { label: 'Walked-in', value: formatDate(row.created_date) },
-                                            { label: 'Days since', value: `${fmtN(row.days_since_walkin)}d`, tone: 'var(--ruby)' },
-                                        ]}
-                                    />
-                                    <CrmProfileAction onClick={() => navigate(`/crm/customer/${row.unique_customer_id}`)} />
-                                </CrmExpandableRow>
-                            ))}
-                            {!rows.length && <CrmEmptyState>No non-converters in this window.</CrmEmptyState>}
-                        </CrmRows>
+                <div className={`sov-table sov-table--coldleads ${busy ? 'is-busy' : ''}`} role="table" aria-label="Non-converted customers">
+                    <div className="sov-tr sov-tr--head" role="row">
+                        <span role="columnheader">Customer</span>
+                        <span role="columnheader">Mobile</span>
+                        <span role="columnheader" className="hide-md">Email</span>
+                        <span role="columnheader" className="hide-sm">Branch</span>
+                        <span role="columnheader" className="hide-sm">RSO</span>
+                        <span role="columnheader" className="hide-md">Walked-in</span>
+                        <span role="columnheader" className="num">Days</span>
+                    </div>
 
-                        {total > 0 && (
-                            <AppPagination
-                                currentPage={page}
-                                totalPages={totalPages}
-                                totalItems={total}
-                                pageSize={PER_PAGE}
-                                onPageChange={setPage}
-                                showRowsPerPage={false}
-                            />
-                        )}
-                    </>
+                    {rows.map((row) => (
+                        <button
+                            type="button"
+                            key={row.unique_customer_id}
+                            className="sov-tr sov-tr--click"
+                            role="row"
+                            onClick={() => openCustomer(row)}
+                            title={`Open customer ${row.customer_id || ''} profile`}
+                        >
+                            <span className="sov-entity" role="cell">
+                                <SoftChip>{row.customer_id || '—'}</SoftChip>
+                                <span className="sov-entity__name">{row.customer_name || 'Customer'}</span>
+                            </span>
+                            <span className="crx-plain" role="cell">{row.mobile || '—'}</span>
+                            <span className="hide-md" role="cell">
+                                <span className="sov-entity__name" title={row.email || ''}>{row.email || '—'}</span>
+                            </span>
+                            <span className="hide-sm" role="cell">
+                                <span className="sov-code">{row.branch_code || '—'}</span>
+                            </span>
+                            <span className="hide-sm" role="cell">
+                                <RsoCell raw={row.rso_name} />
+                            </span>
+                            <span className="crx-plain hide-md" role="cell">{formatDate(row.created_date)}</span>
+                            <span className="num strong crx-neg" role="cell">{fmtN(row.days_since_walkin)}d</span>
+                        </button>
+                    ))}
+
+                    {!rows.length && <CrmEmptyState>No non-converters in this window.</CrmEmptyState>}
+                </div>
+
+                {total > 0 && (
+                    <div className="crx-pagerwrap">
+                        <Pager page={page} pages={totalPages} busy={busy} onPage={setPage} />
+                    </div>
                 )}
-            </AsyncContentRegion>
+            </Section>
+            )}
         </div>
     );
 }

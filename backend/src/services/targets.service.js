@@ -657,7 +657,7 @@ const ensureIncentive = async () => {
 /** Load raw incentive rows for a scheme id. */
 const loadIncentiveFor = async (schemeId) => {
     const [slabs, bonuses, gates, settings, special] = await Promise.all([
-        pool.query(`SELECT head_slug, tier, threshold_pct, rate, rate_type FROM targets.incentive_slabs WHERE scheme_id=$1 ORDER BY head_slug, tier`, [schemeId]),
+        pool.query(`SELECT head_slug, tier, threshold_pct, rate, rate_type FROM targets.incentive_slabs WHERE scheme_id=$1 AND staff_class='rso' ORDER BY head_slug, tier`, [schemeId]),
         pool.query(`SELECT head_slug, main_category, tag_threshold, bonus_pct, min_tier FROM targets.incentive_tag_bonuses WHERE scheme_id=$1 ORDER BY head_slug`, [schemeId]),
         pool.query(`SELECT head_slug, gate_metric, gate_category, threshold_pct, slabs_down FROM targets.incentive_gates WHERE scheme_id=$1 ORDER BY head_slug`, [schemeId]),
         pool.query(`SELECT kitty_basis, kitty_from_instalment, premature_on_net, kitty_negative_deduct_pct FROM targets.incentive_settings WHERE scheme_id=$1`, [schemeId]),
@@ -724,7 +724,7 @@ export const saveIncentiveConfig = async ({ month, payload = {}, user }) => {
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
-        await client.query(`DELETE FROM targets.incentive_slabs        WHERE scheme_id=$1`, [scheme.id]);
+        await client.query(`DELETE FROM targets.incentive_slabs        WHERE scheme_id=$1 AND staff_class='rso'`, [scheme.id]);
         await client.query(`DELETE FROM targets.incentive_tag_bonuses  WHERE scheme_id=$1`, [scheme.id]);
         await client.query(`DELETE FROM targets.incentive_gates        WHERE scheme_id=$1`, [scheme.id]);
         await client.query(`DELETE FROM targets.incentive_special_tags WHERE scheme_id=$1`, [scheme.id]);
@@ -734,8 +734,8 @@ export const saveIncentiveConfig = async ({ month, payload = {}, user }) => {
             for (const r of (rows || [])) {
                 if (r == null || r.threshold_pct === '' || r.threshold_pct == null || r.rate === '' || r.rate == null) continue;
                 await client.query(
-                    `INSERT INTO targets.incentive_slabs (scheme_id, head_slug, tier, threshold_pct, rate, rate_type)
-                     VALUES ($1,$2,$3,$4,$5,$6)`,
+                    `INSERT INTO targets.incentive_slabs (scheme_id, head_slug, staff_class, tier, threshold_pct, rate, rate_type)
+                     VALUES ($1,$2,'rso',$3,$4,$5,$6)`,
                     [scheme.id, head, tier++, Number(r.threshold_pct), Number(r.rate), r.rate_type === 'flat' ? 'flat' : 'pct']);
             }
         }
@@ -778,6 +778,102 @@ export const saveIncentiveConfig = async ({ month, payload = {}, user }) => {
         client.release();
     }
     return getIncentiveConfig({ month });
+};
+
+/* ═══════════════════════════════════════════════════════════════════════
+   STAFF (Showroom Manager / Floor Manager / Other Staff) incentive config.
+   Store-level heads — Sale / Diamond / Antique / Kitty — each a slab ladder
+   editable PER MONTH (owner: "har mahine change hota hai"). Stored in
+   targets.incentive_slabs with staff_class. Threshold meaning per head:
+     · sale    → store sale achievement %  (rate = flat ₹)
+     · diamond → diamond as % of total sale (rate = flat ₹ OR % of diamond value)
+     · antique → antique as % of total sale (rate = flat ₹ OR % of antique value)
+     · kitty   → kitty achievement %        (rate = flat ₹ OR % of collection)
+   Defaults below = owner's spec (2026-06-13), pre-filled so a fresh month
+   opens ready to review + Save. Gate (store sale < 80% → one slab down on
+   diamond & antique) is applied at compute time. See /docs/scoring.md §5b.
+   ─────────────────────────────────────────────────────────────────── */
+export const STAFF_CLASSES = ['store_manager', 'floor_manager', 'other_staff'];
+export const STAFF_HEADS   = ['sale', 'diamond', 'antique', 'kitty'];
+
+const sl = (threshold_pct, rate, rate_type) => ({ threshold_pct, rate, rate_type });
+const STAFF_INCENTIVE_DEFAULTS = {
+    store_manager: {
+        sale:    [sl(80, 2000, 'flat'), sl(100, 4000, 'flat'), sl(125, 6000, 'flat')],
+        diamond: [sl(9, 0.025, 'pct'), sl(10, 0.05, 'pct'), sl(11, 0.10, 'pct'), sl(12.5, 0.20, 'pct')],
+        antique: [sl(27, 0.015, 'pct'), sl(28.5, 0.025, 'pct'), sl(30, 0.05, 'pct'), sl(33, 0.10, 'pct')],
+        kitty:   [sl(80, 0.25, 'pct'), sl(100, 0.50, 'pct'), sl(125, 0.75, 'pct'), sl(150, 1.00, 'pct')],
+    },
+    floor_manager: {   // diamond/antique = ½ of store manager; sale/kitty = 1.5× of other staff
+        sale:    [sl(80, 1500, 'flat'), sl(100, 3000, 'flat'), sl(125, 4500, 'flat')],
+        diamond: [sl(9, 0.0125, 'pct'), sl(10, 0.025, 'pct'), sl(11, 0.05, 'pct'), sl(12.5, 0.10, 'pct')],
+        antique: [sl(27, 0.0075, 'pct'), sl(28.5, 0.0125, 'pct'), sl(30, 0.025, 'pct'), sl(33, 0.05, 'pct')],
+        kitty:   [sl(80, 1500, 'flat'), sl(100, 3000, 'flat'), sl(125, 4500, 'flat'), sl(150, 5250, 'flat')],
+    },
+    other_staff: {     // "Other than Sale Staff" base flat amounts
+        sale:    [sl(80, 1000, 'flat'), sl(100, 2000, 'flat'), sl(125, 3000, 'flat')],
+        diamond: [sl(9, 1000, 'flat'), sl(10, 2000, 'flat'), sl(12.5, 3000, 'flat')],
+        antique: [sl(27, 700, 'flat'), sl(28.5, 1000, 'flat'), sl(30, 2000, 'flat')],
+        kitty:   [sl(80, 1000, 'flat'), sl(100, 2000, 'flat'), sl(125, 3000, 'flat'), sl(150, 3500, 'flat')],
+    },
+};
+
+const loadStaffSlabs = async (schemeId, staffClass) => {
+    const { rows } = await pool.query(
+        `SELECT head_slug, threshold_pct, rate, rate_type FROM targets.incentive_slabs
+          WHERE scheme_id=$1 AND staff_class=$2 ORDER BY head_slug, tier`, [schemeId, staffClass]);
+    const byHead = {};
+    for (const s of rows) (byHead[s.head_slug] ||= []).push({ threshold_pct: Number(s.threshold_pct), rate: Number(s.rate), rate_type: s.rate_type });
+    return { hasRows: rows.length > 0, slabs: byHead };
+};
+
+/** Staff incentive config for a month + class. Fallback: saved → last month →
+ *  default (owner spec). Only super_admin/admin reach this (route-guarded). */
+export const getStaffIncentiveConfig = async ({ month, staffClass }) => {
+    if (!STAFF_CLASSES.includes(staffClass)) throw Object.assign(new Error('Invalid staff class.'), { status: 400 });
+    await ensureIncentive();
+    const scheme = await getScheme(month);
+    const shape = (slabs, source) => ({
+        scheme: scheme || null, locked: scheme?.status === 'locked', staff_class: staffClass, source,
+        slabs: STAFF_HEADS.reduce((a, h) => { a[h] = (slabs[h] || []).map((r) => ({ ...r })); return a; }, {}),
+    });
+    if (scheme) {
+        const raw = await loadStaffSlabs(scheme.id, staffClass);
+        if (raw.hasRows) return shape(raw.slabs, 'saved');
+    }
+    const prev = await getScheme(prevMonthKey(month));
+    if (prev) {
+        const raw = await loadStaffSlabs(prev.id, staffClass);
+        if (raw.hasRows) return shape(raw.slabs, 'last_month');
+    }
+    return shape(JSON.parse(JSON.stringify(STAFF_INCENTIVE_DEFAULTS[staffClass])), 'default');
+};
+
+/** Replace one class's slab ladders for a month (admin). Creates the scheme if
+ *  absent; admins may amend a locked scheme (assertEditable). */
+export const saveStaffIncentiveConfig = async ({ month, staffClass, payload = {}, user }) => {
+    if (!STAFF_CLASSES.includes(staffClass)) throw Object.assign(new Error('Invalid staff class.'), { status: 400 });
+    await ensureIncentive();
+    const scheme = await ensureScheme(month, user);
+    assertEditable(scheme, user);
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        await client.query(`DELETE FROM targets.incentive_slabs WHERE scheme_id=$1 AND staff_class=$2`, [scheme.id, staffClass]);
+        for (const head of STAFF_HEADS) {
+            let tier = 1;
+            for (const r of (payload.slabs?.[head] || [])) {
+                if (r == null || r.threshold_pct === '' || r.threshold_pct == null || r.rate === '' || r.rate == null) continue;
+                await client.query(
+                    `INSERT INTO targets.incentive_slabs (scheme_id, head_slug, staff_class, tier, threshold_pct, rate, rate_type)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+                    [scheme.id, head, staffClass, tier++, Number(r.threshold_pct), Number(r.rate), r.rate_type === 'flat' ? 'flat' : 'pct']);
+            }
+        }
+        await client.query('COMMIT');
+    } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+    finally { client.release(); }
+    return getStaffIncentiveConfig({ month, staffClass });
 };
 
 /* CSV template for special-tag upload (Main Category, Tag ID, Rate, Type). */

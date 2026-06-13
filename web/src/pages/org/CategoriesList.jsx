@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { orgApi } from '../../api/org.js';
@@ -9,13 +10,14 @@ import {
     AppButton,
     AppDropdown,
     AppInput,
-    AppPagination,
+    BrandLoader,
     EntityActiveFilters,
-    EntityCard,
     EntityEmptyState,
     EntityFilterPopover,
-    EntitySkeletonList,
     EntityToolbar,
+    Pager,
+    SectionCard,
+    AppSearchBar,
 } from '../../components/shared/index.js';
 import {
     IconPlus, IconUpload, IconDownload, IconCheck, IconX,
@@ -23,6 +25,9 @@ import {
 } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { fullN } from '../../utils/numberFormat.js';
+
+import '../../styles/org-pages.css';
 
 const PER_PAGE = 20;
 
@@ -33,17 +38,103 @@ const MAIN_OPTIONS = [
     { value: 'others',             label: 'Others'            },
 ];
 
-const MAIN_SHORT = {
-    'gold-plain': 'Gold',
-    'diamond-jewellery': 'Diamond',
-    pjws: 'PJWS',
-    others: 'Other',
-};
+/* Canonical main-category slugs map straight onto the .orgx-chip
+ * palette (same colors as the Sales category-mix bars). */
+const MAIN_TONES = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
 
 const EMPTY = { main_category: 'gold-plain', category_name: '' };
 
 const mainLabel = (value) => MAIN_OPTIONS.find((option) => option.value === value)?.label || value;
-const mainShort = (value) => MAIN_SHORT[value] || mainLabel(value);
+const mainTone = (value) => (MAIN_TONES.includes(value) ? value : 'others');
+
+const MainChip = ({ value }) => (
+    <span className={`orgx-chip orgx-chip--${mainTone(value)}`}>
+        <span className="orgx-chip__dot" aria-hidden />
+        {mainLabel(value)}
+    </span>
+);
+
+/* ─── Single category row (grid table) with expandable detail ───────── */
+
+const CategoryRow = ({ row, isOpen, onToggle, onEdit, onDelete }) => {
+    const detailId = `cat-${row.id}-detail`;
+    return (
+        <div className={`orgx-rg${isOpen ? ' is-open' : ''}`}>
+            <div
+                className="orgx-gr orgx-gr--row"
+                role="row"
+                tabIndex={0}
+                aria-expanded={isOpen}
+                aria-controls={detailId}
+                onClick={onToggle}
+                onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); }
+                }}
+            >
+                <span role="cell" className="orgx-cellmain">
+                    <strong title={row.category_name}>{row.category_name || '—'}</strong>
+                </span>
+                <span role="cell"><MainChip value={row.main_category} /></span>
+                <span role="cell" className="hide-sm">
+                    <span className={`orgx-state ${row.is_active ? 'orgx-state--on' : 'orgx-state--off'}`}>
+                        <span className="orgx-state__dot" aria-hidden />
+                        {row.is_active ? 'Active' : 'Inactive'}
+                    </span>
+                </span>
+                <span role="cell" className="orgx-acts" onClick={(e) => e.stopPropagation()}>
+                    <button
+                        type="button"
+                        className="orgx-act"
+                        title="Edit category"
+                        aria-label={`Edit ${row.category_name}`}
+                        onClick={() => onEdit(row)}
+                    >
+                        <IconEdit size={13} />
+                    </button>
+                    <button
+                        type="button"
+                        className="orgx-act orgx-act--danger"
+                        title="Delete category"
+                        aria-label={`Delete ${row.category_name}`}
+                        onClick={() => onDelete(row)}
+                    >
+                        <IconTrash size={13} />
+                    </button>
+                </span>
+            </div>
+            <AnimatePresence initial={false}>
+                {isOpen && (
+                    <motion.div
+                        key="xp"
+                        id={detailId}
+                        className="orgx-xp"
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
+                    >
+                        <div className="orgx-xp__inner">
+                            <dl className="orgx-xp__grid">
+                                <div>
+                                    <dt>Main category</dt>
+                                    <dd><MainChip value={row.main_category} /></dd>
+                                </div>
+                                <div>
+                                    <dt>Status</dt>
+                                    <dd>{row.is_active ? 'Active' : 'Inactive'}</dd>
+                                </div>
+                                <div>
+                                    <dt>Record ID</dt>
+                                    <dd>{row.id ? `#${row.id}` : '—'}</dd>
+                                </div>
+                            </dl>
+                        </div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+        </div>
+    );
+};
 
 const validate = (category) => {
     const errors = {};
@@ -68,7 +159,9 @@ export const CategoriesList = () => {
     });
 
     const [data, setData]       = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } });
-    const [busy, setBusy]       = useState(false);
+    /* busy starts TRUE: the load effect fires on mount, and a false first
+       paint flashes the empty state before the Brand loader appears. */
+    const [busy, setBusy]       = useState(true);
     const [loadError, setLoadError] = useState('');
     const [q, setQ]             = useState('');
     const [main, setMain]       = useState([]);
@@ -226,14 +319,14 @@ export const CategoriesList = () => {
     }];
 
     return (
-        <div className="page">
+        <div className="page orgx">
             <EntityToolbar
                 search={(
-                    <AppInput
-                        placeholder="Search category name or main bucket..."
+                    <AppSearchBar
+                        placeholder="Search category name or main bucket…"
                         value={q}
                         onChange={(value) => { setPage(1); setQ(value); }}
-                        prefix={<IconSearch size={14} />}
+                        width="100%"
                     />
                 )}
                 actions={(
@@ -274,8 +367,32 @@ export const CategoriesList = () => {
 
             <EntityActiveFilters groups={filterGroups} />
 
-            <div className="entity-list-wrap">
-                {showSkeleton && <EntitySkeletonList count={6} />}
+            <SectionCard
+                id="orgx-cats-list"
+                title="Categories"
+                sub={showSkeleton ? 'loading…' : `${fullN(data.pagination.total)} categories`}
+                right={(
+                    <div className="orgx-cardtools">
+                        <select
+                            className="orgx-pp"
+                            value={perPage}
+                            onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
+                            aria-label="Rows per page"
+                        >
+                            {[20, 50, 100].map((n) => (
+                                <option key={n} value={n}>{n} / page</option>
+                            ))}
+                        </select>
+                        <Pager
+                            page={data.pagination.page}
+                            pages={data.pagination.pages}
+                            busy={busy}
+                            onPage={setPage}
+                        />
+                    </div>
+                )}
+            >
+                {showSkeleton && <BrandLoader label="Loading categories…" className="orgx-loader" />}
                 {showError && (
                     <EntityEmptyState
                         title="Could not load categories"
@@ -312,75 +429,30 @@ export const CategoriesList = () => {
                 )}
                 {rows.length > 0 && (
                     <div
-                        className={`entity-list${busy ? ' is-busy' : ''}`}
-                        role="list"
+                        className={`orgx-list orgx-list--cats${busy ? ' is-busy' : ''}`}
+                        role="table"
+                        aria-label="Categories"
                         aria-busy={busy || undefined}
                     >
+                        <div className="orgx-gr orgx-gr--head" role="row">
+                            <span role="columnheader">Category</span>
+                            <span role="columnheader">Main category</span>
+                            <span role="columnheader" className="hide-sm">Status</span>
+                            <span role="columnheader" className="col-end">Actions</span>
+                        </div>
                         {rows.map((row) => (
-                            <EntityCard
+                            <CategoryRow
                                 key={row.id}
-                                id={row.id}
+                                row={row}
                                 isOpen={openIds.has(row.id)}
                                 onToggle={() => toggleOpen(row.id)}
-                                eyebrow={mainShort(row.main_category)}
-                                title={row.category_name}
-                                subtitle={mainLabel(row.main_category)}
-                                tone={row.main_category}
-                                status={(
-                                    <span className={`pill ${row.is_active ? 'pill-success' : 'pill-muted'}`}>
-                                        {row.is_active ? 'Active' : 'Inactive'}
-                                    </span>
-                                )}
-                                details={[
-                                    {
-                                        label: 'Main category',
-                                        value: <span className="pill pill-mid">{mainLabel(row.main_category)}</span>,
-                                    },
-                                    {
-                                        label: 'Status',
-                                        value: <span className={`pill ${row.is_active ? 'pill-success' : 'pill-muted'}`}>{row.is_active ? 'Active' : 'Inactive'}</span>,
-                                    },
-                                    {
-                                        label: 'Record ID',
-                                        value: row.id ? `#${row.id}` : '-',
-                                    },
-                                ]}
-                                actions={(
-                                    <>
-                                        <AppButton
-                                            variant="secondary"
-                                            size="sm"
-                                            icon={<IconEdit size={13} />}
-                                            onClick={() => openEdit(row)}
-                                        >
-                                            Edit
-                                        </AppButton>
-                                        <AppButton
-                                            variant="secondary"
-                                            size="sm"
-                                            icon={<IconTrash size={13} />}
-                                            onClick={() => setConfirm({ open: true, row })}
-                                            className="is-danger-subtle"
-                                        >
-                                            Delete
-                                        </AppButton>
-                                    </>
-                                )}
+                                onEdit={openEdit}
+                                onDelete={(r) => setConfirm({ open: true, row: r })}
                             />
                         ))}
                     </div>
                 )}
-                {rows.length > 0 && data.pagination.total > 0 && (
-                    <AppPagination
-                        currentPage={data.pagination.page}
-                        totalPages={data.pagination.pages}
-                        totalItems={data.pagination.total}
-                        pageSize={data.pagination.perPage}
-                        onPageChange={setPage}
-                        onPageSizeChange={(value) => { setPage(1); setPerPage(value); }}
-                    />
-                )}
-            </div>
+            </SectionCard>
 
             <FormDrawer
                 open={drawer.open}

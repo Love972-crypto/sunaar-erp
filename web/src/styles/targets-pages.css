@@ -1,0 +1,799 @@
+/* ============================================================
+   TARGET VS ACHIEVEMENT pages — Anvatrix language (.tgx scope).
+
+   targets.css (the legacy .tva-* vocabulary) is used ONLY by the
+   six /targets pages, so this file restyles that vocabulary under
+   the .tgx page scope instead of forking markup. Shared chrome
+   (SectionCard, Pager, KpiCard, chips, date inputs) comes from
+   components/shared/* and styles/sales-overview.css (.sov-*,
+   loaded app-wide). Every selector here sits under .tgx so the
+   overrides cannot leak outside the targets group.
+
+   Signature of this group: ACHIEVEMENT BARS — health-gradient
+   fills (<60% rose, 60–90% amber, ≥90% emerald) on a quiet track.
+   ============================================================ */
+
+/* ---------- Page rhythm ---------- */
+
+.tgx {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(12px, 1.6vw, 18px);
+    font-family: var(--font);
+    color: #3c4357;
+}
+
+.tgx > * { min-width: 0; }
+
+/* legacy stacking margins are replaced by the flex gap above */
+.tgx .tva-toolbar,
+.tgx .tva-card,
+.tgx .tva-kpis { margin-bottom: 0; }
+
+.tgx .tgx-loader { padding: 48px 0; }
+
+/* ---------- Toolbar — one slim white row (sov-toolbar family) ---------- */
+
+.tgx .tva-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px 12px;
+    padding: 10px 14px;
+    background: #ffffff;
+    border: 1px solid rgba(18, 28, 60, 0.07);
+    border-radius: 14px;
+    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+}
+
+/* status chip: Draft (amber) / Locked (emerald) */
+.tgx .tva-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border: 0;
+    border-radius: 999px;
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+}
+
+.tgx .tva-status--draft  { background: rgba(245, 158, 11, 0.13); color: #b45309; }
+.tgx .tva-status--locked { background: rgba(16, 185, 129, 0.13); color: #047857; }
+
+/* ---------- Buttons (scoped restyle of shared AppButton) ---------- */
+
+.tgx .app-button {
+    border-radius: 10px;
+    font-family: var(--font);
+    letter-spacing: 0.04em;
+}
+
+.tgx .app-button--primary {
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    border-color: transparent;
+    color: #ffffff;
+    box-shadow: 0 4px 12px -4px rgba(99, 102, 241, 0.55);
+}
+
+.tgx .app-button--primary:not(:disabled):hover {
+    background: linear-gradient(135deg, #4338ca, #6d28d9);
+    border-color: transparent;
+    box-shadow: 0 6px 16px -6px rgba(99, 102, 241, 0.65);
+}
+
+.tgx .app-button--secondary {
+    background: #ffffff;
+    border-color: rgba(18, 28, 60, 0.12);
+    color: #3c4357;
+}
+
+.tgx .app-button--secondary:not(:disabled):hover {
+    background: rgba(99, 102, 241, 0.08);
+    border-color: rgba(99, 102, 241, 0.35);
+    color: #4f46e5;
+}
+
+.tgx .app-button--ghost { color: #3c4357; }
+
+.tgx .app-button--ghost:not(:disabled):hover {
+    background: rgba(99, 102, 241, 0.08);
+    border-color: rgba(99, 102, 241, 0.25);
+    color: #4f46e5;
+}
+
+/* destructive actions (Clear all) — rose */
+.tgx .app-button.tgx-btn-danger { color: #e11d48; }
+
+.tgx .app-button.tgx-btn-danger:not(:disabled):hover {
+    background: rgba(225, 29, 72, 0.08);
+    border-color: rgba(225, 29, 72, 0.30);
+    color: #be123c;
+}
+
+/* link-buttons inside cards (+ add / Show / ✕) */
+.tgx .tva-linkbtn {
+    border-radius: 6px;
+    color: #4f46e5;
+    font-family: var(--font);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    letter-spacing: 0.04em;
+}
+
+.tgx .tva-linkbtn:hover { color: #4338ca; background: rgba(99, 102, 241, 0.08); }
+.tgx .tva-linkbtn--danger { color: #e11d48; }
+.tgx .tva-linkbtn--danger:hover { color: #be123c; background: rgba(225, 29, 72, 0.08); }
+
+/* ---------- Inputs — auth.css pattern, compact editor grade ---------- */
+
+.tgx .tva-input {
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid rgba(18, 28, 60, 0.12);
+    border-radius: 12px;
+    background: #fbfcfe;
+    font-family: var(--font);
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    color: #101426;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.tgx .tva-input:hover:not(:disabled):not(:focus) { border-color: rgba(18, 28, 60, 0.22); }
+
+.tgx .tva-input:focus {
+    background: #ffffff;
+    border-color: #6366f1;
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
+    outline: none;
+}
+
+.tgx .tva-input:disabled {
+    background: rgba(18, 28, 60, 0.035);
+    border-color: rgba(18, 28, 60, 0.08);
+    color: #7a8398;
+}
+
+.tgx .tva-input::placeholder { color: #9aa3b5; font-weight: 300; }
+
+/* table-inline numbers: right-aligned, tabular */
+.tgx input.tva-input[type="number"] {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.tgx select.tva-input { padding-right: 26px; }
+
+/* search boxes */
+.tgx .tva-search,
+.tgx .tva-card__head .tva-search {
+    flex: 0 1 auto;
+    width: clamp(150px, 22vw, 230px);
+    max-width: 100%;
+    text-align: left;
+    font-weight: 400;
+    font-size: var(--fs-xs);
+}
+
+/* ---------- Header tools / tab chips / pager row ---------- */
+
+.tgx .tgx-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.tgx .tgx-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 2px 0 12px;
+}
+
+.tgx .tgx-pgr {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    padding-top: 12px;
+}
+
+/* ── RSO leaderboard (Achievement page) — top & bottom by sale % ── */
+.tgx .tgx-leader-cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 10px 22px;
+}
+.tgx .tgx-leader-cap {
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    padding: 2px 0 8px;
+}
+.tgx .tgx-leader-cap--top    { color: #047857; }
+.tgx .tgx-leader-cap--bottom { color: #be123c; }
+.tgx .tgx-leader-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 7px 8px;
+    border-radius: 9px;
+}
+.tgx .tgx-leader-rank { flex: 0 0 18px; }
+.tgx .tgx-leader-row .tgx-code--emp { flex: 0 0 auto; }   /* chip sizes to its code, never overlaps */
+.tgx .tgx-leader-name { flex: 1 1 auto; }                 /* takes the slack; truncates only if needed */
+.tgx .tgx-leader-amt {
+    flex: 0 0 auto;
+    margin-left: auto;                                    /* ₹ + pill hug the right edge */
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.tgx .tgx-leader-row .tva-pill { flex: 0 0 auto; }
+.tgx .tgx-leader-row:nth-child(even) { background: rgba(99, 102, 241, 0.035); }
+.tgx .tgx-leader-rank {
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: #9aa3b5;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+.tgx .tgx-leader-name {
+    min-width: 0;
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    color: #1b2030;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.tgx .tgx-leader-name em { color: #8a93a8; font-style: normal; font-weight: 400; }
+.tgx .tgx-leader-bar { min-width: 0; }
+
+@media (max-width: 374px) {
+    .tgx .tgx-leader-row { gap: 6px; padding: 7px 4px; }
+    .tgx .tgx-leader-rank { flex-basis: 14px; }
+}
+
+/* ── Incentive breakdown — share bars (by head / by showroom) ── */
+.tgx .tgx-bd-cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 18px 30px;
+}
+.tgx .tgx-bd-col { min-width: 0; }
+/* Icon-prefixed SectionCard title + single-column bar list (separate cards) */
+.tgx .tgx-sc-ttl { display: inline-flex; align-items: center; gap: 7px; }
+.tgx .tgx-sc-ttl svg { color: #6b7280; flex: 0 0 auto; }
+.tgx .tgx-bd-list { width: 100%; }   /* full card width — no dead space on the right */
+
+/* Expandable showroom row — collapsed = share bar, expanded = head split */
+.tgx .tgx-shroom { border-bottom: 1px solid rgba(18, 28, 60, 0.05); }
+.tgx .tgx-shroom:last-child { border-bottom: 0; }
+.tgx .tgx-shroom__head {
+    display: grid;
+    grid-template-columns: minmax(86px, 132px) minmax(40px, 1fr) auto 42px 20px;
+    align-items: center;
+    gap: 10px 12px;
+    width: 100%;
+    border: 0;
+    background: none;
+    cursor: pointer;
+    padding: 9px 6px;
+    text-align: left;
+    font: inherit;
+    color: inherit;
+    border-radius: 9px;
+    transition: background 0.14s ease;
+}
+.tgx .tgx-shroom__head:hover,
+.tgx .tgx-shroom.is-open > .tgx-shroom__head { background: rgba(99, 102, 241, 0.05); }
+.tgx .tgx-shroom__chev { display: inline-flex; justify-content: flex-end; color: #9aa3b5; }
+.tgx .tgx-shroom__body { overflow: hidden; }
+.tgx .tgx-shroom__heads {
+    display: grid;
+    gap: 1px;
+    margin: 2px 0 10px 16px;
+    padding: 6px 0 4px 18px;
+    border-left: 2px solid rgba(99, 102, 241, 0.16);
+}
+@media (max-width: 374px) {
+    .tgx .tgx-shroom__head { grid-template-columns: minmax(60px, 1fr) auto 36px 18px; gap: 7px; }
+    .tgx .tgx-shroom__head .tgx-bd-track { display: none; }
+    .tgx .tgx-shroom__heads { margin-left: 6px; padding-left: 12px; }
+}
+.tgx .tgx-bd-cap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #8a93a8;
+    padding: 0 2px 9px;
+    border-bottom: 1px solid rgba(18, 28, 60, 0.06);
+    margin-bottom: 4px;
+}
+.tgx .tgx-bd-cap svg { color: #a6adbd; flex: 0 0 auto; }
+.tgx .tgx-bd-row {
+    display: grid;
+    grid-template-columns: minmax(86px, 132px) minmax(40px, 1fr) auto 42px;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 2px;
+}
+.tgx .tgx-bd-label {
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    color: #1b2030;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.tgx .tgx-bd-track {
+    height: 8px;
+    border-radius: 5px;
+    background: rgba(18, 28, 60, 0.07);
+    overflow: hidden;
+    min-width: 0;
+}
+.tgx .tgx-bd-fill { display: block; height: 100%; border-radius: 5px; }
+.tgx .tgx-bd-val {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.tgx .tgx-bd-pct {
+    font-size: var(--fs-xs);
+    color: #7a8398;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+.tgx .tgx-bd-meta {
+    grid-column: 2 / -1;
+    font-size: var(--fs-2xs);
+    color: #9aa3b5;
+    white-space: nowrap;
+    margin-top: -3px;
+}
+.tgx .tgx-bd-pager {
+    display: flex;
+    justify-content: center;
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(18, 28, 60, 0.06);
+}
+@media (max-width: 374px) {
+    .tgx .tgx-bd-cols { grid-template-columns: 1fr; gap: 16px; }
+    .tgx .tgx-bd-row { grid-template-columns: minmax(72px, 1fr) auto 38px; gap: 8px; }
+    .tgx .tgx-bd-track { display: none; }
+    .tgx .tgx-bd-meta { grid-column: 1 / -1; margin-top: 0; }
+}
+
+.tgx .tgx-rows {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #8a93a8;
+}
+
+.tgx .tgx-rows select {
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid rgba(18, 28, 60, 0.12);
+    border-radius: 9px;
+    background: #fbfcfe;
+    font-family: var(--font);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    color: #101426;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tgx .tgx-rows select:focus {
+    border-color: #6366f1;
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
+}
+
+/* ---------- KPI cards (shared KpiCard) — achievement bar in the foot ---------- */
+
+.tgx .kpi__sub { display: block; width: 100%; }
+
+.tgx .tgx-kpi-sub { display: block; }
+
+.tgx .tgx-kpi-sub > span:first-child {
+    display: block;
+    margin-bottom: 7px;
+    font-variant-numeric: tabular-nums;
+}
+
+.tgx .tgx-kpi-of {
+    font-size: 0.55em;
+    font-weight: 600;
+    color: #9aa3b5;
+}
+
+/* ---------- ACHIEVEMENT BARS — the group signature ---------- */
+
+.tgx .tgx-bar {
+    display: block;
+    width: 100%;
+    height: 7px;
+    border-radius: 5px;
+    background: rgba(18, 28, 60, 0.06);
+    overflow: hidden;
+}
+
+.tgx .tgx-bar__fill {
+    display: block;
+    height: 100%;
+    border-radius: 5px;
+    transition: width 0.4s ease;
+}
+
+.tgx .tgx-bar__fill--good { background: linear-gradient(90deg, #10b981, #34d399); }
+.tgx .tgx-bar__fill--mid  { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+.tgx .tgx-bar__fill--bad  { background: linear-gradient(90deg, #f43f5e, #fb7185); }
+.tgx .tgx-bar__fill--na   { background: rgba(18, 28, 60, 0.12); }
+
+/* achieved vs target value pairs */
+.tgx .tgx-ach { color: #101426; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tgx .tgx-tgt { color: #7a8398; font-variant-numeric: tabular-nums; }
+
+/* ---------- Code chips (RSO emp code / showroom code) ---------- */
+
+.tgx .tgx-code {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: fit-content;
+    min-width: 40px;
+    max-width: 100%;
+    padding: 3px 8px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #ffffff;
+    font-family: var(--font);
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.tgx .tgx-code--emp { background: linear-gradient(135deg, #0ea5e9, #6366f1); }
+
+/* ---------- Expandable row lists (perf rows + editors) ---------- */
+
+.tgx .tva-rso-list { gap: 0; }
+
+.tgx .tva-rso-card {
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    overflow: hidden;
+}
+
+/* zebra + hover, no divider lines */
+.tgx .tva-rso-list > .tva-rso-card:nth-child(even):not(.is-open) {
+    background: rgba(99, 102, 241, 0.035);
+}
+
+.tgx .tva-rso-card.is-open {
+    background: #ffffff;
+    box-shadow:
+        0 0 0 1px rgba(99, 102, 241, 0.30),
+        0 10px 24px -16px rgba(49, 64, 150, 0.35);
+}
+
+.tgx .tva-perf-head,
+.tgx .tva-rso-head,
+.tgx .tva-store-head {
+    font-family: var(--font);
+    border-radius: 10px;
+    padding: 9px 12px;
+}
+
+.tgx .tva-perf-head:hover,
+.tgx .tva-rso-head:hover,
+.tgx .tva-store-head:hover { background: rgba(99, 102, 241, 0.09); }
+
+.tgx .tva-perf-name,
+.tgx .tva-rso-name {
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    color: #101426;
+}
+
+/* current-branch pill on RSO rows — soft indigo */
+.tgx .tva-perf-branch,
+.tgx .tva-rso-branch {
+    border: 0;
+    padding: 2px 8px;
+    border-radius: 7px;
+    background: rgba(99, 102, 241, 0.10);
+    color: #4f46e5;
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    line-height: 1.6;
+}
+
+.tgx .tva-perf-metric__val,
+.tgx .tva-rso-sum {
+    font-size: var(--fs-xs);
+    color: #7a8398;
+    font-variant-numeric: tabular-nums;
+}
+
+.tgx .tva-rso-chev { color: #9aa3b5; }
+.tgx .tva-perf-bar { min-width: 6rem; }
+
+/* expanded body — tinted wash, no divider line */
+.tgx .tva-rso-body {
+    border-top: 0;
+    background: rgba(99, 102, 241, 0.04);
+}
+
+/* ---------- Pills / tags / tier badges ---------- */
+
+.tgx .tva-pill {
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.tgx .tva-pill--good { background: rgba(16, 185, 129, 0.13); color: #047857; }
+.tgx .tva-pill--mid  { background: rgba(245, 158, 11, 0.14); color: #b45309; }
+.tgx .tva-pill--bad  { background: rgba(244, 63, 94, 0.12);  color: #be123c; }
+.tgx .tva-pill--na   { background: rgba(18, 28, 60, 0.05);   color: #9aa3b5; }
+
+.tgx .tva-tag {
+    border: 0;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: rgba(99, 102, 241, 0.10);
+    color: #4f46e5;
+    font-size: var(--fs-2xs);
+}
+
+.tgx .tva-tierbadge {
+    border-color: rgba(18, 28, 60, 0.10);
+    background: #ffffff;
+    color: #7a8398;
+    font-size: var(--fs-2xs);
+    font-variant-numeric: tabular-nums;
+}
+
+.tgx .tva-tierbadge.is-met {
+    background: rgba(16, 185, 129, 0.10);
+    border-color: rgba(16, 185, 129, 0.35);
+    color: #047857;
+}
+
+.tgx .tva-tierbadge.is-active { border-color: #6366f1; color: #4f46e5; }
+
+.tgx .tva-chip {
+    background: rgba(99, 102, 241, 0.10);
+    color: #4f46e5;
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+}
+
+.tgx .tva-chip strong {
+    color: #101426;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Mini head panels (expanded dashboards / payout) ---------- */
+
+.tgx .tva-mini {
+    background: #ffffff;
+    border: 1px solid rgba(18, 28, 60, 0.07);
+    border-radius: 12px;
+    padding: 11px 12px;
+    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+}
+
+.tgx .tva-mini__label {
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    color: #8a93a8;
+}
+
+.tgx .tva-mini__sub {
+    font-size: var(--fs-xs);
+    color: #7a8398;
+    font-variant-numeric: tabular-nums;
+}
+
+.tgx .tva-mini .tgx-bar { margin-top: 8px; }
+
+/* ---------- Editor boxes (head boxes, field grids, tier rows) ---------- */
+
+.tgx .tva-head-box {
+    background: #fbfcfe;
+    border: 1px solid rgba(18, 28, 60, 0.08);
+    border-radius: 12px;
+    padding: 12px;
+}
+
+.tgx .tva-head-box__title {
+    border-bottom: 0;
+    padding-bottom: 0;
+    margin-bottom: 9px;
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: #8a93a8;
+}
+
+.tgx .tva-field__label {
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: #8a93a8;
+}
+
+.tgx .tva-resolved {
+    color: #7a8398;
+    font-size: var(--fs-xs);
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Plain cards / notes / alerts ---------- */
+
+.tgx .tva-card {
+    background: #ffffff;
+    border: 1px solid rgba(18, 28, 60, 0.07);
+    border-radius: 16px;
+    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04), 0 10px 28px -20px rgba(18, 28, 60, 0.14);
+    padding: clamp(12px, 1.8vw, 18px);
+}
+
+.tgx .tva-card__title {
+    font-size: var(--fs-md);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: #101426;
+}
+
+.tgx .tva-card__hint { font-size: var(--fs-xs); color: #7a8398; }
+
+.tgx .tva-note {
+    border: 1px solid rgba(18, 28, 60, 0.08);
+    border-radius: 14px;
+    background: #ffffff;
+    color: #3c4357;
+    font-size: var(--fs-sm);
+    padding: 12px 16px;
+    margin-bottom: 0;
+}
+
+.tgx .tva-note--info {
+    border-color: rgba(14, 165, 233, 0.30);
+    background: rgba(14, 165, 233, 0.06);
+    color: #0c4a6e;
+}
+
+.tgx .tva-card.tva-alert {
+    border-color: rgba(245, 158, 11, 0.35);
+    background: rgba(245, 158, 11, 0.07);
+    box-shadow: none;
+}
+
+.tgx .tva-card.tva-alert--info {
+    border-color: rgba(14, 165, 233, 0.30);
+    background: rgba(14, 165, 233, 0.06);
+}
+
+.tgx .tva-empty {
+    padding: 28px 12px;
+    color: #7a8398;
+    font-size: var(--fs-sm);
+}
+
+.tgx .tva-empty a { color: #4f46e5; font-weight: 500; }
+
+/* ---------- Tables — grid-feel rows, zebra, no divider lines ---------- */
+
+.tgx .tva-table {
+    border-collapse: separate;
+    border-spacing: 0;
+    font-family: var(--font);
+    font-size: var(--fs-sm);
+}
+
+.tgx .tva-table th,
+.tgx .tva-table td {
+    border-bottom: 0;
+    padding: 8px 10px;
+    color: #3c4357;
+}
+
+.tgx .tva-table td { font-variant-numeric: tabular-nums; }
+
+.tgx .tva-table thead th {
+    border-bottom: 0;
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: #8a93a8;
+}
+
+.tgx .tva-table tbody tr:nth-child(even) td { background: rgba(99, 102, 241, 0.035); }
+.tgx .tva-table tbody tr:hover td { background: rgba(99, 102, 241, 0.09); }
+.tgx .tva-table tbody tr td:first-child { border-radius: 8px 0 0 8px; }
+.tgx .tva-table tbody tr td:last-child  { border-radius: 0 8px 8px 0; }
+
+.tgx .tva-table tfoot td {
+    border-top: 0;
+    font-weight: 600;
+    color: #101426;
+}
+
+/* zebra needs full-row tint → drop the sticky white first column */
+.tgx .tva-table th:first-child,
+.tgx .tva-table td:first-child {
+    position: static;
+    background: transparent;
+}
+
+/* tables sitting on tinted alert cards: neutral zebra, not indigo */
+.tgx .tva-alert .tva-table tbody tr:nth-child(even) td { background: rgba(255, 255, 255, 0.45); }
+.tgx .tva-alert .tva-table tbody tr:hover td { background: rgba(255, 255, 255, 0.75); }
+
+/* ---------- Payout page (no bar column in its perf head) ---------- */
+
+.tgx--payout .tva-perf-head {
+    grid-template-columns: 4.5rem minmax(8rem, 1fr) auto 1.25rem;
+}
+
+/* ---------- Responsive column collapse (1100 / 760) ---------- */
+
+@media (max-width: 1100px) {
+    .tgx .tva-perf-head { grid-template-columns: 4rem minmax(7rem, 1fr) auto 1.25rem; }
+    .tgx .tva-perf-bar { display: none; }
+}
+
+@media (max-width: 760px) {
+    .tgx .tva-perf-head { grid-template-columns: 3.4rem 1fr auto 1.25rem; }
+    .tgx--payout .tva-perf-head { grid-template-columns: 3.4rem 1fr auto 1.25rem; }
+    .tgx .tva-perf-metric__val { display: none; }
+    .tgx .tva-perf-branch { display: none; }
+
+    .tgx .tva-rso-head { grid-template-columns: 3.4rem 1fr 1.25rem; }
+    .tgx .tva-store-head { grid-template-columns: 3.4rem 1fr 1.25rem; }
+    .tgx .tva-rso-branch,
+    .tgx .tva-rso-sum { display: none; }
+
+    .tgx .tva-search,
+    .tgx .tva-card__head .tva-search { width: 100%; flex: 1 1 100%; }
+
+    .tgx .tgx-pgr { justify-content: center; }
+}

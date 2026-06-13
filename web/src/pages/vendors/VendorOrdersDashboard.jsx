@@ -2,9 +2,11 @@
    Vendor Orders Dashboard — order analytics for both manager and vendor
    modes (detected via useAuth().user.role === 'vendor').
 
-   Shows: status KPIs, daily trend with status breakdown, top vendors /
-   categories / branches, top products by frequency, and CSV downloads
-   of the raw orders list + the current summary.
+   .vnx redesign: slim toolbar (vendor picker · rolling-window picker ·
+   date range · refresh · CSV) → clickable KpiCard status row → collapsible
+   SectionCards (daily activity, top vendors, categories, branches, top
+   products as a sov-style grid table). ALL data wiring, CSV builders and
+   role gates are unchanged.
 
    Date filter accepts an explicit range (from/to) OR a rolling preset
    (last 7 / 30 / 90 / 180 / 365 days). Range wins when both are set.
@@ -18,7 +20,9 @@ import toast from 'react-hot-toast';
 import { vendorOrderApi } from '../../api/vendorOrder.api.js';
 import { vendorApi } from '../../api/vendor.api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { AppButton, AppDropdown } from '../../components/shared/index.js';
+import {
+    AppButton, AppDropdown, BrandLoader, KpiCard, SectionCard,
+} from '../../components/shared/index.js';
 import {
     IconBox, IconCheck, IconClock, IconDownload, IconLayers,
     IconRefresh, IconSend, IconShield, IconX,
@@ -28,21 +32,23 @@ import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
 import { compactN, fullN } from '../../utils/numberFormat.js';
 
-/* Status tile config — each entry drives a unified `kpi-card`. Accent
-   colour comes from tokens; icon is from the shared icon set. */
+import '../../styles/vendors-pages.css';
+
+/* Status tile config — each entry drives a clickable shared KpiCard.
+   Accents follow the locked order-state tones: draft slate(violet),
+   sent amber, confirmed indigo, completed emerald, rejected rose,
+   cancelled slate(teal). */
 const STATUS_TILES = [
-    { key: 'draft_cart',          label: 'Draft Carts',     tone: 'slate',  Icon: IconBox,     accent: null                    },
-    { key: 'sent_to_vendor',      label: 'Sent · Pending',  tone: 'amber',  Icon: IconSend,    accent: 'var(--gold)'           },
-    { key: 'confirmed_by_vendor', label: 'Confirmed',       tone: 'blue',   Icon: IconCheck,   accent: 'var(--color-info)'     },
-    { key: 'completed',           label: 'Completed',       tone: 'green',  Icon: IconLayers,  accent: 'var(--success)'        },
-    { key: 'rejected_by_vendor',  label: 'Rejected',        tone: 'rose',   Icon: IconShield,  accent: 'var(--danger)'         },
-    { key: 'cancelled_by_manager',label: 'Cancelled',       tone: 'slate',  Icon: IconClock,   accent: null                    },
+    { key: 'draft_cart',           label: 'Draft Carts',    accent: 'violet',  Icon: IconBox,    hint: 'Being built — not sent yet' },
+    { key: 'sent_to_vendor',       label: 'Sent · Pending', accent: 'amber',   Icon: IconSend,   hint: 'Waiting on vendor action' },
+    { key: 'confirmed_by_vendor',  label: 'Confirmed',      accent: 'indigo',  Icon: IconCheck,  hint: 'Vendor in production' },
+    { key: 'completed',            label: 'Completed',      accent: 'emerald', Icon: IconLayers, hint: 'Fulfilled and closed' },
+    { key: 'rejected_by_vendor',   label: 'Rejected',       accent: 'rose',    Icon: IconShield, hint: 'Declined — reason on file' },
+    { key: 'cancelled_by_manager', label: 'Cancelled',      accent: 'teal',    Icon: IconClock,  hint: 'Withdrawn by manager' },
 ];
 
 /* Vendor side never sees draft_cart (those exist only on the manager
-   side until "sent") or cancelled_by_manager from another angle. We
-   still surface them in the tile grid but skip drafts because vendor
-   has nothing to do with them. */
+   side until "sent"). */
 const VENDOR_STATUS_TILES = STATUS_TILES.filter((t) => t.key !== 'draft_cart');
 
 const WINDOW_PRESETS = [
@@ -78,7 +84,7 @@ export const VendorOrdersDashboard = () => {
     usePageHeaderSet({
         label: isVendor ? 'Vendor Portal' : 'Vendors',
         title: 'Orders Dashboard',
-        tag: '',
+        tag: 'Order pipeline, daily activity and top products for any window.',
     });
 
     const [data, setData] = useState(null);
@@ -201,11 +207,12 @@ export const VendorOrdersDashboard = () => {
     const ordersListPath = isVendor ? '/vendor/orders' : '/vendors/orders';
 
     return (
-        <div className="page">
-            <div className="vod-toolbar">
-                <div className="vod-toolbar__filters">
+        <div className="page vnx">
+            {/* ── Toolbar — one slim row: filters · dates · refresh · CSV ── */}
+            <div className="vnx-toolbar" role="group" aria-label="Analytics filters">
+                <div className="vnx-toolbar__group">
                     {!isVendor && (
-                        <div style={{ minWidth: 200 }}>
+                        <div style={{ minWidth: 190 }}>
                             <AppDropdown
                                 value={vendorF}
                                 onChange={setVendorF}
@@ -216,7 +223,7 @@ export const VendorOrdersDashboard = () => {
                             />
                         </div>
                     )}
-                    <div style={{ minWidth: 160 }}>
+                    <div style={{ minWidth: 150 }}>
                         <AppDropdown
                             value={days}
                             onChange={onPickPreset}
@@ -224,190 +231,208 @@ export const VendorOrdersDashboard = () => {
                             allowClear={false}
                         />
                     </div>
-                    <div className="vod-daterange" role="group" aria-label="Date range">
+                    <div className="vnx-toolbar__group" role="group" aria-label="Date range">
                         <input type="date" value={dateFrom} onChange={(e) => onDateFrom(e.target.value)}
-                               aria-label="From date" className="vod-date" />
-                        <span className="vod-daterange__sep">→</span>
+                               aria-label="From date" className="vnx-date" />
+                        <span className="vnx-toolbar__arrow" aria-hidden>→</span>
                         <input type="date" value={dateTo} onChange={(e) => onDateTo(e.target.value)}
-                               aria-label="To date" className="vod-date" />
+                               aria-label="To date" className="vnx-date" />
                         {(dateFrom || dateTo) && (
-                            <button type="button" onClick={clearRange} className="vod-daterange__clear"
+                            <button type="button" onClick={clearRange} className="vnx-iconbtn"
                                     aria-label="Clear date range" title="Clear range">
-                                <IconX size={11} />
+                                <IconX size={12} />
                             </button>
                         )}
                     </div>
-                    <AppButton variant="ghost" size="sm" icon={<IconRefresh size={13} />}
-                               loading={busy} onClick={load}>
-                        Refresh
-                    </AppButton>
                 </div>
-                <div className="vod-toolbar__actions">
+                <div className="vnx-toolbar__end">
                     <AppButton variant="secondary" size="sm" icon={<IconDownload size={13} />}
                                onClick={downloadSummaryCsv} disabled={!data}>
-                        Download summary
+                        Summary CSV
                     </AppButton>
-                    <AppButton variant="primary" size="sm" icon={<IconDownload size={13} />}
+                    <AppButton variant="secondary" size="sm" icon={<IconDownload size={13} />}
                                onClick={downloadOrdersCsv}>
-                        Download orders
+                        Orders CSV
                     </AppButton>
+                    <button
+                        type="button"
+                        className={`vnx-iconbtn ${busy ? 'is-busy' : ''}`}
+                        onClick={load}
+                        disabled={busy}
+                        aria-label="Refresh"
+                        title="Refresh"
+                    >
+                        <IconRefresh size={15} />
+                    </button>
                 </div>
             </div>
 
-            <div className="vod-rangeline" aria-live="polite">
-                <span>Showing</span> <strong>{rangeLabel}</strong>
-                {data?.total != null && <span> · {data.total} order{data.total === 1 ? '' : 's'}</span>}
+            {/* ONE Brand loader, gated on data EXISTENCE — the tiles/charts
+               below would otherwise show 0 KPIs and false empty states on
+               the first paint (RULEBOOK §5). */}
+            {!data ? (
+                <BrandLoader label="Loading orders analytics…" className="vnx-pageloader" />
+            ) : (
+            <>
+            <div className="vnx-meta" aria-live="polite">
+                <span>Showing <strong>{rangeLabel}</strong></span>
+                {data?.total != null && (
+                    <span><strong>{fullN(data.total)}</strong> order{data.total === 1 ? '' : 's'} in window</span>
+                )}
             </div>
 
-            {/* Status tiles — unified `kpi-card` pattern. Still clickable
-                for filter navigation; rendered as <button> for a11y. */}
-            <section className="kpi-grid vo-kpi-grid" style={{ marginTop: 12 }}>
+            {/* Status tiles — shared KpiCard, clickable for drill-through. */}
+            <div className="vnx-kpis">
                 {tiles.map((t) => {
                     const v = Number(counts[t.key] || 0);
-                    const Icon = t.Icon;
                     return (
                         <button
                             key={t.key}
                             type="button"
-                            className="kpi-card vo-kpi"
-                            style={t.accent ? { borderTop: `var(--app-border-width) solid ${t.accent}` } : undefined}
+                            className="vnx-kpibtn"
                             onClick={() => navigate(`${ordersListPath}?status=${t.key}`)}
-                            aria-label={`${t.label}: ${v} orders. Click to filter.`}
+                            aria-label={`${t.label}: ${v} orders. Open the filtered orders list.`}
                         >
-                            <div className="label">{t.label}</div>
-                            <div className="value" title={fullN(v)}>{busy ? '–' : compactN(v)}</div>
-                            <p className="hint">Click to filter orders.</p>
-                            {Icon && <span className="sales-kpi-icon" aria-hidden><Icon /></span>}
+                            <KpiCard
+                                accent={t.accent}
+                                icon={<t.Icon size={16} />}
+                                label={t.label}
+                                value={compactN(v)}
+                                title={fullN(v)}
+                                sub={t.hint}
+                            />
                         </button>
                     );
                 })}
-            </section>
-
-            <div className="vod-grid">
-                <DashCard title={`Daily activity · ${rangeLabel}`} span={2}>
-                    <DailyChart rows={data?.daily || []} />
-                </DashCard>
-
-                {!isVendor && (
-                    <DashCard title="Top vendors">
-                        <BarList
-                            rows={(data?.by_vendor || []).map((v) => ({
-                                label: v.vendor_name, value: v.orders, sub: `${v.items} items` }))}
-                            valueLabel="orders"
-                        />
-                    </DashCard>
-                )}
-
-                <DashCard title="By category">
-                    <BarList
-                        rows={(data?.by_category || []).map((c) => ({
-                            label: c.category_display, value: c.pieces || 0, sub: `${c.line_items} line${c.line_items === 1 ? '' : 's'}` }))}
-                        valueLabel="pcs"
-                    />
-                </DashCard>
-
-                {!isVendor && (
-                    <DashCard title="By branch">
-                        <BarList
-                            rows={(data?.by_branch || []).map((b) => ({
-                                label: [b.branch_code, b.branch_name].filter(Boolean).join(' - ') || '(no branch)',
-                                value: b.orders, sub: '' }))}
-                            valueLabel="orders"
-                        />
-                    </DashCard>
-                )}
-
-                <DashCard title="Top products" span={isVendor ? 2 : 2}>
-                    <TopProductsList rows={data?.top_products || []} />
-                </DashCard>
             </div>
+
+            {/* ── Daily activity ── */}
+            <SectionCard
+                id="vnx-daily"
+                title="Daily Activity"
+                sub={`${(data?.daily || []).length} days · created vs completed`}
+            >
+                <DailyChart rows={data?.daily || []} />
+            </SectionCard>
+
+            {/* ── Contribution lists ── */}
+            {!isVendor && (
+                <SectionCard id="vnx-top-vendors" title="Top Vendors" sub="by orders in window">
+                    <BarList
+                        rows={(data?.by_vendor || []).map((v) => ({
+                            label: v.vendor_name, value: v.orders, sub: `${fullN(v.items)} items` }))}
+                        valueLabel="orders"
+                    />
+                </SectionCard>
+            )}
+
+            <SectionCard id="vnx-by-category" title="By Category" sub="pieces ordered per category">
+                <BarList
+                    rows={(data?.by_category || []).map((c) => ({
+                        label: c.category_display, value: c.pieces || 0,
+                        sub: `${fullN(c.line_items)} line${c.line_items === 1 ? '' : 's'}` }))}
+                    valueLabel="pcs"
+                />
+            </SectionCard>
+
+            {!isVendor && (
+                <SectionCard id="vnx-by-branch" title="By Branch" sub="orders raised per showroom">
+                    <BarList
+                        rows={(data?.by_branch || []).map((b) => ({
+                            label: [b.branch_code, b.branch_name].filter(Boolean).join(' - ') || '(no branch)',
+                            value: b.orders, sub: '' }))}
+                        valueLabel="orders"
+                    />
+                </SectionCard>
+            )}
+
+            {/* ── Top products — grid table ── */}
+            <SectionCard
+                id="vnx-top-products"
+                title="Top Products"
+                sub={`${(data?.top_products || []).length} products · by order frequency`}
+            >
+                <TopProductsTable rows={data?.top_products || []} />
+            </SectionCard>
+            </>
+            )}
         </div>
     );
 };
 
 /* ─── Subviews ─────────────────────────────────────────────────────── */
 
-const DashCard = ({ title, children, span = 1 }) => (
-    <section className={`vod-card${span === 2 ? ' vod-card--wide' : ''}`}>
-        <header className="vod-card__head">
-            <h3>{title}</h3>
-        </header>
-        <div className="vod-card__body">{children}</div>
-    </section>
-);
-
 const DailyChart = ({ rows }) => {
-    if (!rows.length) return <EmptyState text="No orders in this window." />;
+    if (!rows.length) return <div className="vnx-empty">No orders in this window.</div>;
     const max = Math.max(1, ...rows.map((r) => r.orders || 0));
     return (
-        <div className="vod-chart">
-            <div className="vod-chart__grid">
+        <div className="vnx-chart">
+            <div className="vnx-chart__grid">
                 {rows.map((d) => {
                     const h = Math.round((d.orders / max) * 100);
                     /* Stacked completed segment grows from the bottom. */
-                    const ch = d.orders ? Math.round(((d.completed || 0) / d.orders) * h) : 0;
+                    const ch = d.orders ? Math.round(((d.completed || 0) / d.orders) * 100) : 0;
                     const title = `${d.day} · ${d.orders} created (sent: ${d.sent || 0}, confirmed: ${d.confirmed || 0}, completed: ${d.completed || 0}${d.dropped ? `, dropped: ${d.dropped}` : ''})`;
                     return (
-                        <div key={d.day} className="vod-chart__col" title={title}>
-                            <div className="vod-chart__bar" style={{ height: `${h}%` }}>
-                                <div className="vod-chart__bar-done" style={{ height: `${ch}%` }} />
+                        <div key={d.day} className="vnx-chart__col" title={title}>
+                            <div className="vnx-chart__bar" style={{ height: `${Math.max(3, h)}%` }}>
+                                <div className="vnx-chart__bar-done" style={{ height: `${ch}%` }} />
                             </div>
                         </div>
                     );
                 })}
             </div>
-            <div className="vod-chart__legend">
-                <span><i className="vod-dot vod-dot--all" />Created</span>
-                <span><i className="vod-dot vod-dot--done" />Completed</span>
+            <div className="vnx-chart__legend">
+                <span><i className="vnx-dot vnx-dot--all" />Created</span>
+                <span><i className="vnx-dot vnx-dot--done" />Completed</span>
             </div>
         </div>
     );
 };
 
 const BarList = ({ rows, valueLabel = '' }) => {
-    if (!rows.length) return <EmptyState text="No data yet." />;
+    if (!rows.length) return <div className="vnx-empty">No data yet.</div>;
     const max = Math.max(1, ...rows.map((r) => r.value || 0));
     return (
-        <ul className="vod-bars">
+        <ul className="vnx-bars">
             {rows.map((r, i) => (
-                <li key={i} className="vod-bar">
-                    <div className="vod-bar__row">
-                        <span className="vod-bar__label" title={r.label}>{r.label}</span>
-                        <span className="vod-bar__value">{r.value}<small> {valueLabel}</small></span>
+                <li key={i}>
+                    <div className="vnx-bar__row">
+                        <span className="vnx-bar__label" title={r.label}>{r.label}</span>
+                        <span className="vnx-bar__value">
+                            {fullN(r.value)}<small> {valueLabel}</small>
+                        </span>
                     </div>
-                    <div className="vod-bar__track">
-                        <div className="vod-bar__fill" style={{ width: `${(r.value / max) * 100}%` }} />
+                    <div className="vnx-bar__track">
+                        <span className="vnx-bar__fill" style={{ width: `${(r.value / max) * 100}%` }} />
                     </div>
-                    {r.sub && <div className="vod-bar__sub">{r.sub}</div>}
+                    {r.sub && <div className="vnx-bar__sub">{r.sub}</div>}
                 </li>
             ))}
         </ul>
     );
 };
 
-const TopProductsList = ({ rows }) => {
-    if (!rows.length) return <EmptyState text="No ordered products yet." />;
+const TopProductsTable = ({ rows }) => {
+    if (!rows.length) return <div className="vnx-empty">No ordered products yet.</div>;
     return (
-        <table className="vod-table">
-            <thead>
-                <tr><th>Product</th><th>Design Code</th><th>Pcs</th><th>Orders</th></tr>
-            </thead>
-            <tbody>
-                {rows.map((r, i) => (
-                    <tr key={i}>
-                        <td>{r.name}</td>
-                        <td>{r.tag}</td>
-                        <td>{r.pcs}</td>
-                        <td>{r.times}</td>
-                    </tr>
-                ))}
-            </tbody>
-        </table>
+        <div className="vnx-table vnx-table--topprod" role="table" aria-label="Top products">
+            <div className="vnx-tr vnx-tr--head" role="row">
+                <span role="columnheader">Product</span>
+                <span role="columnheader">Design code</span>
+                <span role="columnheader" className="num">Pcs</span>
+                <span role="columnheader" className="num">Orders</span>
+            </div>
+            {rows.map((r, i) => (
+                <div key={i} className="vnx-tr" role="row">
+                    <span role="cell" className="vnx-entity__name" title={r.name}>{r.name}</span>
+                    <span role="cell"><span className="vnx-code vnx-code--soft">{r.tag || '—'}</span></span>
+                    <span role="cell" className="num">{fullN(r.pcs)}</span>
+                    <span role="cell" className="num strong">{fullN(r.times)}</span>
+                </div>
+            ))}
+        </div>
     );
 };
-
-const EmptyState = ({ text }) => (
-    <div className="vod-empty">{text}</div>
-);
 
 export default VendorOrdersDashboard;

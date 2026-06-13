@@ -1,0 +1,26 @@
+/* ───────────────────────────────────────────────────────────────────────
+   Google Reviews routes — mounted at /api/google-reviews.
+   Authenticated; non-admins are branch-scoped server-side.
+
+   Read access: super_admin / admin / branch_manager / manager. Google
+   reviews are a showroom-management view (rating trends, reply coverage),
+   not a counter-RSO task — plain 'user' is left out. Owner can widen this.
+   ─────────────────────────────────────────────────────────────────── */
+
+import { Router } from 'express';
+import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
+import * as ctrl from '../controllers/googleReviews.controller.js';
+
+const router = Router();
+router.use(requireAuth);
+
+const allowRead = requireRole('super_admin', 'admin', 'branch_manager', 'manager');
+// Same role gate; the once-per-review rule for managers is enforced in the service.
+const allowEdit = requireRole('super_admin', 'admin', 'branch_manager', 'manager');
+
+router.get('/overview',     allowRead, ctrl.getOverview);
+router.get('/rso-options',  allowEdit, ctrl.getRsoOptions);
+router.patch('/:id/rso',    allowEdit, ctrl.assignRso);
+router.get('/',             allowRead, ctrl.getList);
+
+export default router;

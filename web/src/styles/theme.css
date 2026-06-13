@@ -1,10 +1,13 @@
-@font-face {
-    font-family: Oswald;
-    src: url('/fonts/oswald/Oswald-VariableFont_wght.ttf') format('truetype');
-    font-weight: 200 700;
-    font-style: normal;
-    font-display: swap;
-}
+/* OSWALD — THE app font (owner-supplied files, D:\Oswald.zip 2026-06-12).
+   STATIC weights, one real file per weight: variable-font weight synthesis
+   rendered inconsistently in places, which read as "a different font".
+   Never substitute, never add another family. */
+@font-face { font-family: Oswald; src: url('/fonts/oswald/static/Oswald-ExtraLight.ttf') format('truetype'); font-weight: 200; font-style: normal; font-display: swap; }
+@font-face { font-family: Oswald; src: url('/fonts/oswald/static/Oswald-Light.ttf')      format('truetype'); font-weight: 300; font-style: normal; font-display: swap; }
+@font-face { font-family: Oswald; src: url('/fonts/oswald/static/Oswald-Regular.ttf')    format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: Oswald; src: url('/fonts/oswald/static/Oswald-Medium.ttf')     format('truetype'); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: Oswald; src: url('/fonts/oswald/static/Oswald-SemiBold.ttf')   format('truetype'); font-weight: 600; font-style: normal; font-display: swap; }
+@font-face { font-family: Oswald; src: url('/fonts/oswald/static/Oswald-Bold.ttf')       format('truetype'); font-weight: 700; font-style: normal; font-display: swap; }
 
 :root {
     color-scheme: light;
@@ -98,12 +101,19 @@
     --color-warning-soft: var(--color-amber-50);
     --color-danger: var(--color-red-600);
     --color-danger-soft: var(--color-red-50);
-    --color-focus: #2d66c3;
-    --color-focus-ring: rgba(45, 102, 195, 0.22);
+    --color-focus: #6366f1;
+    --color-focus-ring: rgba(99, 102, 241, 0.18);
 
-    /* Typography */
+    /* App-wide accent — was UNDEFINED for months: SalesTrendLineChart and
+       other SVGs stroke with var(--accent) and silently fell back. One
+       indigo accent everywhere (Anvatrix language). */
+    --accent: #4f46e5;
+    --accent-soft: rgba(99, 102, 241, 0.12);
+
+    /* Typography — Oswald is THE app font (owner mandate; never substitute
+       system fonts). Variable axis 200–700 is loaded via @font-face above. */
     --font-brand: Oswald, "Segoe UI", system-ui, sans-serif;
-    --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-sans: Oswald, "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
     --font-display: var(--font-sans);
     --font-heading: var(--font-sans);
     --font-condensed: var(--font-brand);
@@ -111,11 +121,24 @@
     --font: var(--font-sans);
 
     --font-weight-regular: 400;
-    --font-weight-body: 450;
-    --font-weight-label: 600;
-    --font-weight-control: 650;
-    --font-weight-heading: 700;
-    --font-weight-display: 760;
+    --font-weight-body: 400;
+    --font-weight-label: 500;
+    --font-weight-control: 600;
+    --font-weight-heading: 600;
+    --font-weight-display: 700;
+
+    /* Fluid type scale — text itself is responsive (360px → 1440px).
+       Use these instead of fixed px font sizes in all new/redesigned UI. */
+    --fs-2xs:  clamp(0.625rem, 0.585rem + 0.18vw, 0.6875rem);  /* 10 → 11 */
+    --fs-xs:   clamp(0.6875rem, 0.64rem + 0.21vw, 0.75rem);    /* 11 → 12 */
+    --fs-sm:   clamp(0.75rem, 0.69rem + 0.26vw, 0.84375rem);   /* 12 → 13.5 */
+    --fs-base: clamp(0.8125rem, 0.75rem + 0.28vw, 0.90625rem); /* 13 → 14.5 */
+    --fs-md:   clamp(0.875rem, 0.8rem + 0.33vw, 1rem);         /* 14 → 16 */
+    --fs-lg:   clamp(1rem, 0.91rem + 0.42vw, 1.15625rem);      /* 16 → 18.5 */
+    --fs-xl:   clamp(1.125rem, 1rem + 0.56vw, 1.34375rem);     /* 18 → 21.5 */
+    --fs-2xl:  clamp(1.3125rem, 1.14rem + 0.78vw, 1.625rem);   /* 21 → 26 */
+    --fs-3xl:  clamp(1.5625rem, 1.31rem + 1.11vw, 2rem);       /* 25 → 32 */
+    --fs-4xl:  clamp(1.875rem, 1.54rem + 1.5vw, 2.5rem);       /* 30 → 40 */
     --line-height-tight: 1.08;
     --line-height-title: 1.16;
     --line-height-body: 1.5;

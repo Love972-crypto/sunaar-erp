@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { targetsApi, downloadBlob } from '../../api/targets.js';
-import { PageContainer, AppButton, AppPagination } from '../../components/shared/index.js';
+import { PageContainer, AppButton, SectionCard, Pager, BrandLoader } from '../../components/shared/index.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { IconChevR, IconChevD } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
@@ -12,6 +12,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { compactRs, prettyMonth } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import '../../styles/targets.css';
+import '../../styles/targets-pages.css';
 
 const ADMIN_ROLES = ['super_admin', 'admin'];
 /* × (salary-multiple) heads + a ₹ Collection head. antique = PJWS. */
@@ -28,6 +29,12 @@ const prevMonth = (yyyyMM) => {
     const [y, m] = yyyyMM.split('-').map(Number);
     const d = m === 1 ? { y: y - 1, m: 12 } : { y, m: m - 1 };
     return `${d.y}-${String(d.m).padStart(2, '0')}`;
+};
+/* DB numerics arrive as "9.0000" strings — show clean numbers in inputs. */
+const numClean = (v) => {
+    if (v == null || v === '') return '';
+    const n = Number(v);
+    return Number.isFinite(n) ? String(n) : String(v);
 };
 
 export default function SetRsoTargets() {
@@ -78,10 +85,10 @@ export default function SetRsoTargets() {
             setRows((grid.rows || []).map((r) => ({
                 emp_code: r.emp_code, rso_key: r.rso_key, user_exists: r.user_exists,
                 rso_name: r.rso_name, branch_code: r.branch_code,
-                salary: r.salary ?? '',
-                sale: r.heads?.sale?.multiple ?? '', diamond: r.heads?.diamond?.multiple ?? '',
-                antique: r.heads?.antique?.multiple ?? '', kitty: r.heads?.kitty?.multiple ?? '',
-                collection: r.heads?.collection?.param ?? '',
+                salary: numClean(r.salary),
+                sale: numClean(r.heads?.sale?.multiple), diamond: numClean(r.heads?.diamond?.multiple),
+                antique: numClean(r.heads?.antique?.multiple), kitty: numClean(r.heads?.kitty?.multiple),
+                collection: numClean(r.heads?.collection?.param),
             })));
             setMissing(Array.isArray(miss) ? miss : []);
         } catch (e) { toast.error(getApiErrorMessage(e)); }
@@ -167,9 +174,9 @@ export default function SetRsoTargets() {
     const totalPages = Math.max(1, Math.ceil(total / perPage));
 
     return (
-        <PageContainer>
+        <PageContainer className="tgx">
             <div className="tva-toolbar">
-                <input type="month" className="tva-input" style={{ width: 'auto' }}
+                <input type="month" className="sov-date"
                     value={month} onChange={(e) => { setPage(1); setParams({ month: e.target.value }); }} aria-label="Select month" />
                 {scheme && <span className={`tva-status tva-status--${scheme.status}`}>{scheme.status === 'locked' ? 'Locked' : 'Draft'} · {prettyMonth(month)}</span>}
                 <span className="tva-toolbar__spacer" />
@@ -183,7 +190,7 @@ export default function SetRsoTargets() {
                 <div className="tva-card tva-alert">
                     <div className="tva-card__head" style={{ marginBottom: showMissing ? 'var(--space-3)' : 0 }}>
                         <h2 className="tva-card__title" style={{ color: 'var(--color-amber-600)' }}>
-                            ⚠️ {missing.length} RSO{missing.length === 1 ? '' : 's'} in sales without an emp code
+                            {missing.length} RSO{missing.length === 1 ? '' : 's'} in sales without an emp code
                         </h2>
                         <button type="button" className="tva-linkbtn" onClick={() => setShowMissing((v) => !v)}>{showMissing ? 'Hide' : 'Show'}</button>
                     </div>
@@ -206,8 +213,8 @@ export default function SetRsoTargets() {
                     <div className="tva-card__head" style={{ marginBottom: showUntargeted ? 'var(--space-3)' : 0 }}>
                         <h2 className="tva-card__title" style={{ color: 'var(--color-blue-600)' }}>
                             {untargeted.rows.length > 0
-                                ? `ℹ️ ${untargeted.rows.length} RSO${untargeted.rows.length === 1 ? '' : 's'} with sales/kitty this month but no target set`
-                                : `ℹ️ ${untargeted.inactive.length} RSO${untargeted.inactive.length === 1 ? '' : 's'} dismissed (no target)`}
+                                ? `${untargeted.rows.length} RSO${untargeted.rows.length === 1 ? '' : 's'} with sales/kitty this month but no target set`
+                                : `${untargeted.inactive.length} RSO${untargeted.inactive.length === 1 ? '' : 's'} dismissed (no target)`}
                         </h2>
                         <button type="button" className="tva-linkbtn" onClick={() => setShowUntargeted((v) => !v)}>{showUntargeted ? 'Hide' : 'Show'}</button>
                     </div>
@@ -261,32 +268,34 @@ export default function SetRsoTargets() {
             )}
 
             {scheme?.status === 'locked' && (
-                <div className="tva-card" style={{ padding: 'var(--space-3) var(--space-5)' }}>
+                <div className="tva-note">
                     This month is <strong>locked</strong>. {isAdmin ? 'You can still amend targets as an admin.' : 'Ask an admin to unlock to edit.'}
                 </div>
             )}
 
-            <section className="tva-card">
-                <div className="tva-card__head">
-                    <h2 className="tva-card__title">RSO targets</h2>
-                    <div className="tva-card__actions">
-                        <input type="search" className="tva-input" placeholder="Search name / emp code…"
-                            value={q} onChange={(e) => setQ(e.target.value)} style={{ width: '13rem', textAlign: 'left' }} />
+            <SectionCard
+                id="tgx-rso-targets"
+                title="RSO targets"
+                sub={loading ? 'loading…' : `${total} RSOs · ${prettyMonth(month)}`}
+                right={
+                    <div className="tgx-tools">
+                        <input type="search" className="tva-input tva-search" placeholder="Search name / emp code…"
+                            value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search RSO" />
                         <AppButton variant="ghost" size="sm" onClick={downloadTemplate}>Excel template</AppButton>
                         <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={onImportFile} />
                         {!editing && canEdit && <AppButton variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>}
                         {editing && (
                             <>
-                                {isAdmin && <AppButton variant="ghost" size="sm" onClick={() => setConfirmClear(true)}>Clear all</AppButton>}
+                                {isAdmin && <AppButton variant="ghost" size="sm" className="tgx-btn-danger" onClick={() => setConfirmClear(true)}>Clear all</AppButton>}
                                 <AppButton variant="ghost" size="sm" loading={importing} onClick={() => fileRef.current?.click()} disabled={importing}>Import Excel</AppButton>
                                 <AppButton variant="ghost" size="sm" onClick={() => { setEditing(false); load(); }}>Cancel</AppButton>
                                 <AppButton variant="primary" size="sm" loading={saving} onClick={saveRso}>Save this page</AppButton>
                             </>
                         )}
                     </div>
-                </div>
-
-                {loading ? <div className="tva-empty">Loading…</div>
+                }
+            >
+                {loading ? <BrandLoader label="Loading RSO targets…" className="tgx-loader" />
                 : rows.length === 0 ? (
                     dq ? (
                         <div className="tva-empty">No RSO matches “{dq}”.</div>
@@ -309,7 +318,7 @@ export default function SetRsoTargets() {
                                 return (
                                     <div className={`tva-rso-card ${open ? 'is-open' : ''}`} key={r.rso_key || `na-${idx}`}>
                                         <button type="button" className="tva-rso-head" onClick={() => toggle(r.rso_key)} aria-expanded={open}>
-                                            <span className="tva-rso-emp">{r.emp_code}</span>
+                                            <span className="tva-rso-emp tgx-code tgx-code--emp">{r.emp_code}</span>
                                             <span className="tva-rso-name">
                                                 <span className="tva-rso-name__text">{r.rso_name || '—'}</span>
                                                 {!r.user_exists && <span className="tva-pill tva-pill--mid tva-rso-name__flag">user not added</span>}
@@ -363,19 +372,22 @@ export default function SetRsoTargets() {
                             })}
                         </div>
 
-                        <AppPagination
-                            currentPage={page} totalPages={totalPages} totalItems={total} pageSize={perPage}
-                            onPageChange={(p) => setPage(p)}
-                            onPageSizeChange={(n) => { setPerPage(n); setPage(1); }}
-                            pageSizeOptions={[25, 50, 100]}
-                        />
+                        <div className="tgx-pgr">
+                            <Pager page={page} pages={totalPages} onPage={(p) => setPage(p)} />
+                            <label className="tgx-rows">
+                                Rows
+                                <select value={perPage} onChange={(e) => { setPerPage(Number(e.target.value)); setPage(1); }}>
+                                    {[25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
+                                </select>
+                            </label>
+                        </div>
                         <p className="tva-card__hint" style={{ marginTop: 'var(--space-3)' }}>
                             Row pe tap karke target set karo. Branch user record se aati hai; calculation emp code se chalti hai.
                             Page change se pehle <strong>Save this page</strong> daba dena.
                         </p>
                     </>
                 )}
-            </section>
+            </SectionCard>
 
             <ConfirmDialog
                 open={confirmClear}

@@ -1,55 +1,66 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 
-import Login           from './pages/Login.jsx';
-import ForgotPassword  from './pages/ForgotPassword.jsx';
-import Dashboard       from './pages/Dashboard.jsx';
-import Reports         from './pages/Reports.jsx';
-import Unauthorized    from './pages/Unauthorized.jsx';
+/* Login stays static — the entry point must render instantly.
+   Every other page is lazy: faster boot (code-splitting) and the shared
+   BrandLoader shows while a page chunk loads (route switches). */
+import Login from './pages/Login.jsx';
 
-import StockDashboard      from './pages/stock/StockDashboard.jsx';
-import StockCategory       from './pages/stock/StockCategory.jsx';
-import StockNorms          from './pages/stock/StockNorms.jsx';
-import StockCategoryNorms  from './pages/stock/StockCategoryNorms.jsx';
-import DailyLedgerDashboard from './pages/stock/DailyLedgerDashboard.jsx';
+const ForgotPassword  = lazy(() => import('./pages/ForgotPassword.jsx'));
+const Dashboard       = lazy(() => import('./pages/Dashboard.jsx'));
+const Reports         = lazy(() => import('./pages/Reports.jsx'));
+const Unauthorized    = lazy(() => import('./pages/Unauthorized.jsx'));
 
-import SalesDashboard      from './pages/sales/SalesDashboard.jsx';
-import SalesCategory       from './pages/sales/SalesCategory.jsx';
-import PaymentMethodPage   from './pages/payments/PaymentMethodPage.jsx';
-import SalesAudit          from './pages/sales/SalesAudit.jsx';
-import SalesRsoDetail      from './pages/sales/SalesRsoDetail.jsx';
-import SalesBranchDetail   from './pages/sales/SalesBranchDetail.jsx';
-import VendorTurnDashboard from './pages/sales/VendorTurnDashboard.jsx';
-import VendorTurn2Dashboard from './pages/sales/VendorTurn2Dashboard.jsx';
+const StockDashboard       = lazy(() => import('./pages/stock/StockDashboard.jsx'));
+const StockCategory        = lazy(() => import('./pages/stock/StockCategory.jsx'));
+const StockNorms           = lazy(() => import('./pages/stock/StockNorms.jsx'));
+const StockCategoryNorms   = lazy(() => import('./pages/stock/StockCategoryNorms.jsx'));
+const DailyLedgerDashboard = lazy(() => import('./pages/stock/DailyLedgerDashboard.jsx'));
 
-import OrgDashboard    from './pages/org/OrgDashboard.jsx';
-import BranchesList    from './pages/org/BranchesList.jsx';
-import UsersList       from './pages/org/UsersList.jsx';
-import CategoriesList  from './pages/org/CategoriesList.jsx';
+const SalesDashboard       = lazy(() => import('./pages/sales/SalesDashboard.jsx'));
+const SalesCategory        = lazy(() => import('./pages/sales/SalesCategory.jsx'));
+const PaymentMethodPage    = lazy(() => import('./pages/payments/PaymentMethodPage.jsx'));
+const SalesAudit           = lazy(() => import('./pages/sales/SalesAudit.jsx'));
+const SalesRsoDetail       = lazy(() => import('./pages/sales/SalesRsoDetail.jsx'));
+const SalesBranchDetail    = lazy(() => import('./pages/sales/SalesBranchDetail.jsx'));
+const VendorTurnDashboard  = lazy(() => import('./pages/sales/VendorTurnDashboard.jsx'));
 
-import TargetDashboard      from './pages/targets/TargetDashboard.jsx';
-import SetShowroomTargets   from './pages/targets/SetShowroomTargets.jsx';
-import SetRsoTargets        from './pages/targets/SetRsoTargets.jsx';
-import KittySchemes         from './pages/targets/KittySchemes.jsx';
-import SetRsoIncentive       from './pages/targets/SetRsoIncentive.jsx';
-import RsoIncentivePayout     from './pages/targets/RsoIncentivePayout.jsx';
+const OrgDashboard   = lazy(() => import('./pages/org/OrgDashboard.jsx'));
+const BranchesList   = lazy(() => import('./pages/org/BranchesList.jsx'));
+const UsersList      = lazy(() => import('./pages/org/UsersList.jsx'));
+const StaffList      = lazy(() => import('./pages/org/StaffList.jsx'));
+const CategoriesList = lazy(() => import('./pages/org/CategoriesList.jsx'));
 
-import CrmDashboard     from './pages/crm/CrmDashboard.jsx';
-import CrmConversion    from './pages/crm/CrmConversion.jsx';
-import CrmNonConversion from './pages/crm/CrmNonConversion.jsx';
-import CrmReturns       from './pages/crm/CrmReturns.jsx';
-import Customer360      from './pages/crm/Customer360.jsx';
+const TargetDashboard    = lazy(() => import('./pages/targets/TargetDashboard.jsx'));
+const SetShowroomTargets = lazy(() => import('./pages/targets/SetShowroomTargets.jsx'));
+const SetRsoTargets      = lazy(() => import('./pages/targets/SetRsoTargets.jsx'));
+const KittySchemes       = lazy(() => import('./pages/targets/KittySchemes.jsx'));
+const SetRsoIncentive    = lazy(() => import('./pages/targets/SetRsoIncentive.jsx'));
+const SetStaffIncentive  = lazy(() => import('./pages/targets/SetStaffIncentive.jsx'));
+const RsoIncentivePayout = lazy(() => import('./pages/targets/RsoIncentivePayout.jsx'));
 
-import VendorsList       from './pages/vendors/VendorsList.jsx';
-import VendorDashboard   from './pages/vendors/VendorDashboard.jsx';
-import VendorMyProducts  from './pages/vendors/VendorMyProducts.jsx';
-import VendorProductReview  from './pages/vendors/VendorProductReview.jsx';
-import VendorApprovalQueue  from './pages/vendors/VendorApprovalQueue.jsx';
-import VendorOrdersList     from './pages/vendors/VendorOrdersList.jsx';
-import VendorOrderDetail    from './pages/vendors/VendorOrderDetail.jsx';
-import VendorOrdersDashboard from './pages/vendors/VendorOrdersDashboard.jsx';
+const CrmDashboard     = lazy(() => import('./pages/crm/CrmDashboard.jsx'));
+const CrmConversion    = lazy(() => import('./pages/crm/CrmConversion.jsx'));
+const CrmNonConversion = lazy(() => import('./pages/crm/CrmNonConversion.jsx'));
+const CrmReturns       = lazy(() => import('./pages/crm/CrmReturns.jsx'));
+const CrmDataFillRate  = lazy(() => import('./pages/crm/CrmDataFillRate.jsx'));
+const Customer360      = lazy(() => import('./pages/crm/Customer360.jsx'));
+const CustomerReferences = lazy(() => import('./pages/crm/CustomerReferences.jsx'));
+const GoogleReviews      = lazy(() => import('./pages/crm/GoogleReviews.jsx'));
+const Celebrations       = lazy(() => import('./pages/crm/Celebrations.jsx'));
+
+const VendorsList            = lazy(() => import('./pages/vendors/VendorsList.jsx'));
+const VendorDashboard        = lazy(() => import('./pages/vendors/VendorDashboard.jsx'));
+const VendorMyProducts       = lazy(() => import('./pages/vendors/VendorMyProducts.jsx'));
+const VendorProductReview    = lazy(() => import('./pages/vendors/VendorProductReview.jsx'));
+const VendorApprovalQueue    = lazy(() => import('./pages/vendors/VendorApprovalQueue.jsx'));
+const VendorOrdersList       = lazy(() => import('./pages/vendors/VendorOrdersList.jsx'));
+const VendorOrderDetail      = lazy(() => import('./pages/vendors/VendorOrderDetail.jsx'));
+const VendorOrdersDashboard  = lazy(() => import('./pages/vendors/VendorOrdersDashboard.jsx'));
 
 import { AppShell }       from './components/AppShell.jsx';
 import { ProtectedRoute } from './components/ProtectedRoute.jsx';
+import { BrandLoader }    from './components/shared/BrandLoader.jsx';
 
 const CORE_STAFF_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', 'user'];
 const INVENTORY_ROLE = 'inventory';
@@ -58,6 +69,9 @@ const STOCK_VIEW_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', I
 const SUPER_ADMIN_ONLY = ['super_admin'];
 const PRIV_ROLES   = ['super_admin', 'admin'];
 const TARGET_SET_ROLES = ['super_admin', 'admin'];   // BM/manager/user are view-only
+const REFERENCE_VIEW_ROLES = CORE_STAFF_ROLES; // all staff — data is row-scoped server-side (RSO=own, mgr=branch, admin=all)
+const REVIEW_VIEW_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager']; // showroom-mgmt view; branch-scoped server-side (not plain 'user')
+const CELEBRATION_VIEW_ROLES = CORE_STAFF_ROLES; // all staff — RSO sees own customers, mgr own branch, admin all (scoped server-side)
 const VENDOR_MANAGE_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];          // not branch_manager / manager
 const VENDOR_ORDER_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];           // not branch_manager / manager
 const VENDOR_APPROVAL_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];
@@ -65,6 +79,7 @@ const VENDOR_ONLY  = ['vendor'];
 
 export default function App() {
     return (
+        <Suspense fallback={<BrandLoader fullscreen label="Loading…" />}>
         <Routes>
             {/* Public — auth pages stand on their own (no shell) */}
             <Route path="/"                element={<Navigate to="/login" replace />} />
@@ -121,22 +136,29 @@ export default function App() {
                 <Route path="/sales/branch/:code" element={
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><SalesBranchDetail /></ProtectedRoute>
                 }/>
-                {/* Vendor Turn must come BEFORE /sales/:cat or it gets eaten by the catchall. */}
+                {/* Vendor Turn must come BEFORE /sales/:cat or it gets eaten by the catchall.
+                   (Vendor Turn 2 / VBI page removed 2026-06-12 per owner.) */}
                 <Route path="/sales/vendor-turn" element={
                     <ProtectedRoute roles={PRIV_ROLES}><VendorTurnDashboard /></ProtectedRoute>
                 }/>
-                <Route path="/sales/vendor-turn-2" element={
-                    <ProtectedRoute roles={PRIV_ROLES}><VendorTurn2Dashboard /></ProtectedRoute>
+                <Route path="/sales/vendor-turn-2" element={<Navigate to="/sales/vendor-turn" replace />} />
+                {/* Achievement + Incentive live UNDER Sales now (owner: Targets group
+                   is set-only). Both branch/own-scoped server-side. Must come
+                   BEFORE /sales/:cat or the catchall eats them. */}
+                <Route path="/sales/achievement" element={
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><TargetDashboard /></ProtectedRoute>
+                }/>
+                <Route path="/sales/incentive" element={
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><RsoIncentivePayout /></ProtectedRoute>
                 }/>
                 <Route path="/sales/:cat"      element={
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><SalesCategory /></ProtectedRoute>
                 }/>
 
-                {/* Target vs Achievement — view: all core staff (branch/own-scoped
-                   server-side). Set: admin + branch/area managers. */}
-                <Route path="/targets"     element={
-                    <ProtectedRoute roles={CORE_STAFF_ROLES}><TargetDashboard /></ProtectedRoute>
-                }/>
+                {/* Targets module is now SET-ONLY (owner). The achievement
+                   dashboard + incentive payout moved under /sales/* — redirect
+                   old links there so nothing breaks. */}
+                <Route path="/targets"     element={<Navigate to="/sales/achievement" replace />} />
                 <Route path="/targets/set" element={<Navigate to="/targets/set/showroom" replace />} />
                 <Route path="/targets/set/showroom" element={
                     <ProtectedRoute roles={TARGET_SET_ROLES}><SetShowroomTargets /></ProtectedRoute>
@@ -150,9 +172,10 @@ export default function App() {
                 <Route path="/targets/incentive" element={
                     <ProtectedRoute roles={TARGET_SET_ROLES}><SetRsoIncentive /></ProtectedRoute>
                 }/>
-                <Route path="/targets/incentive-payout" element={
-                    <ProtectedRoute roles={CORE_STAFF_ROLES}><RsoIncentivePayout /></ProtectedRoute>
+                <Route path="/targets/staff-incentive" element={
+                    <ProtectedRoute roles={TARGET_SET_ROLES}><SetStaffIncentive /></ProtectedRoute>
                 }/>
+                <Route path="/targets/incentive-payout" element={<Navigate to="/sales/incentive" replace />} />
 
                 {/* Organisation — Super Admin + Admin only */}
                 <Route path="/org"             element={<Navigate to="/org/dashboard" replace />} />
@@ -164,6 +187,9 @@ export default function App() {
                 }/>
                 <Route path="/org/users"       element={
                     <ProtectedRoute roles={PRIV_ROLES}><UsersList /></ProtectedRoute>
+                }/>
+                <Route path="/org/staff"       element={
+                    <ProtectedRoute roles={PRIV_ROLES}><StaffList /></ProtectedRoute>
                 }/>
                 <Route path="/org/categories"  element={
                     <ProtectedRoute roles={PRIV_ROLES}><CategoriesList /></ProtectedRoute>
@@ -187,9 +213,31 @@ export default function App() {
                 <Route path="/crm/returns"          element={
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><CrmReturns /></ProtectedRoute>
                 }/>
+                {/* Data Fill Rate — aggregate customer-data completeness per RSO /
+                   showroom. Broader than CEO-only analytics (managers see own branch). */}
+                <Route path="/crm/data-fill"        element={
+                    <ProtectedRoute roles={REVIEW_VIEW_ROLES}><CrmDataFillRate /></ProtectedRoute>
+                }/>
                 {/* Splat (`/*`) because uniqueCustomerId contains a slash, e.g. "25/2215". */}
                 <Route path="/crm/customer/*" element={
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><Customer360 /></ProtectedRoute>
+                }/>
+
+                {/* Customer References — showroom referral register (n8n / Excel fed).
+                   Branch-scoped server-side; plain 'user' logs but doesn't view. */}
+                <Route path="/customer-references" element={
+                    <ProtectedRoute roles={REFERENCE_VIEW_ROLES}><CustomerReferences /></ProtectedRoute>
+                }/>
+
+                {/* Google Reviews — showroom Google-review register (n8n / Excel fed).
+                   Branch-scoped server-side; read-only (reviews come from Google). */}
+                <Route path="/google-reviews" element={
+                    <ProtectedRoute roles={REVIEW_VIEW_ROLES}><GoogleReviews /></ProtectedRoute>
+                }/>
+                {/* Celebrations — birthday / anniversary wishing register. All staff;
+                   RSO sees own customers, manager own branch (scoped server-side). */}
+                <Route path="/crm/celebrations" element={
+                    <ProtectedRoute roles={CELEBRATION_VIEW_ROLES}><Celebrations /></ProtectedRoute>
                 }/>
 
                 {/* Payment Method — super admin only. */}
@@ -255,5 +303,6 @@ export default function App() {
 
             <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
+        </Suspense>
     );
 }

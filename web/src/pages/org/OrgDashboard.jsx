@@ -3,13 +3,16 @@ import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { orgApi } from '../../api/org.js';
-import { AppButton, EntityEmptyState } from '../../components/shared/index.js';
-import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
 import {
-    IconLogin, IconClock, IconArrowR, IconRefresh,
-} from '../../components/ui/Icons.jsx';
+    AppButton, BrandLoader, EntityEmptyState, KpiCard, SectionCard,
+} from '../../components/shared/index.js';
+import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
+import { IconArrowR, IconRefresh } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { fullN } from '../../utils/numberFormat.js';
+
+import '../../styles/org-pages.css';
 
 const MetricSvg = ({ children, size = 15 }) => (
     <svg width={size} height={size} viewBox="0 0 24 24"
@@ -56,7 +59,6 @@ const IconCategoryStack = (props) => (
     </MetricSvg>
 );
 
-const fmtN = (value) => Number(value || 0).toLocaleString('en-IN');
 const fmtTime = (value) => value
     ? new Date(value).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
     : '-';
@@ -77,109 +79,34 @@ const MAIN_PILL = {
     others: 'Others',
 };
 
-const DashboardSkeleton = () => (
-    <div className="org-dash-skeleton" aria-hidden>
-        <div className="org-dash-skeleton__grid">
-            {Array.from({ length: 4 }).map((_, index) => (
-                <span key={index} className="org-dash-skeleton__card" />
-            ))}
-        </div>
-        <div className="org-dash-skeleton__panels">
-            <span />
-            <span />
-            <span className="is-wide" />
-        </div>
-    </div>
-);
-
-const MetricCard = ({ label, value, hint, to, icon, tone }) => (
-    <Link to={to} className="org-metric-card" data-tone={tone}>
-        <span className="org-metric-card__copy">
-            <strong>{fmtN(value)}</strong>
-            <span className="org-metric-card__label">{label}</span>
-            <span className="org-metric-card__hint">{hint}</span>
-        </span>
-        <span className="org-metric-card__icon" aria-hidden>{icon}</span>
-        <span className="org-metric-card__arrow" aria-hidden>
-            <IconArrowR size={14} />
-        </span>
-    </Link>
-);
-
-const DistributionPanel = ({ title, hint, rows, emptyText }) => {
+/* Horizontal count rows with share bars — one bar style for both the
+   role and category breakdowns (mirrors the Sales category-mix rows). */
+const DistributionRows = ({ rows, emptyText }) => {
     const total = useMemo(() => rows.reduce((sum, row) => sum + Number(row.count || 0), 0), [rows]);
-
+    if (rows.length === 0) return <div className="orgx-dist-empty">{emptyText}</div>;
     return (
-        <section className="org-dashboard-panel">
-            <div className="org-dashboard-panel__head">
-                <h2>{title}</h2>
-                <p>{hint}</p>
-            </div>
-            {rows.length === 0 ? (
-                <div className="org-dashboard-mini-empty">{emptyText}</div>
-            ) : (
-                <div className="org-distribution-list">
-                    {rows.map((row) => {
-                        const value = Number(row.count || 0);
-                        return (
-                            <div key={row.key} className="org-distribution-row">
-                                <span className={`pill ${row.pillClass}`}>{row.label}</span>
-                                <progress
-                                    className="org-distribution-meter"
-                                    value={value}
-                                    max={Math.max(total, 1)}
-                                    aria-label={`${row.label}: ${fmtN(value)}`}
-                                />
-                                <strong>{fmtN(value)}</strong>
-                            </div>
-                        );
-                    })}
-                </div>
-            )}
-        </section>
+        <div className="orgx-dist">
+            {rows.map((row) => {
+                const value = Number(row.count || 0);
+                const pct = total > 0 ? (value / total) * 100 : 0;
+                return (
+                    <div key={row.key} className="orgx-dist__row">
+                        <span className={`pill ${row.pillClass}`}>{row.label}</span>
+                        <span
+                            className="orgx-dist__bar"
+                            role="img"
+                            aria-label={`${row.label}: ${fullN(value)}`}
+                        >
+                            <span className="orgx-dist__fill" style={{ width: `${Math.max(2, pct)}%` }} />
+                        </span>
+                        <strong className="orgx-dist__count">{fullN(value)}</strong>
+                        <span className="orgx-dist__pct">{pct > 0 ? `${pct.toFixed(0)}%` : '—'}</span>
+                    </div>
+                );
+            })}
+        </div>
     );
 };
-
-const RecentActivityPanel = ({ rows }) => (
-    <section className="org-dashboard-panel org-dashboard-panel--wide">
-        <div className="org-dashboard-panel__head org-dashboard-panel__head--inline">
-            <div>
-                <h2><IconClock size={14} /> Recent activity</h2>
-                <p>Latest user account creates and logins.</p>
-            </div>
-            <Link to="/org/users" className="org-dashboard-link">
-                View users <IconArrowR size={13} />
-            </Link>
-        </div>
-
-        {rows.length === 0 ? (
-            <div className="org-dashboard-mini-empty">No activity yet.</div>
-        ) : (
-            <div className="org-activity-list">
-                {rows.map((row) => {
-                    const pill = ROLE_PILL[row.role] || { label: row.role, cls: 'pill-light' };
-                    const loggedIn = row.last_login_at && new Date(row.last_login_at) > new Date(row.created_at);
-                    return (
-                        <article key={`${row.account_type}-${row.id}`} className="org-activity-row">
-                            <span className="org-activity-row__icon" aria-hidden>
-                                <IconLogin size={14} />
-                            </span>
-                            <span className="org-activity-row__body">
-                                <span className="org-activity-row__title">
-                                    <strong>{row.full_name}</strong>
-                                    <span className={`pill ${pill.cls}`}>{pill.label}</span>
-                                </span>
-                                <span className="org-activity-row__sub">
-                                    {row.email} · {loggedIn ? `Logged in ${fmtTime(row.last_login_at)}` : `Created ${fmtTime(row.created_at)}`}
-                                </span>
-                            </span>
-                        </article>
-                    );
-                })}
-            </div>
-        )}
-    </section>
-);
 
 export const OrgDashboard = () => {
     usePageHeaderSet({
@@ -233,10 +160,11 @@ export const OrgDashboard = () => {
         }))
     ), [data?.categories_by_main]);
 
+    const activities = data?.recent_activities || [];
     const ready = !!data && !loadError;
 
     return (
-        <div className="page org-dashboard-page">
+        <div className="page orgx">
             {loadError && !data ? (
                 <EntityEmptyState
                     title="Could not load organisation dashboard"
@@ -257,59 +185,111 @@ export const OrgDashboard = () => {
                     busy={busy}
                     ready={ready}
                     minHeight={360}
-                    className="org-dashboard-region"
-                    skeleton={<DashboardSkeleton />}
+                    className="orgx-dash-region"
+                    skeleton={<BrandLoader label="Loading organisation…" className="orgx-loader" />}
                 >
-                    <section className="org-metric-grid" aria-label="Organisation totals">
-                        <MetricCard
-                            label="Branches"
-                            value={kpis.branches}
-                            hint="Showrooms across the house"
-                            to="/org/branches"
-                            icon={<IconShowroom size={15} />}
-                            tone="blue"
-                        />
-                        <MetricCard
-                            label="Users"
-                            value={kpis.users}
-                            hint="All role-based accounts"
-                            to="/org/users"
-                            icon={<IconUsersGroup size={15} />}
-                            tone="green"
-                        />
-                        <MetricCard
-                            label="Active users"
-                            value={kpis.active_users}
-                            hint="Currently enabled accounts"
-                            to="/org/users"
-                            icon={<IconUserActive size={15} />}
-                            tone="violet"
-                        />
-                        <MetricCard
-                            label="Categories"
-                            value={kpis.categories}
-                            hint="Master product categories"
-                            to="/org/categories"
-                            icon={<IconCategoryStack size={15} />}
-                            tone="orange"
-                        />
-                    </section>
+                    {/* ── KPI strip — each card opens its page ── */}
+                    <div className="orgx-kpis" aria-label="Organisation totals">
+                        <Link to="/org/branches" className="orgx-kpilink" aria-label="Open branches">
+                            <KpiCard
+                                accent="blue"
+                                icon={<IconShowroom size={16} />}
+                                label="Branches"
+                                value={fullN(kpis.branches)}
+                                sub="Showrooms across the house"
+                            />
+                        </Link>
+                        <Link to="/org/users" className="orgx-kpilink" aria-label="Open users">
+                            <KpiCard
+                                accent="emerald"
+                                icon={<IconUsersGroup size={16} />}
+                                label="Users"
+                                value={fullN(kpis.users)}
+                                sub="All role-based accounts"
+                            />
+                        </Link>
+                        <Link to="/org/users" className="orgx-kpilink" aria-label="Open users (active)">
+                            <KpiCard
+                                accent="violet"
+                                icon={<IconUserActive size={16} />}
+                                label="Active Users"
+                                value={fullN(kpis.active_users)}
+                                sub="Currently enabled accounts"
+                            />
+                        </Link>
+                        <Link to="/org/categories" className="orgx-kpilink" aria-label="Open categories">
+                            <KpiCard
+                                accent="amber"
+                                icon={<IconCategoryStack size={16} />}
+                                label="Categories"
+                                value={fullN(kpis.categories)}
+                                sub="Master product categories"
+                            />
+                        </Link>
+                    </div>
 
-                    <section className="org-dashboard-panels" aria-label="Organisation breakdowns">
-                        <DistributionPanel
-                            title="Users by role"
-                            hint="Operational employee distribution by access level."
-                            rows={roleRows}
-                            emptyText="No employee users yet."
-                        />
-                        <DistributionPanel
-                            title="Categories by main"
-                            hint="Master buckets and their category counts."
-                            rows={categoryRows}
-                            emptyText="No categories yet."
-                        />
-                        <RecentActivityPanel rows={data?.recent_activities || []} />
-                    </section>
+                    {/* ── Breakdowns ── */}
+                    <div className="orgx-dash__duo">
+                        <SectionCard
+                            id="orgx-roles"
+                            title="Users by Role"
+                            sub="employee accounts by access level"
+                        >
+                            <DistributionRows rows={roleRows} emptyText="No employee users yet." />
+                        </SectionCard>
+                        <SectionCard
+                            id="orgx-cats"
+                            title="Categories by Main"
+                            sub="master buckets and their counts"
+                        >
+                            <DistributionRows rows={categoryRows} emptyText="No categories yet." />
+                        </SectionCard>
+                    </div>
+
+                    {/* ── Recent activity ── */}
+                    <SectionCard
+                        id="orgx-activity"
+                        title="Recent Activity"
+                        sub="latest account creates and logins"
+                        right={(
+                            <Link to="/org/users" className="orgx-link">
+                                View users <IconArrowR size={13} />
+                            </Link>
+                        )}
+                    >
+                        {activities.length === 0 ? (
+                            <div className="orgx-table-empty">No activity yet.</div>
+                        ) : (
+                            <div className="orgx-table orgx-table--act" role="table" aria-label="Recent activity">
+                                <div className="orgx-tr orgx-tr--head" role="row">
+                                    <span role="columnheader">User</span>
+                                    <span role="columnheader" className="hide-sm">Role</span>
+                                    <span role="columnheader">Activity</span>
+                                </div>
+                                {activities.map((row) => {
+                                    const pill = ROLE_PILL[row.role] || { label: row.role, cls: 'pill-light' };
+                                    const loggedIn = row.last_login_at
+                                        && new Date(row.last_login_at) > new Date(row.created_at);
+                                    return (
+                                        <div key={`${row.account_type}-${row.id}`} className="orgx-tr" role="row">
+                                            <span className="orgx-entity" role="cell">
+                                                <span className="orgx-entity__name">{row.full_name}</span>
+                                                <span className="orgx-entity__sub">{row.email}</span>
+                                            </span>
+                                            <span className="hide-sm" role="cell">
+                                                <span className={`pill ${pill.cls}`}>{pill.label}</span>
+                                            </span>
+                                            <span className="orgx-when" role="cell">
+                                                {loggedIn
+                                                    ? <><strong>Logged in</strong> · {fmtTime(row.last_login_at)}</>
+                                                    : <><strong>Created</strong> · {fmtTime(row.created_at)}</>}
+                                            </span>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </SectionCard>
                 </AsyncContentRegion>
             )}
         </div>

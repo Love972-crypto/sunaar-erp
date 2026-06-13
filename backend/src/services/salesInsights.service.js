@@ -116,7 +116,9 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
                  ELSE 0 END::float                             AS avg_ticket,
             COUNT(DISTINCT invno)::int                        AS bills,
             COUNT(DISTINCT _branch_id)::int                   AS branches,
-            COUNT(DISTINCT rsoname) FILTER (WHERE rsoname IS NOT NULL)::int
+            /* ADMIN = shared counter login, not an RSO (owner rule) */
+            COUNT(DISTINCT rsoname) FILTER (WHERE rsoname IS NOT NULL
+                                            AND UPPER(TRIM(rsoname)) <> 'ADMIN')::int
                                                               AS rsos,
             COALESCE(SUM(taxamount), 0)::float                AS tax,
             COALESCE(SUM(totaldiscount), 0)::float            AS discount,
@@ -161,7 +163,7 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
          ORDER BY value DESC
          LIMIT 50`;
 
-    /* Top RSOs by value */
+    /* Top RSOs by value — ADMIN (shared counter login) is not an RSO */
     const rsoSql = `
         SELECT
             COALESCE(NULLIF(TRIM(rsoname), ''), '(UNASSIGNED)') AS name,
@@ -170,6 +172,7 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
             COALESCE(SUM(finalsalepricewithtax), 0)::float AS value
           FROM sales.transactions
          ${whereSql}
+           AND UPPER(TRIM(COALESCE(rsoname, ''))) <> 'ADMIN'
          GROUP BY 1
          ORDER BY value DESC
          LIMIT 10`;
@@ -620,7 +623,7 @@ export const pulseInsights = async ({ user, asOf, from, to, cat = null } = {}) =
                          THEN COALESCE(SUM(finalsalepricewithtax), 0) / COUNT(DISTINCT invno)
                          ELSE 0 END::float                          AS avg_ticket,
                     COUNT(DISTINCT _branch_id) FILTER (WHERE _branch_id IS NOT NULL)::int AS branches,
-                    COUNT(DISTINCT rsoname) FILTER (WHERE rsoname IS NOT NULL AND TRIM(rsoname) <> '')::int AS rsos
+                    COUNT(DISTINCT rsoname) FILTER (WHERE rsoname IS NOT NULL AND TRIM(rsoname) <> '' AND UPPER(TRIM(rsoname)) <> 'ADMIN')::int AS rsos
                   FROM sales.transactions ${whereSql}`, params),
             pool.query(`
                 SELECT COALESCE(_main_category, 'others')          AS cat,
@@ -1031,12 +1034,15 @@ const paginatedList = async ({
     includeCategoryMix = false,
     includeCurrentBranch = false,
     branchCode = null,
+    extraWhere = null,           /* raw SQL fragment ANDed into the scan */
 } = {}) => {
     const range = dateRangeBounds(from, to);
     const { sql: whereSql, params, nextIdx } = buildWhere(user, range.from, range.to, cat);
     let where = whereSql;
     let idx   = nextIdx;
     const args = [...params];
+
+    if (extraWhere) where += ` AND (${extraWhere})`;
 
     if (branchCode) {
         where += ` AND UPPER(COALESCE(b.code, ss.code, '')) = $${idx}`;
@@ -1212,6 +1218,8 @@ export const rsoList = async (args = {}) => {
         displayName: `COALESCE(NULLIF(TRIM(rsoname), ''), '(UNASSIGNED)')`,
         nameAgg:     `COALESCE(mode() WITHIN GROUP (ORDER BY NULLIF(TRIM(rsoname), '')), '(UNASSIGNED)')`,
         searchExprs: [`COALESCE(rsoname, '')`],
+        /* ADMIN = shared counter login in every showroom — not an RSO */
+        extraWhere:  `UPPER(TRIM(COALESCE(rsoname, ''))) <> 'ADMIN'`,
     });
     res.rows = res.rows.map((r) => {
         const m = /^E:(\d+)$/.exec(r.key || '');
@@ -1273,6 +1281,24 @@ export const vendorList = (args = {}) => paginatedList({
    Branch scope: super_admin/admin see ALL vendors; others restricted by
    user.branch_ids on BOTH sides (sales.transactions._branch_id AND
    inventory.stock_snapshots._branch_id).
+
+   KNOWN DESIGN LIMITATIONS (audit 2026-06-12 — owner decision needed,
+   intentionally NOT changed here; full catalogue D1-D14 in
+   docs/VENDOR_BUY_INDEX_PROPOSAL.md §1.2, live examples verified):
+     - ÷ months_rel punishes long relationships: ZAR JEWELS 100% sell-thru
+       over 52 mo → turn 1.92 (amber) while a 20-day-old vendor with 12%
+       sell-thru gets months_rel=1 → turn 12.35 (green). (D2/D5)
+     - first_arrival = single oldest piece, not cohort — one ancient piece
+       drags every new shipment's turn down. (D3)
+     - verdict red via dead_stock_pct has no minimum-pieces floor: EMERALD
+       JEWEL IND sold 5,183/5,184 yet is red because its 1 remaining piece
+       is 365+ days old (dead = 100% of 1). (D11)
+     - vendor identity is the raw name string: "SHEETAL JEWELLERY HOUSE"
+       vs "… LLP", "BANSI JEWELLERS" vs "… PVT.LTD" count as different
+       vendors — receipts and scores split. (D13)
+     - sold+in_stock ≠ true received (RTV invisible), lifetime sales mix
+       with today's snapshot, no category/branch/slab normalisation, no
+       recency weighting. (D1/D4/D6-D10/D12/D14)
    ═══════════════════════════════════════════════════════════════════════ */
 
 const VENDOR_TURN_SORTS = {
@@ -1341,6 +1367,8 @@ export const vendorTurnList = async ({
     minPieces = 50,
     verdicts = [],         /* array of 'green'|'amber'|'red'. empty = all. */
     mainCategories = [],   /* array of canonical slugs. empty/all-4 = no filter. */
+    exactVendor = null,    /* exact vendor pin (UPPER/TRIM equality) — used by
+                              the breakdown so substring siblings can't shadow. */
 } = {}) => {
     const range = dateRangeBounds(from, to);
 
@@ -1407,9 +1435,14 @@ export const vendorTurnList = async ({
                    negative ages are excluded — but NO upper cap, so
                    genuine multi-year-old sales count fully no matter how
                    far in the future the system is queried (2030, 3030,
-                   doesn't matter). User decision 2026-05-26. */
-                COALESCE(ROUND(AVG(age_in_ho)
-                         FILTER (WHERE qty > 0 AND age_in_ho >= 0)), 0)::int
+                   doesn't matter). User decision 2026-05-26.
+                   FIX 2026-06-12: NULL preserved (was COALESCE→0) — 0 is a
+                   REAL measurement (same-day sales, e.g. bullion) and was
+                   being conflated with "no age data", which both broke the
+                   green verdict for genuinely-fast vendors and defeated the
+                   NULLS LAST in the rotation sort. */
+                ROUND(AVG(age_in_ho)
+                      FILTER (WHERE qty > 0 AND age_in_ho >= 0))::int
                                                                  AS avg_rotation_days,
                 /* First arrival (sales side): MIN(sale_date - age_in_ho).
                    Filter:
@@ -1478,7 +1511,9 @@ export const vendorTurnList = async ({
                 COALESCE(s.pieces_sold_window, 0)                                  AS sold_window,
                 COALESCE(s.value_lifetime, 0)                                      AS value_lifetime,
                 COALESCE(s.value_window, 0)                                        AS value_window,
-                COALESCE(s.avg_rotation_days, 0)                                   AS avg_rotation_days,
+                /* No COALESCE — NULL means "no sold piece carried usable age
+                   data"; 0 means "sells same-day". See FIX 2026-06-12 above. */
+                s.avg_rotation_days                                                AS avg_rotation_days,
                 COALESCE(k.pieces_in_stock, 0)                                     AS in_stock,
                 COALESCE(k.stock_value, 0)                                         AS stock_value,
                 COALESCE(k.avg_age_today, 0)                                       AS avg_age_today,
@@ -1487,8 +1522,15 @@ export const vendorTurnList = async ({
                 COALESCE(k.pieces_push, 0)                                         AS pieces_push,
                 COALESCE(k.pieces_clearance, 0)                                    AS pieces_clearance,
                 COALESCE(k.pieces_dead, 0)                                         AS pieces_dead,
-                LEAST(COALESCE(s.first_arrival_sold,  DATE '2099-12-31'),
-                      COALESCE(k.first_arrival_stock, DATE '2099-12-31'))          AS first_arrival
+                /* FIX 2026-06-12: NULLIF strips the 2099-12-31 placeholder so
+                   a vendor with NO usable age data on either side returns
+                   first_arrival = NULL (UI shows "—") instead of leaking a
+                   future date. months_rel still resolves to 1 because
+                   GREATEST() ignores NULL args in PostgreSQL. */
+                NULLIF(
+                    LEAST(COALESCE(s.first_arrival_sold,  DATE '2099-12-31'),
+                          COALESCE(k.first_arrival_stock, DATE '2099-12-31')),
+                    DATE '2099-12-31')                                             AS first_arrival
               FROM sold s
               FULL OUTER JOIN stock k USING (vendor)
         ),
@@ -1511,15 +1553,22 @@ export const vendorTurnList = async ({
                 pieces_dead,
                 first_arrival,
                 GREATEST(1, ROUND((CURRENT_DATE - first_arrival) / 30.0)::int)     AS months_rel,
+                /* FIX 2026-06-12: ratio numerator/denominator clamp sold at 0.
+                   A net-negative vendor (returns > sales) previously produced
+                   -1/-1 = +100% sell-through — mathematically absurd. Normal
+                   vendors (sold >= 0) are bit-identical to the old formula. */
                 COALESCE(ROUND(
-                    (sold_lifetime::numeric / NULLIF(sold_lifetime + in_stock, 0)) * 100,
+                    (GREATEST(sold_lifetime, 0)::numeric
+                     / NULLIF(GREATEST(sold_lifetime, 0) + in_stock, 0)) * 100,
                     1), 0)::float                                                  AS sell_through_pct,
                 COALESCE(ROUND(
-                    ((sold_lifetime::numeric / NULLIF(sold_lifetime + in_stock, 0)) * 100)
+                    ((GREATEST(sold_lifetime, 0)::numeric
+                      / NULLIF(GREATEST(sold_lifetime, 0) + in_stock, 0)) * 100)
                     / NULLIF(GREATEST(1, ROUND((CURRENT_DATE - first_arrival) / 30.0)::int), 0)::numeric,
                     2), 0)::float                                                  AS turn_pct_per_month,
                 COALESCE(ROUND(
-                    (in_stock::numeric / NULLIF(sold_lifetime + in_stock, 0)) * 100,
+                    (in_stock::numeric
+                     / NULLIF(GREATEST(sold_lifetime, 0) + in_stock, 0)) * 100,
                     1), 0)::float                                                  AS stuck_pct,
                 /* Dead = sitting >= 365 days, aligned with Stock Overview. */
                 COALESCE(ROUND(
@@ -1533,8 +1582,20 @@ export const vendorTurnList = async ({
         labelled AS (
             SELECT *,
                 CASE
+                    /* FIX 2026-06-12: lower bound 1 → 0. The old "BETWEEN 1
+                       AND 90" existed only to exclude the COALESCE'd 0 of
+                       no-data vendors; now no-data is NULL (fails BETWEEN
+                       automatically) and a MEASURED 0 = same-day seller —
+                       the fastest possible rotation — qualifies as green.
+                       FIX 2026-06-12b: a SOLD-OUT vendor (sell-through ≥99.5%,
+                       nothing sitting) whose sale rows simply lack age data
+                       (rotation NULL = unmeasurable, not slow) must not be
+                       denied green by the rotation clause — e.g. BFC GOLD:
+                       261/261 sold, turn 12.5%/mo, stuck at amber. */
                     WHEN turn_pct_per_month >= 3
-                         AND avg_rotation_days BETWEEN 1 AND 90 THEN 'green'
+                         AND (avg_rotation_days BETWEEN 0 AND 90
+                              OR (avg_rotation_days IS NULL
+                                  AND sell_through_pct >= 99.5)) THEN 'green'
                     WHEN turn_pct_per_month < 1.5
                          OR avg_rotation_days > 270
                          OR dead_stock_pct >= 25                THEN 'red'
@@ -1543,9 +1604,23 @@ export const vendorTurnList = async ({
               FROM rated
         )`;
 
+    /* Exact vendor pin — used by vendorTurnBreakdown. FIX 2026-06-12: the
+       breakdown used q (ILIKE %name%) + perPage 1, so a vendor whose name is
+       a substring of another's (e.g. "SHEETAL JEWELLERY HOUSE" ⊂ "SHEETAL
+       JEWELLERY HOUSE LLP") could be shadowed by the higher-ranked sibling
+       and falsely report "No activity". Equality can't be shadowed. */
+    const exactV = exactVendor && String(exactVendor).trim()
+        ? String(exactVendor).trim().toUpperCase()
+        : null;
+
     /* Search (vendor name ILIKE) + min-pieces filter + verdict filter. */
     const filterParams = [];
     let filterSql = '';
+    if (exactV) {
+        filterSql += ` AND vendor = $${nextIdx}`;
+        filterParams.push(exactV);
+        nextIdx += 1;
+    }
     if (q && q.trim()) {
         filterSql += ` AND vendor ILIKE $${nextIdx}`;
         filterParams.push(`%${q.trim().toUpperCase()}%`);
@@ -1655,7 +1730,10 @@ export const vendorTurnList = async ({
             valueLifetime:    Number(r.value_lifetime) || 0,
             valueWindow:      Number(r.value_window) || 0,
             stockValue:       Number(r.stock_value) || 0,
-            avgRotationDays:  Number(r.avg_rotation_days) || 0,
+            /* null = no usable age data; 0 = real same-day rotation. The old
+               `Number(x) || 0` collapsed both into 0 — keep them distinct. */
+            avgRotationDays:  r.avg_rotation_days === null
+                                  ? null : (Number(r.avg_rotation_days) || 0),
             avgAgeToday:      Number(r.avg_age_today) || 0,
             /* 5-bucket aging counts (current stock pieces). Dead = >= 365 days. */
             piecesNormal:     Number(r.pieces_normal) || 0,
@@ -1703,14 +1781,18 @@ export const vendorTurnBreakdown = async ({
     /* Run the 4 category queries in parallel — each is a cheap CTE
      * scoped to a single vendor + single category, returning at most
      * one row. minPieces=0 so categories with little activity still
-     * surface (the UI shows "No activity" rather than hiding them). */
+     * surface (the UI shows "No activity" rather than hiding them).
+     * FIX 2026-06-12: exactVendor (equality) instead of q (ILIKE %name%).
+     * With perPage=1, the substring match let a sibling vendor whose name
+     * CONTAINS this one ("…HOUSE LLP" over "…HOUSE") outrank and shadow
+     * the target row → false "No activity" on every category. */
     const results = await Promise.all(CATEGORIES.map(async (cat) => {
         try {
             const r = await vendorTurnList({
                 user,
                 from, to,
                 mainCategories: [cat.slug],
-                q: vendorUpper,
+                exactVendor: vendorUpper,
                 page: 1,
                 perPage: 1,
                 minPieces: 0,
@@ -2135,7 +2217,8 @@ export const branchDetail = async ({ user, code, from, to } = {}) => {
         SELECT
             COUNT(*)::int                                       AS pieces,
             COUNT(DISTINCT ss.invno)::int                       AS bills,
-            COUNT(DISTINCT ss.rsoname) FILTER (WHERE ss.rsoname IS NOT NULL)::int AS rsos,
+            COUNT(DISTINCT ss.rsoname) FILTER (WHERE ss.rsoname IS NOT NULL
+                                               AND UPPER(TRIM(ss.rsoname)) <> 'ADMIN')::int AS rsos,
             COUNT(DISTINCT ss.vendorname) FILTER (WHERE ss.vendorname IS NOT NULL)::int AS vendors,
             COALESCE(SUM(ss.finalsalepricewithtax), 0)::float   AS value,
             COALESCE(SUM(ss.nw),    0)::float                   AS net_weight,

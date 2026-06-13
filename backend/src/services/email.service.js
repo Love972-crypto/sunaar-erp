@@ -119,3 +119,17 @@ export const sendOtpEmail = ({ to, name, otp, minutes }) =>
         text: `Hi ${name || 'there'},\n\nYour Sunaar verification code is: ${otp}\nIt is valid for ${minutes} minutes.\n\nIf you did not request this, you can ignore this email.\n\n- Sunaar The Jeweller`,
         html: otpTemplate({ name, otp, minutes }),
     });
+
+/* Operational alert — fired when a scheduled data sync FAILS, so a broken
+   pipeline (e.g. the upstream SP going missing) is noticed the SAME DAY
+   instead of days later. Recipient: ALERT_EMAIL (falls back to MAIL_FROM_EMAIL). */
+export const sendSyncAlert = ({ subject, detail }) => {
+    const to = process.env.ALERT_EMAIL || process.env.MAIL_FROM_EMAIL;
+    if (!to) return Promise.resolve();
+    return transporter.sendMail({
+        from: cleanFrom(fromAddress),
+        to,
+        subject: `[Sunaar ERP] Data sync FAILED — ${subject}`,
+        text: `A scheduled data sync failed, so new data may not be reaching the dashboards.\n\n${detail}\n\nPlease check the upstream source (JewelDB) and the server logs (pm2 logs sunaar-erp-api).\n\n— Sunaar ERP automated alert`,
+    });
+};

@@ -2,8 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 
 import {
-    IconGrid, IconBox, IconLayers, IconGem, IconRing, IconCircle,
+    IconGrid, IconBox, IconGem, IconRing, IconRotate,
     IconChevR, IconChevD, IconReports, IconShield,
+    IconBuilding, IconGauge, IconStore, IconUsers, IconTags,
+    IconChartBars, IconBookOpen, IconScale, IconHash, IconSparkle,
+    IconArchive, IconTrendUp, IconTarget, IconCoins, IconAward,
+    IconRupee, IconUserCheck, IconFunnel, IconUserX, IconReturn,
+    IconCard, IconReceipt, IconClock, IconCalendar, IconBag,
+    IconDots, IconTruck, IconList, IconImage, IconCheckCircle, IconCart,
+    IconSend, IconStar, IconCake,
 } from './ui/Icons.jsx';
 import { SidebarNavBadge } from './shared/SidebarNavBadge.jsx';
 import {
@@ -23,14 +30,15 @@ const NAV = [
     {
         type: 'group',
         label: 'Organization',
-        icon: IconShield,
+        icon: IconBuilding,
         match: '/org',
         rolesOnly: ['super_admin', 'admin'],
         children: [
-            { to: '/org/dashboard',  label: 'Organization Dashboard', icon: IconLayers },
-            { to: '/org/branches',   label: 'Branch',                 icon: IconCircle },
-            { to: '/org/users',      label: 'Users',                  icon: IconRing   },
-            { to: '/org/categories', label: 'Categories',             icon: IconBox    },
+            { to: '/org/dashboard',  label: 'Organization Dashboard', icon: IconGauge },
+            { to: '/org/branches',   label: 'Branch',                 icon: IconStore },
+            { to: '/org/users',      label: 'Users',                  icon: IconUsers },
+            { to: '/org/staff',      label: 'Staff',                  icon: IconUserCheck },
+            { to: '/org/categories', label: 'Categories',             icon: IconTags  },
         ],
     },
     {
@@ -40,17 +48,17 @@ const NAV = [
         match: '/stock',
         rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager'],   // not 'user'
         children: [
-            { type: 'item', to: '/stock/dashboard', label: 'Stock Dashboard', icon: IconLayers },
-            { type: 'item', to: '/stock/daily-ledger', label: 'Daily Ledger', icon: IconLayers, rolesOnly: ['super_admin'] },
+            { type: 'item', to: '/stock/dashboard', label: 'Stock Dashboard', icon: IconChartBars },
+            { type: 'item', to: '/stock/daily-ledger', label: 'Daily Ledger', icon: IconBookOpen, rolesOnly: ['super_admin'] },
             {
                 type: 'group',
                 label: 'Gold Plain',
                 icon:  IconRing,
                 match: ['/stock/gold-plain', '/stock/norms/gold-plain', '/stock/cat-norms/gold-plain'],
                 children: [
-                    { to: '/stock/gold-plain',            label: 'Gold Plain Dashboard',     icon: IconLayers },
-                    { to: '/stock/cat-norms/gold-plain',  label: 'Gold Plain Weight Norm',   icon: IconLayers },
-                    { to: '/stock/norms/gold-plain',      label: "Gold Plain Product Pcs's Norms", icon: IconRing   },
+                    { to: '/stock/gold-plain',            label: 'Gold Plain Dashboard',     icon: IconChartBars },
+                    { to: '/stock/cat-norms/gold-plain',  label: 'Gold Plain Weight Norm',   icon: IconScale },
+                    { to: '/stock/norms/gold-plain',      label: "Gold Plain Product Pcs's Norms", icon: IconHash   },
                 ],
             },
             {
@@ -59,31 +67,31 @@ const NAV = [
                 icon:  IconGem,
                 match: ['/stock/diamond', '/stock/norms/diamond-jewellery', '/stock/cat-norms/diamond-jewellery'],
                 children: [
-                    { to: '/stock/diamond',                       label: 'Diamond Dashboard',     icon: IconLayers },
-                    { to: '/stock/cat-norms/diamond-jewellery',   label: 'Diamond Carat Norm',    icon: IconLayers },
-                    { to: '/stock/norms/diamond-jewellery',       label: "Diamond Product Pcs's Norms", icon: IconGem    },
+                    { to: '/stock/diamond',                       label: 'Diamond Dashboard',     icon: IconChartBars },
+                    { to: '/stock/cat-norms/diamond-jewellery',   label: 'Diamond Carat Norm',    icon: IconScale },
+                    { to: '/stock/norms/diamond-jewellery',       label: "Diamond Product Pcs's Norms", icon: IconHash    },
                 ],
             },
             {
                 type: 'group',
                 label: 'PJWS',
-                icon:  IconCircle,
+                icon:  IconSparkle,
                 match: ['/stock/pjws', '/stock/norms/pjws', '/stock/cat-norms/pjws'],
                 children: [
-                    { to: '/stock/pjws',            label: 'PJWS Dashboard',     icon: IconLayers },
-                    { to: '/stock/cat-norms/pjws',  label: 'PJWS Weight Norm',   icon: IconLayers },
-                    { to: '/stock/norms/pjws',      label: "PJWS Product Pcs's Norms", icon: IconCircle },
+                    { to: '/stock/pjws',            label: 'PJWS Dashboard',     icon: IconChartBars },
+                    { to: '/stock/cat-norms/pjws',  label: 'PJWS Weight Norm',   icon: IconScale },
+                    { to: '/stock/norms/pjws',      label: "PJWS Product Pcs's Norms", icon: IconHash },
                 ],
             },
             {
                 type: 'group',
                 label: 'Others',
-                icon:  IconBox,
+                icon:  IconArchive,
                 match: ['/stock/other', '/stock/norms/others', '/stock/cat-norms/others'],
                 children: [
-                    { to: '/stock/other',             label: 'Others Dashboard',     icon: IconLayers },
-                    { to: '/stock/cat-norms/others',  label: 'Others Weight Norm',   icon: IconLayers },
-                    { to: '/stock/norms/others',      label: "Others Product Pcs's Norms", icon: IconBox    },
+                    { to: '/stock/other',             label: 'Others Dashboard',     icon: IconChartBars },
+                    { to: '/stock/cat-norms/others',  label: 'Others Weight Norm',   icon: IconScale },
+                    { to: '/stock/norms/others',      label: "Others Product Pcs's Norms", icon: IconHash    },
                 ],
             },
         ],
@@ -91,68 +99,76 @@ const NAV = [
     {
         type: 'group',
         label: 'Sales',
-        icon: IconReports,
+        icon: IconTrendUp,
         match: '/sales',
         children: [
-            { type: 'item', to: '/sales/dashboard',   label: 'Sales Dashboard',  icon: IconLayers  },
+            { type: 'item', to: '/sales/dashboard',   label: 'Sales Dashboard',  icon: IconChartBars },
+            { type: 'item', to: '/sales/achievement', label: 'Achievement',      icon: IconTarget },
+            { type: 'item', to: '/sales/incentive',   label: 'Incentive (₹)',    icon: IconRupee },
             { type: 'item', to: '/sales/gold-plain',  label: 'Gold Plain Sales', icon: IconRing    },
             { type: 'item', to: '/sales/diamond',     label: 'Diamond Sales',    icon: IconGem     },
-            { type: 'item', to: '/sales/pjws',        label: 'PJWS Sales',       icon: IconCircle  },
-            { type: 'item', to: '/sales/other',       label: 'Other Sales',      icon: IconBox     },
-            { type: 'item', to: '/sales/vendor-turn', label: 'Vendor Turn',      icon: IconReports,
-              rolesOnly: ['super_admin', 'admin'] },
-            { type: 'item', to: '/sales/vendor-turn-2', label: 'Vendor Turn 2',  icon: IconBox,
+            { type: 'item', to: '/sales/pjws',        label: 'PJWS Sales',       icon: IconSparkle },
+            { type: 'item', to: '/sales/other',       label: 'Other Sales',      icon: IconArchive },
+            { type: 'item', to: '/sales/vendor-turn', label: 'Vendor Turn',      icon: IconRotate,
               rolesOnly: ['super_admin', 'admin'] },
             { type: 'item', to: '/sales/audit',       label: 'Audit Log',        icon: IconShield,
               rolesOnly: ['super_admin', 'admin'] },
         ],
     },
     {
+        /* SET-ONLY now (owner): the achievement dashboard + RSO incentive payout
+           moved into Sales. This group is just for SETTING targets — admin only. */
         type: 'group',
-        label: 'Target vs Achievement',
-        icon: IconReports,
+        label: 'Set Targets',
+        icon: IconTarget,
         match: '/targets',
+        rolesOnly: ['super_admin', 'admin'],
         children: [
-            { type: 'item', to: '/targets',              label: 'Dashboard',         icon: IconLayers },
-            { type: 'item', to: '/targets/set/showroom', label: 'Set Showroom Targets', icon: IconCircle,
-              rolesOnly: ['super_admin', 'admin'] },
-            { type: 'item', to: '/targets/set/rso',      label: 'Set RSO Targets',   icon: IconRing,
-              rolesOnly: ['super_admin', 'admin'] },
-            { type: 'item', to: '/targets/kitty',        label: 'Kitty Schemes',     icon: IconBox,
-              rolesOnly: ['super_admin', 'admin'] },
-            { type: 'item', to: '/targets/incentive',    label: 'Set RSO Incentive', icon: IconReports,
-              rolesOnly: ['super_admin', 'admin'] },
-            { type: 'item', to: '/targets/incentive-payout', label: 'RSO Incentive (₹)', icon: IconReports,
-              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'] },
+            { type: 'item', to: '/targets/set/showroom', label: 'Set Showroom Targets', icon: IconStore },
+            { type: 'item', to: '/targets/set/rso',      label: 'Set RSO Targets',   icon: IconUsers },
+            { type: 'item', to: '/targets/kitty',        label: 'Kitty Schemes',     icon: IconCoins },
+            { type: 'item', to: '/targets/incentive',    label: 'Set RSO Incentive', icon: IconAward },
+            { type: 'item', to: '/targets/staff-incentive', label: 'Set Staff Incentive', icon: IconUserCheck },
         ],
     },
     {
         type: 'group',
         label: 'CRM',
-        icon: IconRing,
-        match: '/crm',
-        rolesOnly: ['super_admin'],
+        icon: IconUserCheck,
+        match: ['/crm', '/customer-references', '/google-reviews'],
+        // Group visible to all staff so References (all staff) + Google Reviews
+        // (showroom mgmt) show; the analytics children stay super_admin via
+        // their own rolesOnly. Data is row-scoped server-side regardless.
+        rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'],
         children: [
-            { type: 'item', to: '/crm/dashboard',      label: 'CRM Dashboard',     icon: IconLayers },
-            { type: 'item', to: '/crm/conversion',     label: 'Conversion Funnel', icon: IconCircle },
-            { type: 'item', to: '/crm/non-conversion', label: 'Non-Conversion',    icon: IconGem    },
-            { type: 'item', to: '/crm/returns',        label: 'Returns Analysis',  icon: IconBox    },
+            { type: 'item', to: '/crm/dashboard',      label: 'CRM Dashboard',     icon: IconChartBars, rolesOnly: ['super_admin'] },
+            { type: 'item', to: '/crm/conversion',     label: 'Conversion Funnel', icon: IconFunnel,    rolesOnly: ['super_admin'] },
+            { type: 'item', to: '/crm/non-conversion', label: 'Non-Conversion',    icon: IconUserX,     rolesOnly: ['super_admin'] },
+            { type: 'item', to: '/crm/returns',        label: 'Returns Analysis',  icon: IconReturn,    rolesOnly: ['super_admin'] },
+            { type: 'item', to: '/customer-references', label: 'Customer References', icon: IconSend,
+              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'] },
+            { type: 'item', to: '/crm/celebrations',    label: 'Celebrations',      icon: IconCake,
+              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'] },
+            { type: 'item', to: '/google-reviews',      label: 'Google Reviews',    icon: IconStar,
+              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager'] },
+            { type: 'item', to: '/crm/data-fill',       label: 'Data Fill Rate',    icon: IconCheckCircle,
+              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager'] },
         ],
     },
     {
         type: 'group',
         label: 'Payment Method',
-        icon: IconLayers,
+        icon: IconCard,
         match: '/payments',
         rolesOnly: ['super_admin'],
         children: [
-            { type: 'item', to: '/payments/dashboard',       label: 'Dashboard',       icon: IconLayers },
-            { type: 'item', to: '/payments/gep',             label: 'GEP',             icon: IconLayers },
-            { type: 'item', to: '/payments/sls',             label: 'SLS',             icon: IconLayers },
-            { type: 'item', to: '/payments/advance',         label: 'Advance',         icon: IconLayers },
-            { type: 'item', to: '/payments/booking',         label: 'Booking',         icon: IconLayers },
-            { type: 'item', to: '/payments/customer-order',  label: 'Customer Order',  icon: IconLayers },
-            { type: 'item', to: '/payments/others',          label: 'Others',          icon: IconLayers },
+            { type: 'item', to: '/payments/dashboard',       label: 'Dashboard',       icon: IconChartBars },
+            { type: 'item', to: '/payments/gep',             label: 'GEP',             icon: IconCoins },
+            { type: 'item', to: '/payments/sls',             label: 'SLS',             icon: IconReceipt },
+            { type: 'item', to: '/payments/advance',         label: 'Advance',         icon: IconClock },
+            { type: 'item', to: '/payments/booking',         label: 'Booking',         icon: IconCalendar },
+            { type: 'item', to: '/payments/customer-order',  label: 'Customer Order',  icon: IconBag },
+            { type: 'item', to: '/payments/others',          label: 'Others',          icon: IconDots },
         ],
     },
     {
@@ -165,17 +181,17 @@ const NAV = [
     {
         type: 'group',
         label: 'Vendors',
-        icon: IconBox,
+        icon: IconTruck,
         match: '/vendors',
         rolesOnly: ['super_admin', 'admin'],   // not branch_manager / manager
         children: [
-            { type: 'item', to: '/vendors/dashboard', label: 'Dashboard',       icon: IconGrid },
-            { type: 'item', to: '/vendors/list',      label: 'Vendor List',     icon: IconLayers,
+            { type: 'item', to: '/vendors/dashboard', label: 'Dashboard',       icon: IconChartBars },
+            { type: 'item', to: '/vendors/list',      label: 'Vendor List',     icon: IconList,
               rolesOnly: ['super_admin', 'admin', 'branch_manager'] },
-            { type: 'item', to: '/vendors/products',  label: 'Catalog',         icon: IconCircle },
-            { type: 'item', to: '/vendors/approval-queue', label: 'Approval Queue', icon: IconShield,
+            { type: 'item', to: '/vendors/products',  label: 'Catalog',         icon: IconImage },
+            { type: 'item', to: '/vendors/approval-queue', label: 'Approval Queue', icon: IconCheckCircle,
               rolesOnly: ['super_admin', 'admin', 'inventory'] },
-            { type: 'item', to: '/vendors/orders',    label: 'Orders',          icon: IconRing },
+            { type: 'item', to: '/vendors/orders',    label: 'Orders',          icon: IconCart },
         ],
     },
 ];
@@ -194,7 +210,7 @@ const VENDOR_NAV = [
         type: 'item',
         to: '/vendor/orders-dashboard',
         label: 'Orders Analytics',
-        icon: IconGrid,
+        icon: IconChartBars,
     },
     {
         type: 'item',
@@ -206,7 +222,7 @@ const VENDOR_NAV = [
         type: 'item',
         to: '/vendor/orders',
         label: 'Orders Received',
-        icon: IconRing,
+        icon: IconCart,
     },
 ];
 
@@ -217,17 +233,17 @@ const INVENTORY_NAV = [
         icon: IconBox,
         match: '/stock',
         children: [
-            { type: 'item', to: '/stock/dashboard', label: 'Stock Dashboard', icon: IconLayers },
-            { type: 'item', to: '/stock/daily-ledger', label: 'Daily Ledger', icon: IconLayers, rolesOnly: ['super_admin'] },
+            { type: 'item', to: '/stock/dashboard', label: 'Stock Dashboard', icon: IconChartBars },
+            { type: 'item', to: '/stock/daily-ledger', label: 'Daily Ledger', icon: IconBookOpen, rolesOnly: ['super_admin'] },
             {
                 type: 'group',
                 label: 'Gold Plain',
                 icon: IconRing,
                 match: ['/stock/gold-plain', '/stock/norms/gold-plain', '/stock/cat-norms/gold-plain'],
                 children: [
-                    { to: '/stock/gold-plain', label: 'Gold Plain Dashboard', icon: IconLayers },
-                    { to: '/stock/cat-norms/gold-plain', label: 'Gold Plain Weight Norm', icon: IconLayers },
-                    { to: '/stock/norms/gold-plain', label: "Gold Plain Product Pcs's Norms", icon: IconRing },
+                    { to: '/stock/gold-plain', label: 'Gold Plain Dashboard', icon: IconChartBars },
+                    { to: '/stock/cat-norms/gold-plain', label: 'Gold Plain Weight Norm', icon: IconScale },
+                    { to: '/stock/norms/gold-plain', label: "Gold Plain Product Pcs's Norms", icon: IconHash },
                 ],
             },
             {
@@ -236,31 +252,31 @@ const INVENTORY_NAV = [
                 icon: IconGem,
                 match: ['/stock/diamond', '/stock/norms/diamond-jewellery', '/stock/cat-norms/diamond-jewellery'],
                 children: [
-                    { to: '/stock/diamond', label: 'Diamond Dashboard', icon: IconLayers },
-                    { to: '/stock/cat-norms/diamond-jewellery', label: 'Diamond Carat Norm', icon: IconLayers },
-                    { to: '/stock/norms/diamond-jewellery', label: "Diamond Product Pcs's Norms", icon: IconGem },
+                    { to: '/stock/diamond', label: 'Diamond Dashboard', icon: IconChartBars },
+                    { to: '/stock/cat-norms/diamond-jewellery', label: 'Diamond Carat Norm', icon: IconScale },
+                    { to: '/stock/norms/diamond-jewellery', label: "Diamond Product Pcs's Norms", icon: IconHash },
                 ],
             },
             {
                 type: 'group',
                 label: 'PJWS',
-                icon: IconCircle,
+                icon: IconSparkle,
                 match: ['/stock/pjws', '/stock/norms/pjws', '/stock/cat-norms/pjws'],
                 children: [
-                    { to: '/stock/pjws', label: 'PJWS Dashboard', icon: IconLayers },
-                    { to: '/stock/cat-norms/pjws', label: 'PJWS Weight Norm', icon: IconLayers },
-                    { to: '/stock/norms/pjws', label: "PJWS Product Pcs's Norms", icon: IconCircle },
+                    { to: '/stock/pjws', label: 'PJWS Dashboard', icon: IconChartBars },
+                    { to: '/stock/cat-norms/pjws', label: 'PJWS Weight Norm', icon: IconScale },
+                    { to: '/stock/norms/pjws', label: "PJWS Product Pcs's Norms", icon: IconHash },
                 ],
             },
             {
                 type: 'group',
                 label: 'Others',
-                icon: IconBox,
+                icon: IconArchive,
                 match: ['/stock/other', '/stock/norms/others', '/stock/cat-norms/others'],
                 children: [
-                    { to: '/stock/other', label: 'Others Dashboard', icon: IconLayers },
-                    { to: '/stock/cat-norms/others', label: 'Others Weight Norm', icon: IconLayers },
-                    { to: '/stock/norms/others', label: "Others Product Pcs's Norms", icon: IconBox },
+                    { to: '/stock/other', label: 'Others Dashboard', icon: IconChartBars },
+                    { to: '/stock/cat-norms/others', label: 'Others Weight Norm', icon: IconScale },
+                    { to: '/stock/norms/others', label: "Others Product Pcs's Norms", icon: IconHash },
                 ],
             },
         ],
@@ -268,14 +284,14 @@ const INVENTORY_NAV = [
     {
         type: 'group',
         label: 'Vendors',
-        icon: IconBox,
+        icon: IconTruck,
         match: '/vendors',
         children: [
-            { type: 'item', to: '/vendors/dashboard', label: 'Dashboard',   icon: IconGrid },
-            { type: 'item', to: '/vendors/list',      label: 'Vendor List', icon: IconLayers },
-            { type: 'item', to: '/vendors/products',  label: 'Catalog',     icon: IconCircle },
-            { type: 'item', to: '/vendors/approval-queue', label: 'Approval Queue', icon: IconShield },
-            { type: 'item', to: '/vendors/orders',    label: 'Orders',      icon: IconRing },
+            { type: 'item', to: '/vendors/dashboard', label: 'Dashboard',   icon: IconChartBars },
+            { type: 'item', to: '/vendors/list',      label: 'Vendor List', icon: IconList },
+            { type: 'item', to: '/vendors/products',  label: 'Catalog',     icon: IconImage },
+            { type: 'item', to: '/vendors/approval-queue', label: 'Approval Queue', icon: IconCheckCircle },
+            { type: 'item', to: '/vendors/orders',    label: 'Orders',      icon: IconCart },
         ],
     },
 ];
@@ -595,8 +611,18 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
 
                 <div className="sb-foot">
                     <div className="sb-user">
-                        <div className="sb-user-name">{user?.full_name}</div>
-                        <div className="sb-user-role">{user?.role_display}</div>
+                        <div className="sb-user-avatar" aria-hidden>
+                            {(user?.full_name || '?')
+                                .split(/\s+/)
+                                .filter(Boolean)
+                                .slice(0, 2)
+                                .map((w) => w[0].toUpperCase())
+                                .join('') || '?'}
+                        </div>
+                        <div className="sb-user-info">
+                            <div className="sb-user-name">{user?.full_name}</div>
+                            <div className="sb-user-role">{user?.role_display}</div>
+                        </div>
                     </div>
                 </div>
             </aside>

@@ -4,13 +4,14 @@ import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { targetsApi, downloadBlob } from '../../api/targets.js';
-import { PageContainer, AppButton, AppPagination } from '../../components/shared/index.js';
-import { IconChevR, IconChevD } from '../../components/ui/Icons.jsx';
+import { PageContainer, AppButton, SectionCard, Pager, KpiCard, BrandLoader } from '../../components/shared/index.js';
+import { IconChevR, IconChevD, IconRupee, IconUsers, IconCoins, IconAward, IconGem, IconStore } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { compactRs, prettyMonth } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import '../../styles/targets.css';
+import '../../styles/targets-pages.css';
 
 const currentMonth = () =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
@@ -44,7 +45,7 @@ const HeadLine = ({ label, h }) => {
 const PayRow = ({ row, open, onToggle }) => (
     <div className={`tva-rso-card ${open ? 'is-open' : ''}`}>
         <button type="button" className="tva-perf-head" onClick={onToggle} aria-expanded={open}>
-            <span className="tva-perf-id">{row.emp_code || '—'}</span>
+            <span className="tva-perf-id tgx-code tgx-code--emp">{row.emp_code || '—'}</span>
             <span className="tva-perf-name">
                 <span className="tva-rso-name__text">{row.name}</span>
                 {row.branch_code && <span className="tva-perf-branch">{row.branch_code}</span>}
@@ -72,12 +73,76 @@ const PayRow = ({ row, open, onToggle }) => (
     </div>
 );
 
+/* One breakdown line — label · share-bar · ₹ · % of total · optional meta. */
+const BreakdownBar = ({ label, value, total, tone, meta }) => {
+    const pct = total > 0 ? Math.round((value / total) * 1000) / 10 : 0;
+    return (
+        <div className="tgx-bd-row">
+            <span className="tgx-bd-label">{label}</span>
+            <span className="tgx-bd-track" aria-hidden>
+                <span className="tgx-bd-fill" style={{ width: `${Math.min(100, pct)}%`, background: tone }} />
+            </span>
+            <span className="tgx-bd-val tgx-ach">{rs(value)}</span>
+            <span className="tgx-bd-pct">{pct}%</span>
+            {meta != null && <span className="tgx-bd-meta">{meta}</span>}
+        </div>
+    );
+};
+
+/* Incentive-head palette — aligned with the app's category colours. */
+const HEAD_DEFS = [
+    { key: 'diamond',       label: 'Diamond',        tone: '#06b6d4' },
+    { key: 'antique',       label: 'Antique / PJWS', tone: '#8b5cf6' },
+    { key: 'kitty',         label: 'Kitty',          tone: '#f59e0b' },
+    { key: 'collection',    label: 'Collection',     tone: '#10b981' },
+    { key: 'special_other', label: 'Special (other)', tone: '#f43f5e' },
+];
+
+/* One showroom row in the "by showroom" card — collapsed = share bar of grand total;
+   expanded = how that showroom's incentive splits across the heads (% of itself). */
+const ShowroomBar = ({ s, grand, open, onToggle }) => {
+    const pct = grand > 0 ? Math.round((s.total / grand) * 1000) / 10 : 0;
+    const heads = HEAD_DEFS
+        .map((h) => ({ ...h, value: s.heads?.[h.key] || 0 }))
+        .filter((h) => h.value > 0)
+        .sort((a, b) => b.value - a.value);
+    return (
+        <div className={`tgx-shroom ${open ? 'is-open' : ''}`}>
+            <button type="button" className="tgx-shroom__head" onClick={onToggle} aria-expanded={open}>
+                <span className="tgx-bd-label">{s.code}</span>
+                <span className="tgx-bd-track" aria-hidden>
+                    <span className="tgx-bd-fill" style={{ width: `${Math.min(100, pct)}%`, background: '#6366f1' }} />
+                </span>
+                <span className="tgx-bd-val tgx-ach">{rs(s.total)}</span>
+                <span className="tgx-bd-pct">{pct}%</span>
+                <span className="tgx-shroom__chev">{open ? <IconChevD size={15} /> : <IconChevR size={15} />}</span>
+                <span className="tgx-bd-meta">{s.paid}/{s.rsos} RSO paid</span>
+            </button>
+            <AnimatePresence initial={false}>
+                {open && (
+                    <motion.div key="body" className="tgx-shroom__body"
+                        initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.2, ease: [0.4, 0, 0.2, 1] }}>
+                        <div className="tgx-shroom__heads">
+                            {heads.length
+                                ? heads.map((h) => (
+                                    <BreakdownBar key={h.key} label={h.label} value={h.value} total={s.total} tone={h.tone} />
+                                  ))
+                                : <div className="tva-empty">No head split for this showroom.</div>}
+                        </div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+        </div>
+    );
+};
+
 export default function RsoIncentivePayout() {
     const [params, setParams] = useSearchParams();
     const month = params.get('month') || currentMonth();
 
     usePageHeaderSet({
-        label: 'Performance', title: 'RSO Incentive (payout)',
+        label: 'Sales', title: 'Incentive (₹)',
         tag: 'Each RSO’s computed ₹ incentive from the locked config + live actuals.',
     });
 
@@ -91,8 +156,25 @@ export default function RsoIncentivePayout() {
     const [page, setPage] = useState(1);
     const [perPage, setPerPage] = useState(25);
     const [openKeys, setOpenKeys] = useState(() => new Set());
+    const [openShrooms, setOpenShrooms] = useState(() => new Set());   // expanded showroom rows (head split)
     const [live, setLive] = useState(false);          // admin: view live numbers even when finalized
     const [finalizing, setFinalizing] = useState(false);
+    const [branchMap, setBranchMap] = useState({});   // branch_id → code, for the sales-store breakdown
+    const [branchReady, setBranchReady] = useState(false);  // gate the showroom split until codes resolve (no "—" flash)
+    const [shPage, setShPage] = useState(1);          // showroom-breakdown pagination
+
+    /* Resolve the showroom code from the RSO's primary SALES store (branch_id).
+       payout rows carry branch_code = the RSO's HOME showroom, which is null for
+       ~38% of RSOs; branch_id (where they actually sold) is always present and is
+       the right grain for "which showroom earned how much". Best-effort + scoped. */
+    useEffect(() => {
+        let alive = true;
+        targetsApi.branches()
+            .then((bs) => { if (alive) setBranchMap(Object.fromEntries((bs || []).map((b) => [b.id, b.code]))); })
+            .catch(() => {})
+            .finally(() => { if (alive) setBranchReady(true); });
+        return () => { alive = false; };
+    }, []);
 
     const load = useCallback(async () => {
         setLoading(true); setError(null);
@@ -102,6 +184,7 @@ export default function RsoIncentivePayout() {
     }, [month, live]);
     useEffect(() => { load(); }, [load]);
     useEffect(() => { setPage(1); }, [q, month]);
+    useEffect(() => { setShPage(1); }, [month, live]);
 
     /* Keep it live: recompute every 10 min while open — but a finalized snapshot
        is frozen, so don't poll it. */
@@ -125,6 +208,7 @@ export default function RsoIncentivePayout() {
     };
 
     const toggle = (k) => setOpenKeys((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
+    const toggleShroom = (c) => setOpenShrooms((s) => { const n = new Set(s); n.has(c) ? n.delete(c) : n.add(c); return n; });
 
     const rows = useMemo(() => {
         const src = data?.rows || [];
@@ -132,6 +216,41 @@ export default function RsoIncentivePayout() {
         return n ? src.filter((r) => `${r.name || ''} ${r.emp_code || ''} ${r.branch_code || ''}`.toLowerCase().includes(n)) : src;
     }, [data, q]);
     const pageRows = rows.slice((page - 1) * perPage, (page - 1) * perPage + perPage);
+
+    /* ── Analysis (client-side from the full, unfiltered payout) ── */
+    const allRows = data?.rows || [];
+    const grand = Number(data?.grandTotal) || 0;
+
+    const headTotals = useMemo(() => {
+        const sum = (h) => allRows.reduce((a, r) => a + Number(r.heads?.[h]?.total || 0), 0);
+        return HEAD_DEFS
+            .map((h) => ({ ...h, value: sum(h.key) }))
+            .filter((h) => h.value > 0)
+            .sort((a, b) => b.value - a.value);
+    }, [data]);
+
+    const byShowroom = useMemo(() => {
+        const m = {};
+        allRows.forEach((r) => {
+            if (r.branch_id == null) return;                 // unattributed rows are ₹0 — skip, never invent a "—" bucket
+            const code = branchMap[r.branch_id] || `#${r.branch_id}`;
+            const e = (m[code] ||= { code, total: 0, rsos: 0, paid: 0, heads: {} });
+            e.total += Number(r.total || 0);
+            e.rsos += 1;
+            if (Number(r.total) > 0) e.paid += 1;
+            HEAD_DEFS.forEach((h) => { e.heads[h.key] = (e.heads[h.key] || 0) + Number(r.heads?.[h.key]?.total || 0); });
+        });
+        return Object.values(m).filter((s) => s.total > 0).sort((a, b) => b.total - a.total);
+    }, [data, branchMap]);
+
+    /* The business is growing — this list must NOT become a 50-row wall. Paginate
+       at 8/page; bars are share-of-grand so they stay comparable across pages. */
+    const SH_PER = 8;
+    const shPages = Math.max(1, Math.ceil(byShowroom.length / SH_PER));
+    const shPageSafe = Math.min(shPage, shPages);
+    const shroomRows = byShowroom.slice((shPageSafe - 1) * SH_PER, (shPageSafe - 1) * SH_PER + SH_PER);
+
+    const topEarner = allRows.length ? allRows.reduce((b, r) => (r.total > (b?.total || 0) ? r : b), null) : null;
 
     const download = () => {
         const head = ['Emp Code', 'Name', 'Branch', 'Diamond', 'Antique/PJWS', 'Kitty', 'Collection', 'Special(other)', 'Total'];
@@ -145,9 +264,9 @@ export default function RsoIncentivePayout() {
     };
 
     return (
-        <PageContainer>
+        <PageContainer className="tgx tgx--payout">
             <div className="tva-toolbar">
-                <input type="month" className="tva-input" style={{ width: 'auto' }} value={month} max={currentMonth()}
+                <input type="month" className="sov-date" value={month} max={currentMonth()}
                     onChange={(e) => setParams({ month: e.target.value || currentMonth() })} aria-label="Select month" />
                 {data?.scheme && <span className={`tva-status tva-status--${data.scheme.status}`}>{data.locked ? 'Locked' : 'Draft'} · {prettyMonth(month)}</span>}
                 {data?.finalized && !live && <span className="tva-status tva-status--locked">✓ Finalized{data.finalized_at ? ` · ${new Date(data.finalized_at).toLocaleDateString('en-IN')}` : ''}</span>}
@@ -164,7 +283,7 @@ export default function RsoIncentivePayout() {
                 {data?.rows?.length > 0 && <AppButton variant="ghost" size="sm" onClick={download}>Download CSV</AppButton>}
             </div>
 
-            {loading && <div className="tva-empty">Computing…</div>}
+            {loading && <BrandLoader label="Computing payout…" className="tgx-loader" />}
             {!loading && error && <div className="tva-empty">{error}</div>}
 
             {!loading && !error && (
@@ -174,35 +293,102 @@ export default function RsoIncentivePayout() {
                         const paid = all.filter((r) => r.total > 0);
                         const avg = paid.length ? (data.grandTotal || 0) / paid.length : 0;
                         return (
-                            <div className="tva-kpis">
-                                <div className="tva-kpi">
-                                    <div className="tva-kpi__label">Total incentive · {prettyMonth(month)}</div>
-                                    <div className="tva-kpi__value">{rs(data?.grandTotal)}</div>
-                                    <div className="tva-kpi__sub">{data?.finalized && !live ? '✓ Finalized' : 'Live estimate'}</div>
-                                </div>
+                            <div className="kpi-strip tgx-kpis">
+                                <KpiCard
+                                    accent="indigo"
+                                    icon={<IconRupee size={16} />}
+                                    label={`Total incentive · ${prettyMonth(month)}`}
+                                    value={rs(data?.grandTotal)}
+                                    sub={data?.finalized && !live ? '✓ Finalized' : 'Live estimate'}
+                                />
                                 {all.length > 1 && (
                                     <>
-                                        <div className="tva-kpi">
-                                            <div className="tva-kpi__label">RSOs paid</div>
-                                            <div className="tva-kpi__value">{paid.length}</div>
-                                            <div className="tva-kpi__sub">of {all.length} total</div>
-                                        </div>
-                                        <div className="tva-kpi">
-                                            <div className="tva-kpi__label">Avg / paid RSO</div>
-                                            <div className="tva-kpi__value">{rs(avg)}</div>
-                                            <div className="tva-kpi__sub">mean incentive</div>
-                                        </div>
+                                        <KpiCard
+                                            accent="blue"
+                                            icon={<IconUsers size={16} />}
+                                            label="RSOs paid"
+                                            value={paid.length}
+                                            sub={`of ${all.length} total`}
+                                        />
+                                        <KpiCard
+                                            accent="violet"
+                                            icon={<IconCoins size={16} />}
+                                            label="Avg / paid RSO"
+                                            value={rs(avg)}
+                                            sub="mean incentive"
+                                        />
+                                        {topEarner && topEarner.total > 0 && (
+                                            <KpiCard
+                                                accent="amber"
+                                                icon={<IconAward size={16} />}
+                                                label="Top earner"
+                                                value={rs(topEarner.total)}
+                                                sub={`${topEarner.name || '—'}${topEarner.branch_code ? ` · ${topEarner.branch_code}` : ''}`}
+                                            />
+                                        )}
                                     </>
                                 )}
                             </div>
                         );
                     })()}
 
-                    <section className="tva-card">
-                        <div className="tva-card__head">
+                    {/* ── Where the incentive goes — head + showroom in separate cards ── */}
+                    {grand > 0 && (
+                        <SectionCard
+                            id="tgx-by-head"
+                            title={<span className="tgx-sc-ttl"><IconGem size={15} /> Incentive by head</span>}
+                            sub={`share of ${rs(grand)} · ${prettyMonth(month)}`}
+                            defaultOpen
+                        >
+                            <div className="tgx-bd-list">
+                                {headTotals.length
+                                    ? headTotals.map((h) => (
+                                        <BreakdownBar key={h.key} label={h.label} value={h.value}
+                                            total={grand} tone={h.tone} />
+                                      ))
+                                    : <div className="tva-empty">No head breakdown.</div>}
+                            </div>
+                        </SectionCard>
+                    )}
+
+                    {grand > 0 && (
+                        <SectionCard
+                            id="tgx-by-showroom"
+                            title={<span className="tgx-sc-ttl"><IconStore size={15} /> Incentive by showroom</span>}
+                            sub={`${byShowroom.length} showroom${byShowroom.length === 1 ? '' : 's'} · ${prettyMonth(month)}`}
+                            defaultOpen
+                        >
+                            <div className="tgx-bd-list">
+                                {!branchReady ? (
+                                    <div className="tva-empty">Resolving showrooms…</div>
+                                ) : shroomRows.length ? (
+                                    <>
+                                        {shroomRows.map((s) => (
+                                            <ShowroomBar key={s.code} s={s} grand={grand}
+                                                open={openShrooms.has(s.code)} onToggle={() => toggleShroom(s.code)} />
+                                        ))}
+                                        {shPages > 1 && (
+                                            <div className="tgx-bd-pager">
+                                                <Pager page={shPageSafe} pages={shPages} onPage={setShPage} />
+                                            </div>
+                                        )}
+                                    </>
+                                ) : (
+                                    <div className="tva-empty">No showroom breakdown.</div>
+                                )}
+                            </div>
+                        </SectionCard>
+                    )}
+
+                    <SectionCard
+                        id="tgx-payout-list"
+                        title="Payout by RSO"
+                        sub={`${rows.length} RSOs · ${prettyMonth(month)}`}
+                        right={
                             <input type="search" className="tva-input tva-search" placeholder="Search name / emp code…"
-                                value={q} onChange={(e) => setQ(e.target.value)} />
-                        </div>
+                                value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search RSO" />
+                        }
+                    >
                         {rows.length === 0 ? (
                             <div className="tva-empty">{q ? `No match for “${q}”.` : 'No RSO incentive for this month — set targets + incentive config first.'}</div>
                         ) : (
@@ -213,12 +399,15 @@ export default function RsoIncentivePayout() {
                                     ))}
                                 </div>
                                 {rows.length > perPage && (
-                                    <AppPagination
-                                        currentPage={page} totalPages={Math.max(1, Math.ceil(rows.length / perPage))}
-                                        totalItems={rows.length} pageSize={perPage}
-                                        onPageChange={setPage} onPageSizeChange={(n) => { setPerPage(n); setPage(1); }}
-                                        pageSizeOptions={[25, 50, 100]}
-                                    />
+                                    <div className="tgx-pgr">
+                                        <Pager page={page} pages={Math.max(1, Math.ceil(rows.length / perPage))} onPage={setPage} />
+                                        <label className="tgx-rows">
+                                            Rows
+                                            <select value={perPage} onChange={(e) => { setPerPage(Number(e.target.value)); setPage(1); }}>
+                                                {[25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
+                                            </select>
+                                        </label>
+                                    </div>
                                 )}
                             </>
                         )}
@@ -227,7 +416,7 @@ export default function RsoIncentivePayout() {
                                 ? <>Saved snapshot — finalized payout for {prettyMonth(month)} (frozen). {isAdmin && 'Admin “Re-finalize” se dobara compute + save hota hai; “View live” se abhi ke numbers.'}</>
                                 : <>Computed live from the month’s incentive config (slabs + gates + tag bonus + special tags + kitty negative cut) and actual sales/kitty/collection. {isAdmin && '“Finalize & Save” se mahine ka payout freeze hota hai.'}</>}
                         </p>
-                    </section>
+                    </SectionCard>
                 </>
             )}
         </PageContainer>

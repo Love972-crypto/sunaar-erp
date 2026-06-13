@@ -3,12 +3,13 @@ import { useSearchParams, Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { targetsApi, downloadBlob } from '../../api/targets.js';
-import { PageContainer, AppButton } from '../../components/shared/index.js';
+import { PageContainer, AppButton, SectionCard, BrandLoader } from '../../components/shared/index.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { prettyMonth } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import '../../styles/targets.css';
+import '../../styles/targets-pages.css';
 
 const ADMIN_ROLES = ['super_admin', 'admin'];
 const currentMonth = () =>
@@ -71,8 +72,14 @@ export default function SetRsoIncentive() {
             const d = await targetsApi.incentive(month);
             setScheme(d.scheme || null);
             setSource(d.source || 'saved');
+            /* DB numerics arrive as "10.0000" strings — show clean numbers. */
+            const settings = { ...(d.settings || {}) };
+            if (settings.kitty_negative_deduct_pct != null && settings.kitty_negative_deduct_pct !== '') {
+                const n = Number(settings.kitty_negative_deduct_pct);
+                if (Number.isFinite(n)) settings.kitty_negative_deduct_pct = n;
+            }
             setCfg({
-                settings: d.settings || {},
+                settings,
                 slabs: SLAB_HEADS.reduce((acc, h) => { acc[h.slug] = (d.slabs?.[h.slug] || []).map((r) => ({ ...r })); return acc; }, {}),
                 tagBonuses: (d.tagBonuses || []).map((b) => ({ ...b, main_category: b.main_category || '' })),
                 gates: (d.gates || []).map((g) => ({ ...g, gate_category: g.gate_category || '' })),
@@ -142,9 +149,9 @@ export default function SetRsoIncentive() {
             : 'Default template (owner spec) — review & Save';
 
     return (
-        <PageContainer>
+        <PageContainer className="tgx">
             <div className="tva-toolbar">
-                <input type="month" className="tva-input" style={{ width: 'auto' }} value={month} max={currentMonth()}
+                <input type="month" className="sov-date" value={month} max={currentMonth()}
                     onChange={(e) => setParams({ month: e.target.value || currentMonth() })} aria-label="Select month" />
                 {scheme && <span className={`tva-status tva-status--${scheme.status}`}>{isLocked ? 'Locked' : 'Draft'} · {prettyMonth(month)}</span>}
                 {source !== 'saved' && <span className="tva-status tva-status--draft">{source === 'last_month' ? 'from last month' : 'template'}</span>}
@@ -170,11 +177,10 @@ export default function SetRsoIncentive() {
                 </div>
             )}
 
-            {loading || !cfg ? <div className="tva-empty">Loading…</div> : (
+            {loading || !cfg ? <BrandLoader label="Loading incentive config…" className="tgx-loader" /> : (
                 <>
                     {/* Kitty negative-value cut */}
-                    <section className="tva-card">
-                        <div className="tva-card__head"><h2 className="tva-card__title">Kitty — negative value cut</h2></div>
+                    <SectionCard id="tgx-inc-negcut" title="Kitty — negative value cut" sub={prettyMonth(month)}>
                         <div className="tva-store-grid">
                             <label className="tva-head-box">
                                 <div className="tva-head-box__title">Deduct % of negative (new − pre-matured)</div>
@@ -185,11 +191,10 @@ export default function SetRsoIncentive() {
                         <p className="tva-card__hint" style={{ marginTop: 'var(--space-3)' }}>
                             Agar kisi RSO ki kitty net value (new − pre-matured) <strong>negative</strong> aaye, to us negative value ka itna % uske incentive se kaat liya jayega. (har mahine badal sakta hai — 10, 2, …)
                         </p>
-                    </section>
+                    </SectionCard>
 
                     {/* Slab ladders */}
-                    <section className="tva-card">
-                        <div className="tva-card__head"><h2 className="tva-card__title">Incentive slabs</h2></div>
+                    <SectionCard id="tgx-inc-slabs" title="Incentive slabs" sub="≥ achievement % → rate">
                         <div className="tva-store-grid">
                             {SLAB_HEADS.map((h) => (
                                 <div className="tva-head-box" key={h.slug}>
@@ -220,14 +225,15 @@ export default function SetRsoIncentive() {
                         <p className="tva-card__hint" style={{ marginTop: 'var(--space-3)' }}>
                             “≥ X% → Y” = at/above X% achievement, pay Y (% of value, or flat ₹). Lowest row (≥0%) is the below-target floor.
                         </p>
-                    </section>
+                    </SectionCard>
 
                     {/* Tag bonuses */}
-                    <section className="tva-card">
-                        <div className="tva-card__head">
-                            <h2 className="tva-card__title">Tag-value bonus</h2>
-                            {!ro && <AppButton variant="ghost" size="sm" onClick={addBonus}>+ bonus</AppButton>}
-                        </div>
+                    <SectionCard
+                        id="tgx-inc-bonus"
+                        title="Tag-value bonus"
+                        sub={`${cfg.tagBonuses.length} rule${cfg.tagBonuses.length === 1 ? '' : 's'}`}
+                        right={!ro && <AppButton variant="ghost" size="sm" onClick={addBonus}>+ bonus</AppButton>}
+                    >
                         {cfg.tagBonuses.length === 0 ? <div className="tva-empty">No tag bonuses.</div> : (
                             <div className="tva-table-wrap">
                                 <table className="tva-table tva-table--left">
@@ -246,14 +252,15 @@ export default function SetRsoIncentive() {
                             </div>
                         )}
                         <p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>Extra % when a line-item tag value is below the threshold (e.g. Diamond +0.50% if tag &lt; ₹40000), applied from the given slab upward.</p>
-                    </section>
+                    </SectionCard>
 
                     {/* Gates */}
-                    <section className="tva-card">
-                        <div className="tva-card__head">
-                            <h2 className="tva-card__title">Gates (slab-down rules)</h2>
-                            {!ro && <AppButton variant="ghost" size="sm" onClick={addGate}>+ gate</AppButton>}
-                        </div>
+                    <SectionCard
+                        id="tgx-inc-gates"
+                        title="Gates (slab-down rules)"
+                        sub={`${cfg.gates.length} rule${cfg.gates.length === 1 ? '' : 's'}`}
+                        right={!ro && <AppButton variant="ghost" size="sm" onClick={addGate}>+ gate</AppButton>}
+                    >
                         {cfg.gates.length === 0 ? <div className="tva-empty">No gates.</div> : (
                             <div className="tva-table-wrap">
                                 <table className="tva-table tva-table--left">
@@ -275,13 +282,15 @@ export default function SetRsoIncentive() {
                             Har row padhein: “agar <strong>metric</strong> apne <strong>%</strong> se neeche ho → us <strong>head</strong> ka incentive utne slab neeche.”
                             Misal: store total sale &lt; 80% → Diamond &amp; Antique/PJWS dono ek-ek slab neeche; Kitty &lt; store-kitty ka 80% (ya Collection &lt; 75%) → Kitty ek slab neeche.
                         </p>
-                    </section>
+                    </SectionCard>
 
                     {/* Special tag incentives (CSV) */}
-                    <section className="tva-card">
-                        <div className="tva-card__head">
-                            <h2 className="tva-card__title">Special tag incentives ({cfg.specialTags.length})</h2>
-                            <div className="tva-card__actions">
+                    <SectionCard
+                        id="tgx-inc-special"
+                        title="Special tag incentives"
+                        sub={`${cfg.specialTags.length} tag${cfg.specialTags.length === 1 ? '' : 's'}`}
+                        right={
+                            <div className="tgx-tools">
                                 <AppButton variant="ghost" size="sm" onClick={dlTemplate}>CSV template</AppButton>
                                 {cfg.specialTags.length > 0 && <AppButton variant="ghost" size="sm" onClick={dlCurrent}>Download current</AppButton>}
                                 {!ro && (
@@ -289,11 +298,12 @@ export default function SetRsoIncentive() {
                                         <input ref={fileRef} type="file" accept=".csv,.xlsx,.xls" hidden onChange={onUploadSpecial} />
                                         <AppButton variant="ghost" size="sm" onClick={() => fileRef.current?.click()}>Upload CSV</AppButton>
                                         <AppButton variant="ghost" size="sm" onClick={addSpecial}>+ row</AppButton>
-                                        {cfg.specialTags.length > 0 && <AppButton variant="ghost" size="sm" onClick={() => upd((n) => { n.specialTags = []; })}>Clear all</AppButton>}
+                                        {cfg.specialTags.length > 0 && <AppButton variant="ghost" size="sm" className="tgx-btn-danger" onClick={() => upd((n) => { n.specialTags = []; })}>Clear all</AppButton>}
                                     </>
                                 )}
                             </div>
-                        </div>
+                        }
+                    >
                         {cfg.specialTags.length === 0 ? (
                             <div className="tva-empty">No special tags. Upload a CSV (Main Category, Tag ID, Rate, Type) — or it auto-loads from last month if unchanged.</div>
                         ) : (
@@ -315,7 +325,7 @@ export default function SetRsoIncentive() {
                         <p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>
                             In tags ko slab se <strong>alag</strong> incentive milega (slab base se hata kar). Misal: PJWS ₹10 lac me se ₹2 lac special tags → ₹8 lac pe normal slab, ₹2 lac pe special rate. CSV mahino same rahe to apne-aap last month se aa jata hai; naya chahiye to Upload CSV.
                         </p>
-                    </section>
+                    </SectionCard>
                 </>
             )}
         </PageContainer>

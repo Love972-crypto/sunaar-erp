@@ -31,6 +31,9 @@ export const targetsApi = {
     finalizeIncentive: (month) => api.post('/targets/incentive-finalize', { month }, { timeout: 60_000 }).then(r => r.data),
     incentive:     (month)         => api.get(`/targets/incentive${qs({ month })}`).then(r => r.data),
     saveIncentive: (month, config) => api.put('/targets/incentive', { month, config }).then(r => r.data),
+    /* staff incentive config — SM / FM / Other Staff (Sale/Diamond/Antique/Kitty slabs) */
+    staffIncentive:     (month, staffClass)         => api.get(`/targets/staff-incentive${qs({ month, staff_class: staffClass })}`).then(r => r.data),
+    saveStaffIncentive: (month, staffClass, config) => api.put('/targets/staff-incentive', { month, staff_class: staffClass, config }).then(r => r.data),
     incentiveSpecialTemplate: () => api.get('/targets/incentive/special-template', { responseType: 'blob' }).then(r => r.data),
     incentiveSpecialImport:   (file) => {
         const fd = new FormData(); fd.append('file', file);

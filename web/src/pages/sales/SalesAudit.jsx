@@ -1,28 +1,61 @@
+/* RSO Change Audit (net-status view).
+ *
+ * Anvatrix language (.sdx): compact sov-toolbar (presets · dates ·
+ * search · refresh · export), status-filter sov-chips, shared KpiCard
+ * strip, audit table inside the shared SectionCard. The table keeps
+ * its <table> + colSpan expander markup (note form + change timeline)
+ * — restyled via .sdx in styles/sales-drill.css. All loaders,
+ * mark/unmark-reviewed admin actions and CSV export unchanged.
+ */
 import { useEffect, useState, Fragment } from 'react';
 import toast from 'react-hot-toast';
 
 import { salesApi } from '../../api/sales.js';
 import {
-    IconShield, IconSearch, IconRotate, IconDownload,
-    IconCheck, IconX, IconReports, IconClock,
+    IconRefresh, IconDownload, IconCheck, IconX,
+    IconShield, IconReports, IconClock,
 } from '../../components/ui/Icons.jsx';
-import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
-import { AppPagination, AppButton } from '../../components/shared/index.js';
+import {
+    BrandLoader, KpiCard, Pager, SectionCard as Section,
+} from '../../components/shared/index.js';
+import { BarListSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { parseRsoLabel } from '../../utils/rso.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import { prettyDate } from '../../utils/numberFormat.js';
+import '../../styles/sales-drill.css';
 
 const todayYMD = () => {
     const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 const firstOfMonth = () => {
     const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-01`;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
 };
+const lastMonthRange = () => {
+    const d = new Date(); d.setDate(1); d.setDate(0);
+    const to = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    d.setDate(1);
+    const from = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return { from, to };
+};
+const fyStart = () => {
+    const d = new Date();
+    const fy = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
+    return `${fy}-04-01`;
+};
+const PRESETS = [
+    { key: 'today', label: 'Today',      range: () => ({ from: todayYMD(), to: todayYMD() }) },
+    { key: 'mtd',   label: 'This Month', range: () => ({ from: firstOfMonth(), to: todayYMD() }) },
+    { key: 'lm',    label: 'Last Month', range: lastMonthRange },
+    { key: 'fy',    label: 'This FY',    range: () => ({ from: fyStart(), to: todayYMD() }) },
+];
+const presetFor = (from, to) =>
+    PRESETS.find((p) => { const r = p.range(); return r.from === from && r.to === to; })?.key || 'custom';
 
 const PAGE_SIZE = 50;
 const fmtN = (n) => Number(n || 0).toLocaleString('en-IN');
@@ -33,6 +66,19 @@ const fmtTime = (s) => {
 };
 
 const isAdmin = (user) => ['super_admin', 'admin'].includes(user?.role);
+
+/* Owner-locked RSO standard: emp-code chip + clean name — never "Name-259".
+ * Audit rows carry raw composite labels; format for display only. */
+const RsoCell = ({ raw, tone }) => {
+    if (!raw) return <span className={tone}>(unset)</span>;
+    const { name, empCode } = parseRsoLabel(raw);
+    return (
+        <span className={`${tone} sdx-rso`}>
+            {empCode && <span className="sdx-rso__emp">{empCode}</span>}
+            {name}
+        </span>
+    );
+};
 
 /* Status pill — colour-coded chip for net_status. */
 const StatusPill = ({ status }) => {
@@ -49,6 +95,13 @@ const StatusPill = ({ status }) => {
         </span>
     );
 };
+
+const STATUS_FILTERS = [
+    { key: 'active',   label: 'Active',   countKey: 'active_count' },
+    { key: 'resolved', label: 'Resolved', countKey: 'resolved_count' },
+    { key: 'reviewed', label: 'Reviewed', countKey: 'reviewed_count' },
+    { key: 'all',      label: 'All',      countKey: 'total_groups' },
+];
 
 export const SalesAudit = () => {
     usePageHeaderSet({
@@ -78,8 +131,11 @@ export const SalesAudit = () => {
     const [detailBusy, setDetailBusy]   = useState({});
     const [detailError, setDetailError] = useState({});
 
+    const preset = presetFor(from, to);
+    const applyPreset = (p) => { const r = p.range(); setFrom(r.from); setTo(r.to); };
+
     const rowKey = (r) =>
-        `${String(r.sale_date).slice(0,10)}::${r.invno}::${r.tagid}`;
+        `${String(r.sale_date).slice(0, 10)}::${r.invno}::${r.tagid}`;
 
     const load = async (nextPage = page) => {
         setBusy(true);
@@ -149,11 +205,11 @@ export const SalesAudit = () => {
             );
             if (!all.rows.length) { toast.error('Nothing to export.'); return; }
             const cols = [
-                { key: 'sale_date',    label: 'Sale date',  format: (v) => String(v).slice(0,10) },
+                { key: 'sale_date',    label: 'Sale date',  format: (v) => String(v).slice(0, 10) },
                 { key: 'invno',        label: 'Bill (INVNO)' },
                 { key: 'tagid',        label: 'Tag ID' },
                 { key: 'branch_code',  label: 'Showroom' },
-                { key: 'first_old_rso',label: 'First / Original RSO' },
+                { key: 'first_old_rso', label: 'First / Original RSO' },
                 { key: 'last_new_rso', label: 'Latest / Current RSO' },
                 { key: 'flips',        label: 'Flip count' },
                 { key: 'net_status',   label: 'Status' },
@@ -176,7 +232,7 @@ export const SalesAudit = () => {
         setBusyRow(key);
         try {
             await salesApi.rsoAuditMarkReviewed({
-                sale_date: String(r.sale_date).slice(0,10),
+                sale_date: String(r.sale_date).slice(0, 10),
                 invno: r.invno, tagid: r.tagid, note,
             });
             toast.success('Marked reviewed.');
@@ -193,7 +249,7 @@ export const SalesAudit = () => {
         setBusyRow(key);
         try {
             await salesApi.rsoAuditUnmarkReviewed({
-                sale_date: String(r.sale_date).slice(0,10),
+                sale_date: String(r.sale_date).slice(0, 10),
                 invno: r.invno, tagid: r.tagid,
             });
             toast.success('Review removed.');
@@ -205,126 +261,166 @@ export const SalesAudit = () => {
 
     const head = data?.head || {};
 
+    const tableTitle =
+        statusFilter === 'active'   ? 'Active changes' :
+        statusFilter === 'resolved' ? 'Auto-resolved'  :
+        statusFilter === 'reviewed' ? 'Reviewed by admin' :
+                                      'All changes';
+    const tableSub =
+        statusFilter === 'active'   ? 'needs review · one row per (bill, tag)' :
+        statusFilter === 'resolved' ? 'no net change · one row per (bill, tag)' :
+        statusFilter === 'reviewed' ? 'manually OK’d · one row per (bill, tag)' :
+                                      'one row per (bill, tag)';
+
     return (
-        <div className="page sales-page sales-audit-page">
-            <section className="greet rise d1">
-                <div className="label"><IconShield size={11}/> &nbsp;Sales - Audit Log</div>
-                <h1 className="name">RSO Change Audit</h1>
-                <p className="tag">
-                    Net-status view: each row = one (bill, tag) whose RSO changed.
-                    Auto-reverted flips show as <strong>resolved</strong>; genuine changes
-                    show as <strong>active</strong> until an admin marks them reviewed.
-                </p>
-            </section>
+        <div className="page sales-page sales-audit-page sdx">
 
-            {/* Filters */}
-            <section className="rise d2 report-controls sales-audit-filters" style={{ marginBottom: 'var(--space-3)' }}>
-                <SalesDateField label="From" value={from} onChange={setFrom} />
-                <SalesDateField label="To" value={to} onChange={setTo} />
-                <label className="date-field" style={{ minWidth: 240, flex: 1 }}>
-                    <span>Search (bill / tag / RSO)</span>
-                    <div className="search-control">
-                        <input type="text" placeholder="Bill #, tag ID or RSO..."
-                               value={q} onChange={(e) => setQ(e.target.value)} />
-                        <span><IconSearch size={14}/></span>
-                    </div>
-                </label>
-                <AppButton variant="ghost" size="md" onClick={() => load(page)} disabled={busy}
-                           icon={<IconRotate size={13} />} loading={busy}>
-                    {busy ? 'Loading…' : 'Reload'}
-                </AppButton>
-                {allowExport && (
-                    <AppButton variant="ghost" size="md" onClick={exportCsv} disabled={busyExport}
-                               icon={<IconDownload size={13} />} loading={busyExport}>
-                        {busyExport ? 'Exporting…' : 'Download CSV'}
-                    </AppButton>
-                )}
-            </section>
-
-            {/* Status filter chips */}
-            <section className="rise d2 sales-audit-status" style={{ marginBottom: 'var(--section-gap)' }}>
-                <div className="seg-toggle">
-                    <button type="button"
-                            className={`seg-btn ${statusFilter === 'active' ? 'is-on' : ''}`}
-                            onClick={() => setStatusFilter('active')}>
-                        <span className="sales-status-dot is-active" aria-hidden /> Active ({fmtN(head.active_count)})
-                    </button>
-                    <button type="button"
-                            className={`seg-btn ${statusFilter === 'resolved' ? 'is-on' : ''}`}
-                            onClick={() => setStatusFilter('resolved')}>
-                        <span className="sales-status-dot is-resolved" aria-hidden /> Resolved ({fmtN(head.resolved_count)})
-                    </button>
-                    <button type="button"
-                            className={`seg-btn ${statusFilter === 'reviewed' ? 'is-on' : ''}`}
-                            onClick={() => setStatusFilter('reviewed')}>
-                        <span className="sales-status-dot is-reviewed" aria-hidden /> Reviewed ({fmtN(head.reviewed_count)})
-                    </button>
-                    <button type="button"
-                            className={`seg-btn ${statusFilter === 'all' ? 'is-on' : ''}`}
-                            onClick={() => setStatusFilter('all')}>
-                        All ({fmtN(head.total_groups)})
-                    </button>
+            {/* ── Toolbar: presets · dates · search · refresh · export ── */}
+            <div className="sov-toolbar" role="group" aria-label="Audit filters">
+                <div className="sov-toolbar__presets">
+                    {PRESETS.map((p) => (
+                        <button
+                            key={p.key}
+                            type="button"
+                            className={`sov-chip ${preset === p.key ? 'is-on' : ''}`}
+                            onClick={() => applyPreset(p)}
+                        >
+                            {p.label}
+                        </button>
+                    ))}
                 </div>
-            </section>
-            {/* Headline KPI strip */}
-            <section className="kpi-grid rise d2" style={{ marginBottom: 'var(--section-gap)' }}>
-                <article className="kpi-card">
-                    <div className="label">Total bills with changes</div>
-                    <div className="value">{fmtN(head.total_groups)}</div>
-                    <p className="hint">Unique (bill, tag) groups.</p>
-                                    <span className="sales-kpi-icon" aria-hidden><IconReports /></span>
-</article>
-                <article className="kpi-card" style={{ borderTop: 'var(--app-border-width) solid var(--danger)' }}>
-                    <div className="label">Active (needs attention)</div>
-                    <div className="value">{fmtN(head.active_count)}</div>
-                    <p className="hint">RSO actually changed, not yet reviewed.</p>
-                                    <span className="sales-kpi-icon" aria-hidden><IconShield /></span>
-</article>
-                <article className="kpi-card" style={{ borderTop: 'var(--app-border-width) solid var(--success)' }}>
-                    <div className="label">Resolved (auto)</div>
-                    <div className="value">{fmtN(head.resolved_count)}</div>
-                    <p className="hint">Flip got reverted — net change = 0.</p>
-                                    <span className="sales-kpi-icon" aria-hidden><IconCheck /></span>
-</article>
-                <article className="kpi-card" style={{ borderTop: 'var(--app-border-width) solid var(--text-muted)' }}>
-                    <div className="label">Reviewed by admin</div>
-                    <div className="value">{fmtN(head.reviewed_count)}</div>
-                    <p className="hint">Manually OK'd.</p>
-                                    <span className="sales-kpi-icon" aria-hidden><IconClock /></span>
-</article>
-            </section>
 
-            {/* Audit table */}
-            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
-                <div className="panel-head">
-                    <h3>
-                        {statusFilter === 'active'   ? 'Active changes (needs review)' :
-                         statusFilter === 'resolved' ? 'Auto-resolved (no net change)' :
-                         statusFilter === 'reviewed' ? 'Reviewed by admin' :
-                                                      'All changes'}
-                    </h3>
-                    <p>One row per (bill, tag) — collapsed flip-history. Click "Detail" for timeline.</p>
+                <div className="sov-toolbar__dates">
+                    <input
+                        type="date" className="sov-date" value={from} max={to}
+                        onChange={(e) => e.target.value && setFrom(e.target.value)}
+                        aria-label="From date"
+                    />
+                    <span className="sov-toolbar__arrow" aria-hidden>→</span>
+                    <input
+                        type="date" className="sov-date" value={to} min={from}
+                        onChange={(e) => e.target.value && setTo(e.target.value)}
+                        aria-label="To date"
+                    />
                 </div>
-                {busy && !data && <div className="empty">Loading audit log…</div>}
+
+                <div className="sov-toolbar__end">
+                    <span className="sov-search">
+                        <input
+                            value={q}
+                            onChange={(e) => setQ(e.target.value)}
+                            placeholder="Bill #, tag ID or RSO…"
+                            aria-label="Search bill, tag or RSO"
+                        />
+                        {q && (
+                            <button type="button" className="sov-search__clear" onClick={() => setQ('')} aria-label="Clear search">
+                                <IconX size={12} />
+                            </button>
+                        )}
+                    </span>
+                    <button
+                        type="button"
+                        className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
+                        onClick={() => load(page)}
+                        disabled={busy}
+                        aria-label="Reload"
+                        title="Reload"
+                    >
+                        <IconRefresh size={15} />
+                    </button>
+                    {allowExport && (
+                        <button
+                            type="button"
+                            className={`sov-iconbtn ${busyExport ? 'is-busy' : ''}`}
+                            onClick={exportCsv}
+                            disabled={busyExport}
+                            aria-label="Download CSV"
+                            title="Download CSV"
+                        >
+                            <IconDownload size={15} />
+                        </button>
+                    )}
+                </div>
+            </div>
+
+            {/* ONE Brand loader until data EXISTS — chips + KPI counts would
+               flash fake zeros if they rendered before the first load lands. */}
+            {!data ? (
+                <BrandLoader label="Loading audit log…" className="sov-pageloader" />
+            ) : (
+            <>
+            {/* ── Status filter chips ── */}
+            <div className="sdx-chiprow" role="group" aria-label="Status filter">
+                {STATUS_FILTERS.map((f) => (
+                    <button
+                        key={f.key}
+                        type="button"
+                        className={`sov-chip ${statusFilter === f.key ? 'is-on' : ''}`}
+                        onClick={() => setStatusFilter(f.key)}
+                    >
+                        {f.label}
+                        <span className="sdx-chipcount">{fmtN(head[f.countKey])}</span>
+                    </button>
+                ))}
+            </div>
+
+            {/* ── Headline KPI strip ── */}
+            <div className="sov-kpis">
+                <KpiCard
+                    accent="indigo"
+                    icon={<IconReports size={16} />}
+                    label="Bills With Changes"
+                    value={fmtN(head.total_groups)}
+                    sub="Unique (bill, tag) groups in range"
+                />
+                <KpiCard
+                    accent="rose"
+                    icon={<IconShield size={16} />}
+                    label="Active · Needs Attention"
+                    value={fmtN(head.active_count)}
+                    sub="RSO actually changed, not yet reviewed"
+                />
+                <KpiCard
+                    accent="emerald"
+                    icon={<IconCheck size={16} />}
+                    label="Resolved · Auto"
+                    value={fmtN(head.resolved_count)}
+                    sub="Flip got reverted — net change zero"
+                />
+                <KpiCard
+                    accent="blue"
+                    icon={<IconClock size={16} />}
+                    label="Reviewed By Admin"
+                    value={fmtN(head.reviewed_count)}
+                    sub="Manually checked and noted"
+                />
+            </div>
+
+            {/* ── Audit table ── */}
+            <Section
+                id="sa-table"
+                title={tableTitle}
+                sub={tableSub}
+            >
                 {data && (
-                    <>
-                        <div className="result-meta" style={{ marginBottom: 'var(--space-2)' }}>
+                    <div className="sdx-stack">
+                        <div className="sdx-meta">
                             <span><strong>{fmtN(data.total)}</strong> groups</span>
                             {dQ && <span>matching "{dQ}"</span>}
-                            <span>Showing {data.rows?.length || 0} on this page</span>
+                            <span>showing {data.rows?.length || 0} on this page</span>
                         </div>
-                        <div className={`table-wrap ${busy ? 'is-busy' : ''}`}>
+                        <div className={`sdx-tablewrap ${busy ? 'is-busy' : ''}`}>
                             <table className="data-table">
                                 <thead>
                                     <tr>
                                         <th>Sale date</th>
                                         <th>Bill</th>
-                                        <th>Tag</th>
+                                        <th className="hide-md">Tag</th>
                                         <th>Showroom</th>
                                         <th>Original RSO</th>
-                                        <th>→</th>
+                                        <th aria-hidden></th>
                                         <th>Current RSO</th>
-                                        <th className="num">Flips</th>
+                                        <th className="num hide-md">Flips</th>
                                         <th>Status</th>
                                         <th>Action</th>
                                     </tr>
@@ -336,85 +432,73 @@ export const SalesAudit = () => {
                                         const showNoteInput = noteFor?.key === key;
                                         return (
                                             <Fragment key={key}>
-                                                <tr>
-                                                    <td>{prettyDate(String(r.sale_date).slice(0,10))}</td>
+                                                <tr className="sdx-mainrow">
+                                                    <td>{prettyDate(String(r.sale_date).slice(0, 10))}</td>
                                                     <td><strong>{r.invno}</strong></td>
-                                                    <td>{r.tagid}</td>
-                                                    <td>
-                                                        <span style={{
-                                                            display: 'inline-block', padding: 'var(--space-1) var(--space-2)',
-                                                            background: 'var(--color-canvas-very-subtle)', borderRadius: 'var(--radius-xs)',
-                                                            fontSize: 'var(--fs-label)', fontWeight: 'var(--font-weight-label)',
-                                                        }}>{r.branch_code || '—'}</span>
-                                                    </td>
-                                                    <td><span style={{ color: 'var(--danger)', fontWeight: 600 }}>{r.first_old_rso || '(unset)'}</span></td>
-                                                    <td style={{ color: 'var(--text-muted)' }}>→</td>
-                                                    <td><span style={{ color: 'var(--success)', fontWeight: 600 }}>{r.last_new_rso || '(unset)'}</span></td>
-                                                    <td className="num">{r.flips}</td>
+                                                    <td className="hide-md">{r.tagid}</td>
+                                                    <td><span className="sov-code">{r.branch_code || '—'}</span></td>
+                                                    <td><RsoCell raw={r.first_old_rso} tone="sdx-old" /></td>
+                                                    <td className="sdx-arrow" aria-hidden>→</td>
+                                                    <td><RsoCell raw={r.last_new_rso} tone="sdx-new" /></td>
+                                                    <td className="num hide-md">{r.flips}</td>
                                                     <td><StatusPill status={r.net_status} /></td>
                                                     <td>
-                                                        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                                                            <button type="button"
-                                                                    onClick={() => toggleDetail(r)}
-                                                                    style={{
-                                                                        padding: 'var(--space-1) var(--space-2)', fontSize: 'var(--fs-label)',
-                                                                        background: 'transparent',
-                                                                        border: '1px solid var(--border)',
-                                                                        borderRadius: 'var(--radius-xs)', cursor: 'pointer',
-                                                                    }}>
+                                                        <div className="sdx-btnrow">
+                                                            <button
+                                                                type="button"
+                                                                className="sdx-btn"
+                                                                onClick={() => toggleDetail(r)}
+                                                            >
                                                                 {isExpanded ? 'Hide' : 'Detail'}
                                                             </button>
                                                             {admin && r.net_status !== 'reviewed' && (
-                                                                <button type="button"
-                                                                        disabled={busyRow === key}
-                                                                        onClick={() => setNoteFor({ key, note: '' })}
-                                                                        style={{
-                                                                            padding: 'var(--space-1) var(--space-2)', fontSize: 'var(--fs-label)',
-                                                                            background: 'var(--success)', color: 'var(--text-inv)',
-                                                                            border: 'none', borderRadius: 'var(--radius-xs)',
-                                                                            cursor: 'pointer',
-                                                                        }}>
-                                                                    <IconCheck size={11}/> Mark Reviewed
+                                                                <button
+                                                                    type="button"
+                                                                    className="sdx-btn sdx-btn--ok"
+                                                                    disabled={busyRow === key}
+                                                                    onClick={() => setNoteFor({ key, note: '' })}
+                                                                >
+                                                                    <IconCheck size={11} /> Mark Reviewed
                                                                 </button>
                                                             )}
                                                             {admin && r.net_status === 'reviewed' && (
-                                                                <button type="button"
-                                                                        disabled={busyRow === key}
-                                                                        onClick={() => unmarkReviewed(r)}
-                                                                        style={{
-                                                                            padding: 'var(--space-1) var(--space-2)', fontSize: 'var(--fs-label)',
-                                                                            background: 'transparent', color: 'var(--text-muted)',
-                                                                            border: '1px solid var(--border)', borderRadius: 'var(--radius-xs)',
-                                                                            cursor: 'pointer',
-                                                                        }}>
-                                                                    <IconX size={11}/> Undo review
+                                                                <button
+                                                                    type="button"
+                                                                    className="sdx-btn"
+                                                                    disabled={busyRow === key}
+                                                                    onClick={() => unmarkReviewed(r)}
+                                                                >
+                                                                    <IconX size={11} /> Undo review
                                                                 </button>
                                                             )}
                                                         </div>
                                                     </td>
                                                 </tr>
                                                 {showNoteInput && (
-                                                    <tr style={{ background: 'var(--color-accent-soft)' }}>
+                                                    <tr className="sdx-noterow">
                                                         <td colSpan={10}>
-                                                            <div style={{ padding: 'var(--space-3) var(--space-2)', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                                                                <span style={{ fontSize: 12 }}>Reason / note (optional):</span>
-                                                                <input type="text"
-                                                                       value={noteFor.note}
-                                                                       onChange={(e) => setNoteFor({ ...noteFor, note: e.target.value })}
-                                                                       style={{ flex: 1, minWidth: 240, padding: 'var(--space-1-5) var(--space-3)', border: 'var(--app-border-width) solid var(--border)', borderRadius: 'var(--radius-xs)' }}
-                                                                       placeholder="e.g. Manager approved transfer to Avinash"
-                                                                       autoFocus />
-                                                                <button type="button"
-                                                                        disabled={busyRow === key}
-                                                                        onClick={() => markReviewed(r, noteFor.note || null)}
-                                                                        className="btn btn-ghost"
-                                                                        style={{ padding: 'var(--space-2) var(--space-4)', fontSize: 'var(--fs-label)', background: 'var(--success)', color: 'var(--text-inv)' }}>
+                                                            <div className="sdx-noteform">
+                                                                <span>Reason / note (optional):</span>
+                                                                <input
+                                                                    type="text"
+                                                                    value={noteFor.note}
+                                                                    onChange={(e) => setNoteFor({ ...noteFor, note: e.target.value })}
+                                                                    placeholder="e.g. Manager approved transfer to Avinash"
+                                                                    autoFocus
+                                                                />
+                                                                <button
+                                                                    type="button"
+                                                                    className="sdx-btn sdx-btn--ok"
+                                                                    disabled={busyRow === key}
+                                                                    onClick={() => markReviewed(r, noteFor.note || null)}
+                                                                >
                                                                     {busyRow === key ? 'Saving…' : 'Save review'}
                                                                 </button>
-                                                                <button type="button"
-                                                                        onClick={() => setNoteFor(null)}
-                                                                        className="btn btn-ghost"
-                                                                        style={{ padding: 'var(--space-2) var(--space-4)', fontSize: 11 }}>
+                                                                <button
+                                                                    type="button"
+                                                                    className="sdx-btn"
+                                                                    onClick={() => setNoteFor(null)}
+                                                                >
                                                                     Cancel
                                                                 </button>
                                                             </div>
@@ -422,13 +506,15 @@ export const SalesAudit = () => {
                                                     </tr>
                                                 )}
                                                 {isExpanded && (
-                                                    <tr style={{ background: 'var(--color-row-alt)' }}>
+                                                    <tr className="sdx-detailrow">
                                                         <td colSpan={10}>
-                                                            <div style={{ padding: 'var(--card-pad-sm)', fontSize: 'var(--fs-label)', color: 'var(--text-muted)' }}>
+                                                            <div className="sdx-detail">
                                                                 <div><strong>First detected:</strong> {fmtTime(r.first_detected)}</div>
                                                                 <div><strong>Last detected:</strong> {fmtTime(r.last_detected)}</div>
                                                                 <div><strong>Total flips:</strong> {r.flips}</div>
-                                                                {detailBusy[key] && <div className="rso-audit-loading">Loading change timeline...</div>}
+                                                                {/* Section-level load → skeleton (the page's single
+                                                                   Brand loader must never get a sibling). */}
+                                                                {detailBusy[key] && <BarListSkeleton rows={2} />}
                                                                 {detailError[key] && <div className="rso-audit-error">{detailError[key]}</div>}
                                                                 {!detailBusy[key] && !detailError[key] && (
                                                                     <div className="rso-audit-timeline">
@@ -441,9 +527,9 @@ export const SalesAudit = () => {
                                                                                         <span>{prettyDate(String(d.sale_date).slice(0, 10))}</span>
                                                                                     </div>
                                                                                     <div className="rso-audit-change">
-                                                                                        <span className="is-old">{d.old_rso || '(unset)'}</span>
+                                                                                        <RsoCell raw={d.old_rso} tone="is-old" />
                                                                                         <span>to</span>
-                                                                                        <span className="is-new">{d.new_rso || '(unset)'}</span>
+                                                                                        <RsoCell raw={d.new_rso} tone="is-new" />
                                                                                         <small>{d.branch_code || r.branch_code || '-'}</small>
                                                                                     </div>
                                                                                 </div>
@@ -456,7 +542,7 @@ export const SalesAudit = () => {
                                                                 )}
                                                                 {r.reviewed_at && (
                                                                     <>
-                                                                        <div style={{ marginTop: 'var(--space-1-5)' }}>
+                                                                        <div>
                                                                             <strong>Reviewed by:</strong> {r.reviewer_name || '—'} at {fmtTime(r.reviewed_at)}
                                                                         </div>
                                                                         {r.review_note && <div><strong>Note:</strong> {r.review_note}</div>}
@@ -470,9 +556,9 @@ export const SalesAudit = () => {
                                         );
                                     })}
                                     {(!data.rows || data.rows.length === 0) && (
-                                        <tr><td colSpan={10} className="empty">
+                                        <tr><td colSpan={10} className="sov-empty">
                                             {statusFilter === 'active'
-                                                ? 'No active RSO changes — looking clean ✓'
+                                                ? 'No active RSO changes in this range.'
                                                 : 'No rows in this view.'}
                                         </td></tr>
                                     )}
@@ -480,18 +566,23 @@ export const SalesAudit = () => {
                             </table>
                         </div>
                         {data.total > 0 && (
-                            <AppPagination
-                                currentPage={data.page}
-                                totalPages={data.pages}
-                                totalItems={data.total}
-                                pageSize={data.perPage}
-                                onPageChange={handlePage}
-                                onPageSizeChange={(v) => { setPage(1); setPerPage(v); }}
-                            />
+                            <>
+                                <select
+                                    className="sov-date"
+                                    value={data.perPage}
+                                    onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
+                                    aria-label="Rows per page"
+                                >
+                                    {[10, 20, 50].map((n) => <option key={n} value={n}>{n} / page</option>)}
+                                </select>
+                                <Pager page={data.page} pages={data.pages} busy={busy} onPage={handlePage} />
+                            </>
                         )}
-                    </>
+                    </div>
                 )}
-            </section>
+            </Section>
+            </>
+            )}
         </div>
     );
 };

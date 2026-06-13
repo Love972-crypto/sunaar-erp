@@ -482,6 +482,7 @@ export const syncRange = async (fromYMD, toYMD, source = 'cron') => {
     const result = await reports.newCustomerCreateDateWise({
         fromDate: toSqlDate(fromYMD),
         toDate:   toSqlDate(toYMD),
+        autoStore: false,
     });
     const rows = result.recordset || [];
     const sync = await storeReportRows(rows, source);

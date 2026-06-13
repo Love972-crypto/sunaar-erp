@@ -1,12 +1,19 @@
+/* Order detail page — works for both manager and vendor mode.
+ * Backend endpoint flips on req.user.role; frontend just picks the
+ * right method via useAuth(). Includes the timeline panel.
+ *
+ * .vnx redesign: header bar (back · order chip · status pill · actions)
+ * → items grid + sidebar (vendor / branch / dates / remarks / timeline).
+ * ONE BrandLoader gated on `!order`, states null-reset on :id change.
+ * Action visibility gates and the remarks ConfirmDialog are unchanged.
+ */
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { vendorOrderApi } from '../../api/vendorOrder.api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
-import {
-    AppButton, EntityEmptyState,
-} from '../../components/shared/index.js';
+import { AppButton, BrandLoader } from '../../components/shared/index.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
@@ -15,22 +22,22 @@ import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 
+import '../../styles/vendors-pages.css';
+
+/* Locked order-state tones (vnx-pill). */
 const STATUS_TONE = {
-    draft_cart:           'pill-muted',
-    sent_to_vendor:       'pill-mid',
-    confirmed_by_vendor:  'pill-success',
-    rejected_by_vendor:   'pill-danger',
-    cancelled_by_manager: 'pill-muted',
-    completed:            'pill-deep',
+    draft_cart:           'slate',
+    sent_to_vendor:       'amber',
+    confirmed_by_vendor:  'indigo',
+    rejected_by_vendor:   'rose',
+    cancelled_by_manager: 'slate',
+    completed:            'emerald',
 };
 
-const catLabel = (v) => v === 'gold-plain' ? 'Gold Plain' : v === 'diamond' ? 'Diamond' : v === 'antique' ? 'PJWS Jewellery' : v;
+const CAT_SLUG_ALIAS = { diamond: 'diamond-jewellery', antique: 'pjws' };
+const catLabel = (v) => v === 'gold-plain' ? 'Gold Plain'
+    : v === 'diamond' ? 'Diamond' : v === 'antique' ? 'PJWS Jewellery' : v;
 
-/**
- * Order detail page — works for both manager and vendor mode.
- * Backend endpoint flips on req.user.role; frontend just picks the
- * right method via useAuth(). Includes Phase 7 timeline panel.
- */
 export const VendorOrderDetail = () => {
     const { user } = useAuth();
     const isVendor = user?.role === 'vendor';
@@ -39,7 +46,6 @@ export const VendorOrderDetail = () => {
 
     const [order, setOrder]       = useState(null);
     const [timeline, setTimeline] = useState([]);
-    const [loading, setLoading]   = useState(true);
     const [loadError, setLoadError] = useState('');
 
     /* Action modals */
@@ -57,7 +63,7 @@ export const VendorOrderDetail = () => {
     });
 
     const load = async () => {
-        setLoading(true); setLoadError('');
+        setLoadError('');
         try {
             const fn  = isVendor ? vendorOrderApi.getMine      : vendorOrderApi.get;
             const tfn = isVendor ? vendorOrderApi.timelineMine : vendorOrderApi.timeline;
@@ -67,10 +73,18 @@ export const VendorOrderDetail = () => {
         } catch (err) {
             const m = getApiErrorMessage(err, 'Could not load order.');
             setLoadError(m); toast.error(m);
-        } finally { setLoading(false); }
+        }
     };
 
-    useEffect(() => { load(); /* eslint-disable-line */ }, [id]);
+    /* Param change (order → order) = states null reset so the single
+       BrandLoader fires again (RULEBOOK §5). */
+    useEffect(() => {
+        setOrder(null);
+        setTimeline([]);
+        setLightboxIdx(null);
+        load();
+        /* eslint-disable-next-line react-hooks/exhaustive-deps */
+    }, [id]);
     useAutoRefresh(load);
 
     const openAction = (kind) => {
@@ -103,19 +117,27 @@ export const VendorOrderDetail = () => {
         } finally { setActionBusy(false); }
     };
 
-    if (loading) {
-        return <div className="page"><div className="entity-list-wrap" style={{ padding: 24 }}>Loading order…</div></div>;
-    }
-    if (loadError || !order) {
+    if (loadError && !order) {
         return (
-            <div className="page">
-                <EntityEmptyState
-                    title="Could not load order"
-                    hint={loadError || 'Order not found.'}
-                    action={(
-                        <AppButton variant="secondary" size="sm" icon={<IconRefresh size={13} />} onClick={load}>Retry</AppButton>
-                    )}
-                />
+            <div className="page vnx">
+                <div className="vnx-empty" role="alert">
+                    <strong>Could not load order</strong>
+                    {loadError || 'Order not found.'}
+                    <div style={{ marginTop: 10 }}>
+                        <AppButton variant="secondary" size="sm" icon={<IconRefresh size={13} />} onClick={load}>
+                            Retry
+                        </AppButton>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    /* ONE BrandLoader for the page, gated on data EXISTENCE. */
+    if (!order) {
+        return (
+            <div className="page vnx">
+                <BrandLoader label="Loading order…" className="vnx-pageloader" />
             </div>
         );
     }
@@ -130,7 +152,7 @@ export const VendorOrderDetail = () => {
     const totalPcs = (order.items || []).reduce((s, it) => s + (it.quantity || 1), 0);
 
     return (
-        <div className="page">
+        <div className="page vnx">
             <div className="order-detail-wrap">
                 {/* Header bar */}
                 <div className="order-detail-header">
@@ -139,10 +161,10 @@ export const VendorOrderDetail = () => {
                             Back
                         </AppButton>
                         <div>
-                            <div className="ent-card__eyebrow">Order</div>
+                            <div className="order-detail-header__eyebrow">Order</div>
                             <div className="order-detail-header__title">{order.order_no}</div>
                         </div>
-                        <span className={`pill ${STATUS_TONE[order.status] || 'pill-muted'}`}>
+                        <span className={`vnx-pill vnx-pill--${STATUS_TONE[order.status] || 'slate'}`}>
                             {order.status_display}
                         </span>
                     </div>
@@ -159,54 +181,55 @@ export const VendorOrderDetail = () => {
                 <div className="order-detail-body">
                     {/* ─── Main column: items ─────────────────────────────── */}
                     <div className="order-detail-main">
-                        <div className="order-detail-section-head">
-                            <h3>Items</h3>
-                            <span className="pill pill-mid">
-                                {order.items?.length || 0} item{order.items?.length === 1 ? '' : 's'} · {totalPcs} pcs
-                            </span>
-                        </div>
-                        <div className="order-item-grid">
-                            {(order.items || []).map((item, idx) => (
-                                <div key={item.id} className="order-item-card">
-                                    <div className="order-item-card__photo"
-                                         onClick={() => item.primary_photo_url && setLightboxIdx(idx)}>
-                                        <SafeProductImg src={item.primary_photo_url} alt={item.snapshot_name} />
-                                    </div>
-                                    <div className="order-item-card__body">
-                                        <div className="order-item-card__head">
-                                            <div className="order-item-card__title" title={item.snapshot_name}>
-                                                {item.snapshot_name}
+                        <div className="order-side-card">
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                                <div className="order-side-card__eyebrow">Items</div>
+                                <span className="vnx-pill vnx-pill--indigo">
+                                    {order.items?.length || 0} item{order.items?.length === 1 ? '' : 's'} · {totalPcs} pcs
+                                </span>
+                            </div>
+                            <div className="order-item-grid" style={{ marginTop: 12 }}>
+                                {(order.items || []).map((item, idx) => (
+                                    <div key={item.id} className="order-item-card">
+                                        <div className="order-item-card__photo"
+                                             onClick={() => item.primary_photo_url && setLightboxIdx(idx)}>
+                                            <SafeProductImg src={item.primary_photo_url} alt={item.snapshot_name} />
+                                        </div>
+                                        <div className="order-item-card__body">
+                                            <div className="order-item-card__head">
+                                                <div className="order-item-card__title" title={item.snapshot_name}>
+                                                    {item.snapshot_name}
+                                                </div>
+                                                <span className="vnx-code">× {item.quantity || 1}</span>
                                             </div>
-                                            <span className="pill pill-deep" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
-                                                × {item.quantity || 1}
-                                            </span>
-                                        </div>
-                                        <div className="order-item-card__meta">
-                                            <span>{item.snapshot_vendor_tag_id}</span>
-                                            <span>·</span>
-                                            <span>{catLabel(item.snapshot_master_category)}</span>
-                                        </div>
-                                        <div className="order-item-card__weights">
-                                            <span>Net <strong>{Number(item.snapshot_net_weight).toFixed(2)} g</strong></span>
-                                            {item.quantity > 1 && (
-                                                <span style={{ color: 'var(--text-muted)' }}>
-                                                    total {(Number(item.snapshot_net_weight) * item.quantity).toFixed(2)} g
+                                            <div className="order-item-card__meta">
+                                                <span className="vnx-code vnx-code--soft">{item.snapshot_vendor_tag_id}</span>
+                                                <span className={`vnx-cat vnx-cat--${CAT_SLUG_ALIAS[item.snapshot_master_category] || item.snapshot_master_category}`}>
+                                                    {catLabel(item.snapshot_master_category)}
                                                 </span>
-                                            )}
-                                            {item.snapshot_diamond_carat && (
-                                                <span><strong>{Number(item.snapshot_diamond_carat).toFixed(2)} ct</strong></span>
-                                            )}
+                                            </div>
+                                            <div className="order-item-card__weights">
+                                                <span>Net <strong>{Number(item.snapshot_net_weight).toFixed(2)} g</strong></span>
+                                                {item.quantity > 1 && (
+                                                    <span className="vnx-muted">
+                                                        total {(Number(item.snapshot_net_weight) * item.quantity).toFixed(2)} g
+                                                    </span>
+                                                )}
+                                                {item.snapshot_diamond_carat && (
+                                                    <span><strong>{Number(item.snapshot_diamond_carat).toFixed(2)} ct</strong></span>
+                                                )}
+                                            </div>
                                         </div>
                                     </div>
-                                </div>
-                            ))}
+                                ))}
+                            </div>
                         </div>
                     </div>
 
                     {/* ─── Sidebar: vendor / dates / remarks / timeline ───── */}
                     <aside className="order-detail-side">
                         <div className="order-side-card">
-                            <div className="ent-card__eyebrow">Vendor</div>
+                            <div className="order-side-card__eyebrow">Vendor</div>
                             <div className="order-side-card__title">{order.vendor_name}</div>
                             {order.contact_person && (
                                 <div className="order-side-card__meta">Contact: {order.contact_person}</div>
@@ -221,7 +244,7 @@ export const VendorOrderDetail = () => {
 
                         {order.branch_code && (
                             <div className="order-side-card">
-                                <div className="ent-card__eyebrow">Branch</div>
+                                <div className="order-side-card__eyebrow">Branch</div>
                                 <div className="order-side-card__title">{order.branch_code}</div>
                                 {order.branch_name && (
                                     <div className="order-side-card__meta">{order.branch_name}</div>
@@ -230,7 +253,7 @@ export const VendorOrderDetail = () => {
                         )}
 
                         <div className="order-side-card">
-                            <div className="ent-card__eyebrow">Dates</div>
+                            <div className="order-side-card__eyebrow">Dates</div>
                             <dl className="order-side-dates">
                                 <DateRow label="Created"   value={order.created_at} />
                                 {order.sent_at      && <DateRow label="Sent"      value={order.sent_at} />}
@@ -243,26 +266,26 @@ export const VendorOrderDetail = () => {
 
                         {(order.manager_remarks || order.vendor_remarks) && (
                             <div className="order-side-card">
-                                <div className="ent-card__eyebrow">Remarks</div>
+                                <div className="order-side-card__eyebrow">Remarks</div>
                                 {order.manager_remarks && (
                                     <div className="order-side-remark">
                                         <div className="order-side-card__meta">Manager</div>
-                                        <div style={{ fontSize: 13 }}>{order.manager_remarks}</div>
+                                        <p>{order.manager_remarks}</p>
                                     </div>
                                 )}
                                 {order.vendor_remarks && (
                                     <div className="order-side-remark">
                                         <div className="order-side-card__meta">Vendor</div>
-                                        <div style={{ fontSize: 13 }}>{order.vendor_remarks}</div>
+                                        <p>{order.vendor_remarks}</p>
                                     </div>
                                 )}
                             </div>
                         )}
 
                         <div className="order-side-card">
-                            <div className="ent-card__eyebrow">Timeline ({timeline.length})</div>
+                            <div className="order-side-card__eyebrow">Timeline ({timeline.length})</div>
                             {timeline.length === 0 ? (
-                                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 6 }}>
+                                <div className="order-side-card__meta" style={{ marginTop: 6 }}>
                                     No events yet.
                                 </div>
                             ) : (
@@ -271,15 +294,15 @@ export const VendorOrderDetail = () => {
                                         <li key={step.id}>
                                             <span className="order-timeline__dot" aria-hidden />
                                             <div>
-                                                <div style={{ fontSize: 13 }}>
-                                                    <strong>{step.to_status_display}</strong>
+                                                <div className="order-timeline__title">
+                                                    {step.to_status_display}
                                                 </div>
-                                                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                                                <div className="order-timeline__when">
                                                     {new Date(step.created_at).toLocaleString()}
                                                     {step.actor_name && <> · {step.actor_name}</>}
                                                 </div>
                                                 {step.remarks && (
-                                                    <div style={{ fontSize: 12, marginTop: 4, padding: '6px 10px', background: 'var(--bg-soft)', borderRadius: 6 }}>
+                                                    <div className="order-timeline__remarks">
                                                         {step.remarks}
                                                     </div>
                                                 )}
@@ -327,10 +350,10 @@ export const VendorOrderDetail = () => {
                             rows={3}
                             placeholder={actionModal.kind === 'reject' ? 'Reason (required)' : 'Optional remarks'}
                             style={{
-                                width: '100%', padding: 'var(--space-2, 12px)',
+                                width: '100%', padding: '10px 12px',
                                 fontFamily: 'inherit', fontSize: 13,
-                                border: '1px solid var(--glass-border)', borderRadius: 8,
-                                background: 'var(--surface)', resize: 'vertical', minHeight: 70,
+                                border: '1px solid rgba(18, 28, 60, 0.12)', borderRadius: 9,
+                                background: '#fbfcfe', resize: 'vertical', minHeight: 70,
                             }}
                         />
                     </span>
@@ -348,13 +371,6 @@ export const VendorOrderDetail = () => {
         </div>
     );
 };
-
-const Meta = ({ label, value }) => (
-    <div>
-        <div className="ent-card__eyebrow">{label}</div>
-        <div style={{ fontSize: 13, marginTop: 2 }}>{value}</div>
-    </div>
-);
 
 const DateRow = ({ label, value }) => (
     <>

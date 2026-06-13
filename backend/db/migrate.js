@@ -18,6 +18,8 @@ const run = async () => {
         'targets-schema.sql',       // Target vs Achievement: schemes, heads, store/rso targets
         'collections-schema.sql',   // RSO collection pipeline (SP_RSO_Daily_Performance)
         'kitty-schema.sql',         // Kitty saving-scheme pipeline (SP_RSO-Wise-New-AND-PreMatured-Reports_HO)
+        'google-reviews-schema.sql',     // Google-review exports + n8n ingest_review()
+        'customer-reference-schema.sql', // Showroom referral register + n8n ingest_referral()
     ];
     for (const f of files) {
         const fullPath = path.join(__dirname, f);

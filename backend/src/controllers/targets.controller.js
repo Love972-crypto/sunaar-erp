@@ -95,6 +95,22 @@ export const saveIncentive = async (req, res) => {
     try { ok(res, await svc.saveIncentiveConfig({ month: monthOf(req), payload: req.body?.config || req.body, user: req.user })); }
     catch (e) { fail(res, e); }
 };
+
+/* ─── staff incentive config (SM / FM / Other Staff) ───────────────────── */
+export const getStaffIncentive = async (req, res) => {
+    try { ok(res, await svc.getStaffIncentiveConfig({ month: monthOf(req), staffClass: req.query.staff_class })); }
+    catch (e) { fail(res, e); }
+};
+export const saveStaffIncentive = async (req, res) => {
+    try {
+        ok(res, await svc.saveStaffIncentiveConfig({
+            month: monthOf(req),
+            staffClass: req.body?.staff_class || req.query.staff_class,
+            payload: req.body?.config || req.body,
+            user: req.user,
+        }));
+    } catch (e) { fail(res, e); }
+};
 export const getIncentivePayout = async (req, res) => {
     try {
         const month = monthOf(req);

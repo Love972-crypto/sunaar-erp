@@ -1,3 +1,11 @@
+/* RSO Profile (drill target of Sales Overview / Branch detail RSO rows).
+ *
+ * Anvatrix language (.sdx): compact sov-toolbar (back · presets ·
+ * dates · current-showroom chip · refresh), shared KpiCard row,
+ * every section in the shared SectionCard. All data, URL-param
+ * handling (?from&to), exports and the master→sub-category drill
+ * unchanged. Styles: styles/sales-drill.css.
+ */
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -5,13 +13,14 @@ import { AnimatePresence, motion } from 'framer-motion';
 
 import { salesApi } from '../../api/sales.js';
 import {
-    IconArrowL, IconRotate, IconDownload,
+    IconArrowL, IconRefresh, IconDownload,
     IconShield, IconReports, IconFile, IconGrid, IconClock, IconHome,
 } from '../../components/ui/Icons.jsx';
-import { SalesDateField } from '../../components/sales/SalesDateField.jsx';
-import { AnimatedRupee, AppButton } from '../../components/shared/index.js';
 import {
-    CAT_ORDER, CAT_LABEL, CAT_COLOR,
+    AnimatedRupee, AppButton, BrandLoader, KpiCard, SectionCard as Section,
+} from '../../components/shared/index.js';
+import {
+    CAT_ORDER, CAT_LABEL,
     SalesCategoryGrid,
     SalesEntityRow,
     SalesPeriodRow,
@@ -19,30 +28,64 @@ import {
     SalesTrendLineChart,
     SalesCadenceToggle,
     STAGGER_EASE,
-    PULSE_PARENT_VARIANTS,
-    STAGGER_ITEM_VARIANTS,
     DAILY_LIST_VARIANTS,
 } from '../../components/sales/SalesCadenceParts.jsx';
 import { AsyncContentRegion, CardGridSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { parseRsoLabel } from '../../utils/rso.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv } from '../../utils/csv.js';
 import { compactRs, fullRs, fullN, prettyMonth, prettyDate } from '../../utils/numberFormat.js';
+import '../../styles/sales-drill.css';
 
-const fmtN     = (n) => fullN(n, 0);
-const fmtRs    = (n) => compactRs(n);
+const fmtN      = (n) => fullN(n, 0);
 const fmtRsFull = (n) => fullRs(n);
 
-const todayYMD = () => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/* ─── Date helpers + presets (same set as Sales Overview) ──────────── */
+const ymd = (d) => {
+    const x = new Date(d);
+    return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
 };
-const firstOfMonth = () => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+const todayYMD     = () => ymd(new Date());
+const firstOfMonth = () => { const d = new Date(); d.setDate(1); return ymd(d); };
+const lastMonthRange = () => {
+    const d = new Date(); d.setDate(1); d.setDate(0);
+    const to = ymd(d); d.setDate(1);
+    return { from: ymd(d), to };
 };
+const fyStart = () => {
+    const d = new Date();
+    const fy = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
+    return `${fy}-04-01`;
+};
+const PRESETS = [
+    { key: 'today', label: 'Today',      range: () => ({ from: todayYMD(), to: todayYMD() }) },
+    { key: 'mtd',   label: 'This Month', range: () => ({ from: firstOfMonth(), to: todayYMD() }) },
+    { key: 'lm',    label: 'Last Month', range: lastMonthRange },
+    { key: 'fy',    label: 'This FY',    range: () => ({ from: fyStart(), to: todayYMD() }) },
+];
+const presetFor = (from, to) =>
+    PRESETS.find((p) => { const r = p.range(); return r.from === from && r.to === to; })?.key || 'custom';
+
+/* Category palette — single source, same hexes as Sales Overview. */
+const DRILL_CATS = [
+    { slug: 'gold-plain',        label: 'Gold Plain', color: '#f59e0b' },
+    { slug: 'diamond-jewellery', label: 'Diamond',    color: '#06b6d4' },
+    { slug: 'pjws',              label: 'PJWS',       color: '#f43f5e' },
+    { slug: 'others',            label: 'Others',     color: '#8b5cf6' },
+];
+const DRILL_CAT_COLOR = Object.fromEntries(DRILL_CATS.map((c) => [c.slug, c.color]));
+const CatLegend = () => (
+    <div className="sov-legend" aria-hidden>
+        {DRILL_CATS.map((c) => (
+            <span key={c.slug} className="sov-legend__item">
+                <span className="sov-legend__dot" style={{ background: c.color }} />{c.label}
+            </span>
+        ))}
+    </div>
+);
 
 export const SalesRsoDetail = () => {
     const { name }  = useParams();
@@ -53,6 +96,7 @@ export const SalesRsoDetail = () => {
     const [searchParams, setSearchParams] = useSearchParams();
     const [from, setFrom] = useState(searchParams.get('from') || firstOfMonth());
     const [to, setTo]     = useState(searchParams.get('to')   || todayYMD());
+    const preset = presetFor(from, to);
 
     useEffect(() => {
         const sp = new URLSearchParams(searchParams);
@@ -68,12 +112,24 @@ export const SalesRsoDetail = () => {
     const [showMonthBreakdown, setShowMonthBreakdown] = useState(false);
 
     const decodedName = decodeURIComponent(name || '');
+    /* Owner-locked RSO standard: emp-code chip + clean name — never "Name-259". */
+    const titleNode = useMemo(() => {
+        const { name: cleanName, empCode } = parseRsoLabel(decodedName);
+        if (!cleanName) return 'RSO Profile';
+        if (!empCode) return cleanName;
+        return (
+            <span className="srd-title">
+                <span className="srd-title__emp">{empCode}</span>
+                {cleanName}
+            </span>
+        );
+    }, [decodedName]);
     const currentBranch = data?.currentBranch
         ? `${data.currentBranch.code}${data.currentBranch.name ? ` - ${data.currentBranch.name}` : ''}`
         : '';
     usePageHeaderSet({
         label: 'Sales',
-        title: decodedName || 'RSO Profile',
+        title: titleNode,
         tag: currentBranch
             ? `Current showroom ${currentBranch}. RSO sales contribution, trend and category mix.`
             : 'RSO sales contribution, trend, showroom history and category mix.',
@@ -88,7 +144,12 @@ export const SalesRsoDetail = () => {
             toast.error(getApiErrorMessage(err, 'Could not load RSO profile.'));
         } finally { setBusy(false); }
     };
+    /* New RSO param = fresh page: null the data so the Brand loader
+       shows instead of the previous RSO's stale numbers. */
+    useEffect(() => { setData(null); }, [name]);
     useEffect(() => { load(); /* eslint-disable-line */ }, [name, from, to]);
+
+    const applyPreset = (p) => { const r = p.range(); setFrom(r.from); setTo(r.to); };
 
     const toggleMonth  = (m) => setOpenMonths((s) => ({ ...s, [m]: !s[m] }));
     const toggleMaster = (slug) => setOpenMasters((m) => ({ ...m, [slug]: !m[slug] }));
@@ -168,109 +229,132 @@ export const SalesRsoDetail = () => {
         downloadCsv(`rso-${name}-13m-trend.csv`, toCsv(rows, cols));
     };
 
-    return (
-        <div className="page sales-page sales-rso-detail-page">
-            <AppButton
-                variant="ghost"
-                size="sm"
-                onClick={() => navigate(-1)}
-                icon={<IconArrowL size={13}/>}
-                className="sales-back-button"
-            >
-                Back to dashboard
-            </AppButton>
+    const rangeLabel = `${prettyDate(from)} → ${prettyDate(to)}`;
 
-            <section className="greet rise d1">
-                <div className="label"><IconShield size={11}/> &nbsp;Sales - RSO Profile</div>
-                <h1 className="name">
-                    {decodedName}
-                    {data?.currentBranch && (
-                        <span title={`Most recent sale on ${String(data.currentBranch.lastSaleDate).slice(0,10)}`}
-                              style={{
-                                  marginLeft: 'var(--space-3)', fontSize: 'var(--fs-label)', fontWeight: 600,
-                                  padding: 'var(--space-1) var(--space-3)', borderRadius: 'var(--r-pill)',
-                                  background: 'color-mix(in srgb, var(--sapphire) 10%, var(--surface))',
-                                  color: 'var(--sapphire)',
-                                  border: 'var(--app-border-width) solid color-mix(in srgb, var(--sapphire) 24%, var(--glass-border))',
-                                  verticalAlign: 'middle',
-                                  fontFamily: 'var(--font)',
-                              }}>
-                            📍 {data.currentBranch.code}
-                            {data.currentBranch.name && ` — ${data.currentBranch.name}`}
+    return (
+        <div className="page sales-page sales-rso-detail-page sdx">
+
+            {/* ── Toolbar: back · presets · dates · current showroom · refresh ── */}
+            <div className="sov-toolbar" role="group" aria-label="Date range">
+                <button
+                    type="button"
+                    className="sov-iconbtn"
+                    onClick={() => navigate(-1)}
+                    aria-label="Back"
+                    title="Back"
+                >
+                    <IconArrowL size={15} />
+                </button>
+
+                <div className="sov-toolbar__presets">
+                    {PRESETS.map((p) => (
+                        <button
+                            key={p.key}
+                            type="button"
+                            className={`sov-chip ${preset === p.key ? 'is-on' : ''}`}
+                            onClick={() => applyPreset(p)}
+                        >
+                            {p.label}
+                        </button>
+                    ))}
+                </div>
+
+                <div className="sov-toolbar__dates">
+                    <input
+                        type="date" className="sov-date" value={from} max={to}
+                        onChange={(e) => e.target.value && setFrom(e.target.value)}
+                        aria-label="From date"
+                    />
+                    <span className="sov-toolbar__arrow" aria-hidden>→</span>
+                    <input
+                        type="date" className="sov-date" value={to} min={from}
+                        onChange={(e) => e.target.value && setTo(e.target.value)}
+                        aria-label="To date"
+                    />
+                </div>
+
+                <div className="sov-toolbar__end">
+                    {data?.currentBranch?.code && (
+                        <span
+                            className="sov-code sov-code--soft"
+                            title={`Current showroom — most recent sale on ${String(data.currentBranch.lastSaleDate).slice(0, 10)}`}
+                        >
+                            {data.currentBranch.code}
+                            {data.currentBranch.name ? ` · ${data.currentBranch.name}` : ''}
                         </span>
                     )}
-                </h1>
-                <p className="tag">
-                    Per-RSO pulse — 13-month cadence with main-category mix,
-                    where they sold (branches), what (sub-categories), and how it compares.
-                </p>
-            </section>
+                    <button
+                        type="button"
+                        className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
+                        onClick={load}
+                        disabled={busy}
+                        aria-label="Refresh"
+                        title="Refresh"
+                    >
+                        <IconRefresh size={15} />
+                    </button>
+                </div>
+            </div>
 
-            <section className="rise d2 sales-range-controls is-sticky" style={{ marginBottom: 'var(--section-gap)' }}>
-                <SalesDateField label="From" value={from} onChange={setFrom} />
-                <SalesDateField label="To" value={to} onChange={setTo} />
-                <AppButton variant="ghost" size="sm" onClick={load} loading={busy} icon={<IconRotate size={13}/>}>
-                    {busy ? 'Loading...' : 'Refresh'}
-                </AppButton>
-            </section>
+            {/* ONE brand loader until data EXISTS — `busy` is false on the
+               first paint, so gating on it flashes ₹0 content. */}
+            {!data ? (
+                <BrandLoader label="Loading RSO profile…" className="sov-pageloader" />
+            ) : (
+            <>
+            {/* ── KPI row (range-scoped) ── */}
+            <div className="sov-kpis">
+                <KpiCard
+                    accent="indigo"
+                    icon={<IconReports size={16} />}
+                    label="Sale Value"
+                    value={compactRs(data?.totals?.value)}
+                    title={fmtRsFull(data?.totals?.value)}
+                    sub={`${fmtN(data?.totals?.bills)} bills · ${fmtN(data?.totals?.pieces)} pcs in range`}
+                />
+                <KpiCard
+                    accent="blue"
+                    icon={<IconFile size={16} />}
+                    label="Pieces"
+                    value={fmtN(data?.totals?.pieces)}
+                    sub="Tag line items"
+                />
+                <KpiCard
+                    accent="violet"
+                    icon={<IconGrid size={16} />}
+                    label="Bills"
+                    value={fmtN(data?.totals?.bills)}
+                    sub="Unique invoices"
+                />
+                <KpiCard
+                    accent="amber"
+                    icon={<IconClock size={16} />}
+                    label="Avg Ticket"
+                    value={compactRs(data?.totals?.avgTicket)}
+                    title={fmtRsFull(data?.totals?.avgTicket)}
+                    sub="Per bill"
+                />
+                <KpiCard
+                    accent="teal"
+                    icon={<IconHome size={16} />}
+                    label="Showrooms"
+                    value={fmtN(data?.totals?.branches)}
+                    sub="Branches operated in"
+                />
+                <KpiCard
+                    accent="rose"
+                    icon={<IconShield size={16} />}
+                    label="Discount"
+                    value={compactRs(data?.totals?.discount)}
+                    title={fmtRsFull(data?.totals?.discount)}
+                    sub="Total discount given"
+                />
+            </div>
 
-            {/* ── KPI grid (range-scoped) ───────────────────────────── */}
-            <motion.section
-                className="kpi-grid rise d2"
-                style={{ marginBottom: 'var(--section-gap)' }}
-                initial="hidden"
-                animate="show"
-                variants={PULSE_PARENT_VARIANTS}
-            >
-                <motion.article className="kpi-card" variants={STAGGER_ITEM_VARIANTS}>
-                    <div className="label">Sale value</div>
-                    <div className="value" title={fmtRsFull(data?.totals?.value)}>
-                        <AnimatedRupee value={data?.totals?.value} />
-                    </div>
-                    <p className="hint">In selected range.</p>
-                    <span className="sales-kpi-icon" aria-hidden><IconReports /></span>
-                </motion.article>
-                <motion.article className="kpi-card" variants={STAGGER_ITEM_VARIANTS}>
-                    <div className="label">Pieces</div>
-                    <div className="value">{fmtN(data?.totals?.pieces)}</div>
-                    <p className="hint">Tag line items.</p>
-                    <span className="sales-kpi-icon" aria-hidden><IconFile /></span>
-                </motion.article>
-                <motion.article className="kpi-card" variants={STAGGER_ITEM_VARIANTS}>
-                    <div className="label">Bills</div>
-                    <div className="value">{fmtN(data?.totals?.bills)}</div>
-                    <p className="hint">Unique invoices.</p>
-                    <span className="sales-kpi-icon" aria-hidden><IconGrid /></span>
-                </motion.article>
-                <motion.article className="kpi-card" variants={STAGGER_ITEM_VARIANTS}>
-                    <div className="label">Avg ticket</div>
-                    <div className="value" title={fmtRsFull(data?.totals?.avgTicket)}>
-                        <AnimatedRupee value={data?.totals?.avgTicket} />
-                    </div>
-                    <p className="hint">Per bill.</p>
-                    <span className="sales-kpi-icon" aria-hidden><IconClock /></span>
-                </motion.article>
-                <motion.article className="kpi-card" variants={STAGGER_ITEM_VARIANTS}>
-                    <div className="label">Showrooms</div>
-                    <div className="value">{fmtN(data?.totals?.branches)}</div>
-                    <p className="hint">Branches operated in.</p>
-                    <span className="sales-kpi-icon" aria-hidden><IconHome /></span>
-                </motion.article>
-                <motion.article className="kpi-card" variants={STAGGER_ITEM_VARIANTS}>
-                    <div className="label">Discount</div>
-                    <div className="value" title={fmtRsFull(data?.totals?.discount)}>
-                        <AnimatedRupee value={data?.totals?.discount} />
-                    </div>
-                    <p className="hint">Total discount given.</p>
-                    <span className="sales-kpi-icon" aria-hidden><IconShield /></span>
-                </motion.article>
-            </motion.section>
-
-            {/* ── Range-scoped category mix ─────────────────────────── */}
+            {/* ── Range-scoped category mix ── */}
             {data && (
-                <section className="rise d2 panel" style={{ marginBottom: 'var(--section-gap)' }}>
-                    <div className="panel-head sales-trend-head">
-                        <h3>Category Pulse ({prettyDate(from)} to {prettyDate(to)})</h3>
+                <Section id="srd-cats" title="Category Pulse" sub={rangeLabel}>
+                    <div className="sdx-stack">
                         <SalesSummaryCard
                             label="RANGE TOTAL"
                             totalValue={data?.totals?.value || 0}
@@ -279,32 +363,34 @@ export const SalesRsoDetail = () => {
                             avgTicket={data?.totals?.avgTicket || 0}
                             byCategory={data?.byCategory || []}
                         />
+                        <SalesCategoryGrid
+                            byCategory={data?.byCategory || []}
+                            totalValue={data?.totals?.value || 0}
+                            totalPieces={data?.totals?.pieces || 0}
+                        />
+                        <CatLegend />
                     </div>
-                    <SalesCategoryGrid
-                        byCategory={data?.byCategory || []}
-                        totalValue={data?.totals?.value || 0}
-                        totalPieces={data?.totals?.pieces || 0}
-                    />
-                </section>
+                </Section>
             )}
 
-            {/* ── Monthly Cadence ───────────────────────────────────── */}
-            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
-                <div className="panel-head sales-trend-head">
-                    <div className="sales-trend-head__row">
-                        <h3>Monthly Cadence (13 months)</h3>
-                        {allowExport && (
-                            <AppButton
-                                variant="secondary"
-                                size="sm"
-                                onClick={exportTrendCsv}
-                                icon={<IconDownload size={13}/>}
-                                disabled={!trendWithTotal.list.length}
-                            >
-                                Download CSV
-                            </AppButton>
-                        )}
-                    </div>
+            {/* ── Monthly Cadence (13 months) ── */}
+            <Section
+                id="srd-cadence"
+                title="Monthly Cadence"
+                sub="13 months · category mix per month"
+                right={allowExport ? (
+                    <AppButton
+                        variant="ghost"
+                        size="sm"
+                        onClick={exportTrendCsv}
+                        icon={<IconDownload size={13} />}
+                        disabled={!trendWithTotal.list.length}
+                    >
+                        CSV
+                    </AppButton>
+                ) : undefined}
+            >
+                <div className="sdx-stack">
                     {trendWithTotal.list.length > 0 && (
                         <SalesSummaryCard
                             label={`TOTAL · ${trendWithTotal.list.length} ${trendWithTotal.list.length === 1 ? 'MONTH' : 'MONTHS'}`}
@@ -315,75 +401,74 @@ export const SalesRsoDetail = () => {
                             byCategory={trendWithTotal.total.byCategory || []}
                         />
                     )}
-                </div>
 
-                {busy && !data && (
-                    <CardGridSkeleton cards={6} />
-                )}
+                    {busy && !data && <CardGridSkeleton cards={6} />}
 
-                {trendWithTotal.list.length > 0 && (
-                    <SalesTrendLineChart
-                        data={trendWithTotal.list}
-                        xKey="month"
-                        xLabel={prettyMonth}
-                        headTitle="Monthly trend"
-                    />
-                )}
-
-                {trendWithTotal.list.length > 0 && (
-                    <SalesCadenceToggle
-                        open={showMonthBreakdown}
-                        onToggle={() => setShowMonthBreakdown((s) => !s)}
-                        label="month-by-month breakdown"
-                        count={trendWithTotal.list.length}
-                        unit={trendWithTotal.list.length === 1 ? 'month' : 'months'}
-                        id="sales-rso-month-list"
-                    />
-                )}
-
-                <AnimatePresence initial={false}>
-                    {showMonthBreakdown && trendWithTotal.list.length > 0 && (
-                        <motion.div
-                            id="sales-rso-month-list"
-                            key="trend-month-list"
-                            initial={{ height: 0, opacity: 0 }}
-                            animate={{ height: 'auto', opacity: 1 }}
-                            exit={{ height: 0, opacity: 0 }}
-                            transition={{ duration: 0.3, ease: STAGGER_EASE }}
-                            style={{ overflow: 'hidden' }}
-                        >
-                            <motion.div
-                                className="sales-daily-rows"
-                                role="list"
-                                initial="hidden"
-                                animate="show"
-                                variants={DAILY_LIST_VARIANTS}
-                            >
-                                {trendWithTotal.list.map((m) => (
-                                    <SalesPeriodRow
-                                        key={m.month}
-                                        row={m}
-                                        isOpen={!!openMonths[m.month]}
-                                        onToggle={() => toggleMonth(m.month)}
-                                    />
-                                ))}
-                            </motion.div>
-                        </motion.div>
+                    {trendWithTotal.list.length > 0 && (
+                        <SalesTrendLineChart
+                            data={trendWithTotal.list}
+                            xKey="month"
+                            xLabel={prettyMonth}
+                            headTitle="Monthly trend"
+                        />
                     )}
-                </AnimatePresence>
 
-                {!busy && !trendWithTotal.list.length && (
-                    <div className="empty">No monthly trend data.</div>
-                )}
-            </section>
+                    {trendWithTotal.list.length > 0 && (
+                        <SalesCadenceToggle
+                            open={showMonthBreakdown}
+                            onToggle={() => setShowMonthBreakdown((s) => !s)}
+                            label="month-by-month breakdown"
+                            count={trendWithTotal.list.length}
+                            unit={trendWithTotal.list.length === 1 ? 'month' : 'months'}
+                            id="sales-rso-month-list"
+                        />
+                    )}
 
-            {/* ── Product Mix (master → sub-cat drill) ──────────────── */}
-            <section className="rise d3 panel" style={{ marginBottom: 'var(--section-gap)' }}>
-                <div className="panel-head">
-                    <h3>Product Pulse (master category)</h3>
-                    <p>Click a category to drill into its sub-categories.</p>
+                    <AnimatePresence initial={false}>
+                        {showMonthBreakdown && trendWithTotal.list.length > 0 && (
+                            <motion.div
+                                id="sales-rso-month-list"
+                                key="trend-month-list"
+                                initial={{ height: 0, opacity: 0 }}
+                                animate={{ height: 'auto', opacity: 1 }}
+                                exit={{ height: 0, opacity: 0 }}
+                                transition={{ duration: 0.3, ease: STAGGER_EASE }}
+                                style={{ overflow: 'hidden' }}
+                            >
+                                <motion.div
+                                    className="sales-daily-rows"
+                                    role="list"
+                                    initial="hidden"
+                                    animate="show"
+                                    variants={DAILY_LIST_VARIANTS}
+                                >
+                                    {trendWithTotal.list.map((m) => (
+                                        <SalesPeriodRow
+                                            key={m.month}
+                                            row={m}
+                                            isOpen={!!openMonths[m.month]}
+                                            onToggle={() => toggleMonth(m.month)}
+                                        />
+                                    ))}
+                                </motion.div>
+                            </motion.div>
+                        )}
+                    </AnimatePresence>
+
+                    {trendWithTotal.list.length > 0 && <CatLegend />}
+
+                    {!busy && !trendWithTotal.list.length && (
+                        <div className="sov-empty">No monthly trend data.</div>
+                    )}
                 </div>
+            </Section>
 
+            {/* ── Product Mix (master → sub-cat drill) ── */}
+            <Section
+                id="srd-products"
+                title="Product Pulse"
+                sub="master category · click to drill into sub-categories"
+            >
                 <AsyncContentRegion
                     busy={busy && !data}
                     ready={!!data}
@@ -404,11 +489,8 @@ export const SalesRsoDetail = () => {
                                 const bills = childs.reduce((a, s) => a + (s.bills || 0), 0);
                                 const hasData = (mc.value || 0) > 0 || childs.length > 0;
                                 const grandValue = data?.totals?.value || 0;
-                                /* Each child becomes a "byCategory" item only for
-                                 * display purposes — but we render the SUB-cats as
-                                 * their own grid in extras, not the standard 4-cat
-                                 * grid. So we pass [] to byCategory and let extras
-                                 * render the sub-cat mini-cards. */
+                                /* Sub-cats render as their own mini-card grid in
+                                 * extras — the standard 4-cat grid stays hidden. */
                                 const subCards = (
                                     <div className="sales-subcat-grid">
                                         {childs.map((s) => {
@@ -430,7 +512,7 @@ export const SalesRsoDetail = () => {
                                             );
                                         })}
                                         {!childs.length && hasData && (
-                                            <div className="empty">No sub-category breakdown for {CAT_LABEL(slug)}.</div>
+                                            <div className="sov-empty">No sub-category breakdown for {CAT_LABEL(slug)}.</div>
                                         )}
                                     </div>
                                 );
@@ -443,12 +525,8 @@ export const SalesRsoDetail = () => {
                                         badge={(
                                             <span
                                                 aria-hidden
-                                                style={{
-                                                    display: 'inline-block',
-                                                    width: 12, height: 12,
-                                                    borderRadius: 'var(--radius-dot)',
-                                                    background: CAT_COLOR(slug),
-                                                }}
+                                                className="sdx-catdot"
+                                                style={{ background: DRILL_CAT_COLOR[slug] }}
                                             />
                                         )}
                                         title={CAT_LABEL(slug)}
@@ -461,7 +539,9 @@ export const SalesRsoDetail = () => {
                         </motion.div>
                     )}
                 </AsyncContentRegion>
-            </section>
+            </Section>
+            </>
+            )}
         </div>
     );
 };

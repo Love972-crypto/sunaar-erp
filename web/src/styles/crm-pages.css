@@ -1,0 +1,646 @@
+/* ============================================================
+   CRM pages (.crx) — Overview / Conversion / Non-Conversion /
+   Returns / Customer 360.
+
+   Same Anvatrix language as Sales Overview (.sov): white cards
+   on the shell canvas, indigo interaction tint, category-color
+   discipline, --fs-* fluid type only.
+
+   Scoping contract:
+   • Page roots ADD `.crx` (className="page crx …").
+   • Reused global classes (.sov-toolbar/.sov-chip/.sov-date/
+     .sov-iconbtn/.sov-kpis/.sov-card/.sov-table/.sov-tr/
+     .sov-entity/.sov-code/.sov-sharebar/.sov-legend/.sov-empty)
+     come from sales-overview.css (main.jsx) + shared
+     section-card.css — NOT redefined here.
+   • Everything below is CRM-only: walk-in funnel strip, table
+     column templates, expander panels, bar lists, status pills.
+   ============================================================ */
+
+/* ---------- Page rhythm (mirror .sov) ---------- */
+
+.page.crx {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(12px, 1.6vw, 18px);
+    padding-top: clamp(12px, 1.6vw, 18px);
+    padding-bottom: 28px;
+    --accent: #4f46e5; /* legacy var consumers resolve to brand indigo */
+}
+
+/* ---------- Walk-in funnel strip (the 3-second read) ---------- */
+
+.crx .crx-funnel { display: flex; flex-direction: column; gap: 12px; }
+
+.crx .crx-funnel__bar {
+    display: flex;
+    height: 22px;
+    border-radius: 8px;
+    overflow: hidden;
+    background: rgba(18, 28, 60, 0.05);
+}
+
+.crx .crx-funnel__seg {
+    display: block;
+    height: 100%;
+    min-width: 2px;
+    transition: width 0.32s var(--ease-ios, ease);
+}
+
+.crx .crx-funnel__legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 22px;
+}
+
+.crx .crx-funnel__item {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: var(--fs-xs);
+    font-weight: 400;
+    color: #7a8398;
+}
+
+.crx .crx-funnel__item strong {
+    font-weight: 600;
+    color: #101426;
+    font-variant-numeric: tabular-nums;
+}
+
+.crx .crx-funnel__dot { width: 9px; height: 9px; border-radius: 3px; flex: 0 0 auto; }
+
+/* ---------- Bar lists (histogram, category mix, payment modes) ---------- */
+
+.crx .crx-bars { display: flex; flex-direction: column; gap: 9px; }
+
+.crx .crx-bar {
+    display: grid;
+    grid-template-columns: minmax(108px, 170px) minmax(60px, 1fr) 84px 54px minmax(80px, auto);
+    align-items: center;
+    gap: 10px;
+}
+
+.crx .crx-bar__label {
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    letter-spacing: 0.03em;
+    color: #3c4357;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.crx .crx-bar__track {
+    height: 9px;
+    border-radius: 5px;
+    background: rgba(18, 28, 60, 0.06);
+    overflow: hidden;
+}
+
+.crx .crx-bar__fill { display: block; height: 100%; border-radius: 5px; }
+
+.crx .crx-bar__val {
+    text-align: right;
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: #101426;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.crx .crx-bar__pct {
+    text-align: right;
+    font-size: var(--fs-xs);
+    font-weight: 400;
+    color: #7a8398;
+    font-variant-numeric: tabular-nums;
+}
+
+.crx .crx-bar__meta {
+    text-align: right;
+    font-size: var(--fs-xs);
+    font-weight: 300;
+    color: #9aa3b5;
+    white-space: nowrap;
+}
+
+/* ---------- Table column templates ---------- */
+
+/* CRM Overview — showroom pulse (expandable) */
+.crx .sov-table--crmshowrooms .sov-tr {
+    grid-template-columns:
+        minmax(150px, 1.4fr) 64px 64px minmax(86px, 1fr) 56px 70px 56px 92px 60px 22px;
+}
+
+/* CRM Overview — RSO pulse (expandable) */
+.crx .sov-table--crmrsos .sov-tr {
+    grid-template-columns:
+        minmax(150px, 1.4fr) 92px 84px 56px 66px 78px 84px 60px 22px;
+}
+
+/* Conversion — walk-in cohort months (flat) */
+.crx .sov-table--cohort .sov-tr {
+    grid-template-columns:
+        minmax(108px, 1fr) 64px 60px minmax(86px, 1fr) 56px 72px 52px 56px 52px 58px 72px;
+}
+
+/* Non-conversion — cold leads (row click = drill) */
+.crx .sov-table--coldleads .sov-tr {
+    grid-template-columns:
+        minmax(168px, 1.5fr) 104px minmax(140px, 1fr) 64px minmax(120px, 1fr) 92px 70px;
+}
+
+/* Returns — top returners (row click = drill) */
+.crx .sov-table--returners .sov-tr {
+    grid-template-columns:
+        minmax(168px, 1.5fr) 64px 70px 80px 70px 92px minmax(96px, 1fr);
+}
+
+/* Returns — full-bill returns (flat) */
+.crx .sov-table--fullreturns .sov-tr {
+    grid-template-columns:
+        minmax(86px, auto) 92px minmax(150px, 1.3fr) 58px minmax(110px, 1fr) 88px 92px;
+}
+
+/* Customer 360 — bills (expandable) */
+.crx .sov-table--bills .sov-tr {
+    grid-template-columns:
+        minmax(104px, 1fr) 92px 58px minmax(110px, 1fr) 88px 88px 92px 92px 22px;
+}
+
+/* Customer References — full register (flat). Columns:
+   Date | Showroom | RSO | Referred By | Referred Customer | Mobile */
+.crx .sov-table--refs .sov-tr {
+    grid-template-columns:
+        92px 64px minmax(140px, 1.4fr) minmax(110px, 1fr) minmax(120px, 1.2fr) 116px;
+}
+
+/* Customer References — RSO leaderboard: RSO | Showroom | count */
+.crx .sov-table--refrso .sov-tr {
+    grid-template-columns: minmax(160px, 1.6fr) 92px 100px;
+}
+
+/* Google Reviews — full register. Columns:
+   Date | Showroom | Customer | Rating | Comment | Reply(hide-md) | RSO */
+.crx .sov-table--reviews .sov-tr {
+    grid-template-columns:
+        88px 56px minmax(110px, 1fr) 72px minmax(150px, 1.4fr) minmax(130px, 1.1fr) minmax(150px, 180px);
+}
+
+/* Rating cell — compact star + score, tone by score. (De-scoped from .crx so
+   it also styles inside the assign drawer, which renders outside .page.crx.) */
+.gr-rating { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; font-size: 12.5px; white-space: nowrap; }
+.gr-rating svg { flex: none; }
+.gr-rating--5 { color: #10b981; }
+.gr-rating--4 { color: #0ea5e9; }
+.gr-rating--3 { color: #f59e0b; }
+.gr-rating--2 { color: #fb923c; }
+.gr-rating--1 { color: #f43f5e; }
+.gr-rating--0 { color: var(--text-muted); }
+
+/* Comment / reply — two-line clamp keeps text readable but the row dense. */
+.crx .gr-clip {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    overflow: hidden; word-break: break-word;
+    font-size: 12.5px; line-height: 1.45; color: var(--text-soft);
+}
+.crx .gr-clip--reply { color: var(--text-muted); font-style: italic; }
+.crx .gr-clip--empty { color: var(--text-muted); opacity: .6; }
+
+/* RSO cell — assigned chip/name OR AI-guess hint + an edit button pinned to
+   the right edge so the ✎ lines up in a column across every row (the name
+   flexes + ellipsises; the button never shifts with name length). */
+.crx .gr-rso { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; }
+.crx .gr-rso > .sov-entity { min-width: 0; flex: 1; }
+.gr-rso__hint { flex: 1; font-size: 12px; font-style: italic; color: var(--text-muted);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.gr-rso__btn { flex: none; margin-left: auto; display: inline-flex; align-items: center; justify-content: center;
+    width: 24px; height: 24px; border-radius: 7px; cursor: pointer;
+    border: 1px solid rgba(127,127,127,.28); background: transparent; color: var(--text-muted);
+    transition: color .15s, border-color .15s, background .15s; }
+.gr-rso__btn:hover { color: #6366f1; border-color: #6366f1; background: rgba(99,102,241,.09); }
+.gr-rso__lock { flex: none; margin-left: auto; display: inline-flex; color: var(--text-muted); opacity: .55; }
+
+/* Assign-RSO drawer — the review context card above the picker. */
+.gr-assign-review { background: rgba(127,127,127,.07); border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
+.gr-assign-review__top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.gr-assign-review__cust { font-weight: 600; font-size: 14px; }
+.gr-assign-review__comment { font-size: 13px; line-height: 1.5; color: var(--text-soft); margin: 0 0 8px; }
+.gr-assign-review__ai { font-size: 12.5px; color: var(--text-muted); margin: 0; }
+
+/* Searchable showroom filter in the All-Reviews toolbar — sized to sit beside
+   the native rating / per-page dropdowns rather than stretch full-width. */
+.crx .crx-shopfilter { display: inline-block; min-width: 150px; max-width: 190px; vertical-align: middle; }
+.crx .crx-shopfilter .ss { width: 100%; }
+/* Match the 36px native rating / per-page dropdowns (default SS trigger is 48px). */
+.crx .crx-shopfilter .ss-trigger {
+    height: 36px; min-height: 36px;
+    padding: 0 10px;
+    font-size: 13.5px;
+    border-radius: 9px;
+}
+
+/* Data Fill Rate — per-RSO completeness matrix. Many columns, so the table
+   scrolls horizontally inside its card on narrow screens. */
+.crx .df-tablewrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.crx .df-table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 720px; }
+.crx .df-table th, .crx .df-table td { padding: 8px 10px; text-align: right; white-space: nowrap; }
+.crx .df-table th:first-child, .crx .df-table td:first-child,
+.crx .df-table th:nth-child(2), .crx .df-table td:nth-child(2) { text-align: left; }
+.crx .df-table thead th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em;
+    color: var(--text-muted); font-weight: 600; border-bottom: 1px solid rgba(127,127,127,.18); }
+.crx .df-table tbody tr:nth-child(even) { background: rgba(99,102,241,.035); }
+.crx .df-table td.df-rso { min-width: 150px; }
+.df-pct { font-weight: 600; }
+.df-pct--good { color: #10b981; }
+.df-pct--mid  { color: #f59e0b; }
+.df-pct--low  { color: #f43f5e; }
+.df-pct--none { color: var(--text-muted); opacity: .55; }
+
+/* ---------- Expandable rows ---------- */
+
+/* zebra: count BUTTON rows only, so an open detail panel (a div
+   sibling) doesn't flip stripe parity for the rows below it */
+.crx .sov-table--exp .sov-tr:nth-child(even):not(.sov-tr--head) { background: none; }
+.crx .sov-table--exp button.sov-tr:nth-of-type(even) { background: rgba(99, 102, 241, 0.035); }
+.crx .sov-table--exp button.sov-tr:hover { background: rgba(99, 102, 241, 0.09); }
+
+/* open state — SUBTLE selection: soft tint + 3px left accent */
+.crx button.sov-tr.is-open,
+.crx .sov-table--exp button.sov-tr.is-open {
+    background: rgba(99, 102, 241, 0.07);
+    box-shadow: inset 3px 0 0 #6366f1;
+}
+
+.crx .crx-chev {
+    display: inline-flex;
+    justify-content: flex-end;
+    color: #8a93a8;
+    transition: transform 0.2s var(--ease-ios, ease), color 0.15s ease;
+}
+
+.crx .sov-tr.is-open .crx-chev { transform: rotate(180deg); color: #4f46e5; }
+
+/* detail panel under an expanded row */
+.crx .crx-exp {
+    margin: 2px 2px 8px;
+    padding: 12px 14px;
+    border: 1px solid rgba(99, 102, 241, 0.16);
+    border-radius: 12px;
+    background: #fbfcfe;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+/* tiny-label metric grid (expanders + identity card) */
+.crx .crx-metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+    gap: 10px 18px;
+}
+
+.crx .crx-metrics > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+
+.crx .crx-metrics span {
+    font-size: var(--fs-2xs);
+    font-weight: 400;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: #8a93a8;
+}
+
+.crx .crx-metrics strong {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: #101426;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+/* ---------- TOTAL footer row ---------- */
+
+/* :nth-child(n) is a no-op specificity bump so this tint out-ranks both
+   the global zebra rule and the .sov-table--exp zebra suppression above */
+.crx .sov-table .sov-tr.crx-total:nth-child(n) { background: rgba(99, 102, 241, 0.07); }
+
+.crx .crx-total .num { font-weight: 600; color: #101426; }
+
+.crx .crx-total .crx-total__label {
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: #4a5266;
+}
+
+/* ---------- Chips / pills / badges ---------- */
+
+/* bill / customer status pills */
+.crx .crx-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.crx .crx-pill--full    { color: #be123c; background: rgba(225, 29, 72, 0.12); }
+.crx .crx-pill--partial { color: #b45309; background: rgba(217, 119, 6, 0.14); }
+.crx .crx-pill--closed  { color: #047857; background: rgba(5, 150, 105, 0.12); }
+
+/* customer-flag badges (Kitty / Billing) */
+.crx .crx-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.crx .crx-badge--kitty   { color: #0369a1; background: rgba(14, 165, 233, 0.14); }
+.crx .crx-badge--billing { color: #047857; background: rgba(5, 150, 105, 0.13); }
+
+/* rose-toned numerics (returns, days-cold) */
+.crx .num.crx-neg { color: #be123c; }
+.crx .num.crx-neg.strong { color: #be123c; }
+
+/* plain text cells (dates, mobiles) — same scale as .num, left-aligned */
+.crx .sov-tr .crx-plain {
+    font-size: var(--fs-sm);
+    font-weight: 400;
+    color: #3c4357;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ---------- Error banner ---------- */
+
+.crx .crx-error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    padding: 12px 16px;
+    background: #ffffff;
+    border: 1px solid rgba(225, 29, 72, 0.28);
+    border-radius: 14px;
+    box-shadow: inset 3px 0 0 #e11d48, 0 1px 2px rgba(18, 28, 60, 0.04);
+}
+
+.crx .crx-error strong {
+    display: block;
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: #101426;
+}
+
+.crx .crx-error span {
+    display: block;
+    font-size: var(--fs-xs);
+    font-weight: 400;
+    color: #7a8398;
+}
+
+/* ---------- Section-header tool clusters ---------- */
+
+.crx .crx-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+/* pagination strip below long lists */
+.crx .crx-pagerwrap {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: var(--space-3, 12px);
+}
+
+/* ---------- Responsive column collapse ---------- */
+
+@media (max-width: 1100px) {
+    /* .hide-md display:none comes from sales-overview.css (global) */
+    .crx .sov-table--crmshowrooms .sov-tr { grid-template-columns: minmax(140px, 1.4fr) 60px 60px minmax(80px, 1fr) 88px 56px 20px; }
+    .crx .sov-table--crmrsos      .sov-tr { grid-template-columns: minmax(140px, 1.4fr) 90px 82px 56px 80px 20px; }
+    .crx .sov-table--cohort       .sov-tr { grid-template-columns: minmax(100px, 1fr) 60px 56px minmax(80px, 1fr) 56px 70px; }
+    .crx .sov-table--coldleads    .sov-tr { grid-template-columns: minmax(150px, 1.5fr) 100px 60px minmax(110px, 1fr) 64px; }
+    .crx .sov-table--returners    .sov-tr { grid-template-columns: minmax(150px, 1.5fr) 60px 78px 88px minmax(90px, 1fr); }
+    .crx .sov-table--fullreturns  .sov-tr { grid-template-columns: minmax(82px, auto) 88px minmax(140px, 1.3fr) 54px 84px 90px; }
+    .crx .sov-table--bills        .sov-tr { grid-template-columns: minmax(96px, 1fr) 88px 84px 84px 88px 88px 20px; }
+    /* References — drop "Referred By" (hide-md) → 5 cols */
+    .crx .sov-table--refs         .sov-tr { grid-template-columns: 88px 56px minmax(130px, 1.4fr) minmax(120px, 1.2fr) 110px; }
+    /* Google Reviews — drop "Reply" (hide-md) → 6 cols (RSO stays) */
+    .crx .sov-table--reviews      .sov-tr { grid-template-columns: 88px 56px minmax(110px, 1fr) 72px minmax(150px, 1.5fr) minmax(140px, 170px); }
+}
+
+@media (max-width: 760px) {
+    .crx .sov-table--crmshowrooms .sov-tr { grid-template-columns: minmax(118px, 1.5fr) 52px minmax(68px, 1fr) 84px 18px; }
+    .crx .sov-table--crmrsos      .sov-tr { grid-template-columns: minmax(118px, 1.5fr) 86px 50px 18px; }
+    .crx .sov-table--cohort       .sov-tr { grid-template-columns: minmax(96px, 1.2fr) 56px minmax(72px, 1fr); }
+    .crx .sov-table--coldleads    .sov-tr { grid-template-columns: minmax(128px, 1.5fr) 96px 56px; }
+    .crx .sov-table--returners    .sov-tr { grid-template-columns: minmax(128px, 1.5fr) 72px minmax(84px, 1fr); }
+    .crx .sov-table--fullreturns  .sov-tr { grid-template-columns: minmax(76px, auto) 84px minmax(110px, 1.3fr) 86px; }
+    .crx .sov-table--bills        .sov-tr { grid-template-columns: minmax(86px, 1fr) 82px 86px 84px 18px; }
+    /* References — hide-sm drops Date + Showroom → RSO | Customer | Mobile */
+    .crx .sov-table--refs         .sov-tr { grid-template-columns: minmax(120px, 1.4fr) minmax(96px, 1fr) 96px; }
+    .crx .sov-table--refrso       .sov-tr { grid-template-columns: minmax(120px, 1fr) 72px; }
+    /* Google Reviews — hide-sm drops Date+Showroom, hide-md drops Reply → Customer | Rating | Comment | RSO */
+    .crx .sov-table--reviews      .sov-tr { grid-template-columns: minmax(96px, 1fr) 64px minmax(110px, 1.3fr) minmax(120px, 150px); }
+
+    .crx .crx-bar { grid-template-columns: minmax(86px, 130px) minmax(48px, 1fr) 76px; }
+    .crx .crx-bar__pct, .crx .crx-bar__meta { display: none; }
+
+    .crx .crx-funnel__bar { height: 18px; }
+    .crx .crx-funnel__legend { gap: 5px 14px; }
+}
+
+/* iPhone SE class (≤374px): the ≤760 CRM templates clipped 30–105px of
+   data inside the 270px card interior. Three-column grids shrink to fit;
+   the dense 4–5 column grids switch to a scoped horizontal scroll where
+   every row shares one min-width so columns stay aligned (the half-cut
+   last column is the scroll affordance). */
+@media (max-width: 374px) {
+    .crx .sov-tr { gap: 6px; padding-left: 8px; padding-right: 8px; }
+
+    .crx .sov-table--crmrsos   .sov-tr { grid-template-columns: minmax(96px, 1.5fr) 72px 44px 16px; }
+    .crx .sov-table--cohort    .sov-tr { grid-template-columns: minmax(84px, 1.2fr) 48px minmax(64px, 1fr); }
+    .crx .sov-table--coldleads .sov-tr { grid-template-columns: minmax(104px, 1.5fr) 84px 48px; }
+    .crx .sov-table--returners .sov-tr { grid-template-columns: minmax(104px, 1.5fr) 64px minmax(72px, 1fr); }
+    .crx .sov-table--refs      .sov-tr { grid-template-columns: minmax(86px, 1.4fr) minmax(62px, 1fr) 76px; }
+    .crx .sov-table--refrso    .sov-tr { grid-template-columns: minmax(96px, 1fr) 60px; }
+    .crx .sov-table--reviews   .sov-tr { grid-template-columns: minmax(72px, 1fr) 54px minmax(80px, 1.2fr) 92px; }
+
+    .crx .sov-table--crmshowrooms,
+    .crx .sov-table--fullreturns,
+    .crx .sov-table--bills {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+    .crx .sov-table--crmshowrooms .sov-tr,
+    .crx .sov-table--fullreturns .sov-tr,
+    .crx .sov-table--bills .sov-tr { min-width: 360px; }
+}
+
+/* ============================================================
+   Celebrations — birthday + anniversary wishing register (v2,
+   combined: same-day birthday+anniversary share one row = one call).
+   ============================================================ */
+
+/* Register table: Showroom(hide-md) | Customer | RSO(hide-sm) | Occasion | Status | Celebrate */
+.crx .sov-table--celebs .sov-tr {
+    grid-template-columns: 52px minmax(150px, 1.5fr) minmax(118px, 1.1fr) minmax(160px, 1.4fr) 124px 104px;
+    align-items: center;
+}
+
+/* Customer cell — name, then Cust ID + tap-to-call mobile. */
+.crx .celeb-cust { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.crx .celeb-cust .sov-entity__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.crx .celeb-cust__sub { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.crx .celeb-tel {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 12px; font-weight: 500; color: #4f46e5; text-decoration: none;
+    font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 0;
+}
+.crx .celeb-tel:hover { text-decoration: underline; }
+.crx .celeb-tel svg { flex: none; opacity: 0.7; }
+.crx .celeb-tel--none { color: var(--text-muted); opacity: 0.6; text-decoration: none; }
+.crx .celeb-tel--none:hover { text-decoration: none; }
+
+/* Occasion cell — celebration day + per-occasion badge(s) + edit pencil. */
+.crx .celeb-occ { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.crx .celeb-occ__date { font-weight: 600; color: #101426; white-space: nowrap; font-size: var(--fs-sm); }
+.crx .celeb-occ__badges { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
+.crx .celeb-badge {
+    display: inline-flex; align-items: center; gap: 3px; flex: none;
+    padding: 2px 8px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; white-space: nowrap;
+}
+.crx .celeb-badge svg { flex: none; }
+.crx .celeb-badge--birthday    { background: rgba(99, 102, 241, 0.10); color: #4f46e5; }
+.crx .celeb-badge--anniversary { background: rgba(244, 63, 94, 0.10);  color: #e11d48; }
+.crx .celeb-corr { color: #b45309; font-weight: 800; }   /* "•" = date corrected */
+.crx .celeb-editbtn {
+    flex: none; display: inline-flex; align-items: center; justify-content: center;
+    width: 22px; height: 22px; border-radius: 6px; cursor: pointer;
+    border: 1px solid rgba(127, 127, 127, 0.26); background: transparent; color: var(--text-muted);
+    transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+.crx .celeb-editbtn:hover { color: #6366f1; border-color: #6366f1; background: rgba(99, 102, 241, 0.08); }
+
+/* Inline call-status select — colored by state. */
+.crx .celeb-status {
+    width: 100%; height: 32px; border-radius: 8px; padding: 0 6px;
+    font-size: 12.5px; font-weight: 600; cursor: pointer;
+    border: 1px solid rgba(127, 127, 127, 0.28); background: #fff; color: #3c4357;
+}
+.crx .celeb-status[data-status="wished"]       { color: #047857; border-color: rgba(5, 150, 105, 0.45); background: rgba(5, 150, 105, 0.07); }
+.crx .celeb-status[data-status="pending"]      { color: #b45309; }
+.crx .celeb-status[data-status="no_answer"],
+.crx .celeb-status[data-status="wrong_number"] { color: #be123c; }
+.crx .celeb-status[data-status="wrong_date"]   { color: #c2410c; border-color: rgba(194, 65, 12, 0.45); background: rgba(194, 65, 12, 0.06); }
+.crx .celeb-status[data-status="skip"]         { color: var(--text-muted); }
+
+/* Celebrate cell — thumbnail (done) / "Done" chip / "Celebrate" button. */
+.crx .celeb-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.celeb-thumb {
+    width: 34px; height: 34px; border-radius: 8px; object-fit: cover; flex: none; cursor: pointer;
+    border: 1px solid rgba(127, 127, 127, 0.22); background: rgba(127, 127, 127, 0.08);
+}
+.celeb-thumb--loading { animation: celebpulse 1.1s ease-in-out infinite; cursor: default; }
+.celeb-thumb--lg { width: 100%; height: auto; max-height: 280px; border-radius: 12px; cursor: default; }
+@keyframes celebpulse { 0%, 100% { opacity: 0.4; } 50% { opacity: 0.8; } }
+.crx .celeb-btn, .crx .celeb-done {
+    display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+    border-radius: 8px; padding: 5px 9px; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.crx .celeb-btn { border: 1px solid rgba(99, 102, 241, 0.35); background: rgba(99, 102, 241, 0.06); color: #4f46e5; transition: background 0.15s; }
+.crx .celeb-btn:hover { background: rgba(99, 102, 241, 0.12); }
+.crx .celeb-done { border: 1px solid transparent; background: transparent; color: #047857; }
+
+/* Celebrate drawer (renders outside .page.crx) */
+.celeb-ctx { background: rgba(127, 127, 127, 0.07); border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
+.celeb-ctx__top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.celeb-ctx__name { font-weight: 600; font-size: 14px; }
+.celeb-ctx__meta { font-size: 12.5px; color: var(--text-muted); margin: 0; display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+.celeb-ctx__meta strong { color: #101426; }
+.celeb-ctx .celeb-tel { color: #4f46e5; }
+.celeb-check { display: inline-flex; align-items: center; gap: 9px; font-size: 13.5px; font-weight: 600; color: #101426; cursor: pointer; margin: 4px 0; }
+.celeb-check input { width: 17px; height: 17px; accent-color: #6366f1; cursor: pointer; }
+.celeb-uploadwrap { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 14px; }
+.celeb-drop {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    border: 1.5px dashed rgba(99, 102, 241, 0.4); border-radius: 12px; padding: 20px; cursor: pointer;
+    color: #6366f1; font-size: 13px; font-weight: 600; text-align: center;
+    background: rgba(99, 102, 241, 0.04); transition: background 0.15s;
+}
+.celeb-drop:hover { background: rgba(99, 102, 241, 0.09); }
+.celeb-field { display: flex; flex-direction: column; gap: 6px; }
+.celeb-field__lbl { font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.celeb-notes {
+    width: 100%; border: 1px solid rgba(127, 127, 127, 0.28); border-radius: 10px;
+    padding: 9px 11px; font: inherit; font-size: 13.5px; resize: vertical; min-height: 70px;
+}
+
+/* Edit-dates drawer fields. */
+.celeb-dateedit { display: flex; flex-direction: column; gap: 14px; }
+.celeb-dateedit label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.celeb-dateedit input[type="date"] {
+    border: 1px solid rgba(127, 127, 127, 0.28); border-radius: 10px; padding: 9px 11px; font: inherit; font-size: 14px;
+}
+.celeb-orig { font-size: 12px; color: var(--text-muted); margin: 2px 0 0; }
+.celeb-orig strong { color: #101426; }
+
+/* Data Issues analysis — showroom + RSO breakdown side by side. */
+.crx .celeb-issues { display: grid; grid-template-columns: 1fr 1fr; gap: 22px 28px; }
+.crx .celeb-issues__block h4 {
+    margin: 0 0 10px; font-size: 11px; font-weight: 600;
+    letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted);
+}
+@media (max-width: 760px) { .crx .celeb-issues { grid-template-columns: 1fr; gap: 18px; } }
+
+/* Celebrations — responsive column collapse */
+@media (max-width: 1100px) {
+    /* hide-md drops Showroom → Customer | RSO | Occasion | Status | Celebrate */
+    .crx .sov-table--celebs .sov-tr {
+        grid-template-columns: minmax(150px, 1.5fr) minmax(108px, 1fr) minmax(150px, 1.4fr) 120px 100px;
+    }
+}
+@media (max-width: 760px) {
+    /* Phones: a 4-column grid (≥474px wide) clips Status + Celebrate on a
+       ~330px card interior. Stack each row into a 2×2 mini-card instead —
+       Customer · Occasion on top, Status · Celebrate below — so nothing is
+       cut and there is NO horizontal scroll. The 1fr|auto template hugs the
+       right edge, so Occasion + Celebrate sit right while Customer + Status
+       fill the rest. Column headers don't apply to stacked cards → hide them. */
+    .crx .sov-table--celebs .sov-tr--head { display: none; }
+    .crx .sov-table--celebs .sov-tr {
+        grid-template-columns: minmax(0, 1fr) auto;
+        column-gap: 10px;
+        row-gap: 8px;
+        padding: 11px 12px;
+        align-items: center;
+    }
+    .crx .sov-table--celebs .celeb-status { width: 100%; }
+}
+@media (max-width: 374px) {
+    /* iPhone SE: keep all 4 columns aligned via a scoped horizontal scroll. */
+    .crx .sov-table--celebs { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .crx .sov-table--celebs .sov-tr {
+        min-width: 470px;
+        grid-template-columns: minmax(120px, 1.3fr) minmax(132px, 1.3fr) 110px 84px;
+    }
+}

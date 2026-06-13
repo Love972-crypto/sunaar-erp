@@ -7,16 +7,18 @@ import { FormDrawer }       from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog }    from '../../components/ui/ConfirmDialog.jsx';
 import { BulkUploadDialog } from '../../components/ui/BulkUploadDialog.jsx';
 import {
-    AppButton, AppInput, AppPagination,
+    AppButton, AppInput, AppSearchBar, BrandLoader, Pager, SectionCard,
 } from '../../components/shared/index.js';
 import {
     IconPlus, IconUpload, IconDownload, IconCheck, IconX,
-    IconEdit, IconTrash, IconSearch, IconChevD,
+    IconEdit, IconTrash, IconSearch, IconPlay, IconStop,
 } from '../../components/ui/Icons.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { fullN } from '../../utils/numberFormat.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 
 import './BranchesList.css';
+import '../../styles/org-pages.css';
 
 /* Inline filter funnel icon — used only in this page so kept local
  * rather than added to the global Icons set. Matches stroke style of
@@ -406,48 +408,93 @@ const ActiveFiltersRow = ({
     );
 };
 
-/* ─── Single branch card with expandable detail ──────────────────────── */
+/* ─── Single branch row (grid table) with expandable detail ──────────
+ * Row click toggles an indented sub-card (address + map). Action
+ * icon-buttons stop propagation so Edit / Toggle / Delete never
+ * collapse-expand the row. */
 
-const BranchCard = ({ row, isOpen, onToggle, onEdit, onDelete }) => {
+const BranchRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, toggling }) => {
     const detailId = `branch-${row.id}-detail`;
+    const active = row.is_active !== false;
     return (
-        <article className={`branch-card${isOpen ? ' is-open' : ''}`} role="listitem">
-            <button
-                type="button"
-                className="branch-card-head"
-                onClick={onToggle}
+        <div className={`orgx-rg${isOpen ? ' is-open' : ''}`}>
+            <div
+                className="orgx-gr orgx-gr--row"
+                role="row"
+                tabIndex={0}
                 aria-expanded={isOpen}
                 aria-controls={detailId}
+                onClick={onToggle}
+                onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); }
+                }}
             >
-                <span className="branch-card-code">{row.code}</span>
-                <span className="branch-card-main">
+                <span role="cell"><span className="sov-code">{row.code}</span></span>
+                <span role="cell" className="orgx-cellmain">
                     <strong title={row.location}>{row.location || '—'}</strong>
-                    <span>
-                        {[row.city, row.state].filter(Boolean).join(' · ') || '—'}
+                    {row.name && row.name !== row.location && <span title={row.name}>{row.name}</span>}
+                </span>
+                <span role="cell" className="orgx-celltext hide-sm">{row.city || '—'}</span>
+                <span role="cell" className="orgx-celltext hide-md">{row.state || '—'}</span>
+                <span role="cell" className="hide-sm">
+                    <span className={`orgx-state ${active ? 'orgx-state--on' : 'orgx-state--off'}`}>
+                        <span className="orgx-state__dot" aria-hidden />
+                        {active ? 'Active' : 'Inactive'}
                     </span>
                 </span>
-                <span className="branch-card-chev" aria-hidden>
-                    <IconChevD size={16} />
+                <span role="cell" className="orgx-acts" onClick={(e) => e.stopPropagation()}>
+                    <button
+                        type="button"
+                        className="orgx-act"
+                        title="Edit branch"
+                        aria-label={`Edit ${row.code}`}
+                        onClick={() => onEdit(row)}
+                    >
+                        <IconEdit size={13} />
+                    </button>
+                    <button
+                        type="button"
+                        className="orgx-act"
+                        disabled={toggling}
+                        title={active ? 'Deactivate branch' : 'Activate branch'}
+                        aria-label={`${active ? 'Deactivate' : 'Activate'} ${row.code}`}
+                        onClick={() => onToggleActive(row)}
+                    >
+                        {active ? <IconStop size={12} /> : <IconPlay size={12} />}
+                    </button>
+                    <button
+                        type="button"
+                        className="orgx-act orgx-act--danger"
+                        title="Delete branch"
+                        aria-label={`Delete ${row.code}`}
+                        onClick={() => onDelete(row)}
+                    >
+                        <IconTrash size={13} />
+                    </button>
                 </span>
-            </button>
+            </div>
             <AnimatePresence initial={false}>
                 {isOpen && (
                     <motion.div
-                        key="body"
+                        key="xp"
                         id={detailId}
-                        className="branch-card-body"
+                        className="orgx-xp"
                         initial={{ height: 0, opacity: 0 }}
                         animate={{ height: 'auto', opacity: 1 }}
                         exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.25, ease: [0.32, 0.72, 0, 1] }}
+                        transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
                     >
-                        <div className="branch-card-body-inner">
-                            <dl className="branch-card-meta">
-                                <div className="branch-card-meta-row">
+                        <div className="orgx-xp__inner">
+                            <dl className="orgx-xp__grid">
+                                <div>
                                     <dt>Address</dt>
                                     <dd>{row.address || '—'}</dd>
                                 </div>
-                                <div className="branch-card-meta-row">
+                                <div>
+                                    <dt>City / State</dt>
+                                    <dd>{[row.city, row.state].filter(Boolean).join(' · ') || '—'}</dd>
+                                </div>
+                                <div>
                                     <dt>Google Map</dt>
                                     <dd>
                                         {row.gmap_link ? (
@@ -458,30 +505,11 @@ const BranchCard = ({ row, isOpen, onToggle, onEdit, onDelete }) => {
                                     </dd>
                                 </div>
                             </dl>
-                            <div className="branch-card-actions">
-                                <AppButton
-                                    variant="secondary"
-                                    size="sm"
-                                    icon={<IconEdit size={13} />}
-                                    onClick={() => onEdit(row)}
-                                >
-                                    Edit
-                                </AppButton>
-                                <AppButton
-                                    variant="secondary"
-                                    size="sm"
-                                    icon={<IconTrash size={13} />}
-                                    onClick={() => onDelete(row)}
-                                    className="branch-card-delete"
-                                >
-                                    Delete
-                                </AppButton>
-                            </div>
                         </div>
                     </motion.div>
                 )}
             </AnimatePresence>
-        </article>
+        </div>
     );
 };
 
@@ -516,16 +544,6 @@ const BranchesEmpty = ({ hasQuery, hasFilters, onAdd }) => {
     );
 };
 
-/* ─── Skeleton card list while initial fetch is in flight ────────────── */
-
-const BranchesSkeleton = ({ count = 5 }) => (
-    <div className="branches-skel" aria-hidden>
-        {Array.from({ length: count }).map((_, i) => (
-            <div key={i} className="branches-skel-card" />
-        ))}
-    </div>
-);
-
 /* ════════════════════════════════════════════════════════════════════ */
 
 export const BranchesList = () => {
@@ -539,7 +557,9 @@ export const BranchesList = () => {
     });
 
     const [data, setData]       = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } });
-    const [busy, setBusy]       = useState(false);
+    /* busy starts TRUE: the load effect fires on mount, and a false first
+       paint flashes the empty state before the Brand loader appears. */
+    const [busy, setBusy]       = useState(true);
     const [q, setQ]             = useState('');
     const [page, setPage]       = useState(1);
     const [perPage, setPerPage] = useState(PER_PAGE);
@@ -666,6 +686,31 @@ export const BranchesList = () => {
         } finally { setDelBusy(false); }
     };
 
+    /* Activate / deactivate. The update endpoint validates ALL branch
+     * fields, so the toggle resends the row's own values with is_active
+     * flipped (no separate status endpoint exists). */
+    const [tglBusyId, setTglBusyId] = useState(null);
+    const onToggleActive = async (row) => {
+        if (tglBusyId) return;
+        setTglBusyId(row.id);
+        const nextActive = row.is_active === false;
+        try {
+            await orgApi.branchUpdate(row.id, {
+                code:      row.code,
+                location:  row.location,
+                city:      row.city,
+                address:   row.address,
+                state:     row.state,
+                gmap_link: row.gmap_link,
+                is_active: nextActive,
+            });
+            toast.success(`${row.code} ${nextActive ? 'activated' : 'deactivated'}.`);
+            load(); refreshFacets();
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Could not update branch status.'));
+        } finally { setTglBusyId(null); }
+    };
+
     const onBulkUpload = async (file) => {
         try {
             const result = await orgApi.branchesBulk(file);
@@ -683,7 +728,7 @@ export const BranchesList = () => {
     const showEmpty    = !busy && rows.length === 0;
 
     return (
-        <div className="page">
+        <div className="page orgx">
             {/* Page header is rendered in the topbar via usePageHeaderSet
                 above. No inline greet block here — main content area
                 opens up. */}
@@ -695,11 +740,11 @@ export const BranchesList = () => {
                 mobile. */}
             <div className="branches-toolbar">
                 <div className="branches-toolbar-search">
-                    <AppInput
+                    <AppSearchBar
                         placeholder="Search by code, location, city, address…"
                         value={q}
                         onChange={(v) => { setPage(1); setQ(v); }}
-                        prefix={<IconSearch size={14} />}
+                        width="100%"
                     />
                 </div>
                 <div className="branches-toolbar-actions">
@@ -754,11 +799,35 @@ export const BranchesList = () => {
                 setFState={(next) => { setPage(1); setFState(next); }}
             />
 
-            {/* Card list + pagination. Skeleton only on first load; on
-                subsequent refetches the existing list dims slightly so the
-                user keeps their context. */}
-            <div className="branches-list-wrap">
-                {showSkeleton && <BranchesSkeleton count={6} />}
+            {/* List — sov-style grid table inside a SectionCard. Skeleton
+                only on first load; on subsequent refetches the existing
+                rows dim slightly so the user keeps their context. */}
+            <SectionCard
+                id="orgx-branches-list"
+                title="Branches"
+                sub={showSkeleton ? 'loading…' : `${fullN(data.pagination.total)} showrooms`}
+                right={(
+                    <div className="orgx-cardtools">
+                        <select
+                            className="orgx-pp"
+                            value={perPage}
+                            onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
+                            aria-label="Rows per page"
+                        >
+                            {[20, 50, 100].map((n) => (
+                                <option key={n} value={n}>{n} / page</option>
+                            ))}
+                        </select>
+                        <Pager
+                            page={data.pagination.page}
+                            pages={data.pagination.pages}
+                            busy={busy}
+                            onPage={setPage}
+                        />
+                    </div>
+                )}
+            >
+                {showSkeleton && <BrandLoader label="Loading branches…" className="orgx-loader" />}
                 {showEmpty && (
                     <BranchesEmpty
                         hasQuery={!!q.trim()}
@@ -768,33 +837,34 @@ export const BranchesList = () => {
                 )}
                 {rows.length > 0 && (
                     <div
-                        className={`branches-list${busy ? ' is-busy' : ''}`}
-                        role="list"
+                        className={`orgx-list orgx-list--branches${busy ? ' is-busy' : ''}`}
+                        role="table"
+                        aria-label="Branches"
                         aria-busy={busy || undefined}
                     >
+                        <div className="orgx-gr orgx-gr--head" role="row">
+                            <span role="columnheader">Code</span>
+                            <span role="columnheader">Location</span>
+                            <span role="columnheader" className="hide-sm">City</span>
+                            <span role="columnheader" className="hide-md">State</span>
+                            <span role="columnheader" className="hide-sm">Status</span>
+                            <span role="columnheader" className="col-end">Actions</span>
+                        </div>
                         {rows.map((row) => (
-                            <BranchCard
+                            <BranchRow
                                 key={row.id}
                                 row={row}
                                 isOpen={openIds.has(row.id)}
                                 onToggle={() => toggleOpen(row.id)}
                                 onEdit={openEdit}
                                 onDelete={(r) => setConfirm({ open: true, row: r })}
+                                onToggleActive={onToggleActive}
+                                toggling={tglBusyId === row.id}
                             />
                         ))}
                     </div>
                 )}
-                {rows.length > 0 && data.pagination.total > 0 && (
-                    <AppPagination
-                        currentPage={data.pagination.page}
-                        totalPages={data.pagination.pages}
-                        totalItems={data.pagination.total}
-                        pageSize={data.pagination.perPage}
-                        onPageChange={setPage}
-                        onPageSizeChange={(v) => { setPage(1); setPerPage(v); }}
-                    />
-                )}
-            </div>
+            </SectionCard>
 
             <FormDrawer
                 open={drawer.open}
