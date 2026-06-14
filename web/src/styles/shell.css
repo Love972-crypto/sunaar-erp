@@ -516,22 +516,8 @@
 .drawer .ss-trigger { min-height: 44px; border-radius: 11px; padding: 0 13px; font-size: var(--fs-md); }
 
 .modal-scrim {
-    background: rgba(10, 8, 30, 0.50);
-    backdrop-filter: blur(3px);
+    /* Scrim styles inherited and enhanced in globals.css */
 }
-
-.modal-card,
-.modal-card.glass {
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.08);
-    border-radius: 18px;
-    box-shadow: 0 24px 70px -28px rgba(18, 28, 60, 0.45);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-}
-
-.modal-title { font-family: var(--font); color: #101426; }
-.modal-body  { color: #5a6478; }
 
 /* Legacy .btn tones → Anvatrix (colors only; geometry stays legacy) */
 .btn-primary, .btn.btn-primary {

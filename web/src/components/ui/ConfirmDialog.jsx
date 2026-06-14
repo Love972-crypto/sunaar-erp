@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { IconX, IconTrash, IconCheck } from './Icons.jsx';
+import AppButton from '../shared/AppButton.jsx';
 
 export const ConfirmDialog = ({
     open, title, message,
@@ -28,18 +29,26 @@ export const ConfirmDialog = ({
                 <h3 className="modal-title">{title}</h3>
                 <p className="modal-body">{message}</p>
                 <div className="modal-actions">
-                    <button className="btn btn-ghost" onClick={onCancel} disabled={busy}
-                            style={{ padding: '11px 22px', fontSize: 12 }}>
-                        <IconX size={13}/> {cancelLabel}
-                    </button>
-                    <button className={`btn ${tone === 'danger' ? 'btn-danger' : 'btn-primary'}`}
-                            onClick={onConfirm} disabled={busy}
-                            style={{ padding: '11px 22px', fontSize: 12 }}>
-                        <ConfirmIcon size={13}/> {busy ? 'Working...' : confirmLabel}
-                    </button>
+                    <AppButton
+                        variant="secondary"
+                        onClick={onCancel}
+                        disabled={busy}
+                        icon={<IconX size={13}/>}
+                    >
+                        {cancelLabel}
+                    </AppButton>
+                    <AppButton
+                        variant={tone === 'danger' ? 'danger' : 'primary'}
+                        onClick={onConfirm}
+                        loading={busy}
+                        icon={<ConfirmIcon size={13}/>}
+                    >
+                        {confirmLabel}
+                    </AppButton>
                 </div>
             </div>
         </div>,
         document.body,
     );
 };
+

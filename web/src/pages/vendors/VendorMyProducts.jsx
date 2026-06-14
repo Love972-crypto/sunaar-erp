@@ -2177,8 +2177,11 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
    product's vendor_tag_id (scoped to THIS vendor — same tag across
    different vendors does NOT collide). Filename rules surfaced inline
    so vendors know how to name their files. */
-const BULK_PHOTO_BATCH_MAX_BYTES = 16 * 1024 * 1024;
-const BULK_PHOTO_BATCH_MAX_FILES = 12;
+const BULK_PHOTO_BATCH_MAX_BYTES = 900 * 1024;
+const BULK_PHOTO_BATCH_MAX_FILES = 4;
+const BULK_PHOTO_OPTIMIZE_TARGET_BYTES = 700 * 1024;
+const BULK_PHOTO_OPTIMIZE_EDGES = [1600, 1400, 1200, 1000, 800];
+const BULK_PHOTO_OPTIMIZE_QUALITIES = [0.82, 0.74, 0.66, 0.58, 0.5, 0.42];
 const BULK_PHOTO_PREVIEW_LIMIT = 100;
 const BULK_PHOTO_ATTACHED_TAG_LIMIT = 80;
 const BULK_PHOTO_AUTO_RETRIES = 2;
@@ -2196,6 +2199,14 @@ const formatFileSize = (bytes) => {
         unit += 1;
     }
     return `${new Intl.NumberFormat('en-IN', { maximumFractionDigits: value >= 10 ? 0 : 1 }).format(value)} ${units[unit]}`;
+};
+
+const bulkPhotoProgressPercent = (progress) => {
+    if (!progress) return 0;
+    if (progress.phase === 'preparing') {
+        return Math.min(100, Math.round(((progress.completedFiles || 0) / Math.max(progress.totalFiles || 1, 1)) * 100));
+    }
+    return Math.min(100, Math.round((((progress.completedBytes || 0) + (progress.currentLoadedBytes || 0)) / Math.max(progress.totalBytes || 1, 1)) * 100));
 };
 
 const isRetryableBulkPhotoError = (err) => {
@@ -2226,6 +2237,100 @@ const buildBulkPhotoBatches = (files) => {
 
     if (batch.length) batches.push(batch);
     return batches;
+};
+
+const canvasToBlob = (canvas, type, quality) =>
+    new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+
+const loadPhotoBitmap = async (file) => {
+    if (typeof createImageBitmap === 'function') {
+        try {
+            const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+            return {
+                width: bitmap.width,
+                height: bitmap.height,
+                draw: (ctx, width, height) => ctx.drawImage(bitmap, 0, 0, width, height),
+                close: () => bitmap.close?.(),
+            };
+        } catch {
+            const bitmap = await createImageBitmap(file);
+            return {
+                width: bitmap.width,
+                height: bitmap.height,
+                draw: (ctx, width, height) => ctx.drawImage(bitmap, 0, 0, width, height),
+                close: () => bitmap.close?.(),
+            };
+        }
+    }
+
+    const url = URL.createObjectURL(file);
+    try {
+        const img = await new Promise((resolve, reject) => {
+            const node = new Image();
+            node.onload = () => resolve(node);
+            node.onerror = () => reject(new Error('Could not read image.'));
+            node.src = url;
+        });
+        return {
+            width: img.naturalWidth || img.width,
+            height: img.naturalHeight || img.height,
+            draw: (ctx, width, height) => ctx.drawImage(img, 0, 0, width, height),
+            close: () => {},
+        };
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+};
+
+const optimizedPhotoFileName = (file, mimeType) => {
+    const original = String(file?.name || 'photo.jpg');
+    const ext = mimeType === 'image/webp' ? '.webp' : '.jpg';
+    if (/\.(jpe?g|png|webp)$/i.test(original)) return original;
+    return `${original}${ext}`;
+};
+
+const optimizeBulkPhotoForUpload = async (file) => {
+    if ((Number(file?.size) || 0) <= BULK_PHOTO_OPTIMIZE_TARGET_BYTES) return file;
+
+    const source = await loadPhotoBitmap(file);
+    let best = null;
+    try {
+        for (const edge of BULK_PHOTO_OPTIMIZE_EDGES) {
+            const scale = Math.min(1, edge / Math.max(source.width, source.height));
+            const width = Math.max(1, Math.round(source.width * scale));
+            const height = Math.max(1, Math.round(source.height * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d', { alpha: false });
+            if (!ctx) throw new Error('Could not prepare image canvas.');
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            source.draw(ctx, width, height);
+
+            for (const quality of BULK_PHOTO_OPTIMIZE_QUALITIES) {
+                const blob = await canvasToBlob(canvas, 'image/webp', quality)
+                    || await canvasToBlob(canvas, 'image/jpeg', quality);
+                if (!blob) continue;
+                if (!best || blob.size < best.size) best = blob;
+                if (blob.size <= BULK_PHOTO_OPTIMIZE_TARGET_BYTES) {
+                    return new File([blob], optimizedPhotoFileName(file, blob.type), {
+                        type: blob.type || 'image/webp',
+                        lastModified: file.lastModified || Date.now(),
+                    });
+                }
+            }
+        }
+        if (best && best.size < (Number(file?.size) || Infinity)) {
+            return new File([best], optimizedPhotoFileName(file, best.type), {
+                type: best.type || 'image/webp',
+                lastModified: file.lastModified || Date.now(),
+            });
+        }
+        return file;
+    } finally {
+        source.close();
+    }
 };
 
 const emptyBulkPhotoResult = (totalFiles) => ({
@@ -2322,12 +2427,10 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
 
     const runUpload = async (uploadFiles = files) => {
         if (!uploadFiles.length || busy) return;
-        const batches = buildBulkPhotoBatches(uploadFiles);
-        const uploadBytes = uploadFiles.reduce((sum, file) => sum + (Number(file.size) || 0), 0);
         const aggregate = emptyBulkPhotoResult(uploadFiles.length);
         const controller = new AbortController();
         let completedFiles = 0;
-        let completedBytes = 0;
+        let batchIndex = 0;
 
         setFiles(uploadFiles);
         setBusy(true);
@@ -2336,18 +2439,37 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
         uploadAbortRef.current = controller;
 
         try {
-            for (let i = 0; i < batches.length; i++) {
-                const batch = batches[i];
-                const batchBytes = batch.reduce((sum, file) => sum + (Number(file.size) || 0), 0);
+            let batch = [];
+            let batchBytes = 0;
+
+            const failRemaining = (remaining, reason) => {
+                aggregate.failed += remaining.length;
+                aggregate.unmatched.push(...remaining.map((file) => ({
+                    filename: file.name,
+                    reason,
+                })));
+                setFiles(remaining);
+                setFailedFiles(remaining);
+                setResult(aggregate);
+                if (aggregate.attached > 0 || aggregate.alreadyAttached > 0) onUploaded?.();
+                toast.error(controller.signal.aborted
+                    ? 'Upload stopped. Remaining files were not sent.'
+                    : `${remaining.length} file${remaining.length === 1 ? '' : 's'} not uploaded. Try remaining files again.`);
+            };
+
+            const uploadBatch = async (currentBatch) => {
+                if (!currentBatch.length) return { ok: true };
+                batchIndex += 1;
+                const batchBytes = currentBatch.reduce((sum, file) => sum + (Number(file.size) || 0), 0);
                 setProgress({
-                    batchIndex: i + 1,
-                    batchCount: batches.length,
+                    phase: 'uploading',
+                    batchIndex,
                     completedFiles,
-                    completedBytes,
-                    currentFiles: batch.length,
+                    completedBytes: 0,
+                    currentFiles: currentBatch.length,
                     currentLoadedBytes: 0,
                     totalFiles: uploadFiles.length,
-                    totalBytes: uploadBytes,
+                    totalBytes: batchBytes,
                 });
 
                 let batchDone = false;
@@ -2359,7 +2481,7 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
                         currentLoadedBytes: 0,
                     } : cur);
                     try {
-                        const res = await vendorProductApi.bulkPhotos(batch, {
+                        const res = await vendorProductApi.bulkPhotos(currentBatch, {
                             signal: controller.signal,
                             onUploadProgress: (evt) => {
                                 const loaded = Math.min(Number(evt.loaded) || 0, batchBytes);
@@ -2367,8 +2489,7 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
                             },
                         });
                         mergeBulkPhotoResult(aggregate, res);
-                        completedFiles += batch.length;
-                        completedBytes += batchBytes;
+                        completedFiles += currentBatch.length;
                         batchDone = true;
                         break;
                     } catch (err) {
@@ -2385,25 +2506,74 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
                 }
 
                 if (!batchDone) {
-                    const err = batchError;
-                    const remaining = uploadFiles.slice(completedFiles);
-                    const stopped = controller.signal.aborted;
-                    const reason = stopped
+                    const reason = controller.signal.aborted
                         ? 'Upload stopped before this file was sent.'
-                        : getApiErrorMessage(err, 'Batch upload failed. Try again.');
+                        : getApiErrorMessage(batchError, 'Batch upload failed. Try again.');
+                    return { ok: false, reason };
+                }
+                return { ok: true };
+            };
 
-                    aggregate.failed += remaining.length;
-                    aggregate.unmatched.push(...remaining.map((file) => ({
-                        filename: file.name,
-                        reason,
-                    })));
-                    setFiles(remaining);
-                    setFailedFiles(remaining);
-                    setResult(aggregate);
-                    if (aggregate.attached > 0 || aggregate.alreadyAttached > 0) onUploaded?.();
-                    toast.error(stopped
-                        ? 'Upload stopped. Remaining files were not sent.'
-                        : `${remaining.length} file${remaining.length === 1 ? '' : 's'} not uploaded. Try remaining files again.`);
+            for (let i = 0; i < uploadFiles.length; i += 1) {
+                if (controller.signal.aborted) {
+                    failRemaining([...batch, ...uploadFiles.slice(i)], 'Upload stopped before this file was sent.');
+                    return;
+                }
+
+                setProgress({
+                    phase: 'preparing',
+                    completedFiles: i,
+                    totalFiles: uploadFiles.length,
+                });
+
+                let prepared;
+                try {
+                    prepared = await optimizeBulkPhotoForUpload(uploadFiles[i]);
+                } catch {
+                    aggregate.failed += 1;
+                    aggregate.unmatched.push({
+                        filename: uploadFiles[i].name,
+                        reason: 'Could not prepare this image. Try a clean JPG, PNG or WEBP file.',
+                    });
+                    continue;
+                }
+
+                setProgress({
+                    phase: 'preparing',
+                    completedFiles: i + 1,
+                    totalFiles: uploadFiles.length,
+                });
+
+                if ((Number(prepared.size) || 0) > BULK_PHOTO_BATCH_MAX_BYTES) {
+                    aggregate.failed += 1;
+                    aggregate.unmatched.push({
+                        filename: prepared.name,
+                        reason: 'Image is still larger than the live upload limit after compression.',
+                    });
+                    continue;
+                }
+
+                const nextBytes = batchBytes + (Number(prepared.size) || 0);
+                const shouldFlush = batch.length > 0
+                    && (batch.length >= BULK_PHOTO_BATCH_MAX_FILES || nextBytes > BULK_PHOTO_BATCH_MAX_BYTES);
+                if (shouldFlush) {
+                    const uploaded = await uploadBatch(batch);
+                    if (!uploaded.ok) {
+                        failRemaining([...batch, prepared, ...uploadFiles.slice(i + 1)], uploaded.reason);
+                        return;
+                    }
+                    batch = [];
+                    batchBytes = 0;
+                }
+
+                batch.push(prepared);
+                batchBytes += Number(prepared.size) || 0;
+            }
+
+            if (batch.length) {
+                const uploaded = await uploadBatch(batch);
+                if (!uploaded.ok) {
+                    failRemaining(batch, uploaded.reason);
                     return;
                 }
             }
@@ -2413,6 +2583,11 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
             if (savedCount > 0) {
                 toast.success(`${savedCount} photo${savedCount === 1 ? '' : 's'} saved.`);
                 onUploaded?.();
+            }
+            if (aggregate.failed > 0 && savedCount === 0 && aggregate.skipped === 0) {
+                toast.error(`${aggregate.failed} file${aggregate.failed === 1 ? '' : 's'} not sent. Download the report for details.`);
+            } else if (aggregate.failed > 0) {
+                toast(`${aggregate.failed} file${aggregate.failed === 1 ? '' : 's'} not sent. Download the report for details.`);
             }
             if (aggregate.skipped > 0 && savedCount === 0) {
                 toast.error(`${aggregate.skipped} file${aggregate.skipped === 1 ? '' : 's'} skipped. No matches found.`);
@@ -2466,7 +2641,7 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
                             <AppButton variant="primary" size="md" icon={<IconUpload size={13} />}
                                         loading={busy} onClick={() => runUpload()}>
                                 {busy
-                                    ? `Uploading ${progress?.completedFiles || 0} / ${progress?.totalFiles || files.length}`
+                                    ? `${progress?.phase === 'preparing' ? 'Preparing' : 'Uploading'} ${progress?.completedFiles || 0} / ${progress?.totalFiles || files.length}`
                                     : `Upload ${files.length} file${files.length === 1 ? '' : 's'}`}
                             </AppButton>
                         )}
@@ -2515,9 +2690,15 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
                                 {progress && (
                                     <div className="vp-bulk-photo__progress" role="status" aria-live="polite" aria-busy="true">
                                         <div className="vp-bulk-photo__progress-head">
-                                            <span>Batch {progress.batchIndex} / {progress.batchCount}</span>
                                             <span>
-                                                {progress.retryAttempt > 0
+                                                {progress.phase === 'preparing'
+                                                    ? 'Preparing images'
+                                                    : `Batch ${progress.batchIndex}${progress.batchCount ? ` / ${progress.batchCount}` : ''}`}
+                                            </span>
+                                            <span>
+                                                {progress.phase === 'preparing'
+                                                    ? `${progress.completedFiles} / ${progress.totalFiles} optimized`
+                                                    : progress.retryAttempt > 0
                                                     ? `Retry ${progress.retryAttempt} / ${BULK_PHOTO_AUTO_RETRIES}`
                                                     : `${progress.completedFiles} / ${progress.totalFiles} files sent`}
                                             </span>
@@ -2526,7 +2707,7 @@ const BulkPhotosDialog = ({ open, onClose, onUploaded }) => {
                                             <span
                                                 className="vp-bulk-photo__bar-fill"
                                                 style={{
-                                                    '--vp-bulk-progress': `${Math.min(100, Math.round(((progress.completedBytes + progress.currentLoadedBytes) / Math.max(progress.totalBytes, 1)) * 100))}%`,
+                                                    '--vp-bulk-progress': `${bulkPhotoProgressPercent(progress)}%`,
                                                 }}
                                             />
                                         </div>

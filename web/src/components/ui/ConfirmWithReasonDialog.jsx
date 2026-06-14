@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { IconX, IconTrash, IconCheck } from './Icons.jsx';
+import AppButton from '../shared/AppButton.jsx';
 
 const MIN_REASON = 3;
 const MAX_REASON = 1000;
@@ -167,24 +168,23 @@ export const ConfirmWithReasonDialog = ({
                 </div>
 
                 <div className="modal-actions">
-                    <button
-                        type="button"
-                        className="btn btn-ghost"
+                    <AppButton
+                        variant="secondary"
                         onClick={onCancel}
                         disabled={busy}
-                        style={{ padding: '11px 22px', fontSize: 12 }}
+                        icon={<IconX size={13} />}
                     >
-                        <IconX size={13} /> {cancelLabel}
-                    </button>
-                    <button
-                        type="button"
-                        className={`btn ${tone === 'danger' ? 'btn-danger' : 'btn-primary'}`}
+                        {cancelLabel}
+                    </AppButton>
+                    <AppButton
+                        variant={tone === 'danger' ? 'danger' : 'primary'}
                         onClick={handleConfirm}
                         disabled={!canSubmit}
-                        style={{ padding: '11px 22px', fontSize: 12 }}
+                        loading={busy}
+                        icon={<ConfirmIcon size={13} />}
                     >
-                        <ConfirmIcon size={13} /> {busy ? 'Working…' : confirmLabel}
-                    </button>
+                        {confirmLabel}
+                    </AppButton>
                 </div>
             </div>
         </div>,

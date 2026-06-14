@@ -481,16 +481,17 @@ a:hover { color: var(--gold); }
 
 /* ─── Toast ──────────────────────────────────────────────────────────── */
 .t-toast {
-    background: rgba(255, 251, 244, 0.86) !important;
-    color: var(--text) !important;
-    border: 1px solid rgba(255,255,255,0.9) !important;
-    border-radius: var(--r-md) !important;
-    backdrop-filter: blur(24px) saturate(200%);
-    -webkit-backdrop-filter: blur(24px) saturate(200%);
+    background: var(--glass-fill) !important;
+    color: var(--color-text) !important;
+    border: 1px solid var(--glass-border) !important;
+    border-radius: var(--radius-xl) !important;
+    backdrop-filter: blur(var(--glass-blur)) saturate(140%) !important;
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%) !important;
     font-family: var(--font) !important;
-    font-weight: 400 !important;
-    letter-spacing: 0.04em !important;
-    box-shadow: 0 14px 36px -14px rgba(120, 80, 30, 0.24) !important;
+    font-weight: 500 !important;
+    letter-spacing: 0.02em !important;
+    box-shadow: var(--elevation-dropdown) !important;
+    padding: var(--space-3) var(--space-4) !important;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -2059,11 +2060,12 @@ a:hover { color: var(--gold); }
 
 /* ─── Modal (Confirm Dialog) ────────────────────────────────────────── */
 .modal-scrim {
-    position: fixed; inset: 0; z-index: 60;
-    background: rgba(20, 25, 30, 0.55);
-    backdrop-filter: blur(3px);
+    position: fixed; inset: 0; z-index: var(--layer-scrim);
+    background: rgba(10, 14, 13, 0.48);
+    backdrop-filter: blur(8px) saturate(110%);
+    -webkit-backdrop-filter: blur(8px) saturate(110%);
     display: grid; place-items: center;
-    padding: 20px;
+    padding: var(--space-4);
     animation: scrim-in .2s var(--ease-ios);
 }
 @keyframes scrim-in { from { opacity: 0; } to { opacity: 1; } }
@@ -2072,6 +2074,14 @@ a:hover { color: var(--gold); }
     max-width: 460px; width: 100%;
     padding: 28px 28px 22px;
     animation: modal-in .28s var(--ease-ios);
+}
+.modal-card.glass {
+    background: var(--glass-fill) !important;
+    border: 1px solid var(--glass-border) !important;
+    border-radius: var(--radius-xl) !important;
+    backdrop-filter: blur(var(--glass-blur)) saturate(140%) !important;
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%) !important;
+    box-shadow: var(--elevation-modal) !important;
 }
 @keyframes modal-in {
     from { opacity: 0; transform: translateY(10px) scale(.98); }
@@ -4024,13 +4034,17 @@ textarea {
 }
 
 .t-toast {
-    background: rgba(255, 253, 248, 0.96) !important;
-    border-color: rgba(39, 32, 24, 0.13) !important;
-    border-radius: 8px !important;
-    color: var(--text) !important;
+    background: var(--glass-fill) !important;
+    color: var(--color-text) !important;
+    border: 1px solid var(--glass-border) !important;
+    border-radius: var(--radius-xl) !important;
+    backdrop-filter: blur(var(--glass-blur)) saturate(140%) !important;
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%) !important;
     font-family: var(--font) !important;
-    font-weight: 600 !important;
-    letter-spacing: 0 !important;
+    font-weight: 500 !important;
+    letter-spacing: 0.02em !important;
+    box-shadow: var(--elevation-dropdown) !important;
+    padding: var(--space-3) var(--space-4) !important;
 }
 
 .shell-main {
