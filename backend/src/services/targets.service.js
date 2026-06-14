@@ -1275,9 +1275,13 @@ export const computeRsoScoring = async ({ month, user }) => {
 
     const pm = normMonth(month);
     const su = user?.role === 'user' ? { role: 'super_admin' } : user;
-    const { salaries } = await getRsoSaved({ month, user: su });
+    const { salaries, targets } = await getRsoSaved({ month, user: su });
+    /* per-RSO targets (rso_targets) — Kitty scores on the RSO's OWN kitty target,
+       not the store's (owner 2026-06-14). */
+    const rsoTgtMap = new Map();
+    for (const t of targets) { const m = rsoTgtMap.get(t.rso_key) || {}; m[t.head_slug] = Number(t.resolved_value || 0); rsoTgtMap.set(t.rso_key, m); }
 
-    const [collAct, appRows, storeActMap, storeTargets, kittyBranch, fillRows, refRows, gRows, celRows] = await Promise.all([
+    const [collAct, appRows, storeActMap, storeTargets, kittyByRso, fillRows, refRows, gRows, celRows] = await Promise.all([
         /* App Payment BASE = the RSO's actual collection — computed the SAME way
            as the Collection achievement (SUM collection_value over the month),
            so a collection with NO collection-target still scores (owner rule). */
@@ -1288,7 +1292,7 @@ export const computeRsoScoring = async ({ month, user }) => {
                      GROUP BY rso_key`, [pm]).then((r) => r.rows).catch(() => []),
         storeAchievement({ month, user: su }),
         getStoreTargets({ month, user: su }),
-        kittyAchievement({ month }).then((k) => k.byBranch),
+        kittyAchievement({ month }).then((k) => k.byRso),
         crmDataFill.overview({ user: su, from: pm, to: monthEndStr(pm) }).then((d) => d.byRso || []).catch(() => []),
         pool.query(`SELECT rso_emp_code AS emp, COUNT(*)::int n FROM customer_reference.referrals WHERE ref_date>=$1 AND ref_date<($1::date + INTERVAL '1 month') GROUP BY rso_emp_code`, [pm]).then((r) => r.rows).catch(() => []),
         pool.query(`SELECT rso_emp_code AS emp, COUNT(*)::int n FROM google_reviews.reviews WHERE review_ts>=$1 AND review_ts<($1::date + INTERVAL '1 month') AND rso_emp_code IS NOT NULL GROUP BY rso_emp_code`, [pm]).then((r) => r.rows).catch(() => []),
@@ -1311,6 +1315,7 @@ export const computeRsoScoring = async ({ month, user }) => {
         if (offSet.has(bid)) { out.set(rk, { skipped: true, reason: 'showroom_off' }); continue; }
         const sa = storeActMap.get(bid) || {};
         const tg = stTarget.get(bid) || {};
+        const rsoTgt = rsoTgtMap.get(rk) || {};             // this RSO's own targets (Kitty uses own, not store)
         const collValue = Number(collAct.get(rk)) || 0;     // actual collection (identical to Collection achievement)
         const appColl   = appByKey.get(rk) || 0;            // APPCOLLECTION over the month
 
@@ -1331,7 +1336,7 @@ export const computeRsoScoring = async ({ month, user }) => {
                 const tpct = Number(p.target_value) || 0;
                 if (p.source_key === 'app_payment')      { base = collValue;                   actual = appColl; }
                 else if (p.source_key === 'store_sale')  { base = Number(tg.sale) || 0;        actual = Number(sa.sale) || 0; }
-                else if (p.source_key === 'kitty_value') { base = Number(tg.kitty) || 0;       actual = Number(kittyBranch.get(bid)) || 0; }
+                else if (p.source_key === 'kitty_value') { base = Number(rsoTgt.kitty) || 0;   actual = Number(kittyByRso.get(rk)) || 0; }
                 else if (p.source_key === 'data_fill')   { base = 100;                         actual = fillByEmp.get(emp) || 0; }
                 else                                     { base = 100;                         actual = manual[p.param_key]?.[bid] ?? 0; }   // manual (e.g. Mystery Audit)
                 const targetVal = base * tpct / 100;
