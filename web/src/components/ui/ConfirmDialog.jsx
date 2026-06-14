@@ -30,7 +30,7 @@ export const ConfirmDialog = ({
                 <p className="modal-body">{message}</p>
                 <div className="modal-actions">
                     <AppButton
-                        variant="secondary"
+                        variant="ghost"
                         onClick={onCancel}
                         disabled={busy}
                         icon={<IconX size={13}/>}

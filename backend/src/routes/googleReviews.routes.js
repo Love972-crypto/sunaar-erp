@@ -21,6 +21,7 @@ const allowRead = requireRole('super_admin', 'admin', 'branch_manager', 'manager
 const allowEdit = requireRole('super_admin', 'admin', 'branch_manager', 'manager');
 
 router.get('/overview',     allowRead, ctrl.getOverview);
+router.get('/unassigned',   allowRead, ctrl.getUnassigned);
 router.get('/rso-options',  allowEdit, ctrl.getRsoOptions);
 router.patch('/:id/rso',    allowEdit, ctrl.assignRso);
 router.get('/',             allowRead, ctrl.getList);

@@ -2083,6 +2083,23 @@ a:hover { color: var(--gold); }
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%) !important;
     box-shadow: var(--elevation-modal) !important;
 }
+.modal-card.glass .modal-x {
+    background: transparent !important;
+    border: none !important;
+    border-radius: 50% !important;
+    width: 32px;
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--color-text-soft) !important;
+    transition: background-color var(--duration-fast) var(--ease-ios), color var(--duration-fast) var(--ease-ios) !important;
+    box-shadow: none !important;
+}
+.modal-card.glass .modal-x:hover {
+    background: rgba(120, 120, 128, 0.12) !important;
+    color: var(--color-text) !important;
+}
 @keyframes modal-in {
     from { opacity: 0; transform: translateY(10px) scale(.98); }
     to   { opacity: 1; transform: translateY(0)   scale(1); }

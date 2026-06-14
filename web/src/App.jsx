@@ -30,6 +30,7 @@ const BranchesList   = lazy(() => import('./pages/org/BranchesList.jsx'));
 const UsersList      = lazy(() => import('./pages/org/UsersList.jsx'));
 const StaffList      = lazy(() => import('./pages/org/StaffList.jsx'));
 const CategoriesList = lazy(() => import('./pages/org/CategoriesList.jsx'));
+const RecentActivity = lazy(() => import('./pages/org/RecentActivity.jsx'));
 
 const TargetDashboard    = lazy(() => import('./pages/targets/TargetDashboard.jsx'));
 const SetShowroomTargets = lazy(() => import('./pages/targets/SetShowroomTargets.jsx'));
@@ -197,6 +198,9 @@ export default function App() {
                 }/>
                 <Route path="/org/categories"  element={
                     <ProtectedRoute roles={PRIV_ROLES}><CategoriesList /></ProtectedRoute>
+                }/>
+                <Route path="/org/activity"    element={
+                    <ProtectedRoute roles={PRIV_ROLES}><RecentActivity /></ProtectedRoute>
                 }/>
 
                 <Route path="/reports"          element={

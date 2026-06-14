@@ -57,6 +57,9 @@ export const orgApi = {
     usersExport:      ()                       => downloadCsv('/org/users/export', `users-${new Date().toISOString().slice(0,10)}.csv`),
     usersTemplate:    ()                       => downloadCsv('/org/users/template', 'users-template.csv'),
 
+    // ─── Recent Activity (account creates + logins; logged-in vs never) ──
+    activity:         (params)                 => api.get(`/org/activity${qs(params)}`).then(r => r.data),
+
     // ─── Staff (non-login: Floor Manager + Other Staff) ──────────────
     staffList:        (params)                 => api.get(`/org/staff${qs(params)}`).then(r => r.data),
     staffCreate:      (body)                   => api.post('/org/staff', body).then(r => r.data),

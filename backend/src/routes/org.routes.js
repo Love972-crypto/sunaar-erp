@@ -67,6 +67,9 @@ router.post  ('/users',                       allow, c.createUser);
 router.put   ('/users/:accountType/:id',      allow, c.updateUser);
 router.delete('/users/:accountType/:id',      allow, c.deleteUser);
 
+// Recent Activity — account creates + logins; who logged in vs who never did (date-wise)
+router.get   ('/activity',                    allow, c.getActivity);
+
 // Staff (non-login: Floor Manager + Other Staff) — roster for incentive/scoring
 router.get   ('/staff',            allow, c.listStaff);
 router.get   ('/staff/export',     allow, c.exportStaff);

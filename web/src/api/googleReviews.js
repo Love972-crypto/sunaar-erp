@@ -14,8 +14,12 @@ export const googleReviewsApi = {
         api.get(`/google-reviews/overview${buildQS({ from, to })}`,
                 { timeout: 60_000 }).then(r => r.data),
 
-    list: ({ from, to, page, perPage, q, branchId, rating } = {}) =>
-        api.get(`/google-reviews${buildQS({ from, to, page, perPage, q, branchId, rating })}`,
+    list: ({ from, to, page, perPage, q, branchId, rating, unassigned } = {}) =>
+        api.get(`/google-reviews${buildQS({ from, to, page, perPage, q, branchId, rating, unassigned: unassigned ? 1 : undefined })}`,
+                { timeout: 60_000 }).then(r => r.data),
+
+    unassigned: ({ from, to } = {}) =>
+        api.get(`/google-reviews/unassigned${buildQS({ from, to })}`,
                 { timeout: 60_000 }).then(r => r.data),
 
     rsoOptions: ({ branchId } = {}) =>

@@ -48,7 +48,16 @@ export const getList = async (req, res) => {
             ...parsePaginated(req),
             branchId: req.query.branchId ? Number(req.query.branchId) : null,
             rating:   req.query.rating ? String(req.query.rating).trim().slice(0, 4) : null,
+            unassigned: req.query.unassigned === '1',
         }));
+    } catch (err) { fail(res, err); }
+};
+
+// ─── GET /api/google-reviews/unassigned?from&to ─────────────────────
+//     AI-named reviews not yet mapped to an employee, by showroom + AI name.
+export const getUnassigned = async (req, res) => {
+    try {
+        ok(res, await svc.unassigned({ user: req.user, ...parseRange(req) }));
     } catch (err) { fail(res, err); }
 };
 

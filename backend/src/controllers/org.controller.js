@@ -632,6 +632,26 @@ export const exportStaff = async (_req, res) => {
 };
 
 // ═══════════════════════════════════════════════════════════════════════
+//   Recent Activity — account creates + logins; who logged in vs who didn't
+// ═══════════════════════════════════════════════════════════════════════
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+const todayIST = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+export const getActivity = async (req, res) => {
+    try {
+        const { page, perPage, limit, offset } = pagination(req.query);
+        const to = YMD.test(req.query.to || '') ? req.query.to : todayIST();
+        let from = req.query.from;
+        if (!YMD.test(from || '')) {
+            const d = new Date(`${to}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - 30);
+            from = d.toISOString().slice(0, 10);
+        }
+        const status = req.query.status === 'never' ? 'never' : 'logged_in';
+        const r = await userSvc.accountActivity({ status, from, to, q: req.query.q || '', limit, offset });
+        ok(res, { ...paged(r.rows, r.total, { page, perPage }), counts: r.counts, range: { from, to } });
+    } catch (err) { fail(res, err); }
+};
+
+// ═══════════════════════════════════════════════════════════════════════
 //   Stock Norms — product × weight-slab × branch target piece counts
 // ═══════════════════════════════════════════════════════════════════════
 export const listNormProducts = async (req, res) => {

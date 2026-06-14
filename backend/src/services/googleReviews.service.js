@@ -135,13 +135,17 @@ export const overview = async ({ user, from, to } = {}) => {
    2) LIST — paginated reviews with filters
    ═══════════════════════════════════════════════════════════════════════ */
 export const list = async ({
-    user, from, to, page = 1, perPage = 50, q = '', branchId = null, rating = null,
+    user, from, to, page = 1, perPage = 50, q = '', branchId = null, rating = null, unassigned = false,
 } = {}) => {
     const { from: f, to: t } = dateRangeBounds(from, to);
 
-    const where = [`${TS_DAY} BETWEEN $1::date AND $2::date`];
-    const params = [f, t];
-    let i = 3;
+    const where = [];
+    const params = [];
+    let i = 1;
+    if (!unassigned) {                 // "Unassigned only" = the all-time pending backlog (date range ignored)
+        where.push(`${TS_DAY} BETWEEN $${i}::date AND $${i + 1}::date`);
+        params.push(f, t); i += 2;
+    }
 
     const bs = reviewScope(user, i);
     if (bs.sql) { where.push(bs.sql.replace(/^AND /, '')); params.push(...bs.params); i = bs.nextIdx; }
@@ -150,6 +154,9 @@ export const list = async ({
 
     const rt = parseInt(String(rating ?? '').replace(/\D/g, ''), 10);
     if (Number.isFinite(rt) && rt >= 1 && rt <= 5) { where.push(`r.rating = $${i}`); params.push(rt); i++; }
+
+    /* Pending RSO mapping: AI gave a name but it's not assigned to an employee yet. */
+    if (unassigned) where.push(`r.rso_emp_code IS NULL AND r.rso_name IS NOT NULL AND btrim(r.rso_name) <> ''`);
 
     if (q) {
         where.push(`(
@@ -227,6 +234,33 @@ export const rsoOptions = async ({ user, branchId } = {}) => {
           WHERE ${where.join(' AND ')}
           ORDER BY e.full_name`, params);
     return rows;
+};
+
+/* ═══════════════════════════════════════════════════════════════════════
+   3b) UNASSIGNED — reviews where AI gave an RSO name but it's NOT mapped to an
+       employee yet. Grouped by showroom + by AI name (so the team can clear the
+       backlog). Role-scoped (reviewScope): admin all · manager their branch ·
+       RSO sees none (their scope = own assigned, these have none).
+   ═══════════════════════════════════════════════════════════════════════ */
+export const unassigned = async ({ user } = {}) => {
+    /* All-time pending backlog (NOT date-ranged) — clear every AI-named review
+       that isn't mapped yet, whenever it came in. */
+    const where = [`r.rso_emp_code IS NULL`, `r.rso_name IS NOT NULL`, `btrim(r.rso_name) <> ''`];
+    const params = [];
+    const bs = reviewScope(user, 1);
+    if (bs.sql) { where.push(bs.sql.replace(/^AND /, '')); params.push(...bs.params); }
+    const whereSql = where.join(' AND ');
+
+    const [byShop, byName, tot] = await Promise.all([
+        pool.query(`SELECT r.branch_id, b.code AS showroom_code, COUNT(*)::int AS cnt
+                      FROM google_reviews.reviews r JOIN core.branches b ON b.id = r.branch_id
+                     WHERE ${whereSql} GROUP BY r.branch_id, b.code ORDER BY cnt DESC`, params),
+        pool.query(`SELECT btrim(r.rso_name) AS ai_rso_name, r.branch_id, b.code AS showroom_code, COUNT(*)::int AS cnt
+                      FROM google_reviews.reviews r JOIN core.branches b ON b.id = r.branch_id
+                     WHERE ${whereSql} GROUP BY btrim(r.rso_name), r.branch_id, b.code ORDER BY cnt DESC`, params),
+        pool.query(`SELECT COUNT(*)::int AS total FROM google_reviews.reviews r WHERE ${whereSql}`, params),
+    ]);
+    return { total: tot.rows[0].total, byShowroom: byShop.rows, byAiName: byName.rows };
 };
 
 /* ═══════════════════════════════════════════════════════════════════════

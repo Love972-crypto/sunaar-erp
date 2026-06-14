@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-    IconX, IconDownload, IconUpload, IconFile, IconCheck,
+    IconX, IconDownload, IconUpload, IconFile,
 } from './Icons.jsx';
+import AppButton from '../shared/AppButton.jsx';
 
 /**
  * Two-step bulk upload modal.
@@ -76,11 +77,15 @@ export const BulkUploadDialog = ({
                                 ))}
                             </div>
                         )}
-                        <button className="btn btn-ghost"
-                                onClick={onDownloadTemplate}
-                                style={{ padding: '10px 16px', fontSize: 11, marginTop: 12 }}>
-                            <IconDownload size={13}/> Download .csv template
-                        </button>
+                        <AppButton
+                            variant="ghost"
+                            size="sm"
+                            onClick={onDownloadTemplate}
+                            icon={<IconDownload size={13}/>}
+                            style={{ marginTop: 12 }}
+                        >
+                            Download .csv template
+                        </AppButton>
                     </div>
                 </div>
 
@@ -115,14 +120,23 @@ export const BulkUploadDialog = ({
                 </div>
 
                 <div className="modal-actions">
-                    <button className="btn btn-ghost" onClick={close} disabled={busy}
-                            style={{ padding: '11px 22px', fontSize: 12 }}>
-                        <IconX size={13}/> Cancel
-                    </button>
-                    <button className="btn btn-primary" onClick={submit} disabled={!file || busy}
-                            style={{ padding: '11px 22px', fontSize: 12 }}>
-                        <IconUpload size={13}/> {busy ? 'Uploading...' : 'Upload'}
-                    </button>
+                    <AppButton
+                        variant="ghost"
+                        onClick={close}
+                        disabled={busy}
+                        icon={<IconX size={13}/>}
+                    >
+                        Cancel
+                    </AppButton>
+                    <AppButton
+                        variant="primary"
+                        onClick={submit}
+                        disabled={!file || busy}
+                        loading={busy}
+                        icon={<IconUpload size={13}/>}
+                    >
+                        Upload
+                    </AppButton>
                 </div>
             </div>
         </div>,

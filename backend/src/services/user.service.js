@@ -335,4 +335,60 @@ export const bulkInsertUsers = async (rows) => {
     return result;
 };
 
+/**
+ * Recent Activity — who has logged into the app and who hasn't, date-wise.
+ * Accounts = employees + admins (UNION). Two tabs:
+ *   status 'logged_in' → last_login_at NOT NULL, filtered by LOGIN date in range.
+ *   status 'never'     → last_login_at IS NULL (created but never opened the app),
+ *                        filtered by CREATED date in range.
+ * Returns paged rows for the requested status + both tab counts (same range).
+ */
+export const accountActivity = async ({ status = 'logged_in', from, to, q = '', limit = 50, offset = 0 } = {}) => {
+    const ACCTS = `
+        SELECT 'employee'::text AS account_type, e.id, e.full_name, e.email, e.role, e.emp_code,
+               e.branch_id, e.is_active, e.last_login_at, e.created_at FROM employees e
+        UNION ALL
+        SELECT 'admin'::text, a.id, a.full_name, a.email, a.role, NULL::text,
+               NULL::int, a.is_active, a.last_login_at, a.created_at FROM admins a`;
+
+    const counts = await pool.query(
+        `WITH a AS (${ACCTS})
+         SELECT COUNT(*) FILTER (WHERE a.last_login_at IS NOT NULL AND a.last_login_at::date BETWEEN $1 AND $2)::int AS logged_in,
+                COUNT(*) FILTER (WHERE a.last_login_at IS NULL     AND a.created_at::date    BETWEEN $1 AND $2)::int AS never
+           FROM a`, [from, to]);
+
+    const statusClause = status === 'never'
+        ? 'a.last_login_at IS NULL AND a.created_at::date BETWEEN $1 AND $2'
+        : 'a.last_login_at IS NOT NULL AND a.last_login_at::date BETWEEN $1 AND $2';
+    const orderCol = status === 'never' ? 'a.created_at' : 'a.last_login_at';
+
+    const params = [from, to];
+    let qClause = '';
+    if (q) {
+        params.push(`%${q}%`);
+        qClause = `AND (a.full_name ILIKE $${params.length} OR a.email ILIKE $${params.length} OR COALESCE(a.emp_code,'') ILIKE $${params.length})`;
+    }
+
+    const totalSql = `WITH a AS (${ACCTS}) SELECT COUNT(*)::int AS t FROM a WHERE ${statusClause} ${qClause}`;
+    const rowsSql = `
+        WITH a AS (${ACCTS})
+        SELECT a.account_type, a.id, a.full_name, a.email, a.role, a.emp_code,
+               a.branch_id, a.is_active, a.last_login_at, a.created_at,
+               b.code AS branch_code, b.name AS branch_name
+          FROM a LEFT JOIN branches b ON b.id = a.branch_id
+         WHERE ${statusClause} ${qClause}
+         ORDER BY ${orderCol} DESC NULLS LAST, a.full_name
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+
+    const [tot, rows] = await Promise.all([
+        pool.query(totalSql, params),
+        pool.query(rowsSql, [...params, limit, offset]),
+    ]);
+    return {
+        rows: rows.rows.map((r) => ({ ...r, role_display: ROLE_DISPLAY[r.role] || r.role })),
+        total: tot.rows[0].t,
+        counts: counts.rows[0],
+    };
+};
+
 export { ROLE_DISPLAY, ADMIN_ROLES, EMP_ROLES };

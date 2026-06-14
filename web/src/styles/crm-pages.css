@@ -222,6 +222,18 @@
 .gr-rso__btn:hover { color: #6366f1; border-color: #6366f1; background: rgba(99,102,241,.09); }
 .gr-rso__lock { flex: none; margin-left: auto; display: inline-flex; color: var(--text-muted); opacity: .55; }
 
+/* Pending RSO mapping (AI-named, unassigned) — clickable chips. */
+.gr-unassigned { display: grid; gap: 16px; }
+.gr-unassigned__block h4 { margin: 0 0 8px; font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); }
+.gr-uchips { display: flex; flex-wrap: wrap; gap: 8px; }
+.gr-uchip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border-radius: 999px;
+    border: 1px solid rgba(127,127,127,.28); background: transparent; color: var(--text); cursor: pointer;
+    font-size: var(--fs-xs); transition: background .15s, border-color .15s; }
+.gr-uchip:hover { border-color: #6366f1; background: rgba(99,102,241,.09); }
+.gr-uchip strong { color: #6366f1; font-variant-numeric: tabular-nums; }
+.gr-uhint { margin: 12px 0 0; font-size: var(--fs-xs); color: var(--text-muted); }
+.gr-assign-scope { display: flex; gap: 8px; margin-bottom: 12px; }
+
 /* Assign-RSO drawer — the review context card above the picker. */
 .gr-assign-review { background: rgba(127,127,127,.07); border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
 .gr-assign-review__top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }

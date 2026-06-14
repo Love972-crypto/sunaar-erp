@@ -78,13 +78,23 @@ export default function GoogleReviews() {
     const [data, setData] = useState(null);
     const [busy, setBusy] = useState(false);
     const [err, setErr]   = useState(null);
+    const [unassignedData, setUnassignedData] = useState(null);   // AI-named but not mapped (pending backlog)
+    const [onlyUnassigned, setOnlyUnassigned] = useState(false);  // list filter
+    /* Assign-RSO drawer state. Keep this before effects that read assignAll /
+       allRsos, otherwise the first render hits the const temporal dead zone. */
+    const [assignRow, setAssignRow] = useState(null);
+    const [rsoByBranch, setRsoByBranch] = useState({});   // branch_id -> [{emp_code, rso_name}]
+    const [assignEmp, setAssignEmp] = useState('');
+    const [savingAssign, setSavingAssign] = useState(false);
+    const [assignAll, setAssignAll] = useState(false);    // admin: dropdown shows ALL showrooms' RSOs (RSOs transfer)
+    const [allRsos, setAllRsos] = useState(null);
 
     useEffect(() => {
         const id = setTimeout(() => setQDebounced(q.trim()), 300);
         return () => clearTimeout(id);
     }, [q]);
 
-    useEffect(() => { setPage(1); }, [from, to, qDebounced, rating, branchId, perPage]);
+    useEffect(() => { setPage(1); }, [from, to, qDebounced, rating, branchId, perPage, onlyUnassigned]);
 
     useEffect(() => {
         const sp = new URLSearchParams(searchParams);
@@ -117,7 +127,7 @@ export default function GoogleReviews() {
         setBusy(true);
         setErr(null);
         try {
-            setData(await googleReviewsApi.list({ from, to, page, perPage, q: qDebounced, rating, branchId }));
+            setData(await googleReviewsApi.list({ from, to, page, perPage, q: qDebounced, rating, branchId, unassigned: onlyUnassigned }));
         } catch (e) {
             const message = getApiErrorMessage(e, 'Could not load reviews.');
             setErr(message);
@@ -130,7 +140,27 @@ export default function GoogleReviews() {
     useEffect(() => {
         load();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [from, to, page, qDebounced, rating, branchId, perPage]);
+    }, [from, to, page, qDebounced, rating, branchId, perPage, onlyUnassigned]);
+
+    /* Pending RSO mapping (AI-named, not assigned) — manager+ only. */
+    useEffect(() => {
+        if (!canManage) return undefined;
+        let alive = true;
+        googleReviewsApi.unassigned({ from, to })
+            .then((d) => { if (alive) setUnassignedData(d); })
+            .catch(() => {});
+        return () => { alive = false; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [from, to, canManage]);
+
+    /* Admin "All showrooms" RSO list (RSOs transfer between showrooms). */
+    useEffect(() => {
+        if (assignAll && isAdmin && !allRsos) {
+            googleReviewsApi.rsoOptions({})
+                .then(setAllRsos)
+                .catch((e) => toast.error(getApiErrorMessage(e, 'Could not load RSO list.')));
+        }
+    }, [assignAll, isAdmin, allRsos]);
 
     const rows = data?.rows || [];
     const total = Number(data?.total) || 0;
@@ -214,15 +244,10 @@ export default function GoogleReviews() {
         }
     };
 
-    /* ── Assign-RSO drawer ──────────────────────────────────────────── */
-    const [assignRow, setAssignRow] = useState(null);
-    const [rsoByBranch, setRsoByBranch] = useState({});   // branch_id → [{emp_code, rso_name}]
-    const [assignEmp, setAssignEmp] = useState('');
-    const [savingAssign, setSavingAssign] = useState(false);
-
     const openAssign = (row) => {
         setAssignRow(row);
         setAssignEmp(row.rso_emp_code ? String(row.rso_emp_code) : '');
+        setAssignAll(false);
         if (!rsoByBranch[row.branch_id]) {
             googleReviewsApi.rsoOptions({ branchId: row.branch_id })
                 .then((list) => setRsoByBranch((m) => ({ ...m, [row.branch_id]: list })))
@@ -230,12 +255,22 @@ export default function GoogleReviews() {
         }
     };
 
+    const branchCodeById = useMemo(
+        () => Object.fromEntries((overview?.byShowroom || []).map((s) => [s.branch_id, s.showroom_code])),
+        [overview],
+    );
+    const showAllRsos = assignAll && isAdmin;
     const rsoDrawerOptions = useMemo(() => {
         if (!assignRow) return [];
-        const list = rsoByBranch[assignRow.branch_id] || [];
-        const opts = list.map((r) => ({ value: String(r.emp_code), label: `${r.emp_code} — ${r.rso_name}` }));
+        const list = showAllRsos ? (allRsos || []) : (rsoByBranch[assignRow.branch_id] || []);
+        const opts = list.map((r) => ({
+            value: String(r.emp_code),
+            label: showAllRsos
+                ? `${r.emp_code} — ${r.rso_name}${branchCodeById[r.branch_id] ? ` (${branchCodeById[r.branch_id]})` : ''}`
+                : `${r.emp_code} — ${r.rso_name}`,
+        }));
         return isAdmin ? [{ value: '', label: '— Unassign —' }, ...opts] : opts;
-    }, [assignRow, rsoByBranch, isAdmin]);
+    }, [assignRow, rsoByBranch, isAdmin, showAllRsos, allRsos, branchCodeById]);
 
     const saveAssign = async () => {
         if (!assignRow) return;
@@ -246,6 +281,7 @@ export default function GoogleReviews() {
             setAssignRow(null);
             load();
             reloadOverview();
+            if (canManage) googleReviewsApi.unassigned({ from, to }).then(setUnassignedData).catch(() => {});
         } catch (e) {
             toast.error(getApiErrorMessage(e, 'Could not update RSO.'));
         } finally {
@@ -337,11 +373,49 @@ export default function GoogleReviews() {
                     emptyText="No reviews in this window."
                 />
 
+                {/* ── Pending RSO mapping (AI-named, not assigned) — manager+ ── */}
+                {canManage && unassignedData?.total > 0 && (
+                    <Section
+                        id="gr-unassigned"
+                        title="Pending RSO mapping (AI-guessed)"
+                        sub={`${fmtN(unassignedData.total)} AI-named reviews not assigned yet`}
+                        defaultOpen
+                    >
+                        <div className="gr-unassigned">
+                            <div className="gr-unassigned__block">
+                                <h4>By showroom</h4>
+                                <div className="gr-uchips">
+                                    {unassignedData.byShowroom.map((s) => (
+                                        <button key={s.branch_id} type="button" className="gr-uchip"
+                                            onClick={() => { setBranchId(String(s.branch_id)); setQ(''); setOnlyUnassigned(true); }}
+                                            title={`${s.cnt} unassigned in ${s.showroom_code}`}>
+                                            {s.showroom_code} <strong>{s.cnt}</strong>
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                            <div className="gr-unassigned__block">
+                                <h4>By AI-guessed RSO</h4>
+                                <div className="gr-uchips">
+                                    {unassignedData.byAiName.map((r, idx) => (
+                                        <button key={`${r.branch_id}-${idx}`} type="button" className="gr-uchip"
+                                            onClick={() => { setBranchId(String(r.branch_id)); setQ(r.ai_rso_name); setOnlyUnassigned(true); }}
+                                            title={`${r.cnt} review(s) AI-named “${r.ai_rso_name}” at ${r.showroom_code}`}>
+                                            {r.ai_rso_name} <span className="sov-code sov-code--soft">{r.showroom_code}</span> <strong>{r.cnt}</strong>
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+                        <p className="gr-uhint">Kisi pe click karo → neeche list usi pe filter ho jayegi (sirf unassigned); ✎ se assign karo. Assign hote hi yahan se hat jayega.</p>
+                    </Section>
+                )}
+
                 {/* ── Full register ── */}
                 <Section
                     id="gr-list"
                     title="All Reviews"
-                    sub={`${fmtN(total)} reviews${qDebounced ? ` · matching “${qDebounced}”` : ''}`}
+                    sub={`${fmtN(total)} reviews${onlyUnassigned ? ' · unassigned only' : ''}${qDebounced ? ` · matching “${qDebounced}”` : ''}`}
                     right={
                         <div className="crx-tools">
                             <AppSearchBar
@@ -349,6 +423,12 @@ export default function GoogleReviews() {
                                 placeholder="Search customer, comment, reply or RSO…"
                                 ariaLabel="Search reviews"
                             />
+                            {canManage && (
+                                <AppButton variant={onlyUnassigned ? 'primary' : 'ghost'} size="sm"
+                                    onClick={() => setOnlyUnassigned((v) => !v)}>
+                                    {onlyUnassigned ? 'Unassigned ✓' : 'Unassigned'}
+                                </AppButton>
+                            )}
                             {filterShowrooms.length > 1 && (
                                 <span className="crx-shopfilter" aria-label="Filter by showroom">
                                     <SearchableSelect
@@ -497,12 +577,18 @@ export default function GoogleReviews() {
                                 </p>
                             )}
                         </div>
+                        {isAdmin && (
+                            <div className="gr-assign-scope" role="tablist" aria-label="RSO list scope">
+                                <AppButton size="sm" variant={!assignAll ? 'primary' : 'ghost'} onClick={() => setAssignAll(false)}>This showroom</AppButton>
+                                <AppButton size="sm" variant={assignAll ? 'primary' : 'ghost'} onClick={() => setAssignAll(true)}>All showrooms</AppButton>
+                            </div>
+                        )}
                         <AppDropdown
-                            label="RSO (employee)"
+                            label={showAllRsos ? 'RSO (employee) — all showrooms' : 'RSO (employee)'}
                             value={assignEmp}
                             onChange={setAssignEmp}
                             options={rsoDrawerOptions}
-                            placeholder={rsoByBranch[assignRow.branch_id] ? 'Select RSO…' : 'Loading RSOs…'}
+                            placeholder={(showAllRsos ? allRsos : rsoByBranch[assignRow.branch_id]) ? 'Select RSO…' : 'Loading RSOs…'}
                         />
                     </div>
                 )}

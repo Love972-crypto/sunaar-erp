@@ -38,6 +38,7 @@ const NAV = [
             { to: '/org/branches',   label: 'Branch',                 icon: IconStore },
             { to: '/org/users',      label: 'Users',                  icon: IconUsers },
             { to: '/org/staff',      label: 'Staff',                  icon: IconUserCheck },
+            { to: '/org/activity',   label: 'Recent Activity',        icon: IconClock },
             { to: '/org/categories', label: 'Categories',             icon: IconTags  },
         ],
     },

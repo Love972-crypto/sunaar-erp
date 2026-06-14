@@ -884,6 +884,27 @@
     gap: 10px;
 }
 
+/* ── Recent Activity — tabs + table ── */
+.orgx .act-tabs { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+.orgx .act-tab { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 10px;
+    border: 1px solid rgba(18, 28, 60, 0.1); background: #fff; cursor: pointer; color: #5b6373; font-weight: 500;
+    font-size: var(--fs-sm, 0.86rem); font-family: var(--font); }
+.orgx .act-tab.is-active { border-color: #6366f1; color: #4338ca; background: rgba(99, 102, 241, 0.07); }
+.orgx .act-tab__count { display: inline-flex; min-width: 20px; justify-content: center; padding: 1px 7px; border-radius: 999px;
+    background: rgba(18, 28, 60, 0.07); font-size: var(--fs-xs, 0.75rem); font-variant-numeric: tabular-nums; }
+.orgx .act-tab.is-active .act-tab__count { background: #6366f1; color: #fff; }
+.orgx .act-table { display: flex; flex-direction: column; }
+.orgx .act-row { display: grid; grid-template-columns: minmax(11rem, 2fr) 8rem 6rem 9rem 11rem; gap: 12px; align-items: center;
+    padding: 11px 12px; border-bottom: 1px solid rgba(18, 28, 60, 0.06); }
+.orgx .act-row--head { text-transform: uppercase; letter-spacing: 0.05em; color: #8a93a8;
+    font-size: var(--fs-2xs, 0.68rem); border-bottom: 1px solid rgba(18, 28, 60, 0.12); }
+.orgx .act-who { display: flex; flex-direction: column; min-width: 0; }
+.orgx .act-who strong { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.orgx .act-who span { font-size: var(--fs-xs, 0.75rem); color: #8a93a8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.orgx .act-muted { color: #8a93a8; font-size: var(--fs-sm, 0.86rem); }
+.orgx .act-login { font-variant-numeric: tabular-nums; font-size: var(--fs-sm, 0.86rem); }
+@media (max-width: 760px) { .orgx .act-row { grid-template-columns: 1fr auto; } }
+
 .orgx .orgx-pp {
     height: 30px;
     padding: 0 8px;
@@ -1120,56 +1141,10 @@
     outline-offset: 2px;
 }
 
+
 /* ---- Modal (ConfirmDialog / BulkUploadDialog) ---- */
 
-.modal-scrim .modal-card {
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.08);
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.05), 0 32px 72px -28px rgba(18, 28, 60, 0.35);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-}
 
-.modal-scrim .modal-title { color: #101426; }
-.modal-scrim .modal-body { color: #3c4357; }
-
-.modal-scrim .modal-x {
-    border-color: rgba(18, 28, 60, 0.12);
-    border-radius: 9px;
-    color: #7a8398;
-}
-
-.modal-scrim .modal-x:hover {
-    color: #4f46e5;
-    border-color: rgba(99, 102, 241, 0.45);
-}
-
-.modal-scrim .btn-primary {
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    border-color: transparent;
-    box-shadow: 0 1px 2px rgba(49, 46, 129, 0.30), 0 10px 24px -8px rgba(99, 102, 241, 0.55);
-}
-
-.modal-scrim .btn-danger {
-    background: linear-gradient(135deg, #f43f5e, #be123c);
-    border-color: transparent;
-    box-shadow: 0 1px 2px rgba(136, 19, 55, 0.30), 0 10px 24px -8px rgba(225, 29, 72, 0.45);
-}
-
-.modal-scrim .btn-ghost {
-    background: #ffffff;
-    border-color: rgba(18, 28, 60, 0.12);
-    color: #3c4357;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-    box-shadow: none;
-}
-
-.modal-scrim .btn-ghost:hover:not(:disabled) {
-    background: #ffffff;
-    border-color: rgba(99, 102, 241, 0.45);
-    color: #4f46e5;
-}
 
 /* Bulk-upload step accents (numbered circles + column pills) */
 .modal-scrim .bulk-step-num {
