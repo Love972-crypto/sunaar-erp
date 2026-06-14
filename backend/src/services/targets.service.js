@@ -26,6 +26,7 @@
 import * as XLSX from 'xlsx';
 import { pool } from '../config/db.js';
 import { parseRso, rsoKeyOf, empCodeKey as keyFromEmpCode } from '../utils/rso.js';
+import * as crmDataFill from './crmDataFill.service.js';   // Phase-3 scoring: Data Fill Rate source
 
 /* ─── role / scope helpers ─────────────────────────────────────────── */
 const ADMIN_ROLES = ['super_admin', 'admin'];
@@ -649,6 +650,18 @@ const ensureIncentive = async () => {
             ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS finalized_at TIMESTAMPTZ;
             ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS finalized_by TEXT;
             ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS grand_total NUMERIC(16,2);
+            /* Staff (SM/FM/Other) payout snapshot — kept SEPARATE from the RSO
+               incentive_payouts table so RSO finalize stays untouched. */
+            CREATE TABLE IF NOT EXISTS targets.staff_payouts (
+                scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
+                staff_class TEXT NOT NULL, subject_key TEXT NOT NULL,
+                emp_code TEXT, name TEXT, branch_id INTEGER, branch_code TEXT,
+                total NUMERIC(14,2) NOT NULL DEFAULT 0, breakdown JSONB,
+                PRIMARY KEY (scheme_id, staff_class, subject_key));
+            CREATE TABLE IF NOT EXISTS targets.staff_payout_runs (
+                scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
+                staff_class TEXT NOT NULL, finalized_at TIMESTAMPTZ, finalized_by TEXT,
+                grand_total NUMERIC(16,2), PRIMARY KEY (scheme_id, staff_class));
         `).catch((e) => { _incentiveReady = null; throw e; });
     }
     return _incentiveReady;
@@ -874,6 +887,445 @@ export const saveStaffIncentiveConfig = async ({ month, staffClass, payload = {}
     } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
     finally { client.release(); }
     return getStaffIncentiveConfig({ month, staffClass });
+};
+
+/* Pick the highest slab index whose threshold the value meets; -1 if the value
+ * is null or below the lowest threshold (→ no incentive). Ladder ascending. */
+const pickStaffIdx = (ladder, val) => {
+    if (val == null) return -1;
+    let i = -1;
+    for (let k = 0; k < ladder.length; k++) if (val >= Number(ladder[k].threshold_pct)) i = k;
+    return i;
+};
+
+/** Store-level incentive payout for a non-RSO staff class (store_manager /
+ *  floor_manager / other_staff). Each staff member earns from their SHOWROOM's
+ *  performance × the class slab ladders (set on Set Staff Incentive). Heads:
+ *    · sale    → flat ₹ by store sale achievement %
+ *    · diamond → by diamond-as-%-of-total-sale; flat ₹ OR % of diamond value
+ *    · antique → by antique-as-%-of-total-sale; flat ₹ OR % of antique value
+ *    · kitty   → by kitty achievement %; flat ₹ OR % of collection
+ *  Gate: store total sale < 80% → one slab DOWN on diamond & antique.
+ *  Roster: store_manager = hr.employees role 'manager'; floor/other = hr.staff.
+ *  Role-scoped: admin = all · branch_manager/manager = own branch(es) ·
+ *  user (RSO) = none. Always live (no snapshot — RSO finalize is separate). */
+export const computeStaffPayout = async ({ month, staffClass, user }) => {
+    if (!STAFF_CLASSES.includes(staffClass)) throw Object.assign(new Error('Invalid staff class.'), { status: 400 });
+    const cfg = await getStaffIncentiveConfig({ month, staffClass });
+    const empty = () => ({ month: normMonth(month).slice(0, 7), scheme: cfg.scheme || null, locked: cfg.locked, staff_class: staffClass, grandTotal: 0, rows: [], finalized: false });
+    if (user?.role === 'user') return empty();                 // RSOs have no staff payout
+
+    const [storeAct, storeTargets, kitty, maps] = await Promise.all([
+        storeAchievement({ month, user }),
+        getStoreTargets({ month, user }),
+        kittyAchievement({ month }).then((k) => k.byBranch),
+        liveBranchMaps(),
+    ]);
+
+    const stTarget = new Map();
+    for (const t of storeTargets.rows) { const m = stTarget.get(t.branch_id) || {}; m[t.head_slug] = Number(t.resolved_value || 0); stTarget.set(t.branch_id, m); }
+
+    const ladders = {};
+    for (const h of STAFF_HEADS) ladders[h] = [...(cfg.slabs[h] || [])].sort((a, b) => Number(a.threshold_pct) - Number(b.threshold_pct));
+
+    /* roster (branch-scoped for non-admins) */
+    const allow = allowedBranchIds(user);                      // null = all branches
+    if (allow !== null && !allow.length) return empty();
+    const params = [];
+    let sql = staffClass === 'store_manager'
+        ? `SELECT emp_code, full_name, branch_id FROM employees WHERE role='manager' AND is_active=TRUE AND branch_id IS NOT NULL`
+        : `SELECT emp_code, full_name, branch_id FROM staff WHERE staff_role=$1 AND is_active=TRUE`;
+    if (staffClass !== 'store_manager') params.push(staffClass);
+    if (allow !== null) { params.push(allow); sql += ` AND branch_id = ANY($${params.length}::int[])`; }
+    const { rows: roster } = await pool.query(sql + ' ORDER BY full_name', params);
+
+    const headPay = (head, thresholdVal, baseValue, gate) => {
+        const ladder = ladders[head]; if (!ladder?.length) return null;
+        const idx = pickStaffIdx(ladder, thresholdVal);
+        if (idx < 0) return { achievement_pct: round1(thresholdVal), slab_pay: 0, slab_down: 0, total: 0 };
+        const eff = gate ? Math.max(0, idx - 1) : idx;
+        const slab = ladder[eff];
+        const rate = Number(slab.rate || 0);
+        const pay = slab.rate_type === 'pct' ? (Number(baseValue) || 0) * rate / 100 : rate;
+        const down = idx - eff;
+        return { achievement_pct: round1(thresholdVal), slab_rate: slab.rate_type === 'pct' ? rate : null, slab_pay: r2(pay), slab_down: down, gates: down ? ['store sale < 80%'] : [], total: r2(pay) };
+    };
+
+    const rows = roster.map((p) => {
+        const bid = Number(p.branch_id);
+        const sa = storeAct.get(bid) || { sale: 0, diamond: 0, antique: 0 };
+        const tg = stTarget.get(bid) || {};
+        const sale = Number(sa.sale || 0), diamond = Number(sa.diamond || 0), antique = Number(sa.antique || 0);
+        const saleTarget = Number(tg.sale || 0), kittyTarget = Number(tg.kitty || 0);
+        const kittyVal = Number(kitty.get(bid) || 0);
+        const saleAch  = saleTarget > 0 ? (sale / saleTarget) * 100 : null;
+        const diaPct   = sale > 0 ? (diamond / sale) * 100 : 0;
+        const antPct   = sale > 0 ? (antique / sale) * 100 : 0;
+        const kittyAch = kittyTarget > 0 ? (kittyVal / kittyTarget) * 100 : null;
+        const gate = saleAch != null && saleAch < 80;
+
+        const heads = {};
+        let total = 0;
+        const add = (key, h, extra) => { if (h) { heads[key] = { ...h, ...extra }; total += h.total; } };
+        add('sale',    headPay('sale',    saleAch, null,    false), { target: saleTarget, actual: sale });
+        add('diamond', headPay('diamond', diaPct,  diamond, gate),  { actual: diamond });
+        add('antique', headPay('antique', antPct,  antique, gate),  { actual: antique });
+        add('kitty',   headPay('kitty',   kittyAch, kittyVal, false), { target: kittyTarget, actual: kittyVal });
+
+        return {
+            rso_key: `${staffClass}:${p.emp_code || p.full_name}`,
+            emp_code: p.emp_code, name: p.full_name,
+            branch_code: maps.branchById.get(bid)?.code || null, branch_id: bid,
+            total: r2(total), heads,
+        };
+    });
+    rows.sort((a, b) => b.total - a.total);
+    return { month: normMonth(month).slice(0, 7), scheme: cfg.scheme || null, locked: cfg.locked, staff_class: staffClass, grandTotal: r2(rows.reduce((a, r) => a + r.total, 0)), rows, finalized: false };
+};
+
+/** Finalize a staff class's payout: compute (all, unscoped) → snapshot into
+ *  targets.staff_payouts + stamp staff_payout_runs. Admin-only (route-guarded).
+ *  Mirrors finalizeIncentive but for SM/FM/Other, in its own tables. */
+export const finalizeStaffPayout = async ({ month, staffClass, user }) => {
+    if (!STAFF_CLASSES.includes(staffClass)) throw Object.assign(new Error('Invalid staff class.'), { status: 400 });
+    await ensureIncentive();
+    const scheme = await ensureScheme(month, user);
+    const computed = await computeStaffPayout({ month, staffClass, user: { role: 'super_admin' } });
+    const cols = 9;
+    const ph = [], vals = [];
+    computed.rows.forEach((r, i) => {
+        const b = i * cols;
+        ph.push(`($${b + 1},$${b + 2},$${b + 3},$${b + 4},$${b + 5},$${b + 6},$${b + 7},$${b + 8},$${b + 9})`);
+        vals.push(scheme.id, staffClass, r.rso_key, r.emp_code ?? null, r.name ?? null, r.branch_id ?? null, r.branch_code ?? null, r.total, JSON.stringify(r.heads || {}));
+    });
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        await client.query('DELETE FROM targets.staff_payouts WHERE scheme_id=$1 AND staff_class=$2', [scheme.id, staffClass]);
+        if (ph.length) {
+            await client.query(
+                `INSERT INTO targets.staff_payouts (scheme_id, staff_class, subject_key, emp_code, name, branch_id, branch_code, total, breakdown) VALUES ${ph.join(',')}`, vals);
+        }
+        await client.query(
+            `INSERT INTO targets.staff_payout_runs (scheme_id, staff_class, finalized_at, finalized_by, grand_total)
+             VALUES ($1,$2,NOW(),$3,$4)
+             ON CONFLICT (scheme_id, staff_class) DO UPDATE
+                SET finalized_at=NOW(), finalized_by=EXCLUDED.finalized_by, grand_total=EXCLUDED.grand_total`,
+            [scheme.id, staffClass, user?.email || user?.name || 'admin', computed.grandTotal]);
+        await client.query('COMMIT');
+    } catch (e) { await client.query('ROLLBACK'); throw e; }
+    finally { client.release(); }
+    return { finalized: true, count: computed.rows.length, grandTotal: computed.grandTotal };
+};
+
+/** Staff payout for the page: saved (finalized) snapshot if it exists and the
+ *  caller didn't ask for live — else a live compute. Both role-scoped. */
+export const loadStaffPayout = async ({ month, staffClass, user, live = false }) => {
+    if (!STAFF_CLASSES.includes(staffClass)) throw Object.assign(new Error('Invalid staff class.'), { status: 400 });
+    await ensureIncentive();
+    const scheme = await getScheme(month);
+    let finalizedAt = null;
+    if (scheme) {
+        const s = await pool.query('SELECT finalized_at FROM targets.staff_payout_runs WHERE scheme_id=$1 AND staff_class=$2', [scheme.id, staffClass]);
+        finalizedAt = s.rows[0]?.finalized_at || null;
+    }
+    if (scheme && finalizedAt && !live) {
+        const { rows } = await pool.query(
+            'SELECT subject_key, emp_code, name, branch_id, branch_code, total, breakdown FROM targets.staff_payouts WHERE scheme_id=$1 AND staff_class=$2', [scheme.id, staffClass]);
+        let mapped = rows.map((r) => ({ rso_key: r.subject_key, emp_code: r.emp_code, name: r.name, branch_code: r.branch_code, branch_id: r.branch_id, total: Number(r.total), heads: r.breakdown || {} }));
+        if (user?.role === 'user') mapped = [];                       // RSOs have no staff payout
+        else if (!seesAllBranches(user)) {                            // BM/manager → own branch(es)
+            const allow = allowedBranchIds(user);
+            if (allow !== null) { const set = new Set(allow.map(Number)); mapped = mapped.filter((r) => set.has(Number(r.branch_id))); }
+        }
+        mapped.sort((a, b) => b.total - a.total);
+        return { month: normMonth(month).slice(0, 7), scheme, locked: scheme.status === 'locked', staff_class: staffClass, finalized: true, finalized_at: finalizedAt, grandTotal: r2(mapped.reduce((a, r) => a + r.total, 0)), rows: mapped };
+    }
+    const liveData = await computeStaffPayout({ month, staffClass, user });
+    return { ...liveData, finalized: false, finalized_at: finalizedAt };
+};
+
+/* ═══════════════════════════════════════════════════════════════════════
+   SCORING (Phase 3) — monthly scorecard PARAMETER config per staff_class
+   (rso / store_manager / floor_manager). Section 1 = %-based params, Section 2
+   = value-based; each param: target, weightage, source (auto|manual), active.
+   Plus a payout-slab ladder (TotalScore% → payout%). Params + weightages change
+   monthly. CALCULATION is added later (owner will specify). Stored in
+   targets.score_cards + targets.score_payout_slabs (score_applicability created
+   for the per-param per-showroom step). See /docs/scoring.md. Tables on demand.
+   ─────────────────────────────────────────────────────────────────── */
+export const SCORE_CLASSES = ['rso', 'store_manager', 'floor_manager'];
+
+let _scoringReady = null;
+const ensureScoring = async () => {
+    if (!_scoringReady) {
+        _scoringReady = pool.query(`
+            CREATE TABLE IF NOT EXISTS targets.score_cards (
+                id SERIAL PRIMARY KEY,
+                scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
+                staff_class TEXT NOT NULL, param_key TEXT NOT NULL, label TEXT NOT NULL,
+                section SMALLINT NOT NULL DEFAULT 1, measure TEXT NOT NULL DEFAULT 'percent',
+                source TEXT NOT NULL DEFAULT 'manual', source_key TEXT,
+                target_value NUMERIC(16,4) DEFAULT 0, target_method TEXT NOT NULL DEFAULT 'pct',
+                weightage NUMERIC(8,2) NOT NULL DEFAULT 0, is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                UNIQUE (scheme_id, staff_class, param_key));
+            CREATE TABLE IF NOT EXISTS targets.score_payout_slabs (
+                id SERIAL PRIMARY KEY,
+                scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
+                staff_class TEXT NOT NULL, tier SMALLINT NOT NULL,
+                up_to_pct NUMERIC(8,2), payout_pct NUMERIC(8,2) NOT NULL,
+                UNIQUE (scheme_id, staff_class, tier));
+            CREATE TABLE IF NOT EXISTS targets.score_applicability (
+                scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
+                staff_class TEXT NOT NULL, param_key TEXT NOT NULL, branch_id INTEGER NOT NULL,
+                is_applicable BOOLEAN NOT NULL DEFAULT TRUE,
+                PRIMARY KEY (scheme_id, staff_class, param_key, branch_id));
+            CREATE TABLE IF NOT EXISTS targets.score_manual (
+                scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
+                staff_class TEXT NOT NULL, param_key TEXT NOT NULL, branch_id INTEGER NOT NULL,
+                value NUMERIC(16,4),
+                PRIMARY KEY (scheme_id, staff_class, param_key, branch_id));
+        `).catch((e) => { _scoringReady = null; throw e; });
+    }
+    return _scoringReady;
+};
+
+/* Owner spec (2026-06-13) from the SM/FM + RSO SCORING sheets. */
+const scoreParam = (param_key, label, section, opts = {}) => ({
+    param_key, label, section,
+    measure: opts.measure || (section === 1 ? 'percent' : 'count'),
+    source: opts.source || 'manual', source_key: opts.source_key || null,
+    target_value: opts.target ?? 0, target_method: opts.method || (section === 1 ? 'pct' : 'flat'),
+    weightage: opts.w ?? 0, is_active: (opts.w ?? 0) > 0,
+});
+
+const defaultScoring = (staffClass) => {
+    const rso = staffClass === 'rso';
+    const method = rso ? 'flat' : 'per_rso_multiple';   // Sec-2: RSO flat target; SM/FM = × Total RSO
+    const params = [
+        scoreParam('application_payment_share', 'Application Payment Share',          1, { source: 'auto', source_key: 'app_payment', target: rso ? 50 : 45, w: 7.5 }),
+        scoreParam('store_target',              'Store Target',                       1, { source: 'auto', source_key: 'store_sale',  target: 90, w: 40 }),
+        scoreParam('kitty_value',               'Kitty Achievement In Value',         1, { source: 'auto', source_key: 'kitty_value', target: 90, w: 10 }),
+        scoreParam('bill_vs_bandhan',           'Bill Vs Bandhan Achievement In %',   1, { target: 30, w: 0 }),
+        scoreParam('gap_ratio',                 'Gap Ratio %',                        1, { target: rso ? 19 : 18, w: 0 }),
+        scoreParam('kitty_upsell',              'Kitty Upsell',                       1, { target: 60, w: 0 }),
+        scoreParam('mystery_audit',             'Mystery Audit',                      1, { target: 75, w: 15 }),
+        scoreParam('data_fill_rate',            'Data Fill Rate',                     1, { source: 'auto', source_key: 'data_fill', target: rso ? 75 : 70, w: 7.5 }),
+        scoreParam('reference',                 'Reference',                          2, { source: 'auto', source_key: 'reference',     target: rso ? 25 : 22, method, w: 3 }),
+        scoreParam('google_review',             'Google Review In Value',             2, { source: 'auto', source_key: 'google_review', target: rso ? 25 : 22, method, w: 10 }),
+        scoreParam('celebration',               'Celebration (Birthday & Anniversary)', 2, { source: 'auto', source_key: 'celebration', target: rso ? 5 : 3,  method, w: 7 }),
+    ];
+    const slabs = [
+        { up_to_pct: 90,     payout_pct: 90 },
+        { up_to_pct: 100.99, payout_pct: 100 },
+        { up_to_pct: 124.99, payout_pct: 110 },
+        { up_to_pct: null,   payout_pct: 120 },
+    ];
+    return { params, slabs };
+};
+
+const loadScoringFor = async (schemeId, staffClass) => {
+    const [pr, sl, ap, mn] = await Promise.all([
+        pool.query(`SELECT param_key, label, section, measure, source, source_key, target_value, target_method, weightage, is_active
+                      FROM targets.score_cards WHERE scheme_id=$1 AND staff_class=$2 ORDER BY section, sort_order, id`, [schemeId, staffClass]),
+        pool.query(`SELECT up_to_pct, payout_pct FROM targets.score_payout_slabs WHERE scheme_id=$1 AND staff_class=$2 ORDER BY tier`, [schemeId, staffClass]),
+        /* param_key '*' = whole-scorecard applicability per showroom; we store only the OFF branches. */
+        pool.query(`SELECT branch_id FROM targets.score_applicability WHERE scheme_id=$1 AND staff_class=$2 AND param_key='*' AND is_applicable=false`, [schemeId, staffClass]),
+        pool.query(`SELECT param_key, branch_id, value FROM targets.score_manual WHERE scheme_id=$1 AND staff_class=$2`, [schemeId, staffClass]),
+    ]);
+    const manual = {};
+    for (const m of mn.rows) { (manual[m.param_key] ||= {})[m.branch_id] = m.value == null ? null : Number(m.value); }
+    return {
+        hasRows: pr.rows.length > 0,
+        params: pr.rows.map((r) => ({
+            param_key: r.param_key, label: r.label, section: r.section, measure: r.measure,
+            source: r.source, source_key: r.source_key, target_value: Number(r.target_value),
+            target_method: r.target_method, weightage: Number(r.weightage), is_active: r.is_active,
+        })),
+        slabs: sl.rows.map((s) => ({ up_to_pct: s.up_to_pct == null ? null : Number(s.up_to_pct), payout_pct: Number(s.payout_pct) })),
+        showroom_off: ap.rows.map((r) => Number(r.branch_id)),
+        manual,
+    };
+};
+
+/** Scoring config for a month + class. Fallback: saved → last month → default
+ *  (owner spec). Only super_admin/admin reach this (route-guarded). */
+export const getScoringConfig = async ({ month, staffClass }) => {
+    if (!SCORE_CLASSES.includes(staffClass)) throw Object.assign(new Error('Invalid staff class.'), { status: 400 });
+    await ensureScoring();
+    const scheme = await getScheme(month);
+    const branches = (await pool.query(`SELECT id, code, name FROM branches ORDER BY code`)).rows;
+    const shape = (d, source) => ({
+        scheme: scheme || null, locked: scheme?.status === 'locked', staff_class: staffClass, source,
+        params: d.params, slabs: d.slabs,
+        branches, showroom_off: d.showroom_off || [],   // branch_ids where THIS class's scorecard is OFF
+        manual: d.manual || {},                          // { param_key: { branch_id: value } } for manual params
+    });
+    if (scheme) { const raw = await loadScoringFor(scheme.id, staffClass); if (raw.hasRows) return shape(raw, 'saved'); }
+    const prev = await getScheme(prevMonthKey(month));
+    if (prev) { const raw = await loadScoringFor(prev.id, staffClass); if (raw.hasRows) return shape(raw, 'last_month'); }
+    return shape(defaultScoring(staffClass), 'default');
+};
+
+/** Replace one class's scorecard params + payout slabs for a month (admin). */
+export const saveScoringConfig = async ({ month, staffClass, payload = {}, user }) => {
+    if (!SCORE_CLASSES.includes(staffClass)) throw Object.assign(new Error('Invalid staff class.'), { status: 400 });
+    await ensureScoring();
+    const scheme = await ensureScheme(month, user);
+    assertEditable(scheme, user);
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        await client.query('DELETE FROM targets.score_cards        WHERE scheme_id=$1 AND staff_class=$2', [scheme.id, staffClass]);
+        await client.query('DELETE FROM targets.score_payout_slabs WHERE scheme_id=$1 AND staff_class=$2', [scheme.id, staffClass]);
+        await client.query(`DELETE FROM targets.score_applicability WHERE scheme_id=$1 AND staff_class=$2 AND param_key='*'`, [scheme.id, staffClass]);
+        await client.query(`DELETE FROM targets.score_manual WHERE scheme_id=$1 AND staff_class=$2`, [scheme.id, staffClass]);
+        let i = 0;
+        for (const r of (payload.params || [])) {
+            if (!r || !r.label || String(r.label).trim() === '') continue;
+            const key = (r.param_key && String(r.param_key).trim()) || `custom_${i + 1}`;
+            const w = Number(r.weightage) || 0;
+            const active = r.is_active === undefined ? w > 0 : !!r.is_active;
+            await client.query(
+                `INSERT INTO targets.score_cards (scheme_id, staff_class, param_key, label, section, measure, source, source_key, target_value, target_method, weightage, is_active, sort_order)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+                 ON CONFLICT (scheme_id, staff_class, param_key) DO UPDATE SET
+                    label=EXCLUDED.label, section=EXCLUDED.section, measure=EXCLUDED.measure, source=EXCLUDED.source, source_key=EXCLUDED.source_key,
+                    target_value=EXCLUDED.target_value, target_method=EXCLUDED.target_method, weightage=EXCLUDED.weightage, is_active=EXCLUDED.is_active, sort_order=EXCLUDED.sort_order`,
+                [scheme.id, staffClass, key, String(r.label).trim(), Number(r.section) === 2 ? 2 : 1, r.measure || 'percent',
+                 r.source === 'auto' ? 'auto' : 'manual', r.source_key || null, Number(r.target_value) || 0, r.target_method || 'pct', w, active, i]);
+            i++;
+        }
+        let tier = 1;
+        for (const s of (payload.slabs || [])) {
+            if (!s || s.payout_pct === '' || s.payout_pct == null) continue;
+            await client.query(`INSERT INTO targets.score_payout_slabs (scheme_id, staff_class, tier, up_to_pct, payout_pct) VALUES ($1,$2,$3,$4,$5)`,
+                [scheme.id, staffClass, tier++, (s.up_to_pct === '' || s.up_to_pct == null) ? null : Number(s.up_to_pct), Number(s.payout_pct)]);
+        }
+        /* Showroom on/off — store only the OFF branches (param_key '*'). */
+        const off = [...new Set((payload.showroom_off || []).map(Number).filter((n) => Number.isFinite(n)))];
+        for (const branchId of off) {
+            await client.query(
+                `INSERT INTO targets.score_applicability (scheme_id, staff_class, param_key, branch_id, is_applicable)
+                 VALUES ($1,$2,'*',$3,false)
+                 ON CONFLICT (scheme_id, staff_class, param_key, branch_id) DO UPDATE SET is_applicable=false`,
+                [scheme.id, staffClass, branchId]);
+        }
+        /* Manual achievements (e.g. Mystery Audit) — { param_key: { branch_id: value } }. */
+        for (const [pk, byBranch] of Object.entries(payload.manual || {})) {
+            for (const [bid, val] of Object.entries(byBranch || {})) {
+                if (val === '' || val == null) continue;
+                await client.query(
+                    `INSERT INTO targets.score_manual (scheme_id, staff_class, param_key, branch_id, value)
+                     VALUES ($1,$2,$3,$4,$5)
+                     ON CONFLICT (scheme_id, staff_class, param_key, branch_id) DO UPDATE SET value=EXCLUDED.value`,
+                    [scheme.id, staffClass, pk, Number(bid), Number(val)]);
+            }
+        }
+        await client.query('COMMIT');
+    } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+    finally { client.release(); }
+    return getScoringConfig({ month, staffClass });
+};
+
+/* Last calendar day of the month that `pm` (YYYY-MM-01) falls in → 'YYYY-MM-DD'. */
+const monthEndStr = (pm) => {
+    const [y, m] = String(pm).slice(0, 7).split('-').map(Number);
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();          // day 0 of next month = last of this
+    return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(last).padStart(2, '0')}`;
+};
+
+/** Phase-3 RSO SCORING — per-RSO scorecard for the month (owner spec
+ *  2026-06-13). Reads the locked Scoring config (rso) + live actuals from each
+ *  parameter's source, applies Score = (Actual ÷ (Base×Target%)) [Sec-1] or
+ *  (Actual ÷ Target) [Sec-2] × Weightage; TotalScore% = Σ Score → payout slab.
+ *  Showroom OFF (score_applicability '*') → that RSO is skipped. Store-level
+ *  params (store sale / kitty / mystery audit) use the RSO's assigned showroom.
+ *  Returns Map(rso_key → { params[], total_score_pct, payout_pct } | {skipped}). */
+export const computeRsoScoring = async ({ month, user }) => {
+    await ensureScoring();
+    const cfg = await getScoringConfig({ month, staffClass: 'rso' });
+    const params = (cfg.params || []).filter((p) => p.is_active);
+    const slabs = [...(cfg.slabs || [])].sort((a, b) => (a.up_to_pct == null ? Infinity : Number(a.up_to_pct)) - (b.up_to_pct == null ? Infinity : Number(b.up_to_pct)));
+    const payoutFor = (scorePct) => {
+        for (const s of slabs) if (s.up_to_pct == null || scorePct <= Number(s.up_to_pct)) return Number(s.payout_pct);
+        return slabs.length ? Number(slabs[slabs.length - 1].payout_pct) : 100;
+    };
+    const offSet = new Set((cfg.showroom_off || []).map(Number));
+    const manual = cfg.manual || {};
+
+    const pm = normMonth(month);
+    const su = user?.role === 'user' ? { role: 'super_admin' } : user;
+    const { salaries } = await getRsoSaved({ month, user: su });
+
+    const [collAct, appRows, storeActMap, storeTargets, kittyBranch, fillRows, refRows, gRows, celRows] = await Promise.all([
+        /* App Payment BASE = the RSO's actual collection — computed the SAME way
+           as the Collection achievement (SUM collection_value over the month),
+           so a collection with NO collection-target still scores (owner rule). */
+        collectionAchievement({ month }),
+        pool.query(`SELECT rso_key, COALESCE(SUM(COALESCE((raw_row->>'APPCOLLECTION')::numeric,0)),0)::float app
+                      FROM collections.daily_performance
+                     WHERE collection_date >= $1 AND collection_date < ($1::date + INTERVAL '1 month') AND rso_key IS NOT NULL
+                     GROUP BY rso_key`, [pm]).then((r) => r.rows).catch(() => []),
+        storeAchievement({ month, user: su }),
+        getStoreTargets({ month, user: su }),
+        kittyAchievement({ month }).then((k) => k.byBranch),
+        crmDataFill.overview({ user: su, from: pm, to: monthEndStr(pm) }).then((d) => d.byRso || []).catch(() => []),
+        pool.query(`SELECT rso_emp_code AS emp, COUNT(*)::int n FROM customer_reference.referrals WHERE ref_date>=$1 AND ref_date<($1::date + INTERVAL '1 month') GROUP BY rso_emp_code`, [pm]).then((r) => r.rows).catch(() => []),
+        pool.query(`SELECT rso_emp_code AS emp, COUNT(*)::int n FROM google_reviews.reviews WHERE review_ts>=$1 AND review_ts<($1::date + INTERVAL '1 month') AND rso_emp_code IS NOT NULL GROUP BY rso_emp_code`, [pm]).then((r) => r.rows).catch(() => []),
+        pool.query(`SELECT c.rso_emp_code AS emp, COUNT(*)::int n FROM crm.celebrations ce JOIN crm.customers c ON c.branch_id=ce.branch_id AND c.cust_id=ce.cust_id WHERE ce.call_status='wished' AND ce.celebration_date>=$1 AND ce.celebration_date<($1::date + INTERVAL '1 month') GROUP BY c.rso_emp_code`, [pm]).then((r) => r.rows).catch(() => []),
+    ]);
+
+    const appByKey = new Map(appRows.map((r) => [r.rso_key, Number(r.app) || 0]));
+    const stTarget = new Map();
+    for (const t of storeTargets.rows) { const m = stTarget.get(t.branch_id) || {}; m[t.head_slug] = Number(t.resolved_value || 0); stTarget.set(t.branch_id, m); }
+    const fillByEmp = new Map((fillRows || []).map((r) => [String(r.rso_emp_code), Number(r.fill_pct) || 0]));
+    const refByEmp = new Map(refRows.map((r) => [String(r.emp), Number(r.n) || 0]));
+    const gByEmp = new Map(gRows.map((r) => [String(r.emp), Number(r.n) || 0]));
+    const celByEmp = new Map(celRows.map((r) => [String(r.emp), Number(r.n) || 0]));
+
+    const out = new Map();
+    for (const s of salaries) {
+        const rk = s.rso_key;
+        const emp = String(s.emp_code || '').trim();
+        const bid = Number(s.branch_id);
+        if (offSet.has(bid)) { out.set(rk, { skipped: true, reason: 'showroom_off' }); continue; }
+        const sa = storeActMap.get(bid) || {};
+        const tg = stTarget.get(bid) || {};
+        const collValue = Number(collAct.get(rk)) || 0;     // actual collection (identical to Collection achievement)
+        const appColl   = appByKey.get(rk) || 0;            // APPCOLLECTION over the month
+
+        const rows = [];
+        let totalScore = 0;
+        for (const p of params) {
+            const w = Number(p.weightage) || 0;
+            let actual = 0, base = null, ach = null;
+            if (Number(p.section) === 2) {
+                const target = Number(p.target_value) || 0;
+                if (p.source_key === 'reference')        actual = refByEmp.get(emp) || 0;
+                else if (p.source_key === 'google_review') actual = gByEmp.get(emp) || 0;
+                else if (p.source_key === 'celebration')   actual = celByEmp.get(emp) || 0;
+                else                                       actual = manual[p.param_key]?.[bid] ?? 0;
+                ach = target > 0 ? (actual / target) * 100 : null;
+                rows.push({ param_key: p.param_key, label: p.label, section: 2, weightage: w, target, actual: r2(actual), ach_pct: ach == null ? null : round1(ach), score: round1(((ach || 0) / 100) * w), source: p.source });
+            } else {
+                const tpct = Number(p.target_value) || 0;
+                if (p.source_key === 'app_payment')      { base = collValue;                   actual = appColl; }
+                else if (p.source_key === 'store_sale')  { base = Number(tg.sale) || 0;        actual = Number(sa.sale) || 0; }
+                else if (p.source_key === 'kitty_value') { base = Number(tg.kitty) || 0;       actual = Number(kittyBranch.get(bid)) || 0; }
+                else if (p.source_key === 'data_fill')   { base = 100;                         actual = fillByEmp.get(emp) || 0; }
+                else                                     { base = 100;                         actual = manual[p.param_key]?.[bid] ?? 0; }   // manual (e.g. Mystery Audit)
+                const targetVal = base * tpct / 100;
+                ach = targetVal > 0 ? (actual / targetVal) * 100 : null;
+                rows.push({ param_key: p.param_key, label: p.label, section: 1, weightage: w, target_pct: tpct, base: r2(base), actual: r2(actual), ach_pct: ach == null ? null : round1(ach), score: round1(((ach || 0) / 100) * w), source: p.source });
+            }
+            totalScore += ((ach || 0) / 100) * w;
+        }
+        const total_score_pct = round1(totalScore);
+        out.set(rk, { skipped: false, params: rows, total_score_pct, payout_pct: payoutFor(total_score_pct) });
+    }
+    return out;
 };
 
 /* CSV template for special-tag upload (Main Category, Tag ID, Rate, Type). */
@@ -1592,6 +2044,24 @@ export const computeIncentive = async ({ month, user }) => {
 
         return { rso_key: rk, emp_code: s.emp_code, name: s.rso_name, branch_code: branchCode, branch_id: branchId, total: r2(total), heads };
     });
+
+    /* Phase-3 SCORING: attach each RSO's scorecard + apply payout% to the
+       incentive (owner: scored final = base incentive × payout%). base_incentive
+       keeps the pre-scoring ₹; total becomes the scored payable. */
+    let scoringMap = new Map();
+    try { scoringMap = await computeRsoScoring({ month, user: su }); }
+    catch (e) { console.warn('[scoring] skipped:', e.message); }
+    for (const r of rows) {
+        r.base_incentive = r.total;
+        const sc = scoringMap.get(r.rso_key);
+        if (sc && !sc.skipped) {
+            r.scoring = { total_score_pct: sc.total_score_pct, payout_pct: sc.payout_pct, params: sc.params };
+            r.payout_pct = sc.payout_pct;
+            r.total = r2(r.base_incentive * sc.payout_pct / 100);
+        } else if (sc && sc.skipped) {
+            r.scoring = { skipped: true };               // showroom off → no scoring multiplier
+        }
+    }
 
     /* Role scope: a plain 'user' sees ONLY their own row (BM/manager already
        scoped to their branch via getRsoSaved; admins see all). */

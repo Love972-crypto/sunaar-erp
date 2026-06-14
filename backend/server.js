@@ -43,6 +43,7 @@ import { startCollectionsCron }        from './src/cron/collectionsDaily.js';
 import { startCollectionsHealingCron } from './src/cron/collectionsHealing.js';
 import { startKittyCron }        from './src/cron/kittyDaily.js';
 import { startKittyHealingCron } from './src/cron/kittyHealing.js';
+import { pool as pgPool }        from './src/config/db.js';
 // DISABLED 2026-05-26: drafts now persist until vendor acts (new approval workflow).
 // import { startVendorDraftCleanupCron } from './src/cron/vendorDraftCleanup.js';
 
@@ -253,9 +254,60 @@ const existingApiIsHealthy = (port) => new Promise((resolve) => {
     req.on('error', () => resolve(false));
 });
 
-const startBackgroundJobs = () => {
+const CRON_LOCK_KEY_A = 731917;
+const CRON_LOCK_KEY_B = 20260614;
+let cronLeaderClient = null;
+
+const acquireCronLeaderLock = async () => {
+    if (process.env.DISABLE_CRON_LEADER_LOCK === '1') return true;
+
+    cronLeaderClient = await pgPool.connect();
+    const { rows } = await cronLeaderClient.query(
+        'SELECT pg_try_advisory_lock($1, $2) AS locked',
+        [CRON_LOCK_KEY_A, CRON_LOCK_KEY_B],
+    );
+
+    if (rows[0]?.locked) {
+        console.log('Cron leader lock acquired for this API process.');
+        return true;
+    }
+
+    cronLeaderClient.release();
+    cronLeaderClient = null;
+    return false;
+};
+
+const releaseCronLeaderLock = async () => {
+    if (!cronLeaderClient) return;
+    try {
+        await cronLeaderClient.query(
+            'SELECT pg_advisory_unlock($1, $2)',
+            [CRON_LOCK_KEY_A, CRON_LOCK_KEY_B],
+        );
+    } catch {
+        /* Connection close also releases the advisory lock. */
+    } finally {
+        cronLeaderClient.release();
+        cronLeaderClient = null;
+    }
+};
+
+const startBackgroundJobs = async () => {
     if (process.env.DISABLE_CRONS === '1') {
         console.log('Crons disabled for this process (DISABLE_CRONS=1).');
+        return;
+    }
+
+    let ownsCronLock = false;
+    try {
+        ownsCronLock = await acquireCronLeaderLock();
+    } catch (err) {
+        console.error(`Crons not started: could not acquire cron leader lock (${err.message}).`);
+        return;
+    }
+
+    if (!ownsCronLock) {
+        console.warn('Crons skipped for this process; another API process holds the cron leader lock.');
         return;
     }
 
@@ -325,14 +377,15 @@ server.on('error', (err) => {
 
 server.listen(PORT, () => {
     console.log(`\n  ⟡ Sunaar — The Jeweller  •  API on http://localhost:${PORT}\n`);
-    startBackgroundJobs();
+    void startBackgroundJobs();
 });
 
 // Graceful shutdown — so nodemon restarts (or Ctrl+C) release the port
 // immediately instead of leaving it in TIME_WAIT, which causes the next
 // boot to fail with EADDRINUSE.
-const shutdown = (signal) => () => {
+const shutdown = (signal) => async () => {
     console.log(`\n  ⟡ ${signal} received — closing server...`);
+    await releaseCronLeaderLock();
     if (devDuplicateKeepAlive) {
         clearInterval(devDuplicateKeepAlive);
         process.exit(0);

@@ -7,6 +7,8 @@ const shape = (result, extras = {}) => ({
     executionMs: result._ms ?? null,
     cached:      result._cached ?? false,
     cacheAgeMs:  result._cacheAgeMs ?? null,
+    source:      result._source ?? 'mssql',
+    warning:     result._warning ?? null,
     ...extras,
 });
 

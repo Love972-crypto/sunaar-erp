@@ -11,12 +11,16 @@
 
    On ~10-Jun-2026 the customer-master SP
        dbo.SP_DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO
-   was re-created/altered on JewelDB. In SQL Server, dropping + re-creating a
+   was re-created/altered on JewelDB. At times the same upstream object has
+   also appeared as:
+       dbo.[SP._DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO]
+   In SQL Server, dropping + re-creating a
    procedure DROPS its existing GRANTs. report_user lost EXECUTE on it, so the
    call started failing with:
 
        Msg 2812, Level 16, State 62
-       Could not find stored procedure 'SP_DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO'.
+       Could not find stored procedure 'SP_DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO'
+       or 'dbo.SP._DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO'.
 
    (2812 "could not find" — NOT 229 "permission denied" — because when a login
    has no permission on a proc, SQL Server hides its metadata, so it resolves
@@ -55,7 +59,8 @@ GO
 
 -- USE jeweldb;
 -- GO
--- GRANT EXECUTE ON [dbo].[SP_DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO] TO [report_user];  -- the one that broke (CRM customers)
+-- GRANT EXECUTE ON [dbo].[SP_DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO]  TO [report_user];  -- CRM customers (current normal name)
+-- GRANT EXECUTE ON [dbo].[SP._DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO] TO [report_user];  -- CRM customers (older dotted name, if present)
 -- GRANT EXECUTE ON [dbo].[SP_StockReportsAllBranchsInHo]                  TO [report_user];  -- stock — all branches
 -- GRANT EXECUTE ON [dbo].[sp_PaymentWiseCollection]                      TO [report_user];  -- payment-wise collection
 -- GRANT EXECUTE ON [dbo].[SP_RSO_Daily_Performance]                      TO [report_user];  -- RSO daily perf + collections
@@ -73,6 +78,7 @@ GO
 
 -- EXECUTE AS USER = 'report_user';
 --   EXEC [dbo].[SP_DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO] @DateFrom = '01-06-2026', @DateTo = '13-06-2026';
+--   EXEC [dbo].[SP._DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO] @DateFrom = '01-06-2026', @DateTo = '13-06-2026';
 -- REVERT;
 
 /* After this runs successfully, tell the ERP/Claude to run the recovery:

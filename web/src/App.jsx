@@ -37,6 +37,7 @@ const SetRsoTargets      = lazy(() => import('./pages/targets/SetRsoTargets.jsx'
 const KittySchemes       = lazy(() => import('./pages/targets/KittySchemes.jsx'));
 const SetRsoIncentive    = lazy(() => import('./pages/targets/SetRsoIncentive.jsx'));
 const SetStaffIncentive  = lazy(() => import('./pages/targets/SetStaffIncentive.jsx'));
+const SetScoring         = lazy(() => import('./pages/targets/SetScoring.jsx'));
 const RsoIncentivePayout = lazy(() => import('./pages/targets/RsoIncentivePayout.jsx'));
 
 const CrmDashboard     = lazy(() => import('./pages/crm/CrmDashboard.jsx'));
@@ -174,6 +175,9 @@ export default function App() {
                 }/>
                 <Route path="/targets/staff-incentive" element={
                     <ProtectedRoute roles={TARGET_SET_ROLES}><SetStaffIncentive /></ProtectedRoute>
+                }/>
+                <Route path="/targets/scoring" element={
+                    <ProtectedRoute roles={TARGET_SET_ROLES}><SetScoring /></ProtectedRoute>
                 }/>
                 <Route path="/targets/incentive-payout" element={<Navigate to="/sales/incentive" replace />} />
 

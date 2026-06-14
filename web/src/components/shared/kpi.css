@@ -151,5 +151,13 @@
 
 @media (max-width: 767px) {
     .kpi { min-height: 7rem; padding: 1rem 1.05rem 1.1rem; }
-    .kpi-strip { grid-template-columns: 1fr; gap: 0.75rem; }
+    /* R3-008: standardise KPI strips to 2-up on phones (the canonical Home
+       dashboard pattern) so the grid stays dense and decision content isn't
+       pushed below the fold. Falls to 1-up on very narrow phones (≤359) where
+       two columns would crush the value. */
+    .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+}
+
+@media (max-width: 359px) {
+    .kpi-strip { grid-template-columns: 1fr; }
 }

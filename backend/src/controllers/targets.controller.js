@@ -111,10 +111,27 @@ export const saveStaffIncentive = async (req, res) => {
         }));
     } catch (e) { fail(res, e); }
 };
+
+/* ─── scoring config (Phase 3) — RSO / SM / FM scorecard params + slabs ─── */
+export const getScoring = async (req, res) => {
+    try { ok(res, await svc.getScoringConfig({ month: monthOf(req), staffClass: req.query.staff_class })); }
+    catch (e) { fail(res, e); }
+};
+export const saveScoring = async (req, res) => {
+    try {
+        ok(res, await svc.saveScoringConfig({
+            month: monthOf(req),
+            staffClass: req.body?.staff_class || req.query.staff_class,
+            payload: req.body?.config || req.body,
+            user: req.user,
+        }));
+    } catch (e) { fail(res, e); }
+};
 export const getIncentivePayout = async (req, res) => {
     try {
         const month = monthOf(req);
         const live = req.query.live === '1';
+        const staffClass = req.query.staff_class;
         /* Live freshness (current month): pull the recent sales window from
            MSSQL first (coalesced + only-if-stale). Skipped for a finalized
            month being shown from its saved snapshot. */
@@ -122,12 +139,21 @@ export const getIncentivePayout = async (req, res) => {
             try { await syncRecentWindowIfStale({ source: 'incentive-refresh' }); }
             catch (e) { console.warn('[incentive-live-refresh] skipped:', e.message); }
         }
+        /* Non-RSO classes (SM / FM / Other Staff) → saved snapshot or store-level live compute. */
+        if (staffClass && staffClass !== 'rso') {
+            return ok(res, await svc.loadStaffPayout({ month, staffClass, user: req.user, live }));
+        }
         ok(res, await svc.loadIncentivePayout({ month, user: req.user, live }));
     } catch (e) { fail(res, e); }
 };
 export const finalizeIncentive = async (req, res) => {
-    try { ok(res, await svc.finalizeIncentive({ month: monthOf(req), user: req.user })); }
-    catch (e) { fail(res, e); }
+    try {
+        const staffClass = req.body?.staff_class || req.query.staff_class;
+        if (staffClass && staffClass !== 'rso') {
+            return ok(res, await svc.finalizeStaffPayout({ month: monthOf(req), staffClass, user: req.user }));
+        }
+        ok(res, await svc.finalizeIncentive({ month: monthOf(req), user: req.user }));
+    } catch (e) { fail(res, e); }
 };
 export const incentiveSpecialTemplate = (_req, res) => {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');

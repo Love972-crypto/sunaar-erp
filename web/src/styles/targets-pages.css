@@ -631,6 +631,27 @@
 
 .tgx .tva-mini .tgx-bar { margin-top: 8px; }
 
+/* ---------- Scoring breakdown (inside the RSO payout expand) ---------- */
+/* .tva-rso-body > * already adds L/R space-4; the header + footer get a
+   matching inset so they line up with the param cards (which carry the inner
+   .tva-perf-grid's own padding). */
+.tgx .tva-rso-body > .tgx-score-block {
+    padding-top: var(--space-3);
+    padding-bottom: var(--space-4);
+    border-top: 1px solid rgba(18, 28, 60, 0.08);
+}
+.tgx-score-block__head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: var(--space-2);
+    padding: 0 var(--space-4);
+}
+.tgx-score-block > .tva-perf-grid { padding-top: var(--space-3); padding-bottom: 0; }
+.tgx-score-block__foot {
+    padding: var(--space-3) var(--space-4) 0;
+    font-size: var(--fs-xs); color: #7a8398;
+    font-variant-numeric: tabular-nums;
+}
+
 /* ---------- Editor boxes (head boxes, field grids, tier rows) ---------- */
 
 .tgx .tva-head-box {

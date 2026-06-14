@@ -48,6 +48,15 @@
     gap: clamp(10px, 1.4vw, 16px);
 }
 
+/* R3-008: 2-up KPI grid on phones (canonical Home-dashboard pattern); 1-up on
+   very narrow phones (≤359). */
+@media (max-width: 767px) {
+    .orgx-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 359px) {
+    .orgx-kpis { grid-template-columns: 1fr; }
+}
+
 /* KpiCards on this page navigate — wrap in a Link, kill link chrome */
 .orgx .orgx-kpilink {
     display: block;

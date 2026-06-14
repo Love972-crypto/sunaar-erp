@@ -11,15 +11,21 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import { getPool, resetPool, sql } from '../config/mssql.js';
+import { pool as pgPool } from '../config/db.js';
 import { saveStockSnapshot } from './stockStorage.service.js';
 
 // ─── Helpers ──────────────────────────────────────────────────────────
 const STOCK_CACHE_MS = Number(process.env.REPORT_STOCK_CACHE_MS || 300_000);
 let stockCache = null;        // { fetchedAt, result }
 
-/* Upstream object name includes a literal dot after SP. Because dot is also
-   SQL Server's multipart-name separator, node-mssql must call it bracketed. */
-const NEW_CUSTOMER_CREATE_DATEWISE_PROC = 'dbo.[SP._DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO]';
+/* Upstream has flipped this object between the normal name and a dotted
+   "SP._..." name. Keep both so reports survive a DBA recreate/rename. */
+const NEW_CUSTOMER_CREATE_DATEWISE_PROCS = [
+    'SP_DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO',
+    'dbo.SP_DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO',
+    'dbo.[SP._DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO]',
+    '[dbo].[SP._DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO]',
+];
 
 /** Convert YYYY-MM-DD (HTML date input) → DD/MM/YYYY (SQL Server dmy). */
 export const toSqlDate = (yyyymmdd) => {
@@ -83,6 +89,39 @@ const exec = async (proc, paramSpecs = {}) => {
     const rows = result.recordset?.length ?? 0;
     console.log(`  · SP ${proc}  ${rows} rows  ${ms} ms`);
     return { ...result, _ms: ms };
+};
+
+const errText = (err) => [
+    err?.message,
+    err?.originalError?.message,
+    ...(err?.precedingErrors || []).map((e) => e?.message),
+].filter(Boolean).join('\n');
+
+const isNewCustomerCandidateFailure = (err) => {
+    const msg = errText(err);
+    return /could not find stored procedure/i.test(msg)
+        || /#ServerResults/i.test(msg)
+        || /expects parameter/i.test(msg);
+};
+
+const execFirstAvailable = async (procs, paramSpecs) => {
+    const failures = [];
+    for (const proc of procs) {
+        try {
+            const result = await exec(proc, paramSpecs);
+            return { ...result, _source: `mssql:${proc}` };
+        } catch (err) {
+            failures.push({ proc, message: errText(err) || err.message || String(err) });
+            if (!isNewCustomerCandidateFailure(err)) throw err;
+        }
+    }
+    const e = new Error(
+        `All new-customer MSSQL procedure candidates failed: ${
+            failures.map((f) => `${f.proc}: ${f.message.split('\n')[0]}`).join(' | ')
+        }`,
+    );
+    e.candidateFailures = failures;
+    throw e;
 };
 
 // ─── 1) SP_StockReportsAllBranchsInHo ─────────────────────────────────
@@ -190,12 +229,67 @@ export const saleSummaryPrevFY = ({ fromDate, toDate }) =>
    rows are also UPSERTed into crm.customers in the background so the
    master grows automatically. Cron handles the canonical day/month
    syncs; report-triggered writes use the same UPSERT path. */
-export const newCustomerCreateDateWise = async ({ fromDate, toDate, autoStore = true } = {}) => {
-    const result = await exec(NEW_CUSTOMER_CREATE_DATEWISE_PROC, {
-        DateFrom: { type: sql.VarChar(20), value: fromDate },
-        DateTo:   { type: sql.VarChar(20), value: toDate   },
-    });
-    if (autoStore && result?.recordset?.length) {
+const pgDateFromSqlDate = (ddmmyyyy) => {
+    const d = parseSqlDateToJs(ddmmyyyy);
+    if (!d) return null;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+const newCustomerCreateDateWiseFromPg = async ({ fromDate, toDate, reason }) => {
+    const from = pgDateFromSqlDate(fromDate);
+    const to = pgDateFromSqlDate(toDate);
+    if (!from || !to) throw reason;
+
+    const start = Date.now();
+    const { rows } = await pgPool.query(`
+        SELECT
+            COALESCE(branch_code, branch_code_snapshot, '') AS "BRANCH",
+            TO_CHAR(created_date, 'DD/Mon/YYYY') AS "DATE",
+            COALESCE(customer_name, '') AS "NAME",
+            customer_id AS "CUSTID",
+            CASE WHEN billing IS TRUE THEN 'Yes'
+                 WHEN billing IS FALSE THEN 'No'
+                 ELSE NULL END AS "Billing",
+            CASE WHEN kitty IS TRUE THEN 'Yes'
+                 WHEN kitty IS FALSE THEN 'No'
+                 ELSE NULL END AS "Kitty",
+            COALESCE(address, '') AS "ADDRESS",
+            COALESCE(mobile, '') AS "MOBILE",
+            COALESCE(email, 'NA') AS "EMAIL",
+            COALESCE(TO_CHAR(birthday, 'DD-Mon-YYYY'), '') AS "BIRTHDAY",
+            COALESCE(TO_CHAR(anniversary, 'DD-Mon-YYYY'), '') AS "ANNIVERSARY",
+            COALESCE(gst_no, '') AS "GSTNO",
+            COALESCE(marital_status, '') AS "MaritalStatus",
+            COALESCE(rso_name_raw, rso_name, '') AS "RSONAME"
+          FROM crm.v_customers
+         WHERE created_date BETWEEN $1::date AND $2::date
+         ORDER BY created_date DESC, branch_code, customer_id
+    `, [from, to]);
+
+    console.warn(
+        `  · CRM PG fallback  ${rows.length} rows  ${Date.now() - start} ms  ` +
+        `MSSQL failed: ${(errText(reason) || reason?.message || 'unknown').split('\n')[0]}`,
+    );
+    return {
+        recordset: rows,
+        _ms: Date.now() - start,
+        _source: 'postgres-crm-cache',
+        _warning: 'MSSQL customer SP failed; returned cached CRM rows from PostgreSQL.',
+    };
+};
+
+export const newCustomerCreateDateWise = async ({ fromDate, toDate, autoStore = true, allowPgFallback = true } = {}) => {
+    let result;
+    try {
+        result = await execFirstAvailable(NEW_CUSTOMER_CREATE_DATEWISE_PROCS, {
+            DateFrom: { type: sql.VarChar(20), value: fromDate },
+            DateTo:   { type: sql.VarChar(20), value: toDate   },
+        });
+    } catch (err) {
+        if (!allowPgFallback) throw err;
+        result = await newCustomerCreateDateWiseFromPg({ fromDate, toDate, reason: err });
+    }
+    if (autoStore && result?._source !== 'postgres-crm-cache' && result?.recordset?.length) {
         try {
             const crm = await import('./crmStorage.service.js');
             const savePromise = crm.storeReportRows(result.recordset, 'report-trigger')

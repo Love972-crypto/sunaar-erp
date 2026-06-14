@@ -68,10 +68,20 @@ const alertSyncFailure = async (kind, errMsg) => {
     if (Date.now() - lastSyncAlertAt < ALERT_COOLDOWN_MS) return;      // de-dup window
     lastSyncAlertAt = Date.now();
     const spMissing = /could not find stored procedure/i.test(errMsg || '');
-    const hint = spMissing
-        ? '\n\nLikely cause: report_user lost EXECUTE on the upstream SP (recreating an SP drops its grants).'
-          + '\nFix on JewelDB (admin): GRANT EXECUTE ON SCHEMA::dbo TO [report_user];   (see backend/db/mssql-grants.sql)'
-          + '\nThen recover: node scripts/recover-crm.mjs <YYYY-MM>'
+    const sourceInternalBroken = /#ServerResults|All new-customer MSSQL procedure candidates failed/i.test(errMsg || '');
+    const unbracketedDottedProc = /dbo\.SP\._DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO/i.test(errMsg || '');
+    const hint = (spMissing || sourceInternalBroken)
+        ? (sourceInternalBroken
+            ? '\n\nLikely cause: JewelDB all-branch customer SP exists but is failing internally while building #ServerResults.'
+              + '\nApp-side fallback can show already-synced CRM rows in Reports, but fresh 14/06+ customers need the upstream SP fixed by the JewelDB DBA.'
+              + '\nAfter DBA fix, recover: node scripts/recover-crm.mjs <YYYY-MM>'
+            : unbracketedDottedProc
+            ? '\n\nLikely cause: a stale backend process is still calling the dotted SP without brackets.'
+              + '\nFix app side: stop duplicate backend processes and restart the latest backend. Correct call: dbo.[SP._DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO]'
+              + '\nIf the latest backend still fails, then check JewelDB grants and recover: node scripts/recover-crm.mjs <YYYY-MM>'
+            : '\n\nLikely cause: report_user lost EXECUTE on the upstream SP (recreating an SP drops its grants).'
+              + '\nFix on JewelDB (admin): GRANT EXECUTE ON SCHEMA::dbo TO [report_user];   (see backend/db/mssql-grants.sql)'
+              + '\nThen recover: node scripts/recover-crm.mjs <YYYY-MM>')
         : '';
     try {
         const { sendSyncAlert } = await import('../services/email.service.js');

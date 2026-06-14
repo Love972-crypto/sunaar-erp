@@ -40,6 +40,15 @@
     gap: clamp(10px, 1.4vw, 16px);
 }
 
+/* R3-008: 2-up KPI grid on phones (canonical Home-dashboard pattern); 1-up on
+   very narrow phones (≤359). */
+@media (max-width: 767px) {
+    .vnx-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 359px) {
+    .vnx-kpis { grid-template-columns: 1fr; }
+}
+
 /* Clickable KpiCard wrapper (filter tiles / drill links). The KpiCard
    stays THE master component; this button only adds interactivity.
    Selection = SUBTLE (RULEBOOK §2): indigo tint + border + 3px left bar. */
@@ -572,6 +581,12 @@
     letter-spacing: 0.10em;
     text-transform: uppercase;
     color: #8a93a8;
+}
+
+/* R3-023: ≤374 micro font token + tighter tracking so single-word headers
+   (e.g. CREATED) fit the narrow order-grid columns without abbreviating. */
+@media (max-width: 374px) {
+    .vnx-tr--head { font-size: var(--fs-3xs); letter-spacing: 0.03em; }
 }
 
 /* column templates */

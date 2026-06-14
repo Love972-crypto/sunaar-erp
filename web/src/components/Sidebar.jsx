@@ -129,6 +129,7 @@ const NAV = [
             { type: 'item', to: '/targets/kitty',        label: 'Kitty Schemes',     icon: IconCoins },
             { type: 'item', to: '/targets/incentive',    label: 'Set RSO Incentive', icon: IconAward },
             { type: 'item', to: '/targets/staff-incentive', label: 'Set Staff Incentive', icon: IconUserCheck },
+            { type: 'item', to: '/targets/scoring',         label: 'Set Scoring',         icon: IconStar },
         ],
     },
     {

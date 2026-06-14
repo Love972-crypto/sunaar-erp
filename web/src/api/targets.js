@@ -27,13 +27,16 @@ export const targetsApi = {
     setRsoActive: (rso_key, is_active, rso_name) =>
         api.post('/targets/rso-status', { rso_key, is_active, rso_name }).then(r => r.data),
 
-    incentivePayout: (month, live) => api.get(`/targets/incentive-payout${qs({ month, live: live ? 1 : undefined })}`, { timeout: 60_000 }).then(r => r.data),
-    finalizeIncentive: (month) => api.post('/targets/incentive-finalize', { month }, { timeout: 60_000 }).then(r => r.data),
+    incentivePayout: (month, live, staffClass) => api.get(`/targets/incentive-payout${qs({ month, live: live ? 1 : undefined, staff_class: staffClass && staffClass !== 'rso' ? staffClass : undefined })}`, { timeout: 60_000 }).then(r => r.data),
+    finalizeIncentive: (month, staffClass) => api.post('/targets/incentive-finalize', { month, staff_class: staffClass && staffClass !== 'rso' ? staffClass : undefined }, { timeout: 60_000 }).then(r => r.data),
     incentive:     (month)         => api.get(`/targets/incentive${qs({ month })}`).then(r => r.data),
     saveIncentive: (month, config) => api.put('/targets/incentive', { month, config }).then(r => r.data),
     /* staff incentive config — SM / FM / Other Staff (Sale/Diamond/Antique/Kitty slabs) */
     staffIncentive:     (month, staffClass)         => api.get(`/targets/staff-incentive${qs({ month, staff_class: staffClass })}`).then(r => r.data),
     saveStaffIncentive: (month, staffClass, config) => api.put('/targets/staff-incentive', { month, staff_class: staffClass, config }).then(r => r.data),
+    /* scoring config (Phase 3) — RSO / SM / FM scorecard params + payout slabs */
+    scoring:     (month, staffClass)         => api.get(`/targets/scoring${qs({ month, staff_class: staffClass })}`).then(r => r.data),
+    saveScoring: (month, staffClass, config) => api.put('/targets/scoring', { month, staff_class: staffClass, config }).then(r => r.data),
     incentiveSpecialTemplate: () => api.get('/targets/incentive/special-template', { responseType: 'blob' }).then(r => r.data),
     incentiveSpecialImport:   (file) => {
         const fd = new FormData(); fd.append('file', file);

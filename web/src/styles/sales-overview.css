@@ -134,6 +134,16 @@
     gap: clamp(10px, 1.4vw, 16px);
 }
 
+/* R3-008: 2-up KPI grid on phones (canonical Home-dashboard pattern) so every
+   .sov-kpis strip stays dense and consistent; 1-up only on very narrow phones
+   (≤359) where two columns would crush the value. */
+@media (max-width: 767px) {
+    .sov-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 359px) {
+    .sov-kpis { grid-template-columns: 1fr; }
+}
+
 /* (SectionCard + Pager styles moved to components/shared/section-card.css —
    one shared component everywhere, per the uniformity mandate.) */
 
@@ -201,6 +211,14 @@
     letter-spacing: 0.10em;
     text-transform: uppercase;
     color: #8a93a8;
+}
+
+/* R3-013 / R3-020: on very narrow phones (≤374) the tightest grid columns can
+   clip single-word uppercase headers (e.g. SHOWROOM, REFERENCES). Drop to the
+   micro font token + tighter tracking so the full word fits — no abbreviation,
+   no layout change above 374px. Applies to every .sov-table header app-wide. */
+@media (max-width: 374px) {
+    .sov-tr--head { font-size: var(--fs-3xs); letter-spacing: 0.03em; }
 }
 
 /* TOTAL footer row — same visual contract as the stock pages' total row

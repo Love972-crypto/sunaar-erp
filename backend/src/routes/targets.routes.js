@@ -56,6 +56,10 @@ router.put ('/incentive', allowAdmin, ctrl.saveIncentive);
 /* staff incentive config — SM / FM / Other Staff (Sale/Diamond/Antique/Kitty slabs) */
 router.get ('/staff-incentive', allowView,  ctrl.getStaffIncentive);
 router.put ('/staff-incentive', allowAdmin, ctrl.saveStaffIncentive);
+
+/* scoring config (Phase 3) — RSO / SM / FM scorecard params + payout slabs */
+router.get ('/scoring', allowView,  ctrl.getScoring);
+router.put ('/scoring', allowAdmin, ctrl.saveScoring);
 router.get ('/incentive-payout',  allowView,  ctrl.getIncentivePayout);
 router.post('/incentive-finalize', allowAdmin, ctrl.finalizeIncentive);   // snapshot the month's payout
 router.get ('/incentive/special-template', allowSet,  ctrl.incentiveSpecialTemplate);

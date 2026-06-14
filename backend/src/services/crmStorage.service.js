@@ -483,6 +483,7 @@ export const syncRange = async (fromYMD, toYMD, source = 'cron') => {
         fromDate: toSqlDate(fromYMD),
         toDate:   toSqlDate(toYMD),
         autoStore: false,
+        allowPgFallback: false,
     });
     const rows = result.recordset || [];
     const sync = await storeReportRows(rows, source);

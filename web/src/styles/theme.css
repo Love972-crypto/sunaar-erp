@@ -129,6 +129,7 @@
 
     /* Fluid type scale — text itself is responsive (360px → 1440px).
        Use these instead of fixed px font sizes in all new/redesigned UI. */
+    --fs-3xs:  clamp(0.5625rem, 0.52rem + 0.18vw, 0.625rem);   /* 9 → 10 — micro labels: ≤374 grid headers (R3-013/020/023) */
     --fs-2xs:  clamp(0.625rem, 0.585rem + 0.18vw, 0.6875rem);  /* 10 → 11 */
     --fs-xs:   clamp(0.6875rem, 0.64rem + 0.21vw, 0.75rem);    /* 11 → 12 */
     --fs-sm:   clamp(0.75rem, 0.69rem + 0.26vw, 0.84375rem);   /* 12 → 13.5 */
