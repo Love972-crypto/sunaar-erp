@@ -16,22 +16,23 @@ router.use(requireAuth);
    Customer-level data is CEO-only — no admin / branch manager access. */
 const allowRead = requireRole('super_admin');
 
-/* Data Fill Rate is an AGGREGATE data-quality view (per-RSO / per-showroom
-   fill %, no individual customer PII) — managers need it to police their
-   own team's data entry, so it's broader + branch-scoped server-side. */
-const allowDataFill = requireRole('super_admin', 'admin', 'branch_manager', 'manager');
+/* Data Fill Rate — per-RSO / per-showroom fill %. Managers see their branch;
+   RSOs ('user') see ONLY their own (scoped server-side in crmDataFill). */
+const allowDataFill = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
 
-/* Celebrations (birthday/anniversary wishing) is an operational tool — CRM
-   staff call customers to wish them. Managers see their branch; RSOs see
-   only their own customers (scoped server-side in celebrations.service). */
-const allowCeleb = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
+/* Celebrations (birthday/anniversary wishing). RSOs ('user') may VIEW their own
+   customers + set call status / mark celebration / add a photo. Correcting a
+   wrong DOB/DOA and the data-issues analysis are a manager+ tool — RSO does
+   nothing else (owner 2026-06-13). Branch/own scope is in celebrations.service. */
+const allowCeleb       = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
+const allowCelebManage = requireRole('super_admin', 'admin', 'branch_manager', 'manager');
 
-router.get('/celebrations',                allowCeleb, celeb.list);
-router.get('/celebrations/issues',         allowCeleb, celeb.issues);
-router.patch('/celebrations',              allowCeleb, celeb.update);
-router.patch('/celebrations/correct-date', allowCeleb, celeb.correctDate);
-router.post('/celebrations/photo',         allowCeleb, photoUploader.single('photo'), celeb.uploadPhoto);
-router.get('/celebrations/photo/:id',      allowCeleb, celeb.getPhoto);
+router.get('/celebrations',                allowCeleb,       celeb.list);
+router.get('/celebrations/issues',         allowCelebManage, celeb.issues);
+router.patch('/celebrations',              allowCeleb,       celeb.update);
+router.patch('/celebrations/correct-date', allowCelebManage, celeb.correctDate);
+router.post('/celebrations/photo',         allowCeleb,       photoUploader.single('photo'), celeb.uploadPhoto);
+router.get('/celebrations/photo/:id',      allowCeleb,       celeb.getPhoto);
 
 router.get('/dashboard',                 allowRead, ctrl.getDashboard);
 router.get('/non-conversion',            allowRead, ctrl.getNonConversion);

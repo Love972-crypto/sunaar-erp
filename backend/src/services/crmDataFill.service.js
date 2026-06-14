@@ -37,6 +37,13 @@ const branchScope = (user, startIdx, col) => {
     if (!user || ['super_admin', 'admin'].includes(user.role)) {
         return { sql: '', params: [], nextIdx: startIdx };
     }
+    /* plain 'user' (RSO) → ONLY their own customers (own emp code), so the
+       fill % they see is their own — not the whole branch. */
+    if (user.role === 'user') {
+        const emp = parseInt(String(user.emp_code ?? '').replace(/\D/g, ''), 10);
+        if (!Number.isFinite(emp)) return { sql: 'AND 1=0', params: [], nextIdx: startIdx };
+        return { sql: `AND c.rso_emp_code = $${startIdx}`, params: [emp], nextIdx: startIdx + 1 };
+    }
     const ids = Array.isArray(user.branch_ids) ? user.branch_ids.map(Number).filter(Boolean) : [];
     if (!ids.length) return { sql: 'AND 1=0', params: [], nextIdx: startIdx };
     return { sql: `AND ${col} = ANY($${startIdx}::int[])`, params: [ids], nextIdx: startIdx + 1 };

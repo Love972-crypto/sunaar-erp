@@ -979,6 +979,24 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
             total: r2(total), heads,
         };
     });
+
+    /* Phase-3 SCORING (store-level) — attach each showroom's scorecard + apply
+       payout% to the staff incentive (scored final = base incentive × payout%). */
+    let scoreByBranch = new Map();
+    try { scoreByBranch = await computeStaffScoring({ month, staffClass, user }); }
+    catch (e) { console.warn('[staff-scoring] skipped:', e.message); }
+    for (const r of rows) {
+        r.base_incentive = r.total;
+        const sc = scoreByBranch.get(Number(r.branch_id));
+        if (sc && !sc.skipped) {
+            r.scoring = { total_score_pct: sc.total_score_pct, payout_pct: sc.payout_pct, params: sc.params };
+            r.payout_pct = sc.payout_pct;
+            r.total = r2(r.base_incentive * sc.payout_pct / 100);
+        } else if (sc && sc.skipped) {
+            r.scoring = { skipped: true };
+        }
+    }
+
     rows.sort((a, b) => b.total - a.total);
     return { month: normMonth(month).slice(0, 7), scheme: cfg.scheme || null, locked: cfg.locked, staff_class: staffClass, grandTotal: r2(rows.reduce((a, r) => a + r.total, 0)), rows, finalized: false };
 };
@@ -1324,6 +1342,84 @@ export const computeRsoScoring = async ({ month, user }) => {
         }
         const total_score_pct = round1(totalScore);
         out.set(rk, { skipped: false, params: rows, total_score_pct, payout_pct: payoutFor(total_score_pct) });
+    }
+    return out;
+};
+
+/** Phase-3 STAFF SCORING (store_manager / floor_manager) — store-level scorecard
+ *  per showroom (the whole showroom's performance). Section-2 targets that use
+ *  `per_rso_multiple` = (active RSO count in the showroom) × N ("Total RSO × 22").
+ *  Returns Map(branch_id → { params[], total_score_pct, payout_pct } | {skipped}). */
+export const computeStaffScoring = async ({ month, staffClass, user }) => {
+    if (staffClass !== 'store_manager' && staffClass !== 'floor_manager') return new Map();
+    await ensureScoring();
+    const cfg = await getScoringConfig({ month, staffClass });
+    const params = (cfg.params || []).filter((p) => p.is_active);
+    const slabs = [...(cfg.slabs || [])].sort((a, b) => (a.up_to_pct == null ? Infinity : Number(a.up_to_pct)) - (b.up_to_pct == null ? Infinity : Number(b.up_to_pct)));
+    const payoutFor = (s) => { for (const x of slabs) if (x.up_to_pct == null || s <= Number(x.up_to_pct)) return Number(x.payout_pct); return slabs.length ? Number(slabs[slabs.length - 1].payout_pct) : 100; };
+    const offSet = new Set((cfg.showroom_off || []).map(Number));
+    const manual = cfg.manual || {};
+    const pm = normMonth(month);
+    const su = user?.role === 'user' ? { role: 'super_admin' } : user;
+
+    const [collRows, storeActMap, storeTargets, kittyBranch, fillShow, refRows, gRows, celRows, rsoCntRows] = await Promise.all([
+        pool.query(`SELECT _branch_id bid, COALESCE(SUM(collection_value),0)::float total, COALESCE(SUM(COALESCE((raw_row->>'APPCOLLECTION')::numeric,0)),0)::float app
+                      FROM collections.daily_performance WHERE collection_date>=$1 AND collection_date<($1::date + INTERVAL '1 month') AND _branch_id IS NOT NULL GROUP BY _branch_id`, [pm]).then((r) => r.rows).catch(() => []),
+        storeAchievement({ month, user: su }),
+        getStoreTargets({ month, user: su }),
+        kittyAchievement({ month }).then((k) => k.byBranch),
+        crmDataFill.overview({ user: su, from: pm, to: monthEndStr(pm) }).then((d) => d.byShowroom || []).catch(() => []),
+        pool.query(`SELECT branch_id bid, COUNT(*)::int n FROM customer_reference.referrals WHERE ref_date>=$1 AND ref_date<($1::date + INTERVAL '1 month') GROUP BY branch_id`, [pm]).then((r) => r.rows).catch(() => []),
+        pool.query(`SELECT branch_id bid, COUNT(*)::int n FROM google_reviews.reviews WHERE review_ts>=$1 AND review_ts<($1::date + INTERVAL '1 month') GROUP BY branch_id`, [pm]).then((r) => r.rows).catch(() => []),
+        pool.query(`SELECT c.branch_id bid, COUNT(*)::int n FROM crm.celebrations ce JOIN crm.customers c ON c.branch_id=ce.branch_id AND c.cust_id=ce.cust_id WHERE ce.call_status='wished' AND ce.celebration_date>=$1 AND ce.celebration_date<($1::date + INTERVAL '1 month') GROUP BY c.branch_id`, [pm]).then((r) => r.rows).catch(() => []),
+        pool.query(`SELECT branch_id bid, COUNT(*)::int n FROM employees WHERE role='user' AND is_active=TRUE AND branch_id IS NOT NULL GROUP BY branch_id`).then((r) => r.rows).catch(() => []),
+    ]);
+    const collByBranch = new Map(collRows.map((r) => [Number(r.bid), r]));
+    const stTarget = new Map();
+    for (const t of storeTargets.rows) { const m = stTarget.get(t.branch_id) || {}; m[t.head_slug] = Number(t.resolved_value || 0); stTarget.set(t.branch_id, m); }
+    const fillByBranch = new Map((fillShow || []).map((r) => [Number(r.branch_id), Number(r.fill_pct) || 0]));
+    const refByBranch = new Map(refRows.map((r) => [Number(r.bid), Number(r.n) || 0]));
+    const gByBranch = new Map(gRows.map((r) => [Number(r.bid), Number(r.n) || 0]));
+    const celByBranch = new Map(celRows.map((r) => [Number(r.bid), Number(r.n) || 0]));
+    const rsoCntByBranch = new Map(rsoCntRows.map((r) => [Number(r.bid), Number(r.n) || 0]));
+
+    const branchIds = new Set([...stTarget.keys(), ...collByBranch.keys(), ...storeActMap.keys(), ...rsoCntByBranch.keys()].map(Number));
+    const out = new Map();
+    for (const bid of branchIds) {
+        if (!bid) continue;
+        if (offSet.has(bid)) { out.set(bid, { skipped: true, reason: 'showroom_off' }); continue; }
+        const sa = storeActMap.get(bid) || {};
+        const tg = stTarget.get(bid) || {};
+        const coll = collByBranch.get(bid) || { total: 0, app: 0 };
+        const rsoCount = rsoCntByBranch.get(bid) || 0;
+        const rows = [];
+        let totalScore = 0;
+        for (const p of params) {
+            const w = Number(p.weightage) || 0;
+            let actual = 0, base = null, ach = null;
+            if (Number(p.section) === 2) {
+                const target = p.target_method === 'per_rso_multiple' ? rsoCount * (Number(p.target_value) || 0) : (Number(p.target_value) || 0);
+                if (p.source_key === 'reference')        actual = refByBranch.get(bid) || 0;
+                else if (p.source_key === 'google_review') actual = gByBranch.get(bid) || 0;
+                else if (p.source_key === 'celebration')   actual = celByBranch.get(bid) || 0;
+                else                                       actual = manual[p.param_key]?.[bid] ?? 0;
+                ach = target > 0 ? (actual / target) * 100 : null;
+                rows.push({ param_key: p.param_key, label: p.label, section: 2, weightage: w, target, actual: r2(actual), ach_pct: ach == null ? null : round1(ach), score: round1(((ach || 0) / 100) * w), source: p.source });
+            } else {
+                const tpct = Number(p.target_value) || 0;
+                if (p.source_key === 'app_payment')      { base = Number(coll.total) || 0;       actual = Number(coll.app) || 0; }
+                else if (p.source_key === 'store_sale')  { base = Number(tg.sale) || 0;          actual = Number(sa.sale) || 0; }
+                else if (p.source_key === 'kitty_value') { base = Number(tg.kitty) || 0;         actual = Number(kittyBranch.get(bid)) || 0; }
+                else if (p.source_key === 'data_fill')   { base = 100;                           actual = fillByBranch.get(bid) || 0; }
+                else                                     { base = 100;                           actual = manual[p.param_key]?.[bid] ?? 0; }
+                const tv = base * tpct / 100;
+                ach = tv > 0 ? (actual / tv) * 100 : null;
+                rows.push({ param_key: p.param_key, label: p.label, section: 1, weightage: w, target_pct: tpct, base: r2(base), actual: r2(actual), ach_pct: ach == null ? null : round1(ach), score: round1(((ach || 0) / 100) * w), source: p.source });
+            }
+            totalScore += ((ach || 0) / 100) * w;
+        }
+        const total_score_pct = round1(totalScore);
+        out.set(bid, { skipped: false, params: rows, total_score_pct, payout_pct: payoutFor(total_score_pct) });
     }
     return out;
 };

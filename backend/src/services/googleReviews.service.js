@@ -41,6 +41,12 @@ const reviewScope = (user, startIdx) => {
     if (!user || ['super_admin', 'admin'].includes(role)) {
         return { sql: '', params: [], nextIdx: startIdx };
     }
+    /* plain 'user' (RSO) → only the reviews assigned to THEM (view-only). */
+    if (role === 'user') {
+        const emp = parseInt(String(user.emp_code ?? '').replace(/\D/g, ''), 10);
+        if (!Number.isFinite(emp)) return { sql: 'AND 1=0', params: [], nextIdx: startIdx };
+        return { sql: `AND r.rso_emp_code = $${startIdx}`, params: [emp], nextIdx: startIdx + 1 };
+    }
     const ids = Array.isArray(user.branch_ids) ? user.branch_ids.map(Number).filter(Boolean) : [];
     if (!ids.length) return { sql: 'AND 1=0', params: [], nextIdx: startIdx };
     return { sql: `AND r.branch_id = ANY($${startIdx}::int[])`, params: [ids], nextIdx: startIdx + 1 };

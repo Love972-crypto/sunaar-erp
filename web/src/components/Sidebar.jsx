@@ -151,9 +151,9 @@ const NAV = [
             { type: 'item', to: '/crm/celebrations',    label: 'Celebrations',      icon: IconCake,
               rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'] },
             { type: 'item', to: '/google-reviews',      label: 'Google Reviews',    icon: IconStar,
-              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager'] },
+              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'] },
             { type: 'item', to: '/crm/data-fill',       label: 'Data Fill Rate',    icon: IconCheckCircle,
-              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager'] },
+              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'] },
         ],
     },
     {

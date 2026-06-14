@@ -75,7 +75,10 @@ export default function Celebrations() {
         title: 'Celebrations',
         tag: 'Birthdays & anniversaries — call to wish, track, and celebrate.',
     });
-    useAuth(); // staff-only via the route; data scoped server-side
+    const { user } = useAuth(); // staff-only via the route; data scoped server-side
+    /* RSO ('user') may VIEW their own customers + set call status / mark celebration
+       / add photo. Correcting a wrong date + the Data Issues analysis = manager+. */
+    const canManage = ['super_admin', 'admin', 'branch_manager', 'manager'].includes(user?.role);
 
     const [sp, setSp] = useSearchParams();
     const [from, setFrom] = useState(sp.get('from') || todayYMD());
@@ -124,7 +127,7 @@ export default function Celebrations() {
     useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [from, to, qDeb, branchId, page]);
 
     const loadIssues = () => celebrationsApi.issues().then(setIssues).catch(() => {});
-    useEffect(() => { loadIssues(); }, []);
+    useEffect(() => { if (canManage) loadIssues(); }, [canManage]);
 
     const rows  = data?.rows || [];
     const total = Number(data?.total) || 0;
@@ -365,7 +368,8 @@ export default function Celebrations() {
                         label="Celebrated" value={fmtN(kpis.celebrated)} sub="marked / photo added" />
                 </div>
 
-                {/* ── Data issues (wrong / corrected dates) — showroom + RSO ── */}
+                {/* ── Data issues (wrong / corrected dates) — showroom + RSO; manager+ only ── */}
+                {canManage && (
                 <Section
                     id="celeb-issues"
                     title="Data Issues — wrong / corrected dates"
@@ -399,6 +403,7 @@ export default function Celebrations() {
                         </div>
                     )}
                 </Section>
+                )}
 
                 {/* ── Register ── */}
                 <Section
@@ -465,11 +470,13 @@ export default function Celebrations() {
                                                     {o.corrected && <span className="celeb-corr" title="Date corrected">•</span>}
                                                 </span>
                                             ))}
-                                            <button type="button" className="celeb-editbtn"
-                                                onClick={() => openEdit(row)}
-                                                title="Correct birthday / anniversary" aria-label="Correct date">
-                                                <IconEdit size={12} />
-                                            </button>
+                                            {canManage && (
+                                                <button type="button" className="celeb-editbtn"
+                                                    onClick={() => openEdit(row)}
+                                                    title="Correct birthday / anniversary" aria-label="Correct date">
+                                                    <IconEdit size={12} />
+                                                </button>
+                                            )}
                                         </span>
                                     </span>
                                 </span>

@@ -71,7 +71,7 @@ const SUPER_ADMIN_ONLY = ['super_admin'];
 const PRIV_ROLES   = ['super_admin', 'admin'];
 const TARGET_SET_ROLES = ['super_admin', 'admin'];   // BM/manager/user are view-only
 const REFERENCE_VIEW_ROLES = CORE_STAFF_ROLES; // all staff — data is row-scoped server-side (RSO=own, mgr=branch, admin=all)
-const REVIEW_VIEW_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager']; // showroom-mgmt view; branch-scoped server-side (not plain 'user')
+const REVIEW_VIEW_ROLES = CORE_STAFF_ROLES; // Google Reviews + Data Fill: RSO ('user') sees only their own (scoped server-side); managers their branch; RSO is view-only on reviews
 const CELEBRATION_VIEW_ROLES = CORE_STAFF_ROLES; // all staff — RSO sees own customers, mgr own branch, admin all (scoped server-side)
 const VENDOR_MANAGE_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];          // not branch_manager / manager
 const VENDOR_ORDER_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];           // not branch_manager / manager
