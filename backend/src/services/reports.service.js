@@ -21,10 +21,7 @@ let stockCache = null;        // { fetchedAt, result }
 /* Upstream has flipped this object between the normal name and a dotted
    "SP._..." name. Keep both so reports survive a DBA recreate/rename. */
 const NEW_CUSTOMER_CREATE_DATEWISE_PROCS = [
-    'SP_DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO',
-    'dbo.SP_DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO',
-    'dbo.[SP._DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO]',
-    '[dbo].[SP._DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO]',
+    '[dbo].[SP_DATANEWCUSTOMERCREATEDATEWISE_ALLBRANCHINHO]' 
 ];
 
 /** Convert YYYY-MM-DD (HTML date input) → DD/MM/YYYY (SQL Server dmy). */

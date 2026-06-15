@@ -4,7 +4,7 @@ const FROM='2026-06-01', TO='2026-06-13';
 const who = await pool.query(`SELECT DISTINCT rso_emp_code, rso_name FROM crm.customers WHERE rso_name ILIKE '%aarzoo%' OR rso_emp_code=153`);
 console.log('Aarzoo identity:', who.rows);
 const emp = 153;
-const dummy = `regexp_replace(COALESCE(mobile,''),'\D','','g') ~ '^(\d)\1{9}$'`;
+const dummy = `regexp_replace(COALESCE(mobile,''),'\D','','g') ~ '^(\d){9}$'`;
 const rows = await pool.query(`
   SELECT cust_id, to_char(created_date,'DD-Mon-YY') cd, mobile, email, address,
          to_char(birthday,'DD-Mon-YY') dob, to_char(anniversary,'DD-Mon-YY') doa, marital_status,
