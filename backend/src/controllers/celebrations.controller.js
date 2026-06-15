@@ -33,6 +33,18 @@ export const issues = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
+// ─── GET /api/crm/celebrations/report?from&to&branchId  — celebrations done ──
+export const report = async (req, res) => {
+    try {
+        res.json(await celeb.report({
+            user:     req.user,
+            from:     req.query.from,
+            to:       req.query.to,
+            branchId: req.query.branchId ? Number(req.query.branchId) : null,
+        }));
+    } catch (err) { fail(res, err); }
+};
+
 // ─── PATCH /api/crm/celebrations  { branchId, custId, celebrationDate, call_status, celebrated, notes }
 export const update = async (req, res) => {
     try {

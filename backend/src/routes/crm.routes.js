@@ -29,6 +29,7 @@ const allowCelebManage = requireRole('super_admin', 'admin', 'branch_manager', '
 
 router.get('/celebrations',                allowCeleb,       celeb.list);
 router.get('/celebrations/issues',         allowCelebManage, celeb.issues);
+router.get('/celebrations/report',         allowCeleb,       celeb.report);
 router.patch('/celebrations',              allowCeleb,       celeb.update);
 router.patch('/celebrations/correct-date', allowCelebManage, celeb.correctDate);
 router.post('/celebrations/photo',         allowCeleb,       photoUploader.single('photo'), celeb.uploadPhoto);

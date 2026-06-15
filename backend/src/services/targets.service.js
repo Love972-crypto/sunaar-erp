@@ -1296,7 +1296,7 @@ export const computeRsoScoring = async ({ month, user }) => {
         crmDataFill.overview({ user: su, from: pm, to: monthEndStr(pm) }).then((d) => d.byRso || []).catch(() => []),
         pool.query(`SELECT rso_emp_code AS emp, COUNT(*)::int n FROM customer_reference.referrals WHERE ref_date>=$1 AND ref_date<($1::date + INTERVAL '1 month') GROUP BY rso_emp_code`, [pm]).then((r) => r.rows).catch(() => []),
         pool.query(`SELECT rso_emp_code AS emp, COUNT(*)::int n FROM google_reviews.reviews WHERE review_ts>=$1 AND review_ts<($1::date + INTERVAL '1 month') AND rso_emp_code IS NOT NULL GROUP BY rso_emp_code`, [pm]).then((r) => r.rows).catch(() => []),
-        pool.query(`SELECT c.rso_emp_code AS emp, COUNT(*)::int n FROM crm.celebrations ce JOIN crm.customers c ON c.branch_id=ce.branch_id AND c.cust_id=ce.cust_id WHERE ce.call_status='wished' AND ce.celebration_date>=$1 AND ce.celebration_date<($1::date + INTERVAL '1 month') GROUP BY c.rso_emp_code`, [pm]).then((r) => r.rows).catch(() => []),
+        pool.query(`SELECT c.rso_emp_code AS emp, COUNT(*)::int n FROM crm.celebrations ce JOIN crm.customers c ON c.branch_id=ce.branch_id AND c.cust_id=ce.cust_id WHERE ce.celebrated=TRUE AND ce.photo_data IS NOT NULL AND ce.celebration_date>=$1 AND ce.celebration_date<($1::date + INTERVAL '1 month') GROUP BY c.rso_emp_code`, [pm]).then((r) => r.rows).catch(() => []),
     ]);
 
     const appByKey = new Map(appRows.map((r) => [r.rso_key, Number(r.app) || 0]));
@@ -1376,7 +1376,7 @@ export const computeStaffScoring = async ({ month, staffClass, user }) => {
         crmDataFill.overview({ user: su, from: pm, to: monthEndStr(pm) }).then((d) => d.byShowroom || []).catch(() => []),
         pool.query(`SELECT branch_id bid, COUNT(*)::int n FROM customer_reference.referrals WHERE ref_date>=$1 AND ref_date<($1::date + INTERVAL '1 month') GROUP BY branch_id`, [pm]).then((r) => r.rows).catch(() => []),
         pool.query(`SELECT branch_id bid, COUNT(*)::int n FROM google_reviews.reviews WHERE review_ts>=$1 AND review_ts<($1::date + INTERVAL '1 month') GROUP BY branch_id`, [pm]).then((r) => r.rows).catch(() => []),
-        pool.query(`SELECT c.branch_id bid, COUNT(*)::int n FROM crm.celebrations ce JOIN crm.customers c ON c.branch_id=ce.branch_id AND c.cust_id=ce.cust_id WHERE ce.call_status='wished' AND ce.celebration_date>=$1 AND ce.celebration_date<($1::date + INTERVAL '1 month') GROUP BY c.branch_id`, [pm]).then((r) => r.rows).catch(() => []),
+        pool.query(`SELECT c.branch_id bid, COUNT(*)::int n FROM crm.celebrations ce JOIN crm.customers c ON c.branch_id=ce.branch_id AND c.cust_id=ce.cust_id WHERE ce.celebrated=TRUE AND ce.photo_data IS NOT NULL AND ce.celebration_date>=$1 AND ce.celebration_date<($1::date + INTERVAL '1 month') GROUP BY c.branch_id`, [pm]).then((r) => r.rows).catch(() => []),
         pool.query(`SELECT branch_id bid, COUNT(*)::int n FROM employees WHERE role='user' AND is_active=TRUE AND branch_id IS NOT NULL GROUP BY branch_id`).then((r) => r.rows).catch(() => []),
     ]);
     const collByBranch = new Map(collRows.map((r) => [Number(r.bid), r]));

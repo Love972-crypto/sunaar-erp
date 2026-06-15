@@ -118,7 +118,7 @@ export const list = async ({ user, from, to, branchId, q, page = 1, perPage = 50
         ${baseCte}
         SELECT count(*)::int                                                                AS total,
                count(*) FILTER (WHERE COALESCE(ce.call_status,'pending') = 'wished')::int   AS wished,
-               count(*) FILTER (WHERE COALESCE(ce.celebrated, false))::int                  AS celebrated,
+               count(*) FILTER (WHERE COALESCE(ce.celebrated, false) AND ce.photo_data IS NOT NULL)::int AS celebrated,
                count(*) FILTER (WHERE COALESCE(ce.call_status,'pending') = 'pending')::int  AS pending
           FROM grp g
           LEFT JOIN crm.celebrations ce
@@ -213,6 +213,42 @@ export const issues = async ({ user } = {}) => {
     return { totals, byShowroom, byRso, rows };
 };
 
+/* ─── REPORT — celebrations DONE (celebrated + photo) by showroom + RSO ───
+   Same definition the RSO/SM/FM scoring uses: a celebration COUNTS only when
+   it's marked celebrated AND has a photo. Window = [from, to]; scope-aware
+   (admin all / manager branch / RSO own). */
+export const report = async ({ user, from, to, branchId } = {}) => {
+    const lo = safeYmd(from);
+    if (!lo) { const e = new Error('from date required (YYYY-MM-DD).'); e.status = 400; throw e; }
+    const t  = safeYmd(to, lo);
+    const hi = t && t >= lo ? t : lo;
+
+    const params = [lo, hi];                 // $1 from, $2 to
+    let idx = 3;
+    const scope = scopeFor(user, idx); idx = scope.nextIdx; params.push(...scope.params);
+    let branchSql = '';
+    if (branchId) { branchSql = `AND c.branch_id = $${idx}`; params.push(Number(branchId)); idx += 1; }
+
+    const cte = `
+        WITH done AS (
+            SELECT c.branch_id, c.cust_id, c.rso_emp_code, c.rso_name, b.code AS showroom_code
+              FROM crm.celebrations ce
+              JOIN crm.customers   c ON c.branch_id = ce.branch_id AND c.cust_id = ce.cust_id
+              JOIN core.branches   b ON b.id = c.branch_id
+             WHERE ce.celebrated = TRUE AND ce.photo_data IS NOT NULL
+               AND ce.celebration_date BETWEEN $1::date AND $2::date
+               ${scope.sql} ${branchSql}
+        )`;
+    const total = (await pool.query(`${cte} SELECT count(*)::int AS n FROM done`, params)).rows[0]?.n || 0;
+    const byShowroom = (await pool.query(`${cte}
+        SELECT showroom_code, branch_id, count(*)::int AS total
+          FROM done GROUP BY showroom_code, branch_id ORDER BY total DESC`, params)).rows;
+    const byRso = (await pool.query(`${cte}
+        SELECT rso_emp_code, MAX(rso_name) AS rso_name, count(*)::int AS total
+          FROM done GROUP BY rso_emp_code ORDER BY total DESC`, params)).rows;
+    return { total, byShowroom, byRso, from: lo, to: hi };
+};
+
 /* ─── UPDATE call-status / celebrated / notes (per celebration day) ─────── */
 export const update = async ({ user, branchId, custId, celebrationDate, call_status, celebrated, notes } = {}) => {
     const cd = safeYmd(celebrationDate);
@@ -226,6 +262,22 @@ export const update = async ({ user, branchId, custId, celebrationDate, call_sta
     const status = call_status || 'pending';
     const celeb  = celebrated === true || celebrated === 'true';
     const note   = notes != null ? String(notes).slice(0, 2000) : null;
+
+    /* Photo is MANDATORY to mark a celebration as celebrated — a celebration
+       only "counts" (KPIs + RSO/SM/FM scoring) when there's photo proof. The
+       photo upload (savePhoto) sets celebrated=TRUE itself, so by the time this
+       runs after an upload the photo exists; this guard blocks ticking the
+       "celebrated" checkbox without any photo on file. */
+    if (celeb) {
+        const { rows: ph } = await pool.query(
+            `SELECT (photo_data IS NOT NULL) AS has_photo FROM crm.celebrations
+              WHERE branch_id = $1 AND cust_id = $2 AND celebration_date = $3 LIMIT 1`,
+            [bId, String(custId), cd]);
+        if (!ph[0]?.has_photo) {
+            const e = new Error('A celebration photo is required to mark as celebrated.');
+            e.status = 400; throw e;
+        }
+    }
 
     const { rows } = await pool.query(`
         INSERT INTO crm.celebrations

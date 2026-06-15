@@ -20,6 +20,10 @@ export const celebrationsApi = {
     issues: () =>
         api.get('/crm/celebrations/issues', { timeout: 60_000 }).then((r) => r.data),
 
+    /* Celebrations DONE (celebrated + photo) by showroom + RSO, for a window. */
+    report: ({ from, to, branchId } = {}) =>
+        api.get(`/crm/celebrations/report${buildQS({ from, to, branchId })}`, { timeout: 60_000 }).then((r) => r.data),
+
     /* { branchId, custId, celebrationDate, call_status, celebrated, notes } */
     update: (payload) =>
         api.patch('/crm/celebrations', payload, { timeout: 30_000 }).then((r) => r.data),

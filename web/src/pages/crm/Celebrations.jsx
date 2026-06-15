@@ -93,6 +93,7 @@ export default function Celebrations() {
     const [err, setErr] = useState(null);
     const [seenShops, setSeenShops] = useState({});
     const [issues, setIssues] = useState(null);   // wrong/corrected-date analysis (all-time)
+    const [rep, setRep] = useState(null);         // celebrations-done report (showroom + RSO, windowed)
 
     useEffect(() => { const id = setTimeout(() => setQDeb(q.trim()), 300); return () => clearTimeout(id); }, [q]);
     useEffect(() => { setPage(1); }, [from, to, qDeb, branchId]);
@@ -128,6 +129,9 @@ export default function Celebrations() {
 
     const loadIssues = () => celebrationsApi.issues().then(setIssues).catch(() => {});
     useEffect(() => { if (canManage) loadIssues(); }, [canManage]);
+
+    const loadReport = () => celebrationsApi.report({ from, to, branchId }).then(setRep).catch(() => {});
+    useEffect(() => { loadReport(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [from, to, branchId]);
 
     const rows  = data?.rows || [];
     const total = Number(data?.total) || 0;
@@ -165,6 +169,26 @@ export default function Celebrations() {
             meta: `${r.flagged} flagged · ${r.corrected} fixed`,
         }));
     }, [issues]);
+
+    /* ── Celebrations DONE report (celebrated + photo) — showroom + RSO ── */
+    const repShopBars = useMemo(() => {
+        const list = rep?.byShowroom || [];
+        const sum = list.reduce((a, s) => a + (s.total || 0), 0);
+        return list.map((s) => ({
+            key: s.branch_id, label: s.showroom_code, value: fmtN(s.total),
+            pct: safePct(s.total, sum), tone: TONES.violet,
+            title: `${s.showroom_code}: ${s.total} celebrations`,
+        }));
+    }, [rep]);
+    const repRsoBars = useMemo(() => {
+        const list = rep?.byRso || [];
+        const sum = list.reduce((a, r) => a + (r.total || 0), 0);
+        return list.map((r) => ({
+            key: r.rso_emp_code || 'none',
+            label: r.rso_name ? `${r.rso_name}${r.rso_emp_code ? ` (${r.rso_emp_code})` : ''}` : 'Unassigned',
+            value: fmtN(r.total), pct: safePct(r.total, sum), tone: TONES.emerald,
+        }));
+    }, [rep]);
 
     const exportIssues = () => {
         if (!issues?.rows?.length) return;
@@ -275,6 +299,14 @@ export default function Celebrations() {
     };
     const saveCeleb = async () => {
         if (!celebRow) return;
+        /* Photo is mandatory to mark as celebrated — it's what the KPIs +
+           RSO/SM/FM scoring count. Block the checkbox-without-photo case up
+           front (the backend enforces it too). */
+        const wantCelebrated = celChecked || !!file;
+        if (wantCelebrated && !file && !celebRow.has_photo) {
+            toast.error('A celebration photo is required to mark as celebrated.');
+            return;
+        }
         setSaving(true);
         try {
             if (file) {
@@ -292,6 +324,7 @@ export default function Celebrations() {
             toast.success('Saved.');
             closeCeleb();
             load();
+            loadReport();
         } catch (e) { toast.error(getApiErrorMessage(e, 'Could not save.')); }
         finally { setSaving(false); }
     };
@@ -365,8 +398,37 @@ export default function Celebrations() {
                     <CrmKpiCard accent="emerald" icon={<IconCheck size={16} />}
                         label="Wished" value={fmtN(kpis.wished)} sub={`${safePct(kpis.wished, kpis.total)}% done`} />
                     <CrmKpiCard accent="violet" icon={<IconCheckCircle size={16} />}
-                        label="Celebrated" value={fmtN(kpis.celebrated)} sub="marked / photo added" />
+                        label="Celebrated" value={fmtN(kpis.celebrated)} sub="with photo proof" />
                 </div>
+
+                {/* ── Celebrations DONE report — showroom + RSO (celebrated + photo) ── */}
+                <Section
+                    id="celeb-report"
+                    title="Celebrations Done — showroom & RSO"
+                    sub={rep ? `${fmtN(rep.total)} celebrated with photo · ${from} → ${to}` : 'loading…'}
+                    defaultOpen
+                >
+                    {!rep ? (
+                        <BrandLoader label="Loading…" />
+                    ) : rep.total === 0 ? (
+                        <CrmEmptyState>
+                            No celebrations with a photo in this window yet. Open <strong>Celebrate</strong> on a
+                            row, tick <strong>Mark as celebrated</strong> and upload a photo — it counts here and
+                            in RSO / SM / FM scoring.
+                        </CrmEmptyState>
+                    ) : (
+                        <div className="celeb-issues">
+                            <div className="celeb-issues__block">
+                                <h4>Showroom-wise</h4>
+                                <CrmBars rows={repShopBars} />
+                            </div>
+                            <div className="celeb-issues__block">
+                                <h4>RSO-wise</h4>
+                                <CrmBars rows={repRsoBars} />
+                            </div>
+                        </div>
+                    )}
+                </Section>
 
                 {/* ── Data issues (wrong / corrected dates) — showroom + RSO; manager+ only ── */}
                 {canManage && (
@@ -578,6 +640,10 @@ export default function Celebrations() {
                                    style={{ display: 'none' }}
                                    onChange={(e) => { onPick(e.target.files?.[0]); e.target.value = ''; }} />
                         </div>
+
+                        {celChecked && !file && !celebRow.has_photo && (
+                            <p className="celeb-orig">A celebration photo is <strong>required</strong> to mark as celebrated.</p>
+                        )}
 
                         <label className="celeb-field">
                             <span className="celeb-field__lbl">Notes (optional)</span>
