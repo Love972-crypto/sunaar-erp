@@ -299,11 +299,10 @@ export default function Celebrations() {
     };
     const saveCeleb = async () => {
         if (!celebRow) return;
-        /* Photo is mandatory to mark as celebrated — it's what the KPIs +
-           RSO/SM/FM scoring count. Block the checkbox-without-photo case up
-           front (the backend enforces it too). */
-        const wantCelebrated = celChecked || !!file;
-        if (wantCelebrated && !file && !celebRow.has_photo) {
+        /* Counts ONLY when BOTH are true: "Mark as celebrated" ticked AND a
+           photo on file. The checkbox is the authoritative signal — a photo
+           alone (box unticked) does NOT count. Ticking requires a photo. */
+        if (celChecked && !file && !celebRow.has_photo) {
             toast.error('A celebration photo is required to mark as celebrated.');
             return;
         }
@@ -318,7 +317,7 @@ export default function Celebrations() {
             await celebrationsApi.update({
                 branchId: celebRow.branch_id, custId: celebRow.customer_id, celebrationDate: celebRow.celebration_date,
                 call_status: celebRow.call_status || 'pending',
-                celebrated: celChecked || !!file,
+                celebrated: celChecked,
                 notes: notes.trim() || null,
             });
             toast.success('Saved.');
