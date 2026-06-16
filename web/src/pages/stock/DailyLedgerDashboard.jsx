@@ -16,6 +16,8 @@ import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { motion } from 'framer-motion';
 
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+
 import { IconDownload, IconRefresh, IconBox, IconTruck, IconTrendUp, IconLayers, IconReports } from '../../components/ui/Icons.jsx';
 import {
     AppButton,
@@ -79,15 +81,6 @@ export const DailyLedgerDashboard = () => {
         [],
     );
 
-    const [data, setData]       = useState(null);
-    const [busy, setBusy]       = useState(false);
-    const [error, setError]     = useState('');
-    /* `pipelineMissing` separates the "endpoint not built yet" 404 case
-       from a generic load failure — when true we render the friendlier
-       "first ledger appears after 00:35 IST cron" message instead of
-       the standard retry empty-state. */
-    const [pipelineMissing, setPipelineMissing] = useState(false);
-
     /* Branch list search (client-side, presentation only). */
     const [rowQ, setRowQ] = useState('');
 
@@ -105,42 +98,40 @@ export const DailyLedgerDashboard = () => {
        day's row list means old keys are no longer meaningful. */
     useEffect(() => { setOpenBranches({}); }, [date]);
 
-    /* ─── Loader ─────────────────────────────────────────────────────── */
-    const load = useCallback(async (forDate) => {
-        setBusy(true);
-        setError('');
-        setPipelineMissing(false);
-        try {
+    /* ─── Loader (React Query) ───────────────────────────────────────────
+       Key carries date + both filters — every param that shapes the
+       response — so each variant caches on its own and a revisit within the
+       cache window paints instantly with no loader.
+
+       A 404 means "pipeline not built / no run yet"; we surface that via a
+       sentinel ({ __pipelineMissing }) instead of throwing, so the friendly
+       cron-timing empty-state shows rather than the generic retry one. Any
+       other non-OK status throws → `error`. */
+    const ledgerQ = useApiQuery(
+        ['stock', 'daily-ledger', { date, branchId: branchFilter, mainCategory: mainCatFilter }],
+        async () => {
             const token   = localStorage.getItem('sunaar.token');
             const baseURL = import.meta.env.VITE_API_BASE_URL || '/api';
-            const params  = new URLSearchParams({ date: forDate });
+            const params  = new URLSearchParams({ date });
             if (branchFilter  !== 'all') params.set('branchId',      branchFilter);
             if (mainCatFilter !== 'all') params.set('mainCategory',  mainCatFilter);
 
             const res = await fetch(`${baseURL}/stock/daily-ledger?${params}`, {
                 headers: token ? { Authorization: `Bearer ${token}` } : {},
             });
+            if (res.status === 404) return { __pipelineMissing: true };
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.json();
+        },
+        { placeholderData: (prev) => prev },
+    );
+    const pipelineMissing = !!ledgerQ.data?.__pipelineMissing;
+    const data  = pipelineMissing ? null : ledgerQ.data;
+    const busy  = ledgerQ.isFetching;
+    const error = ledgerQ.error || '';
+    const load  = () => ledgerQ.refetch();
 
-            if (res.status === 404) {
-                setData(null);
-                setPipelineMissing(true);
-                return;
-            }
-            if (!res.ok) {
-                throw new Error(`HTTP ${res.status}`);
-            }
-            const json = await res.json();
-            setData(json);
-        } catch (err) {
-            const message = err?.message || 'Could not load ledger.';
-            setError(message);
-            toast.error(message);
-        } finally {
-            setBusy(false);
-        }
-    }, [branchFilter, mainCatFilter]);
-
-    useEffect(() => { load(date); }, [date, load]);
+    useEffect(() => { if (ledgerQ.error) toast.error(ledgerQ.error); }, [ledgerQ.error]);
 
     /* Export — calls the export endpoint and triggers a browser download. */
     const handleExport = useCallback(async () => {

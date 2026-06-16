@@ -11,6 +11,7 @@ import toast from 'react-hot-toast';
 import { AnimatePresence, motion } from 'framer-motion';
 
 import { salesApi } from '../../api/sales.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
     IconArrowL, IconRefresh, IconDownload,
     IconCircle, IconReports, IconFile, IconGrid, IconClock, IconHome,
@@ -31,7 +32,6 @@ import {
     DAILY_LIST_VARIANTS,
 } from '../../components/sales/SalesCadenceParts.jsx';
 import { AsyncContentRegion, CardGridSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
-import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
@@ -105,8 +105,6 @@ export const SalesBranchDetail = () => {
         // eslint-disable-next-line
     }, [from, to]);
 
-    const [data, setData] = useState(null);
-    const [busy, setBusy] = useState(false);
     const [openMonths, setOpenMonths] = useState({});
     const [openRsos, setOpenRsos] = useState({});
     const [showMonthBreakdown, setShowMonthBreakdown] = useState(false);
@@ -118,19 +116,19 @@ export const SalesBranchDetail = () => {
         tag: 'Showroom-level sales pulse, category mix, RSO ranking and product contribution.',
     });
 
-    const load = async () => {
-        setBusy(true);
-        try {
-            const d = await salesApi.branchDetail(decodeURIComponent(code), { from, to });
-            setData(d);
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load branch profile.'));
-        } finally { setBusy(false); }
-    };
-    /* New branch param = fresh page: null the data so the Brand loader
-       shows instead of the previous branch's stale numbers. */
-    useEffect(() => { setData(null); }, [code]);
-    useEffect(() => { load(); /* eslint-disable-line */ }, [code, from, to]);
+    /* Showroom profile — keyed by route param + range, so a new branch or
+       a new range refetches automatically (React Query nulls→loads the
+       gate on key change; no manual setData(null) needed). Cached 60s. */
+    const branchQuery = useApiQuery(
+        ['sales', 'branch-detail', { code: decodeURIComponent(code || ''), from, to }],
+        () => salesApi.branchDetail(decodeURIComponent(code), { from, to }),
+    );
+    const data = branchQuery.data;
+    const busy = branchQuery.isFetching;
+    const load = branchQuery.refetch;
+
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (branchQuery.error) toast.error(branchQuery.error); }, [branchQuery.error]);
 
     const applyPreset = (p) => { const r = p.range(); setFrom(r.from); setTo(r.to); };
 

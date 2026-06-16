@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { targetsApi } from '../../api/targets.js';
+import { queryClient } from '../../api/queryClient.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { PageContainer, AppButton, SectionCard, BrandLoader } from '../../components/shared/index.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -45,24 +47,42 @@ export default function SetStaffIncentive() {
     });
 
     const [cfg, setCfg]       = useState(null);
-    const [scheme, setScheme] = useState(null);
-    const [source, setSource] = useState('default');
-    const [loading, setLoading] = useState(true);
+    const [seededFrom, setSeededFrom] = useState(null);
     const [saving, setSaving]   = useState(false);
     const [editing, setEditing] = useState(false);
+
+    /* Config per (month, staff class). Drives the editable slab form below. */
+    const cfgQ = useApiQuery(
+        ['targets', 'staff-incentive', { month, staff_class: staffClass }],
+        () => targetsApi.staffIncentive(month, staffClass),
+    );
+    const loading = cfgQ.loading;
+    const scheme  = cfgQ.data?.scheme || null;
+    const source  = cfgQ.data?.source || 'default';
     const isLocked = scheme?.status === 'locked';
 
-    const load = useCallback(async () => {
-        setLoading(true); setEditing(false);
-        try {
-            const d = await targetsApi.staffIncentive(month, staffClass);
-            setScheme(d.scheme || null);
-            setSource(d.source || 'saved');
-            setCfg({ slabs: HEADS.reduce((acc, h) => { acc[h.slug] = (d.slabs?.[h.slug] || []).map((r) => ({ ...r })); return acc; }, {}) });
-        } catch (e) { toast.error(getApiErrorMessage(e, 'Could not load staff incentive config.')); }
-        finally { setLoading(false); }
-    }, [month, staffClass]);
-    useEffect(() => { load(); }, [load]);
+    useEffect(() => { if (cfgQ.error) toast.error(cfgQ.error); }, [cfgQ.error]);
+
+    /* Build the editable slabs from a fetched config response. */
+    const seedCfg = (d) => ({ slabs: HEADS.reduce((acc, h) => { acc[h.slug] = (d.slabs?.[h.slug] || []).map((r) => ({ ...r })); return acc; }, {}) });
+
+    /* Seed during render whenever fresh config arrives (first load — incl. a
+       cached revisit, so no loader frame — or a save/lock refetch). Lands back
+       in read-only, exactly as the old load() did. */
+    if (cfgQ.data && cfgQ.data !== seededFrom) {
+        setSeededFrom(cfgQ.data);
+        setCfg(seedCfg(cfgQ.data));
+        setEditing(false);
+    }
+
+    /* Cancel an edit → drop unsaved changes by re-seeding from current config. */
+    const cancelEdit = () => { setEditing(false); if (cfgQ.data) setCfg(seedCfg(cfgQ.data)); };
+
+    /* Post-mutation refresh: re-pull this config + the staff payout it feeds. */
+    const invalidate = () => {
+        queryClient.invalidateQueries({ queryKey: ['targets', 'staff-incentive', { month, staff_class: staffClass }] });
+        queryClient.invalidateQueries({ queryKey: ['targets', 'incentive-payout'] });
+    };
 
     const upd     = (fn) => setCfg((c) => { const n = structuredClone(c); fn(n); return n; });
     const setSlab = (h, i, patch) => upd((n) => { n.slabs[h][i] = { ...n.slabs[h][i], ...patch }; });
@@ -74,7 +94,7 @@ export default function SetStaffIncentive() {
         try {
             await targetsApi.saveStaffIncentive(month, staffClass, cfg);
             toast.success('Staff incentive saved');
-            await load();
+            invalidate();
         } catch (e) { toast.error(getApiErrorMessage(e, 'Could not save staff incentive.')); }
         finally { setSaving(false); }
     };
@@ -82,7 +102,8 @@ export default function SetStaffIncentive() {
         try {
             if (isLocked) { await targetsApi.unlock(month); toast.success('Unlocked'); }
             else          { await targetsApi.lock(month);   toast.success('Locked'); }
-            await load();
+            invalidate();
+            queryClient.invalidateQueries({ queryKey: ['targets', 'dashboard'] });
         } catch (e) { toast.error(getApiErrorMessage(e)); }
     };
 
@@ -104,7 +125,7 @@ export default function SetStaffIncentive() {
                 {isAdmin && !editing && <AppButton variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>}
                 {isAdmin && editing && (
                     <>
-                        <AppButton variant="ghost" size="sm" onClick={load}>Cancel</AppButton>
+                        <AppButton variant="ghost" size="sm" onClick={cancelEdit}>Cancel</AppButton>
                         <AppButton variant="primary" size="sm" loading={saving} onClick={onSave}>Save {activeLabel}</AppButton>
                     </>
                 )}

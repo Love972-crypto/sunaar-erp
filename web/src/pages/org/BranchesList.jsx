@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { orgApi } from '../../api/org.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { queryClient } from '../../api/queryClient.js';
 import { FormDrawer }       from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog }    from '../../components/ui/ConfirmDialog.jsx';
 import { BulkUploadDialog } from '../../components/ui/BulkUploadDialog.jsx';
@@ -556,10 +558,6 @@ export const BranchesList = () => {
         tag: 'Add, edit, search and bulk-upload your showrooms.',
     });
 
-    const [data, setData]       = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } });
-    /* busy starts TRUE: the load effect fires on mount, and a false first
-       paint flashes the empty state before the Brand loader appears. */
-    const [busy, setBusy]       = useState(true);
     const [q, setQ]             = useState('');
     const [page, setPage]       = useState(1);
     const [perPage, setPerPage] = useState(PER_PAGE);
@@ -600,22 +598,21 @@ export const BranchesList = () => {
         return next;
     });
 
-    const load = async () => {
-        setBusy(true);
-        try {
-            const res = await orgApi.branchesList({
-                q, page, perPage,
-                code:     fCode,
-                location: fLoc,
-                state:    fState,
-            });
-            setData(res);
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load branches.'));
-        } finally { setBusy(false); }
-    };
+    const listQ = useApiQuery(
+        ['org', 'branches', { q, page, perPage, fCode, fLoc, fState }],
+        () => orgApi.branchesList({
+            q, page, perPage,
+            code:     fCode,
+            location: fLoc,
+            state:    fState,
+        }),
+        { placeholderData: (prev) => prev },   // keep current page visible while the next loads
+    );
+    const data = listQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } };
+    const busy = listQ.isFetching;
 
-    useEffect(() => { load(); /* eslint-disable-line */ }, [page, perPage, q, fCode, fLoc, fState]);
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
 
     // Pull facet values for the 3 filter dropdowns (refreshed when data changes)
     const refreshFacets = () => orgApi.branchesFacets().then(setFacets).catch(() => {});
@@ -665,7 +662,7 @@ export const BranchesList = () => {
                 toast.success('Branch added.');
             }
             setDrawer({ open: false, editing: null });
-            load(); refreshFacets();
+            queryClient.invalidateQueries({ queryKey: ['org', 'branches'] }); refreshFacets();
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Save failed.'));
         } finally { setSaving(false); }
@@ -680,7 +677,7 @@ export const BranchesList = () => {
             await orgApi.branchDelete(confirm.row.id);
             toast.success('Branch deleted.');
             setConfirm({ open: false, row: null });
-            load(); refreshFacets();
+            queryClient.invalidateQueries({ queryKey: ['org', 'branches'] }); refreshFacets();
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Delete failed.'));
         } finally { setDelBusy(false); }
@@ -705,7 +702,7 @@ export const BranchesList = () => {
                 is_active: nextActive,
             });
             toast.success(`${row.code} ${nextActive ? 'activated' : 'deactivated'}.`);
-            load(); refreshFacets();
+            queryClient.invalidateQueries({ queryKey: ['org', 'branches'] }); refreshFacets();
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not update branch status.'));
         } finally { setTglBusyId(null); }
@@ -717,7 +714,7 @@ export const BranchesList = () => {
             toast.success(`Inserted ${result.inserted}, Updated ${result.updated}${result.errors?.length ? ', Errors ' + result.errors.length : ''}`);
             if (result.errors?.length) console.warn('Bulk errors:', result.errors);
             setBulkOpen(false);
-            load(); refreshFacets();
+            queryClient.invalidateQueries({ queryKey: ['org', 'branches'] }); refreshFacets();
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Upload failed.'));
         }

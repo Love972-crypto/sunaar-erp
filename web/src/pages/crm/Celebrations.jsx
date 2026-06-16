@@ -15,6 +15,8 @@ import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { celebrationsApi } from '../../api/celebrations.js';
+import { queryClient } from '../../api/queryClient.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
@@ -88,12 +90,7 @@ export default function Celebrations() {
     const [branchId, setBranchId] = useState(sp.get('branchId') || '');
     const [page, setPage] = useState(Number(sp.get('page')) || 1);
 
-    const [data, setData] = useState(null);
-    const [busy, setBusy] = useState(false);
-    const [err, setErr] = useState(null);
     const [seenShops, setSeenShops] = useState({});
-    const [issues, setIssues] = useState(null);   // wrong/corrected-date analysis (all-time)
-    const [rep, setRep] = useState(null);         // celebrations-done report (showroom + RSO, windowed)
 
     useEffect(() => { const id = setTimeout(() => setQDeb(q.trim()), 300); return () => clearTimeout(id); }, [q]);
     useEffect(() => { setPage(1); }, [from, to, qDeb, branchId]);
@@ -108,30 +105,51 @@ export default function Celebrations() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [from, to, qDeb, branchId, page]);
 
-    const load = async () => {
-        setBusy(true); setErr(null);
-        try {
-            const d = await celebrationsApi.list({ from, to, branchId, q: qDeb, page, perPage: PER_PAGE });
-            setData(d);
-            if (!branchId) {
-                setSeenShops((prev) => {
-                    const nextShops = { ...prev };
-                    for (const r of d.rows || []) if (r.branch_id && r.showroom_code) nextShops[r.branch_id] = r.showroom_code;
-                    return nextShops;
-                });
-            }
-        } catch (e) {
-            const m = getApiErrorMessage(e, 'Could not load celebrations.');
-            setErr(m); toast.error(m);
-        } finally { setBusy(false); }
-    };
-    useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [from, to, qDeb, branchId, page]);
+    /* Paged register — every filter that changes the response is in the key so
+       each variant caches independently; the current page stays visible while
+       the next loads (placeholderData). */
+    const listKey = ['crm', 'celebrations', { from, to, branchId, q: qDeb, page, perPage: PER_PAGE }];
+    const listQ = useApiQuery(
+        listKey,
+        () => celebrationsApi.list({ from, to, branchId, q: qDeb, page, perPage: PER_PAGE }),
+        { placeholderData: (prev) => prev },
+    );
+    const data = listQ.data;
+    const busy = listQ.isFetching;
+    const err  = listQ.error;
+    const load = listQ.refetch;
 
-    const loadIssues = () => celebrationsApi.issues().then(setIssues).catch(() => {});
-    useEffect(() => { if (canManage) loadIssues(); }, [canManage]);
+    /* Accumulate the showroom filter options seen across loaded pages (only
+       when the list isn't already branch-filtered) — preserves the old
+       load()-time side effect now that fetching is in React Query. */
+    useEffect(() => {
+        if (branchId || !data?.rows) return;
+        setSeenShops((prev) => {
+            const nextShops = { ...prev };
+            for (const r of data.rows) if (r.branch_id && r.showroom_code) nextShops[r.branch_id] = r.showroom_code;
+            return nextShops;
+        });
+    }, [data, branchId]);
 
-    const loadReport = () => celebrationsApi.report({ from, to, branchId }).then(setRep).catch(() => {});
-    useEffect(() => { loadReport(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [from, to, branchId]);
+    /* Wrong / corrected DOB-DOA analysis (all-time) — manager+ only. */
+    const issuesQ = useApiQuery(
+        ['crm', 'celebrations-issues', {}],
+        () => celebrationsApi.issues(),
+        { enabled: canManage, retry: 0 },
+    );
+    const issues = issuesQ.data;
+
+    /* Celebrations-done report (showroom + RSO, windowed). */
+    const repQ = useApiQuery(
+        ['crm', 'celebrations-report', { from, to, branchId }],
+        () => celebrationsApi.report({ from, to, branchId }),
+        { retry: 0 },
+    );
+    const rep = repQ.data;
+
+    /* Surface list load failures the way the old loader did (toast on error).
+       Issues / report were best-effort (silent .catch) — keep them silent. */
+    useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
 
     const rows  = data?.rows || [];
     const total = Number(data?.total) || 0;
@@ -258,16 +276,20 @@ export default function Celebrations() {
     /* ── inline call-status (optimistic + KPI refresh) ── */
     const setStatus = async (row, call_status) => {
         const key = `${row.branch_id}-${row.customer_id}-${row.celebration_date}`;
-        setData((d) => ({ ...d, rows: d.rows.map((r) =>
-            (`${r.branch_id}-${r.customer_id}-${r.celebration_date}` === key ? { ...r, call_status } : r)) }));
+        /* Optimistically patch the cached page so the dropdown updates at once. */
+        queryClient.setQueryData(listKey, (d) => (d ? { ...d, rows: d.rows.map((r) =>
+            (`${r.branch_id}-${r.customer_id}-${r.celebration_date}` === key ? { ...r, call_status } : r)) } : d));
         try {
             await celebrationsApi.update({
                 branchId: row.branch_id, custId: row.customer_id, celebrationDate: row.celebration_date,
                 call_status, celebrated: row.celebrated, notes: row.notes ?? null,
             });
-            load();
-            loadIssues();
-        } catch (e) { toast.error(getApiErrorMessage(e, 'Could not update status.')); load(); }
+            queryClient.invalidateQueries({ queryKey: ['crm', 'celebrations'] });
+            queryClient.invalidateQueries({ queryKey: ['crm', 'celebrations-issues'] });
+        } catch (e) {
+            toast.error(getApiErrorMessage(e, 'Could not update status.'));
+            queryClient.invalidateQueries({ queryKey: ['crm', 'celebrations'] });   // revert optimistic patch to server truth
+        }
     };
 
     /* ── celebrate drawer ── */
@@ -322,8 +344,8 @@ export default function Celebrations() {
             });
             toast.success('Saved.');
             closeCeleb();
-            load();
-            loadReport();
+            queryClient.invalidateQueries({ queryKey: ['crm', 'celebrations'] });
+            queryClient.invalidateQueries({ queryKey: ['crm', 'celebrations-report'] });
         } catch (e) { toast.error(getApiErrorMessage(e, 'Could not save.')); }
         finally { setSaving(false); }
     };
@@ -349,8 +371,8 @@ export default function Celebrations() {
             }
             toast.success('Date(s) corrected. Export to fix the source.');
             setEditRow(null);
-            load();
-            loadIssues();
+            queryClient.invalidateQueries({ queryKey: ['crm', 'celebrations'] });
+            queryClient.invalidateQueries({ queryKey: ['crm', 'celebrations-issues'] });
         } catch (e) { toast.error(getApiErrorMessage(e, 'Could not correct date.')); }
         finally { setSavingEdit(false); }
     };

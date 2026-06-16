@@ -15,13 +15,13 @@
  * Styles: styles/sales-overview.css (.sov-* namespace).
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { salesApi } from '../../api/sales.js';
-import { getApiErrorMessage } from '../../utils/errorText.js';
+import { useApiQuery, useApiQueries } from '../../hooks/useApiQuery.js';
 import { compactRs, fullRs, fullN, formatPct, prettyDate } from '../../utils/numberFormat.js';
 import { withoutAdminRso } from '../../utils/rso.js';
 import { KpiCard, BrandLoader, SectionCard as Section, Pager, AppSearchBar } from '../../components/shared/index.js';
@@ -137,79 +137,61 @@ export const SalesDashboard = () => {
     const [to, setTo]     = useState(searchParams.get('to')   || todayYMD());
     const preset = presetFor(from, to);
 
-    const [pulse, setPulse]         = useState(null);
-    const [overview, setOverview]   = useState(null);
-    const [showrooms, setShowrooms] = useState(null);
-    const [busyCore, setBusyCore]   = useState(true);
-
-    const [vend, setVend]         = useState(null);
     const [vendPage, setVendPage] = useState(1);
-    const [busyVend, setBusyVend] = useState(false);
-
-    const [rs, setRs]             = useState(null);
     const [rsPage, setRsPage]     = useState(1);
     const [rsQ, setRsQ]           = useState('');
     const [rsDQ, setRsDQ]         = useState('');
-    const [busyRs, setBusyRs]     = useState(false);
-
     const [lastSyncAt, setLastSyncAt] = useState(null);
-    const refreshSeq = useRef(0);
 
     useEffect(() => {
         setSearchParams({ from, to }, { replace: true });
     }, [from, to, setSearchParams]);
 
-    /* ── loaders ── */
-    const loadCore = async () => {
-        const seq = ++refreshSeq.current;
-        setBusyCore(true);
-        try {
-            const [p, o, s] = await Promise.all([
-                salesApi.pulse({ from, to }),
-                salesApi.overview({ from, to }),
-                salesApi.showroomsByRange({ from, to, page: 1, perPage: 50 }),
-            ]);
-            if (seq !== refreshSeq.current) return;
-            setPulse(p); setOverview(o); setShowrooms(s);
-            setLastSyncAt(new Date());
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load sales overview.'));
-        } finally {
-            if (seq === refreshSeq.current) setBusyCore(false);
-        }
-    };
-
-    const loadVendors = async (page = vendPage) => {
-        setBusyVend(true);
-        try {
-            const v = await salesApi.vendors({ from, to, page, perPage: 8, sortBy: 'value' });
-            setVend(v);
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load vendors.'));
-        } finally { setBusyVend(false); }
-    };
-
-    const loadRsos = async (page = rsPage) => {
-        setBusyRs(true);
-        try {
-            const r = await salesApi.rsos({
-                from, to, page, perPage: 10, q: rsDQ,
-                sortBy: 'value', withMix: 1, withBranch: 1,
-            });
-            /* ADMIN (shared counter login) is not an RSO — the backend now
-               excludes it too; this guard covers the not-yet-deployed API. */
-            setRs({ ...r, rows: withoutAdminRso(r.rows) });
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load RSOs.'));
-        } finally { setBusyRs(false); }
-    };
-
-    useEffect(() => { loadCore(); /* eslint-disable-line */ }, [from, to]);
-    useEffect(() => { setVendPage(1); loadVendors(1); /* eslint-disable-line */ }, [from, to]);
+    /* Debounce the RSO search into rsDQ (part of the query key below). */
     useEffect(() => { const t = setTimeout(() => setRsDQ(rsQ.trim()), 250); return () => clearTimeout(t); }, [rsQ]);
-    useEffect(() => { setRsPage(1); loadRsos(1); /* eslint-disable-line */ }, [from, to, rsDQ]);
+    /* New date range → both paginated lists snap back to page 1. */
+    useEffect(() => { setVendPage(1); setRsPage(1); }, [from, to]);
+    useEffect(() => { setRsPage(1); }, [rsDQ]);
 
-    const refreshAll = () => { loadCore(); loadVendors(vendPage); loadRsos(rsPage); };
+    /* ── data (React Query: cached 60s, instant on revisit; stale data
+       revalidates in the background). Keys vary by range/page/search so each
+       variant caches independently. ── */
+    const coreQ = useApiQueries([
+        { key: ['sales', 'pulse',     { from, to }], fetcher: () => salesApi.pulse({ from, to }) },
+        { key: ['sales', 'overview',  { from, to }], fetcher: () => salesApi.overview({ from, to }) },
+        { key: ['sales', 'showrooms', { from, to }], fetcher: () => salesApi.showroomsByRange({ from, to, page: 1, perPage: 50 }) },
+    ]);
+    const [pulse, overview, showrooms] = coreQ.results;
+    const busyCore = coreQ.isFetching;
+
+    const vendorsQ = useApiQuery(
+        ['sales', 'vendors', { from, to, page: vendPage }],
+        () => salesApi.vendors({ from, to, page: vendPage, perPage: 8, sortBy: 'value' }),
+        { placeholderData: (prev) => prev },   // keep current page visible while the next loads
+    );
+    const vend = vendorsQ.data;
+    const busyVend = vendorsQ.isFetching;
+
+    const rsosQ = useApiQuery(
+        ['sales', 'rsos', { from, to, page: rsPage, q: rsDQ }],
+        () => salesApi.rsos({ from, to, page: rsPage, perPage: 10, q: rsDQ, sortBy: 'value', withMix: 1, withBranch: 1 })
+            /* ADMIN (shared counter login) is not an RSO — guard covers any API
+               build that hasn't excluded it server-side yet. */
+            .then((r) => ({ ...r, rows: withoutAdminRso(r.rows) })),
+        { placeholderData: (prev) => prev },
+    );
+    const rs = rsosQ.data;
+    const busyRs = rsosQ.isFetching;
+
+    /* Surface load failures the way the old loaders did (toast on error). */
+    useEffect(() => { if (coreQ.error)    toast.error(coreQ.error); }, [coreQ.error]);
+    useEffect(() => { if (vendorsQ.error) toast.error(vendorsQ.error); }, [vendorsQ.error]);
+    useEffect(() => { if (rsosQ.error)    toast.error(rsosQ.error); }, [rsosQ.error]);
+
+    /* Last refreshed = when the core data last updated. */
+    useEffect(() => { if (overview) setLastSyncAt(new Date()); }, [overview]);
+
+    const refreshAll = () => { coreQ.refetchAll(); vendorsQ.refetch(); rsosQ.refetch(); };
 
     const applyPreset = (p) => { const r = p.range(); setFrom(r.from); setTo(r.to); };
 
@@ -472,7 +454,7 @@ export const SalesDashboard = () => {
                 id="sov-vendors"
                 title="Vendor Contribution"
                 sub={vend ? `${vend.total} vendors · sold in range` : 'loading…'}
-                right={<Pager page={vend?.page || 1} pages={vend?.pages || 1} busy={busyVend} onPage={(p) => { setVendPage(p); loadVendors(p); }} />}
+                right={<Pager page={vend?.page || 1} pages={vend?.pages || 1} busy={busyVend} onPage={setVendPage} />}
             >
                 {/* Section-level load → skeleton (page loader may still be
                    the only BrandLoader; never two at once). */}
@@ -528,7 +510,7 @@ export const SalesDashboard = () => {
                             placeholder="Search name / emp code…"
                             ariaLabel="Search RSOs"
                         />
-                        <Pager page={rs?.page || 1} pages={rs?.pages || 1} busy={busyRs} onPage={(p) => { setRsPage(p); loadRsos(p); }} />
+                        <Pager page={rs?.page || 1} pages={rs?.pages || 1} busy={busyRs} onPage={setRsPage} />
                     </div>
                 }
             >

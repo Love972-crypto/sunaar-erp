@@ -12,6 +12,7 @@ import toast from 'react-hot-toast';
 import { AnimatePresence, motion } from 'framer-motion';
 
 import { salesApi } from '../../api/sales.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
     IconArrowL, IconRefresh, IconDownload,
     IconShield, IconReports, IconFile, IconGrid, IconClock, IconHome,
@@ -31,7 +32,6 @@ import {
     DAILY_LIST_VARIANTS,
 } from '../../components/sales/SalesCadenceParts.jsx';
 import { AsyncContentRegion, CardGridSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
-import { getApiErrorMessage } from '../../utils/errorText.js';
 import { parseRsoLabel } from '../../utils/rso.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
@@ -105,8 +105,6 @@ export const SalesRsoDetail = () => {
         // eslint-disable-next-line
     }, [from, to]);
 
-    const [data, setData] = useState(null);
-    const [busy, setBusy] = useState(false);
     const [openMonths, setOpenMonths] = useState({});
     const [openMasters, setOpenMasters] = useState({});
     const [showMonthBreakdown, setShowMonthBreakdown] = useState(false);
@@ -135,19 +133,19 @@ export const SalesRsoDetail = () => {
             : 'RSO sales contribution, trend, showroom history and category mix.',
     });
 
-    const load = async () => {
-        setBusy(true);
-        try {
-            const d = await salesApi.rsoDetail(decodeURIComponent(name), { from, to });
-            setData(d);
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load RSO profile.'));
-        } finally { setBusy(false); }
-    };
-    /* New RSO param = fresh page: null the data so the Brand loader
-       shows instead of the previous RSO's stale numbers. */
-    useEffect(() => { setData(null); }, [name]);
-    useEffect(() => { load(); /* eslint-disable-line */ }, [name, from, to]);
+    /* RSO profile — keyed by route param + range, so a new RSO or a new
+       range refetches automatically (and React Query nulls→loads the gate
+       on key change; no manual setData(null) needed). Cached 60s. */
+    const rsoQuery = useApiQuery(
+        ['sales', 'rso-detail', { name: decodedName, from, to }],
+        () => salesApi.rsoDetail(decodeURIComponent(name), { from, to }),
+    );
+    const data = rsoQuery.data;
+    const busy = rsoQuery.isFetching;
+    const load = rsoQuery.refetch;
+
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (rsoQuery.error) toast.error(rsoQuery.error); }, [rsoQuery.error]);
 
     const applyPreset = (p) => { const r = p.range(); setFrom(r.from); setTo(r.to); };
 

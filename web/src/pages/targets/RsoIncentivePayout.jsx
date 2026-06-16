@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { targetsApi, downloadBlob } from '../../api/targets.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { PageContainer, AppButton, SectionCard, Pager, KpiCard, BrandLoader } from '../../components/shared/index.js';
 import { IconChevR, IconChevD, IconRupee, IconUsers, IconCoins, IconAward, IconGem, IconStore } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
@@ -197,9 +198,6 @@ export default function RsoIncentivePayout() {
     const isRso = tab === 'rso';
     const headDefs = isRso ? HEAD_DEFS_RSO : HEAD_DEFS_STAFF;
 
-    const [data, setData] = useState(null);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState(null);
     const [q, setQ] = useState('');
     const [page, setPage] = useState(1);
     const [perPage, setPerPage] = useState(25);
@@ -207,38 +205,35 @@ export default function RsoIncentivePayout() {
     const [openShrooms, setOpenShrooms] = useState(() => new Set());
     const [live, setLive] = useState(false);          // admin: view live numbers even when finalized (RSO only)
     const [finalizing, setFinalizing] = useState(false);
-    const [branchMap, setBranchMap] = useState({});   // branch_id → code, for the showroom breakdown
-    const [branchReady, setBranchReady] = useState(false);
     const [shPage, setShPage] = useState(1);
 
-    useEffect(() => {
-        let alive = true;
-        targetsApi.branches()
-            .then((bs) => { if (alive) setBranchMap(Object.fromEntries((bs || []).map((b) => [b.id, b.code]))); })
-            .catch(() => {})
-            .finally(() => { if (alive) setBranchReady(true); });
-        return () => { alive = false; };
-    }, []);
+    /* Branches → branch_id → code map for the showroom breakdown. Rarely
+       changes, so cache it longer; never blocks the page. */
+    const branchesQ = useApiQuery(
+        ['targets', 'branches'],
+        () => targetsApi.branches(),
+        { staleTime: 10 * 60 * 1000 },
+    );
+    const branchMap = useMemo(
+        () => Object.fromEntries((branchesQ.data || []).map((b) => [b.id, b.code])),
+        [branchesQ.data],
+    );
+    const branchReady = !branchesQ.loading;
 
-    const load = useCallback(async () => {
-        setLoading(true); setError(null);
-        try { setData(await targetsApi.incentivePayout(month, live, tab)); }
-        catch (e) { setError(getApiErrorMessage(e)); }
-        finally { setLoading(false); }
-    }, [month, live, tab]);
-    useEffect(() => { load(); }, [load]);
+    /* Payout — cached 60s, instant on revisit. A finalized RSO snapshot is
+       frozen (don't poll); live + staff tabs recompute every 10 min. */
+    const payoutQ = useApiQuery(
+        ['targets', 'incentive-payout', { month, live, tab }],
+        () => targetsApi.incentivePayout(month, live, tab),
+        { refetchInterval: (query) => (query.state.data?.finalized && !live ? false : 10 * 60 * 1000) },
+    );
+    const data    = payoutQ.data;
+    const loading = payoutQ.loading;
+    const error   = payoutQ.error;
+    const load    = payoutQ.refetch;
+
     useEffect(() => { setPage(1); setOpenKeys(new Set()); }, [q, month, tab]);
     useEffect(() => { setShPage(1); setOpenShrooms(new Set()); }, [month, live, tab]);
-
-    /* Keep it live: recompute every 10 min while open — a finalized RSO snapshot
-       is frozen, so don't poll it; staff tabs are always live. */
-    useEffect(() => {
-        if (data?.finalized && !live) return;
-        const id = setInterval(() => {
-            targetsApi.incentivePayout(month, live, tab).then(setData).catch(() => {});
-        }, 10 * 60 * 1000);
-        return () => clearInterval(id);
-    }, [month, live, tab, data?.finalized]);
 
     const finalize = async () => {
         if (!window.confirm(`${prettyMonth(month)} ka ${tabDef.label} incentive finalize & save karein? Yeh us mahine ka payout freeze kar dega (baad mein Re-finalize se update ho sakta hai).`)) return;
@@ -314,7 +309,7 @@ export default function RsoIncentivePayout() {
                 {live && <span className="tva-status tva-status--draft">Live (unsaved)</span>}
                 {!isRso && !data?.finalized && !live && <span className="tva-status tva-status--draft">Live · config-driven</span>}
                 <span className="tva-toolbar__spacer" />
-                <AppButton variant="ghost" size="sm" loading={loading} onClick={load}>Refresh</AppButton>
+                <AppButton variant="ghost" size="sm" loading={payoutQ.isFetching} onClick={load}>Refresh</AppButton>
                 {isAdmin && data?.finalized && (
                     <AppButton variant="ghost" size="sm" onClick={() => setLive((v) => !v)}>{live ? 'View saved' : 'View live'}</AppButton>
                 )}

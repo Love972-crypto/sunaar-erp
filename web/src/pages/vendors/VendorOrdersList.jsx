@@ -13,6 +13,7 @@ import toast from 'react-hot-toast';
 import { vendorOrderApi } from '../../api/vendorOrder.api.js';
 import { vendorApi } from '../../api/vendor.api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
     AppButton, AppSearchBar, BrandLoader, KpiCard, Pager, SectionCard,
     EntityActiveFilters, EntityFilterPopover, EntityToolbar,
@@ -22,9 +23,7 @@ import {
     IconClock, IconRotate, IconCheck, IconX,
 } from '../../components/ui/Icons.jsx';
 import { compactN, fullN } from '../../utils/numberFormat.js';
-import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
-import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
 import { OrderPeekDrawer } from '../../components/vendor/OrderPeekDrawer.jsx';
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
@@ -67,12 +66,6 @@ export const VendorOrdersList = () => {
             : 'Carts and confirmed orders across vendors. Send drafts when ready, complete when fulfilled.',
     });
 
-    const [data, setData]       = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } });
-    /* busy starts TRUE so the first paint shows the loader, not a
-       one-frame empty state (the load effect fires right after mount). */
-    const [busy, setBusy]       = useState(true);
-    const [hasLoaded, setHasLoaded] = useState(false);
-    const [loadError, setLoadError] = useState('');
     const [q, setQ]             = useState('');
     const [statusF, setStatusF] = useState([]);
     const [vendorF, setVendorF] = useState([]);
@@ -80,8 +73,6 @@ export const VendorOrdersList = () => {
     const [dateTo, setDateTo]     = useState('');
     const [page, setPage]       = useState(1);
     const [perPage, setPerPage] = useState(PER_PAGE);
-    const [vendors, setVendors] = useState([]);
-    const [stats, setStats]     = useState({ counts: {}, total: 0 });
     /* Peek drawer state — currently-selected order id, or null. */
     const [peekId, setPeekId]   = useState(null);
 
@@ -92,37 +83,50 @@ export const VendorOrdersList = () => {
     const userIdRef = useRef(user?.id);
     userIdRef.current = user?.id;
 
-    useEffect(() => {
-        if (canFilterVendors) vendorApi.list({ perPage: 200 }).then((r) => setVendors(r.data || [])).catch(() => {});
-    }, [canFilterVendors]);
+    /* Vendor list for the filter (manager-only, cached read). */
+    const vendorsQ = useApiQuery(
+        ['vendors', 'list', { perPage: 200 }],
+        () => vendorApi.list({ perPage: 200 }),
+        { enabled: canFilterVendors },
+    );
+    const vendors = canFilterVendors ? (vendorsQ.data?.data || []) : [];
 
-    const loadStats = async () => {
-        try {
-            const fn = isVendor ? vendorOrderApi.statsMine : vendorOrderApi.stats;
-            const params = !isVendor && vendorF.length ? { vendor_id: vendorF[0] } : undefined;
-            const res = await fn(params);
-            setStats(res || { counts: {}, total: 0 });
-        } catch { /* silent — tiles just show 0 */ }
-    };
-
-    const load = async () => {
-        setBusy(true); setLoadError('');
-        try {
+    /* Orders list read (React Query). Key carries every param that changes
+       the response; placeholderData keeps the current page visible (never
+       null-flashed) during the silent refetches the SSE handler + peek
+       drawer trigger. refetchOnWindowFocus (global default) replaces the
+       old useAutoRefresh focus-reload. */
+    const listQ = useApiQuery(
+        ['vendors', 'orders', { mine: isVendor, q, status: statusF, vendor_id: isVendor ? null : vendorF, dateFrom, dateTo, page, perPage }],
+        () => {
             const fn = isVendor ? vendorOrderApi.listMine : vendorOrderApi.list;
             const params = { q, status: statusF, page, perPage, date_from: dateFrom, date_to: dateTo };
             if (!isVendor && vendorF.length) params.vendor_id = vendorF[0];
-            const res = await fn(params);
-            setData(res);
-            setHasLoaded(true);
-        } catch (err) {
-            const m = getApiErrorMessage(err, 'Could not load orders.');
-            setLoadError(m); toast.error(m);
-        } finally { setBusy(false); }
-        loadStats();
-    };
+            return fn(params);
+        },
+        { placeholderData: (prev) => prev },
+    );
+    const data = listQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } };
+    const busy = listQ.isFetching;
+    const loadError = listQ.error;
 
-    useEffect(() => { load(); /* eslint-disable-line */ }, [q, statusF, vendorF, dateFrom, dateTo, page, perPage]);
-    useAutoRefresh(load);
+    /* Status-tile counts (silent — tiles just show 0 on failure). */
+    const statsQ = useApiQuery(
+        ['vendors', 'order-stats', { mine: isVendor, vendor_id: isVendor ? null : (vendorF[0] || null) }],
+        () => {
+            const fn = isVendor ? vendorOrderApi.statsMine : vendorOrderApi.stats;
+            const params = !isVendor && vendorF.length ? { vendor_id: vendorF[0] } : undefined;
+            return fn(params);
+        },
+    );
+    const stats = statsQ.data ?? { counts: {}, total: 0 };
+
+    /* SSE handler + peek-drawer onAfterMutation call load() to revalidate
+       both the list and the tile counts. */
+    const load = () => { listQ.refetch(); statsQ.refetch(); };
+
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
 
     /* ── Live order events ──────────────────────────────────────────────
        The handler always silently re-fetches the list. We additionally
@@ -190,9 +194,11 @@ export const VendorOrdersList = () => {
 
     const rows = data.data || [];
     const hasFilters = q.trim() || statusF.length || vendorF.length || dateFrom || dateTo;
-    const showLoader = !hasLoaded && !loadError;
+    /* loader only when nothing is cached yet (first visit); a revisit
+       within the cache window renders instantly. */
+    const showLoader = listQ.loading && !loadError;
     const showError = !!loadError && rows.length === 0;
-    const showEmpty = hasLoaded && !busy && !showError && rows.length === 0;
+    const showEmpty = !!listQ.data && !busy && !showError && rows.length === 0;
 
     const filterGroups = useMemo(() => [
         {

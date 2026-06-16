@@ -16,6 +16,8 @@ import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { customerReferenceApi } from '../../api/customerReference.js';
+import { queryClient } from '../../api/queryClient.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
@@ -89,11 +91,6 @@ export default function CustomerReferences() {
     const [page, setPage] = useState(Number(searchParams.get('page')) || 1);
     const [perPage, setPerPage] = useState(PER_PAGE);
 
-    const [overview, setOverview] = useState(null);
-    const [data, setData] = useState(null);
-    const [busy, setBusy] = useState(false);
-    const [err, setErr]   = useState(null);
-
     useEffect(() => {
         const id = setTimeout(() => setQDebounced(q.trim()), 300);
         return () => clearTimeout(id);
@@ -113,33 +110,28 @@ export default function CustomerReferences() {
     }, [from, to, qDebounced, branchId, page]);
 
     /* Overview reloads only when the date window changes (not on paging). */
-    useEffect(() => {
-        let alive = true;
-        setOverview(null);
-        customerReferenceApi.overview({ from, to })
-            .then((d) => { if (alive) setOverview(d); })
-            .catch((e) => { if (alive) toast.error(getApiErrorMessage(e, 'Could not load summary.')); });
-        return () => { alive = false; };
-    }, [from, to]);
+    const overviewQ = useApiQuery(
+        ['crm', 'customer-references-overview', { from, to }],
+        () => customerReferenceApi.overview({ from, to }),
+    );
+    const overview = overviewQ.data;
 
-    const load = async () => {
-        setBusy(true);
-        setErr(null);
-        try {
-            setData(await customerReferenceApi.list({ from, to, page, perPage, q: qDebounced, branchId }));
-        } catch (e) {
-            const message = getApiErrorMessage(e, 'Could not load references.');
-            setErr(message);
-            toast.error(message);
-        } finally {
-            setBusy(false);
-        }
-    };
+    /* Paged register — page/q/branchId/perPage all live in the key so each
+       variant caches independently; the current page stays visible while the
+       next loads (placeholderData). */
+    const listQ = useApiQuery(
+        ['crm', 'customer-references', { from, to, page, perPage, q: qDebounced, branchId }],
+        () => customerReferenceApi.list({ from, to, page, perPage, q: qDebounced, branchId }),
+        { placeholderData: (prev) => prev },
+    );
+    const data = listQ.data;
+    const busy = listQ.isFetching;
+    const err  = listQ.error;
+    const load = listQ.refetch;
 
-    useEffect(() => {
-        load();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [from, to, page, qDebounced, branchId, perPage]);
+    /* Surface load failures the way the old loaders did (toast on error). */
+    useEffect(() => { if (overviewQ.error) toast.error(overviewQ.error); }, [overviewQ.error]);
+    useEffect(() => { if (listQ.error)     toast.error(listQ.error); }, [listQ.error]);
 
     const rows = data?.rows || [];
     const total = Number(data?.total) || 0;
@@ -324,8 +316,8 @@ export default function CustomerReferences() {
                 ? 'Already logged — details updated.'
                 : 'Reference saved.');
             setDrawerOpen(false);
-            load();
-            customerReferenceApi.overview({ from, to }).then(setOverview).catch(() => {});
+            queryClient.invalidateQueries({ queryKey: ['crm', 'customer-references'] });
+            queryClient.invalidateQueries({ queryKey: ['crm', 'customer-references-overview'] });
         } catch (e2) {
             toast.error(getApiErrorMessage(e2, 'Could not save reference.'));
         } finally {
@@ -353,8 +345,8 @@ export default function CustomerReferences() {
                 toast('No rows imported (file empty or all duplicates).');
             }
             setBulkOpen(false);
-            load();
-            customerReferenceApi.overview({ from, to }).then(setOverview).catch(() => {});
+            queryClient.invalidateQueries({ queryKey: ['crm', 'customer-references'] });
+            queryClient.invalidateQueries({ queryKey: ['crm', 'customer-references-overview'] });
         } catch (e) {
             toast.error(getApiErrorMessage(e, 'Upload failed.'));
         }

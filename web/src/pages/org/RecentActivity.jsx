@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 
 import { orgApi } from '../../api/org.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
     AppButton, AppSearchBar, BrandLoader, EntityEmptyState, EntityToolbar, Pager, SectionCard,
 } from '../../components/shared/index.js';
@@ -39,25 +40,25 @@ export const RecentActivity = () => {
     const [q, setQ]       = useState('');
     const [page, setPage] = useState(1);
     const [perPage, setPerPage] = useState(PER_PAGE);
-    const [res, setRes]   = useState(null);
     const [counts, setCounts] = useState({ logged_in: 0, never: 0 });
-    const [busy, setBusy] = useState(true);
-    const [error, setError] = useState('');
 
     useEffect(() => { setPage(1); }, [status, from, to, q, perPage]);
 
-    const load = async () => {
-        setBusy(true); setError('');
-        try {
-            const d = await orgApi.activity({ status, from, to, q, page, perPage });
-            setRes(d);
-            if (d.counts) setCounts(d.counts);
-        } catch (e) {
-            const m = getApiErrorMessage(e, 'Could not load activity.');
-            setError(m); toast.error(m);
-        } finally { setBusy(false); }
-    };
-    useEffect(() => { load(); /* eslint-disable-line */ }, [status, from, to, q, page, perPage]);
+    const activityQ = useApiQuery(
+        ['org', 'activity', { status, from, to, q, page, perPage }],
+        () => orgApi.activity({ status, from, to, q, page, perPage }),
+        { placeholderData: (prev) => prev },   // keep current tab/page visible while the next loads
+    );
+    const res = activityQ.data;
+    const busy = activityQ.isFetching;
+    const error = activityQ.error || '';
+    const load = activityQ.refetch;
+
+    /* Persist both-tab totals across tab/page switches (mirrors the old
+       `if (d.counts) setCounts(d.counts)` so the tab chips never blank). */
+    useEffect(() => { if (res?.counts) setCounts(res.counts); }, [res]);
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (activityQ.error) toast.error(activityQ.error); }, [activityQ.error]);
 
     const rows = res?.data || [];
     const pg = res?.pagination || { page: 1, pages: 1, total: 0 };

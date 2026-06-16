@@ -20,7 +20,8 @@ import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 
 import { salesApi } from '../../api/sales.js';
-import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
+import { queryClient } from '../../api/queryClient.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
@@ -666,8 +667,6 @@ export const VendorTurnDashboard = () => {
     const [page, setPage]           = useState(1);
     const [perPage, setPerPage]     = useState(PAGE_SIZE);
 
-    const [data, setData]             = useState(null);
-    const [busy, setBusy]             = useState(false);
     const [busyExport, setBusyExport] = useState(false);
     const [openCards, setOpenCards]   = useState(() => new Set());
     /* Per-vendor category breakdown cache, keyed by vendor name.
@@ -681,44 +680,45 @@ export const VendorTurnDashboard = () => {
         return () => clearTimeout(t);
     }, [q]);
 
-    const load = async (nextPage = page) => {
-        setBusy(true);
-        try {
-            const r = await salesApi.vendorTurn({
-                from, to, page: nextPage, perPage,
-                q: dQ, sortBy, minPieces,
-                verdicts: selectedVerdicts,
-                mainCategories: selectedCategories,
-            });
-            setData(r);
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load vendor turn data.'));
-        } finally { setBusy(false); }
-    };
-
-    useEffect(() => { setPage(1); load(1); /* eslint-disable-line */ },
+    /* New filters → snap back to page 1 (page is part of the query key). */
+    useEffect(() => { setPage(1); },
         [from, to, dQ, minPieces, sortBy, perPage, selectedVerdicts, selectedCategories]);
 
-    /* Live refresh on tab focus / visibility + every 60s foregrounded. */
-    useAutoRefresh(() => load(page));
-    useEffect(() => {
-        const id = setInterval(() => {
-            if (document.visibilityState === 'visible') load(page);
-        }, 60_000);
-        return () => clearInterval(id);
-        /* eslint-disable-next-line react-hooks/exhaustive-deps */
-    }, [page, from, to, dQ, minPieces, sortBy, perPage, selectedVerdicts, selectedCategories]);
+    /* Vendor turn list — every filter is in the key so each variant caches
+       independently. Vendor turn is intentionally always-fresh on the backend
+       (no response cache), so staleTime 0 + a 60s foregrounded refetch keep it
+       live; refetchOnWindowFocus (global default) covers tab focus. */
+    const vtQ = useApiQuery(
+        ['sales', 'vendor-turn', { from, to, page, perPage, q: dQ, minPieces, sortBy, verdicts: selectedVerdicts, mainCategories: selectedCategories }],
+        () => salesApi.vendorTurn({
+            from, to, page, perPage,
+            q: dQ, sortBy, minPieces,
+            verdicts: selectedVerdicts,
+            mainCategories: selectedCategories,
+        }),
+        { staleTime: 0, refetchInterval: 60_000, placeholderData: (prev) => prev },
+    );
+    const data = vtQ.data;
+    const busy = vtQ.isFetching;
 
-    const handlePage = (nextPage) => { setPage(nextPage); load(nextPage); };
+    useEffect(() => { if (vtQ.error) toast.error(vtQ.error); }, [vtQ.error]);
 
-    /* Lazy 4-category breakdown on first expand; cached afterwards.
-       Failed fetches store [] so retry happens via Reload, not spam. */
+    const handlePage = (nextPage) => { setPage(nextPage); };
+
+    /* Lazy 4-category breakdown on first expand; cached afterwards (keyed by
+       vendor + window in the React Query cache, so a re-expand within the
+       cache window is instant). Failed fetches store [] so retry happens via
+       Reload, not spam. */
     const ensureBreakdown = async (vendorName) => {
         if (!vendorName) return;
         if (breakdownCache[vendorName] || breakdownLoading[vendorName]) return;
         setBreakdownLoading((s) => ({ ...s, [vendorName]: true }));
         try {
-            const r = await salesApi.vendorTurnBreakdown({ vendor: vendorName, from, to });
+            const r = await queryClient.fetchQuery({
+                queryKey: ['sales', 'vendor-turn-breakdown', { vendor: vendorName, from, to }],
+                queryFn: () => salesApi.vendorTurnBreakdown({ vendor: vendorName, from, to }),
+                staleTime: 0,
+            });
             setBreakdownCache((s) => ({ ...s, [vendorName]: r.categories || [] }));
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not load category breakdown.'));
@@ -850,7 +850,7 @@ export const VendorTurnDashboard = () => {
                     <button
                         type="button"
                         className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
-                        onClick={() => load(page)}
+                        onClick={() => vtQ.refetch()}
                         disabled={busy}
                         aria-label="Reload data"
                         title="Reload data"

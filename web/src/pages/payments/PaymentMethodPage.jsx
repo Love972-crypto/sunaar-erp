@@ -29,6 +29,7 @@ import { Navigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { paymentsApi } from '../../api/payments.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { compactRs, compactRsLoss, formatPct, fullRs, fullN, prettyDate } from '../../utils/numberFormat.js';
 import { toCsv, downloadCsv } from '../../utils/csv.js';
@@ -1089,43 +1090,31 @@ const modeAmountOf = (row, view) => {
 };
 
 const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) => {
-    const [rows, setRows]       = useState([]);
-    const [total, setTotal]     = useState(0);
     const [page, setPage]       = useState(1);
     const [perPage, setPerPage] = useState(25);
     const [q, setQ]             = useState('');
-    const [ready, setReady]     = useState(false);
-    const [busy, setBusy]       = useState(false);
     const [exporting, setExporting] = useState(false);
 
     const label = viewMeta?.amountLabel || view.toUpperCase();
     const hue   = viewMeta?.hue || '#6366f1';
 
-    useEffect(() => { setPage(1); }, [view, from, to, q, branchCode]);
+    /* Per-mode bill dump — keyed by view/range/page/search; cached 60s, keeps
+       the current page visible while the next loads. */
+    const billsQ = useApiQuery(
+        ['payments', 'mode-bills', { view, from, to, page, perPage, q, branchCode: branchCode || null }],
+        () => paymentsApi.transactions({ view, from, to, page, perPage, q, branchCode: branchCode || null }),
+        { placeholderData: (prev) => prev },
+    );
+    const rows  = billsQ.data?.rows || [];
+    const total = billsQ.data?.total || 0;
+    const ready = billsQ.data !== null;
+    const busy  = billsQ.isFetching;
 
-    useEffect(() => {
-        let cancelled = false;
-        const fetchRows = async () => {
-            setBusy(true);
-            try {
-                const res = await paymentsApi.transactions({
-                    view, from, to, page, perPage, q,
-                    branchCode: branchCode || null,
-                });
-                if (cancelled) return;
-                setRows(res.rows || []);
-                setTotal(res.total || 0);
-                setReady(true);
-            } catch (err) {
-                if (cancelled) return;
-                toast.error(getApiErrorMessage(err, `Could not load ${label} bills.`));
-            } finally {
-                if (!cancelled) setBusy(false);
-            }
-        };
-        fetchRows();
-        return () => { cancelled = true; };
-    }, [view, from, to, q, page, perPage, branchCode, label]);
+    useEffect(() => { if (billsQ.error) toast.error(billsQ.error); }, [billsQ.error]);
+
+    /* New view/range/search → snap back to page 1 (page is in the key, so the
+       refetch is automatic). */
+    useEffect(() => { setPage(1); }, [view, from, to, q, branchCode]);
 
     const pages = Math.max(1, Math.ceil(total / perPage));
 
@@ -1253,30 +1242,15 @@ const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) 
 /* ─── GEP Issued vs Applied — Revenue Report parity (gep view only) ─── */
 
 const GepIssuedPanel = ({ from, to, byBranchApplied = [], rangeLabel }) => {
-    const [data,  setData]  = useState(null);
-    const [busy,  setBusy]  = useState(false);
-    const [ready, setReady] = useState(false);
-    const [error, setError] = useState('');
-
-    useEffect(() => {
-        let cancelled = false;
-        const run = async () => {
-            setBusy(true); setError('');
-            try {
-                const res = await paymentsApi.gepIssued({ from, to });
-                if (cancelled) return;
-                setData(res);
-                setReady(true);
-            } catch (err) {
-                if (cancelled) return;
-                setError(getApiErrorMessage(err, 'Could not load GEP issued data.'));
-            } finally {
-                if (!cancelled) setBusy(false);
-            }
-        };
-        run();
-        return () => { cancelled = true; };
-    }, [from, to]);
+    /* GEP issued (Revenue Report parity) — keyed by range; cached 60s. */
+    const gepQ = useApiQuery(
+        ['payments', 'gep-issued', { from, to }],
+        () => paymentsApi.gepIssued({ from, to }),
+    );
+    const data  = gepQ.data;
+    const busy  = gepQ.isFetching;
+    const ready = gepQ.data !== null;
+    const error = gepQ.error;
 
     /* Map applied GEP per branch from the main insights response */
     const appliedByCode = useMemo(() => {
@@ -1405,10 +1379,6 @@ export const PaymentMethodPage = () => {
     const [to, setTo]     = useState(todayYMD());
     const preset = presetFor(from, to);
 
-    const [busy, setBusy] = useState(false);
-    const [data, setData] = useState(null);
-    const [error, setError] = useState('');
-    const [refreshKey, setRefreshKey] = useState(0);
     const [lastSyncAt, setLastSyncAt] = useState(null);
 
     /* Showroom merged section state — search + status filter +
@@ -1425,37 +1395,24 @@ export const PaymentMethodPage = () => {
     const [rsoPerPage, setRsoPerPage] = useState(PAGE_SIZE);
     const [openRsos, setOpenRsos] = useState({});
 
-    /* :view switches inside the SAME mounted component — null the data
-     * so the single BrandLoader gates the incoming view (RULEBOOK §5).
-     * Date changes refresh in place (sov pattern: old data stays, the
-     * toolbar refresh button spins). */
-    useEffect(() => {
-        setData(null);
-        setError('');
-    }, [view]);
+    /* Insights — keyed by view + range. :view switches inside the SAME
+     * mounted component; because the key carries `view`, React Query
+     * returns null data on switch (single BrandLoader gates the incoming
+     * view per RULEBOOK §5) then refetches. Date changes refresh in place
+     * (sov pattern: cached data stays, the toolbar refresh button spins).
+     * Cached 60s, instant on revisit. */
+    const insightsQ = useApiQuery(
+        ['payments', 'insights', { view, from, to }],
+        () => paymentsApi.insights({ view, from, to }),
+    );
+    const data  = insightsQ.data;
+    const busy  = insightsQ.isFetching;
+    const error = insightsQ.error;
 
-    useEffect(() => {
-        let cancelled = false;
-        const fetchData = async () => {
-            setBusy(true);
-            setError('');
-            try {
-                const response = await paymentsApi.insights({ view, from, to });
-                if (cancelled) return;
-                setData(response);
-                setLastSyncAt(new Date());
-            } catch (err) {
-                if (cancelled) return;
-                const message = getApiErrorMessage(err, 'Could not load payments dashboard.');
-                setError(message);
-                toast.error(message);
-            } finally {
-                if (!cancelled) setBusy(false);
-            }
-        };
-        fetchData();
-        return () => { cancelled = true; };
-    }, [view, from, to, refreshKey]);
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (insightsQ.error) toast.error(insightsQ.error); }, [insightsQ.error]);
+    /* Last refreshed = when insights last updated (incl. background refetch). */
+    useEffect(() => { if (insightsQ.data) setLastSyncAt(new Date()); }, [insightsQ.data]);
 
     useEffect(() => {
         setShowroomPage(1);
@@ -1706,7 +1663,7 @@ export const PaymentMethodPage = () => {
                     <button
                         type="button"
                         className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
-                        onClick={() => setRefreshKey((key) => key + 1)}
+                        onClick={() => insightsQ.refetch()}
                         disabled={busy}
                         aria-label="Refresh"
                         title="Refresh"
@@ -1726,7 +1683,7 @@ export const PaymentMethodPage = () => {
                             <strong>Could not load payments</strong>
                             <span>{error}</span>
                         </div>
-                        <AppButton variant="secondary" size="sm" onClick={() => setRefreshKey((key) => key + 1)}>
+                        <AppButton variant="secondary" size="sm" onClick={() => insightsQ.refetch()}>
                             Try again
                         </AppButton>
                     </section>

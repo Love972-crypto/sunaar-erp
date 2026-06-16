@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { targetsApi } from '../../api/targets.js';
+import { queryClient } from '../../api/queryClient.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { PageContainer, AppButton, SectionCard, BrandLoader } from '../../components/shared/index.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -49,31 +51,48 @@ export default function SetScoring() {
     });
 
     const [cfg, setCfg]       = useState(null);   // { params:[], slabs:[], showroom_off:[] }
-    const [branches, setBranches] = useState([]);
-    const [scheme, setScheme] = useState(null);
-    const [source, setSource] = useState('default');
-    const [loading, setLoading] = useState(true);
+    const [seededFrom, setSeededFrom] = useState(null);
     const [saving, setSaving]   = useState(false);
     const [editing, setEditing] = useState(false);
+
+    /* Config per (month, staff class). Drives the editable scorecard form. */
+    const cfgQ = useApiQuery(
+        ['targets', 'scoring', { month, staff_class: staffClass }],
+        () => targetsApi.scoring(month, staffClass),
+    );
+    const loading  = cfgQ.loading;
+    const scheme   = cfgQ.data?.scheme || null;
+    const source   = cfgQ.data?.source || 'default';
+    const branches = useMemo(() => cfgQ.data?.branches || [], [cfgQ.data]);
     const isLocked = scheme?.status === 'locked';
 
-    const load = useCallback(async () => {
-        setLoading(true); setEditing(false);
-        try {
-            const d = await targetsApi.scoring(month, staffClass);
-            setScheme(d.scheme || null);
-            setSource(d.source || 'saved');
-            setBranches(d.branches || []);
-            setCfg({
-                params: (d.params || []).map((r) => ({ ...r })),
-                slabs:  (d.slabs || []).map((s) => ({ ...s })),
-                showroom_off: [...(d.showroom_off || [])],
-                manual: JSON.parse(JSON.stringify(d.manual || {})),
-            });
-        } catch (e) { toast.error(getApiErrorMessage(e, 'Could not load scoring config.')); }
-        finally { setLoading(false); }
-    }, [month, staffClass]);
-    useEffect(() => { load(); }, [load]);
+    useEffect(() => { if (cfgQ.error) toast.error(cfgQ.error); }, [cfgQ.error]);
+
+    /* Build the editable config object from a fetched scoring response. */
+    const seedCfg = (d) => ({
+        params: (d.params || []).map((r) => ({ ...r })),
+        slabs:  (d.slabs || []).map((s) => ({ ...s })),
+        showroom_off: [...(d.showroom_off || [])],
+        manual: JSON.parse(JSON.stringify(d.manual || {})),
+    });
+
+    /* Seed during render whenever fresh config arrives (first load — incl. a
+       cached revisit, so no loader frame — or a save/lock refetch). Lands back
+       in read-only, exactly as the old load() did. */
+    if (cfgQ.data && cfgQ.data !== seededFrom) {
+        setSeededFrom(cfgQ.data);
+        setCfg(seedCfg(cfgQ.data));
+        setEditing(false);
+    }
+
+    /* Cancel an edit → drop unsaved changes by re-seeding from current config. */
+    const cancelEdit = () => { setEditing(false); if (cfgQ.data) setCfg(seedCfg(cfgQ.data)); };
+
+    /* Post-mutation refresh: this config + the payout whose scoring it drives. */
+    const invalidate = () => {
+        queryClient.invalidateQueries({ queryKey: ['targets', 'scoring', { month, staff_class: staffClass }] });
+        queryClient.invalidateQueries({ queryKey: ['targets', 'incentive-payout'] });
+    };
 
     const ro = !editing;
     const upd = (fn) => setCfg((c) => { const n = structuredClone(c); fn(n); return n; });
@@ -107,7 +126,7 @@ export default function SetScoring() {
         try {
             await targetsApi.saveScoring(month, staffClass, cfg);
             toast.success('Scoring saved');
-            await load();
+            invalidate();
         } catch (e) { toast.error(getApiErrorMessage(e, 'Could not save scoring.')); }
         finally { setSaving(false); }
     };
@@ -115,7 +134,8 @@ export default function SetScoring() {
         try {
             if (isLocked) { await targetsApi.unlock(month); toast.success('Unlocked'); }
             else          { await targetsApi.lock(month);   toast.success('Locked'); }
-            await load();
+            invalidate();
+            queryClient.invalidateQueries({ queryKey: ['targets', 'dashboard'] });
         } catch (e) { toast.error(getApiErrorMessage(e)); }
     };
 
@@ -199,7 +219,7 @@ export default function SetScoring() {
                 {isAdmin && !editing && <AppButton variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>}
                 {isAdmin && editing && (
                     <>
-                        <AppButton variant="ghost" size="sm" onClick={load}>Cancel</AppButton>
+                        <AppButton variant="ghost" size="sm" onClick={cancelEdit}>Cancel</AppButton>
                         <AppButton variant="primary" size="sm" loading={saving} onClick={onSave}>Save {activeLabel}</AppButton>
                     </>
                 )}

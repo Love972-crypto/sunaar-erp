@@ -7,7 +7,7 @@
    and a recent-activity SectionCard. ONE BrandLoader gated on the first
    data arrival. All data wiring, live events and pulse logic unchanged.
    ─────────────────────────────────────────────────────────────────── */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
@@ -16,6 +16,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { vendorProductApi } from '../../api/vendorProduct.api.js';
 import { vendorOrderApi } from '../../api/vendorOrder.api.js';
+import { useApiQueries } from '../../hooks/useApiQuery.js';
 import {
     AppButton, BrandLoader, KpiCard, SectionCard,
 } from '../../components/shared/index.js';
@@ -31,7 +32,6 @@ import {
     IconShield,
 } from '../../components/ui/Icons.jsx';
 import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
-import { getApiErrorMessage } from '../../utils/errorText.js';
 import { compactN, fullN } from '../../utils/numberFormat.js';
 
 import '../../styles/vendors-pages.css';
@@ -243,53 +243,41 @@ export const VendorDashboard = () => {
         tag: 'Track your uploaded products, review orders from showrooms, and respond to manager requests.',
     });
 
-    const [counts, setCounts] = useState(EMPTY_PRODUCT_COUNTS);
-    const [orderStats, setOrderStats] = useState(EMPTY_ORDER_STATS);
-    const [rejectedSample, setRejectedSample] = useState([]);
-    const [recentActivity, setRecentActivity] = useState([]);
-    const [busy, setBusy] = useState(true);
-    /* ready flips true after the FIRST load settles — the single
-       BrandLoader gates on it (counts start as zero-objects, so gating
-       on data shape alone would flash 0-KPIs; RULEBOOK §5). */
-    const [ready, setReady] = useState(false);
-    const [loadError, setLoadError] = useState('');
     /* Pulse map: cardKey -> number that bumps on relevant live event to
        trigger a brief CSS keyframe. */
     const [pulseMap, setPulseMap] = useState({});
-    const aliveRef = useRef(true);
 
-    const loadDashboard = useCallback(async ({ silent } = {}) => {
-        if (!silent) setBusy(true);
-        setLoadError('');
-        const [productResult, orderResult, rejResult, recentResult] = await Promise.allSettled([
-            getProductCounts(),
-            vendorOrderApi.statsMine(),
-            getRejectedSample(),
-            getRecentActivity(),
-        ]);
+    /* Dashboard data (React Query, parallel). The two list-derived helpers
+       (rejected sample / recent activity) swallow their own errors and
+       return [] — only the counts + order-stats reads surface the failure
+       banner, mirroring the old Promise.allSettled behaviour. The SSE
+       handler below calls loadDashboard() to revalidate silently; React
+       Query keeps the cached values on screen meanwhile. */
+    const dashQ = useApiQueries([
+        { key: ['vendors', 'product-counts'],   fetcher: getProductCounts },
+        { key: ['vendors', 'order-stats', { mine: true }], fetcher: () => vendorOrderApi.statsMine() },
+        { key: ['vendors', 'rejected-sample'],  fetcher: getRejectedSample },
+        { key: ['vendors', 'recent-activity'],  fetcher: getRecentActivity },
+    ]);
+    const [countsRaw, orderStatsRaw, rejectedRaw, recentRaw] = dashQ.results;
+    const counts         = countsRaw ?? EMPTY_PRODUCT_COUNTS;
+    const orderStats     = normalizeOrderStats(orderStatsRaw);
+    const rejectedSample = rejectedRaw ?? [];
+    const recentActivity = recentRaw ?? [];
+    const busy = dashQ.isFetching;
+    /* ready = first load has settled (single BrandLoader gates on it;
+       counts start as zero-objects, so gating on data shape alone would
+       flash 0-KPIs — RULEBOOK §5). isPending is true only until the first
+       results land, so a revisit within the cache window is instant. */
+    const ready = !dashQ.loading;
+    const loadError = dashQ.error || '';
 
-        if (!aliveRef.current) return;
+    /* loadDashboard() — kept as the name the SSE handler + Retry button use;
+       refetches all four queries. */
+    const loadDashboard = () => dashQ.refetchAll();
 
-        if (productResult.status === 'fulfilled') setCounts(productResult.value);
-        if (orderResult.status   === 'fulfilled') setOrderStats(normalizeOrderStats(orderResult.value));
-        if (rejResult.status     === 'fulfilled') setRejectedSample(rejResult.value);
-        if (recentResult.status  === 'fulfilled') setRecentActivity(recentResult.value);
-
-        const failed = [productResult, orderResult].find((item) => item.status === 'rejected');
-        if (failed && !silent) {
-            const message = getApiErrorMessage(failed.reason, 'Could not load vendor dashboard.');
-            setLoadError(message);
-            toast.error(message);
-        }
-        if (!silent) setBusy(false);
-        setReady(true);
-    }, []);
-
-    useEffect(() => {
-        aliveRef.current = true;
-        loadDashboard();
-        return () => { aliveRef.current = false; };
-    }, [loadDashboard]);
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (dashQ.error) toast.error(dashQ.error); }, [dashQ.error]);
 
     /* Live events — for the vendor's own products, refetch silently and
        pulse the most relevant card. */
@@ -311,7 +299,7 @@ export const VendorDashboard = () => {
             (myVendorId != null && Object.keys(byV).map(String).includes(String(myVendorId)));
         if (!myVendorId || !matchesMine) return;
 
-        loadDashboard({ silent: true });
+        loadDashboard();
 
         const pulseKey = (event.type.includes('approved') ? 'approved'
             : event.type.includes('rejected')  ? 'rejected'

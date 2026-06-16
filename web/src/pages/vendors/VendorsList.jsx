@@ -12,6 +12,8 @@ import toast from 'react-hot-toast';
 
 import { vendorApi } from '../../api/vendor.api.js';
 import { masterApi } from '../../api/master.api.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { queryClient } from '../../api/queryClient.js';
 import { FormDrawer }    from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import {
@@ -225,11 +227,6 @@ export const VendorsList = () => {
         tag: 'Onboard vendors, manage credentials, activate or deactivate accounts.',
     });
 
-    const [data, setData]       = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } });
-    /* busy starts TRUE so the first paint shows the loader, not a
-       one-frame empty state (the load effect fires right after mount). */
-    const [busy, setBusy]       = useState(true);
-    const [loadError, setLoadError] = useState('');
     const [q, setQ]             = useState('');
     const [statusFilter, setStatusF] = useState([]);
     const [categoryFilter, setCategoryF] = useState([]);
@@ -243,8 +240,31 @@ export const VendorsList = () => {
     const [confirm, setConfirm] = useState({ open: false, row: null });
     const [statusBusy, setStatusBusy] = useState(false);
     const [openIds, setOpenIds] = useState(() => new Set());
-    const [mainCategoryOptions, setMainCategoryOptions] = useState([]);
     const [emptyCatsConfirm, setEmptyCatsConfirm] = useState({ open: false });
+
+    /* Vendor list read (React Query). Key carries every param that changes
+       the response so each variant caches independently; placeholderData
+       keeps the current page on screen while the next loads. */
+    const listQ = useApiQuery(
+        ['vendors', 'list', { q, is_active: statusFilter, page, perPage }],
+        () => vendorApi.list({ q, is_active: statusFilter, page, perPage }),
+        { placeholderData: (prev) => prev },
+    );
+    const data = listQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } };
+    const busy = listQ.isFetching;
+    const loadError = listQ.error;
+    const load = () => listQ.refetch();
+
+    /* Canonical main-category list — cached read; fallback map still
+       renders chips if it fails. */
+    const catsQ = useApiQuery(
+        ['vendors', 'main-categories'],
+        () => masterApi.listMainCategories(),
+    );
+    const mainCategoryOptions = useMemo(
+        () => (Array.isArray(catsQ.data) ? catsQ.data : []).map((row) => ({ value: row.slug, label: row.label })),
+        [catsQ.data],
+    );
 
     const errors = useMemo(() => validate(form, { isEdit: !!drawer.editing }), [form, drawer.editing]);
     const showErr = (key) => (touched[key] || submitAttempted) ? errors[key] : undefined;
@@ -257,41 +277,10 @@ export const VendorsList = () => {
         return fromApi?.label || FALLBACK_CATEGORY_LABELS[slug] || slug;
     };
 
-    const load = async () => {
-        setBusy(true);
-        setLoadError('');
-        try {
-            const res = await vendorApi.list({ q, is_active: statusFilter, page, perPage });
-            setData(res);
-        } catch (err) {
-            const message = getApiErrorMessage(err, 'Could not load vendors.');
-            setLoadError(message);
-            toast.error(message);
-        } finally {
-            setBusy(false);
-        }
-    };
-
-    useEffect(() => { load(); /* eslint-disable-line */ }, [q, statusFilter, page, perPage]);
-
-    /* Fetch the canonical main-category list once, on mount. */
-    useEffect(() => {
-        let cancelled = false;
-        masterApi.listMainCategories()
-            .then((rows) => {
-                if (cancelled) return;
-                const opts = (Array.isArray(rows) ? rows : []).map((row) => ({
-                    value: row.slug,
-                    label: row.label,
-                }));
-                setMainCategoryOptions(opts);
-            })
-            .catch((err) => {
-                // Non-fatal: fallback map still renders chips. Just toast once.
-                toast.error(getApiErrorMessage(err, 'Could not load main categories.'));
-            });
-        return () => { cancelled = true; };
-    }, []);
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
+    /* Non-fatal: fallback map still renders chips if main-categories fail. */
+    useEffect(() => { if (catsQ.error) toast.error(catsQ.error); }, [catsQ.error]);
 
     useEffect(() => {
         if (!drawer.open) {
@@ -381,7 +370,7 @@ export const VendorsList = () => {
                 }
             }
             setDrawer({ open: false, editing: null });
-            load();
+            queryClient.invalidateQueries({ queryKey: ['vendors', 'list'] });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Save failed.'));
         } finally {
@@ -416,7 +405,7 @@ export const VendorsList = () => {
             await vendorApi.setActive(confirm.row.id, next);
             toast.success(next ? 'Vendor activated.' : 'Vendor deactivated.');
             setConfirm({ open: false, row: null });
-            load();
+            queryClient.invalidateQueries({ queryKey: ['vendors', 'list'] });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Status change failed.'));
         } finally {

@@ -17,6 +17,7 @@ import { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 
 import { stockApi } from '../../api/stock.js';
+import { useApiQuery, useApiQueries } from '../../hooks/useApiQuery.js';
 import {
     IconRefresh, IconDownload, IconClock,
     IconBox, IconLayers, IconReports,
@@ -189,97 +190,64 @@ export const StockDashboard = () => {
     const allowExport = canExportStock(user);
 
     const [date, setDate] = useState(todayYMD());
-    const [data, setData] = useState(null);
-    const [summary, setSummary] = useState(null);
-    const [busy, setBusy] = useState(false);
-    const [loadError, setLoadError] = useState('');
 
-    const [br, setBr] = useState(null);
     const [brPage, setBrPage] = useState(1);
     const [brPerPage, setBrPerPage] = useState(PAGE_SIZE);
     const [brQ, setBrQ] = useState('');
     const [brDebouncedQ, setBrDQ] = useState('');
     const [brSortBy, setBrSortBy] = useState('pieces');
-    const [busyBr, setBusyBr] = useState(false);
-    const [brError, setBrError] = useState('');
 
-    const [vn, setVn] = useState(null);
     const [vnPage, setVnPage] = useState(1);
     const [vnPerPage, setVnPerPage] = useState(PAGE_SIZE);
     const [vnQ, setVnQ] = useState('');
     const [vnDebouncedQ, setVnDQ] = useState('');
     const [vnSortBy, setVnSortBy] = useState('pieces');
-    const [busyVn, setBusyVn] = useState(false);
-    const [vnError, setVnError] = useState('');
 
     const [busyExport, setBusyExport] = useState(null);
 
-    const load = async (d) => {
-        setBusy(true);
-        setLoadError('');
-        try {
-            const [o, s] = await Promise.all([
-                stockApi.overview(d),
-                stockApi.summary(d),
-            ]);
-            setData(o);
-            setSummary(s);
-        } catch (err) {
-            const message = getApiErrorMessage(err, 'Could not load overview.');
-            setLoadError(message);
-            toast.error(message);
-        } finally {
-            setBusy(false);
-        }
-    };
+    /* Core posture — overview + summary in parallel under one gate. The key
+       carries the snapshot date so a new date refetches; a revisit within the
+       cache window paints instantly with no loader. */
+    const coreQ = useApiQueries([
+        { key: ['stock', 'overview', { date }], fetcher: () => stockApi.overview(date) },
+        { key: ['stock', 'summary',  { date }], fetcher: () => stockApi.summary(date) },
+    ]);
+    const [data, summary] = coreQ.results;
+    const busy = coreQ.isFetching;
+    const loadError = coreQ.error;
+    const load = () => coreQ.refetchAll();
 
-    const loadBr = async (nextPage = brPage) => {
-        setBusyBr(true);
-        setBrError('');
-        try {
-            const res = await stockApi.overviewBranches({
-                date, page: nextPage, perPage: brPerPage,
-                q: brDebouncedQ, sortBy: brSortBy,
-            });
-            setBr(res);
-        } catch (err) {
-            const message = getApiErrorMessage(err, 'Could not load showrooms.');
-            setBrError(message);
-            toast.error(message);
-        } finally {
-            setBusyBr(false);
-        }
-    };
+    /* Showroom-wise — paginated / searched / sorted; key carries every param
+       so each variant caches independently. placeholderData keeps the current
+       page visible while the next loads. */
+    const brQuery = useApiQuery(
+        ['stock', 'overview-branches', { date, page: brPage, perPage: brPerPage, q: brDebouncedQ, sortBy: brSortBy }],
+        () => stockApi.overviewBranches({ date, page: brPage, perPage: brPerPage, q: brDebouncedQ, sortBy: brSortBy }),
+        { placeholderData: (prev) => prev },
+    );
+    const br = brQuery.data;
+    const busyBr = brQuery.isFetching;
+    const brError = brQuery.error;
+    const loadBr = () => brQuery.refetch();
 
-    const loadVn = async (nextPage = vnPage) => {
-        setBusyVn(true);
-        setVnError('');
-        try {
-            const res = await stockApi.overviewVendors({
-                date, page: nextPage, perPage: vnPerPage,
-                q: vnDebouncedQ, sortBy: vnSortBy,
-            });
-            setVn(res);
-        } catch (err) {
-            const message = getApiErrorMessage(err, 'Could not load vendors.');
-            setVnError(message);
-            toast.error(message);
-        } finally {
-            setBusyVn(false);
-        }
-    };
+    const vnQuery = useApiQuery(
+        ['stock', 'overview-vendors', { date, page: vnPage, perPage: vnPerPage, q: vnDebouncedQ, sortBy: vnSortBy }],
+        () => stockApi.overviewVendors({ date, page: vnPage, perPage: vnPerPage, q: vnDebouncedQ, sortBy: vnSortBy }),
+        { placeholderData: (prev) => prev },
+    );
+    const vn = vnQuery.data;
+    const busyVn = vnQuery.isFetching;
+    const vnError = vnQuery.error;
+    const loadVn = () => vnQuery.refetch();
 
-    const handleBrPage = (nextPage) => {
-        setBrPage(nextPage);
-        loadBr(nextPage);
-    };
+    /* Pager just moves the page — the key change drives the refetch. */
+    const handleBrPage = (nextPage) => setBrPage(nextPage);
+    const handleVnPage = (nextPage) => setVnPage(nextPage);
 
-    const handleVnPage = (nextPage) => {
-        setVnPage(nextPage);
-        loadVn(nextPage);
-    };
-
-    useEffect(() => { load(date); /* eslint-disable-line */ }, [date]);
+    /* Surface load failures the way the old loaders did (toast on error). */
+    useEffect(() => { if (coreQ.error) toast.error(coreQ.error); }, [coreQ.error]);
+    useEffect(() => { if (brQuery.error) toast.error(brQuery.error); }, [brQuery.error]);
+    useEffect(() => { if (vnQuery.error) toast.error(vnQuery.error); }, [vnQuery.error]);
 
     useEffect(() => {
         const t = setTimeout(() => setBrDQ(brQ.trim()), 250);
@@ -291,27 +259,16 @@ export const StockDashboard = () => {
         return () => clearTimeout(t);
     }, [vnQ]);
 
+    /* New date / filter / page-size → snap the list back to page 1. */
     useEffect(() => {
         setBrPage(1);
-        loadBr(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [date, brDebouncedQ, brSortBy, brPerPage]);
 
     useEffect(() => {
-        if (brPage > 1) loadBr(brPage);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [brPage]);
-
-    useEffect(() => {
         setVnPage(1);
-        loadVn(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [date, vnDebouncedQ, vnSortBy, vnPerPage]);
-
-    useEffect(() => {
-        if (vnPage > 1) loadVn(vnPage);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [vnPage]);
 
     const exportSection = async (kind) => {
         if (!allowExport) return;

@@ -10,11 +10,12 @@ import toast from 'react-hot-toast';
 
 import { vendorProductApi } from '../../api/vendorProduct.api.js';
 import { vendorApi } from '../../api/vendor.api.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { queryClient } from '../../api/queryClient.js';
 import { useCart } from '../../context/CartContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePendingApprovalCount } from '../../context/PendingApprovalProvider.jsx';
 import { VendorCartDrawer } from '../../components/vendor/VendorCartDrawer.jsx';
-import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
 import {
     AppButton, AppSearchBar, BrandLoader, Pager, SectionCard,
     EntityActiveFilters, EntityFilterPopover, EntityToolbar,
@@ -60,12 +61,6 @@ export const VendorProductReview = () => {
         tag: 'Browse jewellery uploaded by your vendors. Select items you like → add to cart → send the order to the vendor.',
     });
 
-    const [data, setData]       = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } });
-    /* busy starts TRUE so the first paint shows the loader, not a
-       one-frame "Catalog is empty" flash (the load effect fires on mount). */
-    const [busy, setBusy]       = useState(true);
-    const [hasLoaded, setHasLoaded] = useState(false);
-    const [loadError, setLoadError] = useState('');
     const [q, setQ]             = useState('');
     /* statusF is locked to ['approved'] — catalog is browse-and-order only. */
     const [statusF]             = useState(['approved']);
@@ -73,11 +68,6 @@ export const VendorProductReview = () => {
     const [vendorF, setVendorF] = useState([]);
     const [page, setPage]       = useState(1);
     const [perPage, setPerPage] = useState(PER_PAGE);
-    const [vendors, setVendors] = useState([]);
-    /* Categories actually represented by active vendors. Derived from the
-       union of vendors.main_categories — only show category chips for
-       categories that at least one vendor is assigned to. */
-    const [activeCategorySlugs, setActiveCategorySlugs] = useState([]);
 
     const [lightbox, setLightbox] = useState(null);
     const [detailRow, setDetailRow] = useState(null);
@@ -91,52 +81,52 @@ export const VendorProductReview = () => {
     const removeFromCart = (id) => cart.removeItem(id);
     const setQty = (row, qty) => cart.updateQty(row.id, qty);
 
-    /* Load vendor list once — used both for the (admin-only) vendor filter
-       AND to derive the union of main_categories that any vendor covers.
+    /* Vendor list (cached read) — used both for the (admin-only) vendor
+       filter AND to derive the union of main_categories any vendor covers.
        The category derivation runs for every role so non-admins still see
        a tight category filter. */
-    useEffect(() => {
-        vendorApi.list({ perPage: 500 }).then((r) => {
-            const rows = r.data || [];
-            if (canFilterVendors) setVendors(rows);
-            const slugs = new Set();
-            rows.forEach((v) => {
-                if (v.is_active === false) return;
-                (v.main_categories || []).forEach((s) => {
-                    if (CATEGORY_DISPLAY[s]) slugs.add(s);
-                });
-            });
-            setActiveCategorySlugs([...slugs]);
-        }).catch(() => {
-            /* Fallback: show all canonical categories if vendor fetch fails. */
-            setActiveCategorySlugs(Object.keys(CATEGORY_DISPLAY));
+    const vendorsQ = useApiQuery(
+        ['vendors', 'list', { perPage: 500 }],
+        () => vendorApi.list({ perPage: 500 }),
+    );
+    const vendors = canFilterVendors ? (vendorsQ.data?.data || []) : [];
+    /* Categories actually represented by active vendors. Falls back to all
+       canonical categories if the vendor fetch failed. */
+    const activeCategorySlugs = useMemo(() => {
+        if (vendorsQ.error) return Object.keys(CATEGORY_DISPLAY);
+        const rows = vendorsQ.data?.data;
+        if (!rows) return [];
+        const slugs = new Set();
+        rows.forEach((v) => {
+            if (v.is_active === false) return;
+            (v.main_categories || []).forEach((s) => { if (CATEGORY_DISPLAY[s]) slugs.add(s); });
         });
-    }, [canFilterVendors]);
+        return [...slugs];
+    }, [vendorsQ.data, vendorsQ.error]);
 
-    const load = async () => {
-        setBusy(true); setLoadError('');
-        try {
-            const res = await vendorProductApi.listAll({
-                q, status: statusF, master_category: catF, vendor_id: vendorF,
-                page, perPage,
-            });
-            setData(res);
-            setHasLoaded(true);
-        } catch (err) {
-            const m = getApiErrorMessage(err, 'Could not load vendor products.');
-            setLoadError(m); toast.error(m);
-        } finally { setBusy(false); }
-    };
+    /* Catalog read (React Query). Key carries every param that changes the
+       response; placeholderData keeps the current page visible while the
+       next loads. statusF is locked to ['approved']. */
+    const catalogQ = useApiQuery(
+        ['vendors', 'products', { q, status: statusF, master_category: catF, vendor_id: vendorF, page, perPage }],
+        () => vendorProductApi.listAll({ q, status: statusF, master_category: catF, vendor_id: vendorF, page, perPage }),
+        { placeholderData: (prev) => prev },
+    );
+    const data = catalogQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } };
+    const busy = catalogQ.isFetching;
+    const loadError = catalogQ.error;
+    const load = () => catalogQ.refetch();
 
-    useEffect(() => { load(); /* eslint-disable-line */ }, [q, statusF, catF, vendorF, page, perPage]);
-    useAutoRefresh(load);
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (catalogQ.error) toast.error(catalogQ.error); }, [catalogQ.error]);
 
     const rows = data.data || [];
     /* statusF is locked, so it doesn't count as a user filter. */
     const hasFilters = q.trim() || catF.length || vendorF.length;
-    const showLoader = !hasLoaded && !loadError;
+    /* loader only on the very first load (no cached data yet). */
+    const showLoader = catalogQ.loading && !loadError;
     const showError = !!loadError && rows.length === 0;
-    const showEmpty = hasLoaded && !busy && !showError && rows.length === 0;
+    const showEmpty = !!catalogQ.data && !busy && !showError && rows.length === 0;
 
     const filterGroups = useMemo(() => [
         {
@@ -368,7 +358,13 @@ export const VendorProductReview = () => {
             <VendorCartDrawer
                 open={cartOpen}
                 onClose={() => setCartOpen(false)}
-                onSent={() => load()}
+                onSent={() => {
+                    /* Order placed → ordered items leave the catalog and new
+                       orders appear; refresh the catalog + orders caches. */
+                    queryClient.invalidateQueries({ queryKey: ['vendors', 'products'] });
+                    queryClient.invalidateQueries({ queryKey: ['vendors', 'orders'] });
+                    queryClient.invalidateQueries({ queryKey: ['vendors', 'order-stats'] });
+                }}
             />
 
             <PhotoLightbox

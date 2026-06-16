@@ -23,6 +23,7 @@ import {
     AppSearchBar,
 } from '../../components/shared/index.js';
 import { AsyncContentRegion, CardGridSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
+import { useApiQuery, useApiQueries } from '../../hooks/useApiQuery.js';
 import {
     SalesEntityRow,
     SalesPeriodRow,
@@ -151,39 +152,27 @@ export const SalesCategory = () => {
         // eslint-disable-next-line
     }, [from, to]);
 
-    /* Top-level data, all cat-scoped */
-    const [pulse, setPulse]   = useState(null);
-    const [range, setRange]   = useState(null);
-    const [grid, setGrid]     = useState(null);
-    const [busy, setBusy]     = useState(false);
+    /* Top-level data, all cat-scoped (date/showroom pickers below) */
     const [dailyDate, setDailyDate] = useState(todayYMD());
-    const [daily, setDaily]         = useState(null);
-    const [busyDaily, setBusyDaily] = useState(false);
 
     /* Vendor + Product lists (RSO list removed — lives on Sales Overview) */
-    const [vn, setVn]                   = useState(null);
     const [vnPage, setVnPage]           = useState(1);
     const [vnPerPage, setVnPerPage]     = useState(PAGE_SIZE);
     const [vnQ, setVnQ]                 = useState('');
     const [vnDQ, setVnDQ]               = useState('');
     const [vnSortBy, setVnSortBy]       = useState('value');
-    const [busyVn, setBusyVn]           = useState(false);
 
-    const [pr, setPr]                   = useState(null);
     const [prPage, setPrPage]           = useState(1);
     const [prPerPage, setPrPerPage]     = useState(PAGE_SIZE);
     const [prQ, setPrQ]                 = useState('');
     const [prDQ, setPrDQ]               = useState('');
     const [prSortBy, setPrSortBy]       = useState('value');
-    const [busyPr, setBusyPr]           = useState(false);
 
     /* Tag-level drill */
-    const [tx, setTx]                   = useState(null);
     const [txPage, setTxPage]           = useState(1);
     const [txPerPage, setTxPerPage]     = useState(PAGE_SIZE);
     const [txQ, setTxQ]                 = useState('');
     const [txDQ, setTxDQ]               = useState('');
-    const [busyTx, setBusyTx]           = useState(false);
     const [showTx, setShowTx]           = useState(false);
 
     const [openBranches, setOpenBranches] = useState({});
@@ -202,28 +191,28 @@ export const SalesCategory = () => {
 
     const applyPreset = (p) => { const r = p.range(); setFrom(r.from); setTo(r.to); };
 
-    /* ─── Loaders ──────────────────────────────────────────────────────── */
-    const loadCore = async () => {
-        setBusy(true);
-        try {
-            const [p, r, g] = await Promise.all([
-                /* Pulse follows the from/to picker — default range matches
-                 * MTD; custom range gives like-for-like custom-window
-                 * comparison vs same window last month / last year. */
-                salesApi.pulse({ from, to, cat }),
-                salesApi.category(cat, { from, to }),
-                salesApi.branchesTrend({ from, to, cat }),
-            ]);
-            setPulse(p); setRange(r); setGrid(g);
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load category dashboard.'));
-        } finally { setBusy(false); }
-    };
+    /* ─── Data (React Query: cached 60s, instant on revisit; keyed by
+       cat/range/page/search so each variant caches independently, and a
+       category switch refetches automatically — no manual null-reset). ── */
 
-    const loadDaily = async (date = dailyDate) => {
-        const compareDate = prevDateYMD(date);
-        setBusyDaily(true);
-        try {
+    /* Core trio (pulse + range + grid) shares ONE gate. */
+    const coreQ = useApiQueries([
+        /* Pulse follows the from/to picker — default range matches MTD;
+         * custom range gives like-for-like comparison vs same window last
+         * month / last year. */
+        { key: ['sales', 'pulse',          { from, to, cat }], fetcher: () => salesApi.pulse({ from, to, cat }) },
+        { key: ['sales', 'category',       { from, to, cat }], fetcher: () => salesApi.category(cat, { from, to }) },
+        { key: ['sales', 'branches-trend', { from, to, cat }], fetcher: () => salesApi.branchesTrend({ from, to, cat }) },
+    ]);
+    const [pulse, range, grid] = coreQ.results;
+    const busy = coreQ.isFetching;
+
+    /* Showroom Pulse — picked day vs previous day (one composite fetch). */
+    const dailyQ = useApiQuery(
+        ['sales', 'category-day', { cat, date: dailyDate }],
+        async () => {
+            const date = dailyDate;
+            const compareDate = prevDateYMD(date);
             const [selectedDay, previousDay, selectedBranches, previousBranches] = await Promise.all([
                 salesApi.day({ date, cat }),
                 salesApi.day({ date: compareDate, cat }),
@@ -233,86 +222,65 @@ export const SalesCategory = () => {
             const previousMap = new Map((previousBranches.rows || []).map((r) => [String(r.key || r.name), r]));
             const rows = (selectedBranches.rows || []).map((r) => {
                 const prev = previousMap.get(String(r.key || r.name)) || null;
-                return {
-                    ...r,
-                    code: branchCode(r),
-                    previous: prev,
-                    growth: pctDelta(r.value, prev?.value),
-                };
+                return { ...r, code: branchCode(r), previous: prev, growth: pctDelta(r.value, prev?.value) };
             });
-            setDaily({ date, compareDate, selectedDay, previousDay, rows });
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load showroom category ratio.'));
-        } finally { setBusyDaily(false); }
-    };
+            return { date, compareDate, selectedDay, previousDay, rows };
+        },
+        { placeholderData: (prev) => prev },   // keep prev day visible while the next loads
+    );
+    const daily = dailyQ.data;
+    const busyDaily = dailyQ.isFetching;
+    const loadDaily = dailyQ.refetch;
 
-    const loadList = async (kind, nextPage) => {
-        const cfgMap = {
-            vendors:  { api: salesApi.vendors,  set: setVn, setBusy: setBusyVn, q: vnDQ, sortBy: vnSortBy, perPage: vnPerPage },
-            products: { api: salesApi.products, set: setPr, setBusy: setBusyPr, q: prDQ, sortBy: prSortBy, perPage: prPerPage },
-        };
-        const cfg = cfgMap[kind];
-        cfg.setBusy(true);
-        try {
-            const r = await cfg.api({
-                from, to, cat, page: nextPage, perPage: cfg.perPage,
-                q: cfg.q, sortBy: cfg.sortBy,
-                ...(cfg.withBranch ? { withBranch: 1 } : {}),
-            });
-            cfg.set(r);
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, `Could not load ${kind}.`));
-        } finally { cfg.setBusy(false); }
-    };
+    const vendorsQ = useApiQuery(
+        ['sales', 'vendors', { from, to, cat, page: vnPage, q: vnDQ, sortBy: vnSortBy, perPage: vnPerPage }],
+        () => salesApi.vendors({ from, to, cat, page: vnPage, perPage: vnPerPage, q: vnDQ, sortBy: vnSortBy }),
+        { placeholderData: (prev) => prev },
+    );
+    const vn = vendorsQ.data;
+    const busyVn = vendorsQ.isFetching;
 
-    const loadTx = async (nextPage = txPage) => {
-        setBusyTx(true);
-        try {
-            const r = await salesApi.transactions({
-                from, to, cat, page: nextPage, perPage: txPerPage, q: txDQ,
-            });
-            setTx(r);
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load transactions.'));
-        } finally { setBusyTx(false); }
-    };
+    const productsQ = useApiQuery(
+        ['sales', 'products', { from, to, cat, page: prPage, q: prDQ, sortBy: prSortBy, perPage: prPerPage }],
+        () => salesApi.products({ from, to, cat, page: prPage, perPage: prPerPage, q: prDQ, sortBy: prSortBy }),
+        { placeholderData: (prev) => prev },
+    );
+    const pr = productsQ.data;
+    const busyPr = productsQ.isFetching;
 
-    const handleListPage = (kind, setPage) => (nextPage) => {
-        setPage(nextPage);
-        loadList(kind, nextPage);
-    };
+    /* Tag-level drill — lazy: only fetches once the section is opened. */
+    const txQuery = useApiQuery(
+        ['sales', 'transactions', { from, to, cat, page: txPage, q: txDQ, perPage: txPerPage }],
+        () => salesApi.transactions({ from, to, cat, page: txPage, perPage: txPerPage, q: txDQ }),
+        { enabled: showTx, placeholderData: (prev) => prev },
+    );
+    const tx = txQuery.data;
+    const busyTx = txQuery.isFetching;
+    const loadTx = txQuery.refetch;
 
-    const handleTxPage = (nextPage) => {
-        setTxPage(nextPage);
-        loadTx(nextPage);
-    };
+    /* onPage handlers just set the page; the page lives in the query key, so
+       React Query refetches on change (placeholderData keeps the current
+       page visible meanwhile). */
+    const handleListPage = (kind, setPage) => (nextPage) => { setPage(nextPage); };
+    const handleTxPage = (nextPage) => { setTxPage(nextPage); };
 
-    /* Debounce */
+    /* Surface load failures the way the old loaders did (toast on error). */
+    useEffect(() => { if (coreQ.error)     toast.error(coreQ.error); }, [coreQ.error]);
+    useEffect(() => { if (dailyQ.error)    toast.error(dailyQ.error); }, [dailyQ.error]);
+    useEffect(() => { if (vendorsQ.error)  toast.error(vendorsQ.error); }, [vendorsQ.error]);
+    useEffect(() => { if (productsQ.error) toast.error(productsQ.error); }, [productsQ.error]);
+    useEffect(() => { if (txQuery.error)   toast.error(txQuery.error); }, [txQuery.error]);
+
+    /* Debounce search into the *DQ values that feed the query keys. */
     useEffect(() => { const t = setTimeout(() => setVnDQ(vnQ.trim()), 250); return () => clearTimeout(t); }, [vnQ]);
     useEffect(() => { const t = setTimeout(() => setPrDQ(prQ.trim()), 250); return () => clearTimeout(t); }, [prQ]);
     useEffect(() => { const t = setTimeout(() => setTxDQ(txQ.trim()), 250); return () => clearTimeout(t); }, [txQ]);
 
-    /* Re-fetch */
-    /* Category switch (Gold Plain → Diamond …) keeps this SAME component
-       mounted — without a reset the old category's data stays on screen and
-       no Brand loader ever shows. Null everything so every gate fires. */
-    useEffect(() => {
-        setPulse(null); setRange(null); setGrid(null); setDaily(null);
-        setVn(null); setPr(null); setTx(null);
-    }, [cat]);
-
-    useEffect(() => { loadCore(); /* eslint-disable-line */ }, [cat, from, to]);
-    useEffect(() => { loadDaily(dailyDate); /* eslint-disable-line */ }, [cat, dailyDate]);
-    useEffect(() => { setVnPage(1); loadList('vendors', 1); /* eslint-disable-line */ }, [cat, from, to, vnDQ, vnSortBy, vnPerPage]);
-    useEffect(() => { if (vnPage > 1) loadList('vendors', vnPage); /* eslint-disable-line */ }, [vnPage]);
-    useEffect(() => { setPrPage(1); loadList('products', 1); /* eslint-disable-line */ }, [cat, from, to, prDQ, prSortBy, prPerPage]);
-    useEffect(() => { if (prPage > 1) loadList('products', prPage); /* eslint-disable-line */ }, [prPage]);
-    useEffect(() => {
-        if (!showTx) return;
-        setTxPage(1); loadTx(1);
-        // eslint-disable-next-line
-    }, [showTx, cat, from, to, txDQ, txPerPage]);
-    useEffect(() => { if (showTx && txPage > 1) loadTx(txPage); /* eslint-disable-line */ }, [txPage]);
+    /* Filter/range/category change → snap each list back to page 1 (the page
+       is in the key, so the refetch itself is automatic). */
+    useEffect(() => { setVnPage(1); }, [cat, from, to, vnDQ, vnSortBy, vnPerPage]);
+    useEffect(() => { setPrPage(1); }, [cat, from, to, prDQ, prSortBy, prPerPage]);
+    useEffect(() => { setTxPage(1); }, [showTx, cat, from, to, txDQ, txPerPage]);
 
     /* Toggles */
     const toggleBranch = (key) => setOpenBranches((s) => ({ ...s, [key]: !s[key] }));
@@ -463,7 +431,7 @@ export const SalesCategory = () => {
                     <button
                         type="button"
                         className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
-                        onClick={loadCore}
+                        onClick={coreQ.refetchAll}
                         disabled={busy}
                         aria-label="Refresh"
                         title="Refresh"
@@ -871,7 +839,7 @@ export const SalesCategory = () => {
                 q={vnQ} setQ={setVnQ}
                 debouncedQ={vnDQ}
                 sortBy={vnSortBy} setSortBy={setVnSortBy}
-                onReload={() => loadList('vendors', vnPage)}
+                onReload={vendorsQ.refetch}
                 onExport={() => exportSection('vendors')}
                 exportBusy={busyExport === 'vendors'}
                 allowExport={allowExport}
@@ -889,7 +857,7 @@ export const SalesCategory = () => {
                 q={prQ} setQ={setPrQ}
                 debouncedQ={prDQ}
                 sortBy={prSortBy} setSortBy={setPrSortBy}
-                onReload={() => loadList('products', prPage)}
+                onReload={productsQ.refetch}
                 onExport={() => exportSection('products')}
                 exportBusy={busyExport === 'products'}
                 allowExport={allowExport}

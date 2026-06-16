@@ -8,7 +8,7 @@ import { IconChevR, IconChevD, IconTarget, IconGem, IconSparkle, IconStore } fro
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { compactRs, prettyMonth } from '../../utils/numberFormat.js';
-import { getApiErrorMessage } from '../../utils/errorText.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import '../../styles/targets.css';
 import '../../styles/targets-pages.css';
 
@@ -229,10 +229,6 @@ export default function TargetDashboard() {
     const { user } = useAuth();
     const canSet = SET_ROLES.includes(user?.role);
     const [month, setMonth] = useState(activeMonth());
-    const [data, setData]   = useState(null);
-    const [prevData, setPrevData] = useState(null);   // last month (same scope) → MoM
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState(null);
 
     const [tab, setTab] = useState('showrooms');   // 'showrooms' | 'rsos'
     const [q, setQ] = useState('');
@@ -245,26 +241,20 @@ export default function TargetDashboard() {
         tag: 'Showroom & RSO targets vs live sales, with last-month trend.',
     });
 
-    useEffect(() => {
-        let alive = true;
-        setLoading(true); setError(null);
-        targetsApi.dashboard(month)
-            .then((d) => { if (alive) setData(d); })
-            .catch((e) => { if (alive) setError(getApiErrorMessage(e)); })
-            .finally(() => { if (alive) setLoading(false); });
-        return () => { alive = false; };
-    }, [month]);
+    /* Achievement dashboard — cached 60s, instant on revisit. */
+    const dashQ = useApiQuery(['targets', 'dashboard', { month }], () => targetsApi.dashboard(month));
+    const data    = dashQ.data;
+    const loading = dashQ.loading;
+    const error   = dashQ.error;
 
-    /* Last month, same role scope → drives the MoM deltas. Best-effort:
-       a failure just hides the deltas (never blocks the page). */
-    useEffect(() => {
-        let alive = true;
-        setPrevData(null);
-        targetsApi.dashboard(prevMonthOf(month))
-            .then((d) => { if (alive) setPrevData(d); })
-            .catch(() => { if (alive) setPrevData(null); });
-        return () => { alive = false; };
-    }, [month]);
+    /* Last month, same role scope → drives the MoM deltas. Best-effort: a
+       failure just hides the deltas (no retry, never blocks the page). */
+    const prevQ = useApiQuery(
+        ['targets', 'dashboard', { month: prevMonthOf(month) }],
+        () => targetsApi.dashboard(prevMonthOf(month)),
+        { retry: 0 },
+    );
+    const prevData = prevQ.data;
 
     useEffect(() => { setPage(1); }, [q, tab, month]);
 

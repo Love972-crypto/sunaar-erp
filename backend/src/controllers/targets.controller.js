@@ -6,6 +6,7 @@
 
 import * as svc from '../services/targets.service.js';
 import { syncRecentWindowIfStale } from '../services/sales.service.js';
+import { withCache, scopeKey, ANALYTICS_TTL_MS } from '../lib/responseCache.js';
 
 const ok   = (res, body) => res.json(body);
 const fail = (res, err) => {
@@ -34,13 +35,20 @@ export const getDashboard = async (req, res) => {
     try {
         const month = monthOf(req);
         /* Match the Sales dashboard EXACTLY: when viewing the live (current)
-         * month, refresh the same recent 3-day window from MSSQL first
-         * (coalesced + only-if-stale) so achievement = the same live numbers. */
+         * month, refresh the same recent 3-day window from MSSQL — now
+         * fire-and-forget so the response doesn't wait on the SP round-trip
+         * (coalesced + only-if-stale; the 60s cache + next request heal it). */
         if (month === currentMonth()) {
-            try { await syncRecentWindowIfStale({ source: 'targets-refresh' }); }
-            catch (e) { console.warn('[targets-live-refresh] skipped:', e.message); }
+            syncRecentWindowIfStale({ source: 'targets-refresh' })
+                .catch((e) => console.warn('[targets-live-refresh] skipped:', e.message));
         }
-        ok(res, await svc.getDashboard({ month, user: req.user }));
+        const data = await withCache(
+            'targets:dashboard',
+            [scopeKey(req.user), month],
+            ANALYTICS_TTL_MS,
+            () => svc.getDashboard({ month, user: req.user }),
+        );
+        ok(res, data);
     } catch (e) { fail(res, e); }
 };
 
@@ -136,8 +144,8 @@ export const getIncentivePayout = async (req, res) => {
            MSSQL first (coalesced + only-if-stale). Skipped for a finalized
            month being shown from its saved snapshot. */
         if (month === currentMonth()) {
-            try { await syncRecentWindowIfStale({ source: 'incentive-refresh' }); }
-            catch (e) { console.warn('[incentive-live-refresh] skipped:', e.message); }
+            syncRecentWindowIfStale({ source: 'incentive-refresh' })
+                .catch((e) => console.warn('[incentive-live-refresh] skipped:', e.message));
         }
         /* Non-RSO classes (SM / FM / Other Staff) → saved snapshot or store-level live compute. */
         if (staffClass && staffClass !== 'rso') {

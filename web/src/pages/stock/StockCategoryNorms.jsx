@@ -3,6 +3,8 @@ import { useParams, Navigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { orgApi } from '../../api/org.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { queryClient } from '../../api/queryClient.js';
 import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
 import { DateDisplayField } from '../../components/ui/DateDisplayField.jsx';
 import { StockDrilldownModal } from '../../components/stock/StockDrilldownModal.jsx';
@@ -59,8 +61,6 @@ export const StockCategoryNorms = () => {
         tag: `${meta.desc} Unit: ${meta.unitLong}.`,
     });
 
-    const [grid, setGrid]     = useState(null);
-    const [busy, setBusy]     = useState(false);
     const [saving, setSaving] = useState(false);
     const [dirty, setDirty]   = useState({});  // key "productId-branchId" -> typed string
     /* Edit-lock: norm cells stay read-only until user clicks Edit.
@@ -86,7 +86,6 @@ export const StockCategoryNorms = () => {
     const [openMobBranch, setOpenMobBranch] = useState({});
     const toggleMobBranch = (id) =>
         setOpenMobBranch((s) => ({ ...s, [id]: !s[id] }));
-    const [loadErr, setLoadErr] = useState(null);
     const [mobileBranchId, setMobileBranchId] = useState('');
     const [showHidden, setShowHidden] = useState(false);  // panel toggle
     // Tab: 'product' (default) | 'mfg_type' — switches rows in the matrix
@@ -97,21 +96,25 @@ export const StockCategoryNorms = () => {
         return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     });
 
-    const load = async () => {
-        setBusy(true);
-        setDirty({});
-        setLoadErr(null);
-        try {
+    /* Cat-norms matrix (React Query). The branch ACL filter runs inside the
+       fetcher so the cached grid is already scoped to the user's branches.
+       Key carries main / date / norm-type — each variant caches on its own. */
+    const gridKey = ['stock', 'cat-norms', { main, asOfDate, normType }];
+    const gridQ = useApiQuery(
+        gridKey,
+        async () => {
             const g = await orgApi.catNormsGrid(main, asOfDate, normType);
             g.branches = filterAllowedBranches(user, g.branches);
-            setGrid(g);
-        } catch (err) {
-            const msg = getApiErrorMessage(err, 'Could not load grid.');
-            setLoadErr(msg);
-            toast.error(msg);
-        } finally { setBusy(false); }
-    };
-    useEffect(() => { load(); /* eslint-disable-line */ }, [main, asOfDate, normType]);
+            return g;
+        },
+    );
+    const grid = gridQ.data;
+    const busy = gridQ.isFetching;
+    const loadErr = gridQ.error;
+    /* Manual reload also drops unsaved edits (matches the old loader, which
+       reset `dirty` at the start of every fetch). */
+    const load = () => { setDirty({}); return gridQ.refetch(); };
+    useEffect(() => { if (gridQ.error) toast.error(gridQ.error); }, [gridQ.error]);
 
     /* Reset edit-lock when context changes — never carry an open editor
        across category / tab / date switches. */
@@ -375,13 +378,14 @@ export const StockCategoryNorms = () => {
         if (!canEdit) return;
         try {
             await orgApi.normsUpdateProduct(product.id, { is_hidden: !product.is_hidden });
-            // Optimistically flip locally for snappy UX, then refetch.
-            setGrid((g) => g ? ({
+            // Optimistically flip the cached grid for snappy UX, then reconcile.
+            queryClient.setQueryData(gridKey, (g) => g ? ({
                 ...g,
                 products: g.products.map((p) =>
                     p.id === product.id ? { ...p, is_hidden: !p.is_hidden } : p,
                 ),
             }) : g);
+            queryClient.invalidateQueries({ queryKey: ['stock', 'cat-norms'] });
             toast.success(product.is_hidden ? `${product.name} unhidden.` : `${product.name} hidden.`);
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not toggle hide.'));
@@ -401,7 +405,7 @@ export const StockCategoryNorms = () => {
             toast.success(`Saved ${items.length} cell${items.length === 1 ? '' : 's'}.`);
             setDirty({});
             setEditing(false);
-            load();
+            queryClient.invalidateQueries({ queryKey: ['stock', 'cat-norms'] });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Save failed.'));
         } finally { setSaving(false); }

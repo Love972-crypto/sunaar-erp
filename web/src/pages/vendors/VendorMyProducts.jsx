@@ -1,10 +1,12 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { vendorProductApi } from '../../api/vendorProduct.api.js';
 import { masterApi } from '../../api/master.api.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { queryClient } from '../../api/queryClient.js';
 import {
     AppButton, AppDropdown, AppInput, AppSearchBar, BrandLoader,
     BulkActionBar, EntityActiveFilters, EntityFilterPopover,
@@ -24,7 +26,6 @@ import {
 import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
 import { ProductActivityTimeline } from '../../components/vendor/ProductActivityTimeline.jsx';
-import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
 import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
@@ -137,12 +138,6 @@ export const VendorMyProducts = () => {
         tag: 'Build your catalog — save drafts, submit for staff review, and track what is live in the showroom. Rejected items get a reason so you can fix and resubmit.',
     });
 
-    const [data, setData]       = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE }, counts: {} });
-    /* busy starts TRUE so the first paint shows the loader, not a
-       one-frame empty state (the load effect fires right after mount). */
-    const [busy, setBusy]       = useState(true);
-    const [hasLoaded, setHasLoaded] = useState(false);
-    const [loadError, setLoadError] = useState('');
     const [q, setQ]             = useState('');
     /* Tab is the single primary status filter at the top. "all" = no
        status filter; otherwise we send [tab]. The popover "Status" filter
@@ -185,26 +180,34 @@ export const VendorMyProducts = () => {
         return [tab];
     }, [tab, statusF]);
 
-    const load = useCallback(async (pageOverride) => {
-        setBusy(true); setLoadError('');
-        try {
-            const res = await vendorProductApi.listMine({
-                q, status: effectiveStatusF, master_category: catF,
-                page: pageOverride ?? page, perPage,
-            });
-            setData(res);
-            setHasLoaded(true);
-        } catch (err) {
-            const m = getApiErrorMessage(err, 'Could not load your products.');
-            setLoadError(m); toast.error(m);
-        } finally { setBusy(false); }
-    }, [q, effectiveStatusF, catF, page, perPage]);
+    /* My-products read (React Query). Key carries every param that changes
+       the response (effectiveStatusF folds in tab + popover status filters);
+       placeholderData keeps the current page visible (never null-flashed)
+       during the silent refetches the SSE handler + mutations trigger.
+       refetchOnWindowFocus (global default) replaces the old useAutoRefresh
+       focus-reload. */
+    const listQ = useApiQuery(
+        ['vendors', 'my-products', { q, status: effectiveStatusF, master_category: catF, page, perPage }],
+        () => vendorProductApi.listMine({ q, status: effectiveStatusF, master_category: catF, page, perPage }),
+        { placeholderData: (prev) => prev },
+    );
+    const data = listQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE }, counts: {} };
+    const busy = listQ.isFetching;
+    const loadError = listQ.error;
+    /* SSE handler + Retry call load() to revalidate the current view. */
+    const load = () => listQ.refetch();
+    /* After a mutation (submit / unpublish / bulk submit / cancel / create /
+       upload / edit): refresh every my-products variant so the KPI tile
+       counts + other tabs update, and let the staff approval queue + catalog
+       revalidate too. Replaces the old manual load() in mutation handlers. */
+    const invalidateProducts = () => {
+        queryClient.invalidateQueries({ queryKey: ['vendors', 'my-products'] });
+        queryClient.invalidateQueries({ queryKey: ['vendors', 'approval-queue'] });
+        queryClient.invalidateQueries({ queryKey: ['vendors', 'products'] });
+    };
 
-    useEffect(() => { load(); /* eslint-disable-line */ }, [q, tab, statusF, catF, page, perPage]);
-
-    /* Auto-reload when the tab regains focus — picks up changes made
-       in another tab or after returning from a drawer. */
-    useAutoRefresh(load);
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
 
     /* Live updates — silent refetch + toast on events for this vendor. */
     const myVendorId = user?.account_type === 'vendor' ? user?.id : null;
@@ -236,7 +239,7 @@ export const VendorMyProducts = () => {
         try {
             await vendorProductApi.submit(row.id);
             toast.success(`"${row.name}" submitted for approval.`);
-            load();
+            invalidateProducts();
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Submit failed.'));
         } finally { setBusyId(null); }
@@ -247,7 +250,7 @@ export const VendorMyProducts = () => {
         try {
             await vendorProductApi.unpublish(row.id);
             toast.success(`"${row.name}" moved back to draft.`);
-            load();
+            invalidateProducts();
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Unpublish failed.'));
         } finally { setBusyId(null); }
@@ -256,9 +259,11 @@ export const VendorMyProducts = () => {
     const rows = data.data || [];
     const counts = data.counts || {};
     const hasFilters = q.trim() || statusF.length || catF.length || tab !== 'all';
-    const showLoader = !hasLoaded && !loadError;
+    /* loader only when nothing is cached yet (first visit); a revisit
+       within the cache window renders instantly. */
+    const showLoader = listQ.loading && !loadError;
     const showError  = !!loadError && rows.length === 0;
-    const showEmpty  = hasLoaded && !busy && !showError && rows.length === 0;
+    const showEmpty  = !!listQ.data && !busy && !showError && rows.length === 0;
 
     /* Clear selection when filters or pagination change — selected ids
        may no longer be on the current page. */
@@ -328,7 +333,7 @@ export const VendorMyProducts = () => {
             }
             setSelected(new Set());
             setConfirmBulk(null);
-            load();
+            invalidateProducts();
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Bulk submit failed.'));
         } finally { setBulkSubmitting(false); }
@@ -342,7 +347,7 @@ export const VendorMyProducts = () => {
             await vendorProductApi.unpublish(row.id);
             toast.success(`"${row.name}" moved back to draft.`);
             setConfirmCancel(null);
-            load();
+            invalidateProducts();
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not cancel submission.'));
         } finally { setBusyId(null); }
@@ -637,7 +642,7 @@ export const VendorMyProducts = () => {
                     /* Photos uploaded inline — just close + refresh. The new
                        draft card will appear ready to "Make available". */
                     setAddOpen(false);
-                    load();
+                    invalidateProducts();
                 }}
             />
 
@@ -645,13 +650,13 @@ export const VendorMyProducts = () => {
                 open={bulkOpen}
                 onClose={() => setBulkOpen(false)}
                 allowedCategories={vendorAllowedCategories}
-                onImported={() => { setBulkOpen(false); load(); }}
+                onImported={() => { setBulkOpen(false); invalidateProducts(); }}
             />
 
             <BulkPhotosDialog
                 open={bulkPhotosOpen}
                 onClose={() => setBulkPhotosOpen(false)}
-                onUploaded={() => { load(); }}
+                onUploaded={() => { invalidateProducts(); }}
             />
 
             {/* Mount the drawer only while a row is selected. Conditional
@@ -664,7 +669,7 @@ export const VendorMyProducts = () => {
                     row={detailRow}
                     allowedCategories={vendorAllowedCategories}
                     onClose={() => { setDetailRow(null); setLightbox(null); }}
-                    onSaved={() => load()}
+                    onSaved={() => invalidateProducts()}
                     onOpenPhoto={(url, alt, caption) => setLightbox({ url, alt, caption })}
                 />
             )}

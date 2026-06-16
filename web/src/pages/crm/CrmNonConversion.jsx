@@ -17,8 +17,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { crmApi } from '../../api/crm.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
-import { getApiErrorMessage } from '../../utils/errorText.js';
 import { toCsv, downloadCsv } from '../../utils/csv.js';
 import { BrandLoader, SectionCard as Section, Pager, AppSearchBar, AppButton } from '../../components/shared/index.js';
 import { IconDownload } from '../../components/ui/Icons.jsx';
@@ -47,9 +47,6 @@ export default function CrmNonConversion() {
     const [qDebounced, setQDebounced] = useState(q.trim());
     const [page, setPage] = useState(Number(searchParams.get('page')) || 1);
     const [perPage, setPerPage] = useState(PER_PAGE);
-    const [data, setData] = useState(null);
-    const [busy, setBusy] = useState(false);
-    const [err, setErr] = useState(null);
 
     useEffect(() => {
         const id = setTimeout(() => setQDebounced(q.trim()), 300);
@@ -71,27 +68,22 @@ export default function CrmNonConversion() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [from, to, qDebounced, page]);
 
-    const load = async () => {
-        setBusy(true);
-        setErr(null);
-        try {
-            const d = await crmApi.nonConversion({
-                from, to, page, perPage, q: qDebounced,
-            });
-            setData(d);
-        } catch (e) {
-            const message = getApiErrorMessage(e, 'Could not load non-conversion list.');
-            setErr(message);
-            toast.error(message);
-        } finally {
-            setBusy(false);
-        }
-    };
+    /* React Query: every (range · page · perPage · search) variant caches
+       independently; placeholderData keeps the current page on screen while the
+       next loads. The DEBOUNCED query is what's in the key. (No mutations →
+       no invalidate.) */
+    const listQ = useApiQuery(
+        ['crm', 'non-conversion', { from, to, page, perPage, q: qDebounced }],
+        () => crmApi.nonConversion({ from, to, page, perPage, q: qDebounced }),
+        { placeholderData: (prev) => prev },
+    );
+    const data = listQ.data;
+    const busy = listQ.isFetching;
+    const err  = listQ.error;
+    const load = listQ.refetch;
 
-    useEffect(() => {
-        load();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [from, to, page, qDebounced, perPage]);
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
 
     const rows = data?.rows || [];
     const total = Number(data?.total) || 0;

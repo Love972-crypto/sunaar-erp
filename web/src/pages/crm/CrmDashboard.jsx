@@ -17,8 +17,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { crmApi } from '../../api/crm.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
-import { getApiErrorMessage } from '../../utils/errorText.js';
 import { withoutAdminRso } from '../../utils/rso.js';
 import {
     BrandLoader, SectionCard as Section, AppButton, AppSearchBar, Pager,
@@ -48,9 +48,6 @@ export default function CrmDashboard() {
     const [searchParams, setSearchParams] = useSearchParams();
     const [from, setFrom] = useState(searchParams.get('from') || firstOfMonthYMD());
     const [to, setTo] = useState(searchParams.get('to') || todayYMD());
-    const [data, setData] = useState(null);
-    const [busy, setBusy] = useState(false);
-    const [err, setErr] = useState(null);
     const [openBranches, setOpenBranches] = useState({});
     const [openRsos, setOpenRsos] = useState({});
 
@@ -62,25 +59,19 @@ export default function CrmDashboard() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [from, to]);
 
-    const load = async () => {
-        setBusy(true);
-        setErr(null);
-        try {
-            const d = await crmApi.dashboard({ from, to });
-            setData(d);
-        } catch (e) {
-            const message = getApiErrorMessage(e, 'Could not load CRM dashboard.');
-            setErr(message);
-            toast.error(message);
-        } finally {
-            setBusy(false);
-        }
-    };
+    /* React Query: cached 60s, instant on revisit. Key varies by range so each
+       window caches independently. (No mutations on this page → no invalidate.) */
+    const q = useApiQuery(
+        ['crm', 'dashboard', { from, to }],
+        () => crmApi.dashboard({ from, to }),
+    );
+    const data = q.data;
+    const busy = q.isFetching;
+    const err  = q.error;
+    const load = q.refetch;
 
-    useEffect(() => {
-        load();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [from, to]);
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (q.error) toast.error(q.error); }, [q.error]);
 
     /* ── derived ── */
     const kpis = data?.kpis || {};

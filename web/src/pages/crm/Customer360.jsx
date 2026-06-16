@@ -18,8 +18,8 @@ import { useNavigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { crmApi } from '../../api/crm.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
-import { getApiErrorMessage } from '../../utils/errorText.js';
 import { BrandLoader, SectionCard as Section } from '../../components/shared/index.js';
 import { IconArrowL, IconRefresh, IconReceipt, IconReports, IconReturn, IconRupee } from '../../components/ui/Icons.jsx';
 import {
@@ -57,10 +57,19 @@ export default function Customer360() {
     const navigate = useNavigate();
     const params = useParams();
     const uniqueCustomerId = params['*'] || '';
-    const [data, setData] = useState(null);
-    const [busy, setBusy] = useState(false);
-    const [err, setErr] = useState(null);
     const [openBills, setOpenBills] = useState({});
+
+    /* Keyed by the route param → switching customers refetches automatically
+       (React Query handles the null-while-loading, so no manual setData(null)
+       reset effect is needed). The page-level BrandLoader gates on `!data`. */
+    const q = useApiQuery(
+        ['crm', 'customer', { id: uniqueCustomerId }],
+        () => crmApi.customer(uniqueCustomerId),
+    );
+    const data = q.data;
+    const busy = q.isFetching;
+    const err = q.error;
+    const load = q.refetch;
 
     const id = data?.identity || {};
     const lifetime = data?.lifetime || {};
@@ -75,30 +84,12 @@ export default function Customer360() {
             : 'Customer profile, purchase timeline, returns and payment behavior.',
     });
 
-    const load = async () => {
-        setBusy(true);
-        setErr(null);
-        try {
-            const d = await crmApi.customer(uniqueCustomerId);
-            setData(d);
-        } catch (e) {
-            const message = getApiErrorMessage(e, 'Could not load customer profile.');
-            setErr(message);
-            toast.error(message);
-        } finally {
-            setBusy(false);
-        }
-    };
+    /* Param change on a mounted component → collapse any expanded bills so the
+       new customer starts clean (the data swap itself is handled by the query). */
+    useEffect(() => { setOpenBills({}); }, [uniqueCustomerId]);
 
-    /* Param change on a mounted component → null-reset so the page-level
-       BrandLoader fires again instead of showing the old customer. */
-    useEffect(() => {
-        setData(null);
-        setErr(null);
-        setOpenBills({});
-        load();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [uniqueCustomerId]);
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (q.error) toast.error(q.error); }, [q.error]);
 
     const categoryTotal = useMemo(
         () => categoryMix.reduce((acc, row) => acc + (Number(row.gross_value) || 0), 0),

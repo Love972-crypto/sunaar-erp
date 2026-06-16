@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { targetsApi, downloadBlob } from '../../api/targets.js';
+import { queryClient } from '../../api/queryClient.js';
+import { useApiQueries } from '../../hooks/useApiQuery.js';
 import { PageContainer, AppButton, SectionCard, Pager, BrandLoader } from '../../components/shared/index.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { IconChevR, IconChevD } from '../../components/ui/Icons.jsx';
@@ -49,10 +51,8 @@ export default function SetShowroomTargets() {
         tag: 'Sale (₹) + Diamond / Antique-PJWS / Kitty (₹ or % of total sale).',
     });
 
-    const [branches, setBranches] = useState([]);
-    const [scheme, setScheme]     = useState(null);
     const [storeState, setStoreState] = useState({});
-    const [loading, setLoading]   = useState(true);
+    const [seededFrom, setSeededFrom] = useState(null);
     const [saving, setSaving]     = useState(false);
     const [page, setPage]         = useState(1);
     const [perPage, setPerPage]   = useState(10);
@@ -64,30 +64,56 @@ export default function SetShowroomTargets() {
     const [importing, setImporting] = useState(false);
     const [editing, setEditing] = useState(false);
     const canEdit = isAdmin;                // only super_admin/admin may edit targets
+
+    /* Branches (reference — rarely changes, cache 10 min) + this month's store
+       targets, in parallel. Both seed the editable storeState below. */
+    const loadQ = useApiQueries([
+        { key: ['targets', 'branches'],            fetcher: () => targetsApi.branches(), options: { staleTime: 10 * 60 * 1000 } },
+        { key: ['targets', 'store', { month }],    fetcher: () => targetsApi.store(month) },
+    ]);
+    const branches = loadQ.results[0] || [];
+    const store    = loadQ.results[1];
+    const loading = loadQ.loading;
+    const scheme  = store?.scheme || null;
     const isLocked = scheme?.status === 'locked';
     const locked = !editing;               // inputs read-only unless in edit mode
 
-    const load = useCallback(async () => {
-        setLoading(true);
-        setEditing(false);                 // land in read-only after a (re)load
-        try {
-            const [br, store] = await Promise.all([targetsApi.branches(), targetsApi.store(month)]);
-            setBranches(br);
-            setScheme(store.scheme || null);
-            const ss = {};
-            for (const b of br) ss[b.id] = { sale: '', diamond: [], antique: [], kitty: [] };
-            for (const r of (store.rows || [])) {
-                if (!ss[r.branch_id]) ss[r.branch_id] = { sale: '', diamond: [], antique: [], kitty: [] };
-                if (r.head_slug === 'sale') ss[r.branch_id].sale = numClean(r.param);
-                else if (ss[r.branch_id][r.head_slug]) ss[r.branch_id][r.head_slug].push({ method: r.method, param: numClean(r.param) });
-            }
-            for (const b of br) for (const h of CAT_HEADS)
-                if (ss[b.id][h.slug].length === 0) ss[b.id][h.slug] = [blankTier(h.defMethod)];
-            setStoreState(ss);
-        } catch (e) { toast.error(getApiErrorMessage(e)); }
-        finally { setLoading(false); }
-    }, [month]);
-    useEffect(() => { load(); }, [load]);
+    useEffect(() => { if (loadQ.error) toast.error(loadQ.error); }, [loadQ.error]);
+
+    /* Build the editable storeState from branches + store rows. */
+    const seedStore = (br, st) => {
+        const ss = {};
+        for (const b of br) ss[b.id] = { sale: '', diamond: [], antique: [], kitty: [] };
+        for (const r of (st?.rows || [])) {
+            if (!ss[r.branch_id]) ss[r.branch_id] = { sale: '', diamond: [], antique: [], kitty: [] };
+            if (r.head_slug === 'sale') ss[r.branch_id].sale = numClean(r.param);
+            else if (ss[r.branch_id][r.head_slug]) ss[r.branch_id][r.head_slug].push({ method: r.method, param: numClean(r.param) });
+        }
+        for (const b of br) for (const h of CAT_HEADS)
+            if (ss[b.id][h.slug].length === 0) ss[b.id][h.slug] = [blankTier(h.defMethod)];
+        setStoreState(ss);
+    };
+
+    /* Seed during render whenever fresh data arrives (first load — incl. a
+       cached revisit, so no loader frame — or a mutation refetch). Lands in
+       read-only after a (re)load, exactly as the old load() did. Keyed on the
+       store object identity (branches is reference data that rarely changes). */
+    if (branches.length && store && store !== seededFrom) {
+        setSeededFrom(store);
+        seedStore(branches, store);
+        setEditing(false);
+    }
+
+    /* Cancel an edit → drop unsaved changes by re-seeding from current data. */
+    const cancelEdit = () => { setEditing(false); if (branches.length && store) seedStore(branches, store); };
+
+    /* Post-mutation refresh: re-pull this month's store targets + the
+       achievement dashboard that reads them. */
+    const invalidate = () => {
+        queryClient.invalidateQueries({ queryKey: ['targets', 'store', { month }] });
+        queryClient.invalidateQueries({ queryKey: ['targets', 'dashboard'] });
+    };
+
     useEffect(() => { const t = setTimeout(() => { setDq(q.trim().toLowerCase()); setPage(1); }, 300); return () => clearTimeout(t); }, [q]);
 
     const setSale = (bid, val) => setStoreState((s) => ({ ...s, [bid]: { ...s[bid], sale: val } }));
@@ -116,25 +142,25 @@ export default function SetShowroomTargets() {
             }
             await targetsApi.saveStore(month, rows);
             toast.success('Showroom targets saved');
-            await load();
+            invalidate();
         } catch (e) { toast.error(getApiErrorMessage(e)); }
         finally { setSaving(false); }
     };
 
     const copyLastMonth = async () => {
-        try { await targetsApi.copy(prevMonth(month), month); toast.success(`Copied from ${prettyMonth(prevMonth(month))}`); await load(); }
+        try { await targetsApi.copy(prevMonth(month), month); toast.success(`Copied from ${prettyMonth(prevMonth(month))}`); invalidate(); }
         catch (e) { toast.error(getApiErrorMessage(e)); }
     };
     const toggleLock = async () => {
         try {
             if (isLocked) { await targetsApi.unlock(month); toast.success('Unlocked'); }
             else          { await targetsApi.lock(month);   toast.success('Locked'); }
-            await load();
+            invalidate();
         } catch (e) { toast.error(getApiErrorMessage(e)); }
     };
     const doClear = async () => {
         setClearing(true);
-        try { const r = await targetsApi.clearStore(month); toast.success(`Cleared ${r.cleared} row(s)`); setConfirmClear(false); await load(); }
+        try { const r = await targetsApi.clearStore(month); toast.success(`Cleared ${r.cleared} row(s)`); setConfirmClear(false); invalidate(); }
         catch (e) { toast.error(getApiErrorMessage(e)); }
         finally { setClearing(false); }
     };
@@ -147,7 +173,7 @@ export default function SetShowroomTargets() {
         if (!file) return;
         setImporting(true);
         const tid = toast.loading('Uploading & importing…');
-        try { const r = await targetsApi.storeImport(month, file); toast.success(`Imported ${r.imported} row(s)`, { id: tid }); await load(); }
+        try { const r = await targetsApi.storeImport(month, file); toast.success(`Imported ${r.imported} row(s)`, { id: tid }); invalidate(); }
         catch (err) { toast.error(getApiErrorMessage(err), { id: tid }); }
         finally { setImporting(false); }
     };
@@ -198,7 +224,7 @@ export default function SetShowroomTargets() {
                                 <>
                                     {isAdmin && <AppButton variant="ghost" size="sm" className="tgx-btn-danger" onClick={() => setConfirmClear(true)}>Clear all</AppButton>}
                                     <AppButton variant="ghost" size="sm" loading={importing} onClick={() => fileRef.current?.click()} disabled={importing}>Import Excel</AppButton>
-                                    <AppButton variant="ghost" size="sm" onClick={() => { setEditing(false); load(); }}>Cancel</AppButton>
+                                    <AppButton variant="ghost" size="sm" onClick={cancelEdit}>Cancel</AppButton>
                                     <AppButton variant="primary" size="sm" loading={saving} onClick={saveStore}>Save showrooms</AppButton>
                                 </>
                             )}

@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { kittyApi } from '../../api/kitty.js';
+import { queryClient } from '../../api/queryClient.js';
+import { useApiQueries } from '../../hooks/useApiQuery.js';
 import { PageContainer, AppButton, SectionCard, BrandLoader } from '../../components/shared/index.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { prettyMonth } from '../../utils/numberFormat.js';
@@ -31,36 +33,55 @@ export default function KittySchemes() {
         tag: 'Pre-matured instalment no. per scheme + the sync that feeds Kitty achievement.',
     });
 
-    const [cfg, setCfg]           = useState(null);
     const [same, setSame]         = useState(6);
     const [overrides, setOverrides] = useState({});
-    const [loading, setLoading]   = useState(true);
+    const [seededFrom, setSeededFrom] = useState(null);
     const [editing, setEditing]   = useState(false);
     const [saving, setSaving]     = useState(false);
     const [syncing, setSyncing]   = useState(false);
-    const [status, setStatus]     = useState(null);
     const [bfFrom, setBfFrom]     = useState('');
     const [bfTo, setBfTo]         = useState('');
 
-    const load = useCallback(async () => {
-        setLoading(true); setEditing(false);
-        try {
-            const [d, st] = await Promise.all([kittyApi.config(month), kittyApi.status().catch(() => null)]);
-            setCfg(d);
-            setSame(d.default ?? 6);
-            const ov = {};
-            for (const s of d.schemes || []) ov[s] = (d.perScheme && d.perScheme[s] != null) ? d.perScheme[s] : '';
-            setOverrides(ov);
-            setStatus(st);
-        } catch (e) {
-            toast.error(getApiErrorMessage(e, 'Could not load Kitty config.'));
-        } finally {
-            setLoading(false);
-        }
-    }, [month]);
-    useEffect(() => { load(); }, [load]);
+    /* Config (per month) + sync status load in parallel; config seeds the
+       editable cutoffs below. Status rarely changes between syncs but is
+       cheap — share the one loader gate. */
+    const cfgQ = useApiQueries([
+        { key: ['kitty', 'config', { month }], fetcher: () => kittyApi.config(month) },
+        { key: ['kitty', 'status'],            fetcher: () => kittyApi.status(), options: { staleTime: 10 * 60 * 1000, retry: 0 } },
+    ]);
+    const [cfg, status] = cfgQ.results;
+    const loading = cfgQ.loading;
+
+    useEffect(() => { if (cfgQ.error) toast.error(cfgQ.error); }, [cfgQ.error]);
+
+    /* Seed the editable cutoffs (same-for-all + per-scheme overrides) from a
+       fetched config response. */
+    const seedCutoffs = (d) => {
+        setSame(d.default ?? 6);
+        const ov = {};
+        for (const s of d.schemes || []) ov[s] = (d.perScheme && d.perScheme[s] != null) ? d.perScheme[s] : '';
+        setOverrides(ov);
+    };
+
+    /* Seed during render whenever fresh config arrives (first load — incl. a
+       cached revisit, so no loader frame — or a save/sync refetch). Lands back
+       in read-only, same as before. */
+    if (cfg && cfg !== seededFrom) {
+        setSeededFrom(cfg);
+        seedCutoffs(cfg);
+        setEditing(false);
+    }
+
+    /* Re-pull config + status; used as the post-mutation "load()" replacement. */
+    const reload = () => {
+        queryClient.invalidateQueries({ queryKey: ['kitty', 'config', { month }] });
+        queryClient.invalidateQueries({ queryKey: ['kitty', 'status'] });
+    };
 
     const lastSync = status?.syncLog?.find((r) => r.month_key === month && r.status === 'success');
+
+    /* Cancel an edit → drop unsaved changes by re-seeding from current config. */
+    const cancelEdit = () => { setEditing(false); if (cfg) seedCutoffs(cfg); };
 
     const onSave = async () => {
         setSaving(true);
@@ -69,7 +90,7 @@ export default function KittySchemes() {
             for (const [s, v] of Object.entries(overrides)) if (v !== '' && v != null) perScheme[s] = Number(v);
             await kittyApi.saveConfig(month, Math.max(1, parseInt(same, 10) || 6), perScheme);
             toast.success('Cutoffs saved — next sync will use them.');
-            await load();
+            reload();
         } catch (e) {
             toast.error(getApiErrorMessage(e, 'Could not save cutoffs.'));
         } finally {
@@ -83,7 +104,7 @@ export default function KittySchemes() {
         try {
             const r = await fn();
             toast.success(`${label} done — ${fmtNum(r.inserted ?? 0)} rows synced.`, { id: t });
-            await load();
+            reload();
         } catch (e) {
             toast.error(getApiErrorMessage(e, `${label} failed.`), { id: t });
         } finally {
@@ -96,7 +117,7 @@ export default function KittySchemes() {
         try {
             const r = await kittyApi.backfill(bfFrom, bfTo, false);
             toast.success(r.message || 'Backfill started.');
-            setTimeout(load, 1500);
+            setTimeout(reload, 1500);
         } catch (e) {
             toast.error(getApiErrorMessage(e, 'Backfill failed to start.'));
         }
@@ -131,7 +152,7 @@ export default function KittySchemes() {
                                     ? <AppButton variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>
                                     : (
                                         <>
-                                            <AppButton variant="ghost" size="sm" onClick={load}>Cancel</AppButton>
+                                            <AppButton variant="ghost" size="sm" onClick={cancelEdit}>Cancel</AppButton>
                                             <AppButton variant="primary" size="sm" loading={saving} onClick={onSave}>Save cutoffs</AppButton>
                                         </>
                                     )}

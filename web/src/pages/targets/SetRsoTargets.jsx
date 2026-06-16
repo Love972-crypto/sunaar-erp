@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { targetsApi, downloadBlob } from '../../api/targets.js';
+import { queryClient } from '../../api/queryClient.js';
+import { useApiQueries } from '../../hooks/useApiQuery.js';
 import { PageContainer, AppButton, SectionCard, Pager, BrandLoader } from '../../components/shared/index.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { IconChevR, IconChevD } from '../../components/ui/Icons.jsx';
@@ -49,20 +51,16 @@ export default function SetRsoTargets() {
         tag: 'Tracked by emp code. Branch from the user record. Tap a row to set targets.',
     });
 
-    const [scheme, setScheme] = useState(null);
     const [rows, setRows]     = useState([]);
-    const [total, setTotal]   = useState(0);
+    const [seededFrom, setSeededFrom] = useState(null);
     const [page, setPage]     = useState(1);
     const [perPage, setPerPage] = useState(50);
     const [q, setQ]   = useState('');
     const [dq, setDq] = useState('');
-    const [missing, setMissing] = useState([]);
     const [showMissing, setShowMissing] = useState(false);
-    const [untargeted, setUntargeted] = useState({ rows: [], inactive: [] });
     const [showUntargeted, setShowUntargeted] = useState(false);
     const [showInactive, setShowInactive] = useState(false);
     const [openKeys, setOpenKeys] = useState(() => new Set());
-    const [loading, setLoading] = useState(true);
     const [saving, setSaving]   = useState(false);
     const [confirmClear, setConfirmClear] = useState(false);
     const [clearing, setClearing] = useState(false);
@@ -70,37 +68,57 @@ export default function SetRsoTargets() {
     const [editing, setEditing] = useState(false);
     const canEdit = isAdmin;   // only super_admin/admin may edit targets
 
-    const load = useCallback(async () => {
-        setLoading(true);
-        setEditing(false);     // always land in read-only after a (re)load
-        try {
-            const [grid, miss, untgt] = await Promise.all([
-                targetsApi.rso(month, page, perPage, dq),
-                targetsApi.rsoMissing(month).catch(() => []),
-                targetsApi.rsoUntargeted(month).catch(() => []),
-            ]);
-            setScheme(grid.scheme || null);
-            setTotal(grid.total || 0);
-            setUntargeted(untgt && Array.isArray(untgt.rows) ? untgt : { rows: [], inactive: [] });
-            setRows((grid.rows || []).map((r) => ({
-                emp_code: r.emp_code, rso_key: r.rso_key, user_exists: r.user_exists,
-                rso_name: r.rso_name, branch_code: r.branch_code,
-                salary: numClean(r.salary),
-                sale: numClean(r.heads?.sale?.multiple), diamond: numClean(r.heads?.diamond?.multiple),
-                antique: numClean(r.heads?.antique?.multiple), kitty: numClean(r.heads?.kitty?.multiple),
-                collection: numClean(r.heads?.collection?.param),
-            })));
-            setMissing(Array.isArray(miss) ? miss : []);
-        } catch (e) { toast.error(getApiErrorMessage(e)); }
-        finally { setLoading(false); }
-    }, [month, page, perPage, dq]);
-    useEffect(() => { load(); }, [load]);
+    /* Grid (server-paginated + server-searched → page/perPage/dq in the key)
+       + the two best-effort alert lists (month-keyed; a failure resolves to
+       empty so it never blocks the shared loader gate). */
+    const loadQ = useApiQueries([
+        { key: ['targets', 'rso', { month, page, perPage, q: dq }], fetcher: () => targetsApi.rso(month, page, perPage, dq) },
+        { key: ['targets', 'rso-missing',    { month }], fetcher: () => targetsApi.rsoMissing(month).catch(() => []),    options: { staleTime: 10 * 60 * 1000, retry: 0 } },
+        { key: ['targets', 'rso-untargeted', { month }], fetcher: () => targetsApi.rsoUntargeted(month).catch(() => []), options: { staleTime: 10 * 60 * 1000, retry: 0 } },
+    ]);
+    const [grid, miss, untgt] = loadQ.results;
+    const loading = loadQ.loading;
+    const scheme  = grid?.scheme || null;
+    const total   = grid?.total || 0;
+    const missing = Array.isArray(miss) ? miss : [];
+    const untargeted = untgt && Array.isArray(untgt.rows) ? untgt : { rows: [], inactive: [] };
+
+    useEffect(() => { if (loadQ.error) toast.error(loadQ.error); }, [loadQ.error]);
+
+    /* Map a grid response into editable rows. */
+    const seedRows = (g) => (g.rows || []).map((r) => ({
+        emp_code: r.emp_code, rso_key: r.rso_key, user_exists: r.user_exists,
+        rso_name: r.rso_name, branch_code: r.branch_code,
+        salary: numClean(r.salary),
+        sale: numClean(r.heads?.sale?.multiple), diamond: numClean(r.heads?.diamond?.multiple),
+        antique: numClean(r.heads?.antique?.multiple), kitty: numClean(r.heads?.kitty?.multiple),
+        collection: numClean(r.heads?.collection?.param),
+    }));
+
+    /* Seed the editable grid rows during render whenever fresh grid data
+       arrives (first load — incl. a cached revisit, so no loader frame — a
+       page/search change, or a mutation refetch). Lands in read-only, same as
+       the old load(). */
+    if (grid && grid !== seededFrom) {
+        setSeededFrom(grid);
+        setRows(seedRows(grid));
+        setEditing(false);
+    }
+
+    /* Post-mutation refresh: every page-variant of this month's grid + the
+       two alert lists + the achievement dashboard that reads these targets. */
+    const invalidate = () => {
+        queryClient.invalidateQueries({ queryKey: ['targets', 'rso'] });
+        queryClient.invalidateQueries({ queryKey: ['targets', 'rso-missing', { month }] });
+        queryClient.invalidateQueries({ queryKey: ['targets', 'rso-untargeted', { month }] });
+        queryClient.invalidateQueries({ queryKey: ['targets', 'dashboard'] });
+    };
 
     const setActive = async (u, isActive) => {
         try {
             await targetsApi.setRsoActive(u.rso_key, isActive, u.name);
             toast.success(isActive ? `${u.name} restored` : `${u.name} marked inactive`);
-            load();
+            invalidate();
         } catch (e) { toast.error(getApiErrorMessage(e)); }
     };
 
@@ -111,7 +129,7 @@ export default function SetRsoTargets() {
         try {
             await targetsApi.saveRso(month, [{ emp_code: u.rso_key.replace(/^E:/, ''), rso_name: u.name, salary: '', heads: [] }]);
             toast.success(`${u.name} added — ab iske targets set karo neeche`);
-            load();
+            invalidate();
         } catch (e) { toast.error(getApiErrorMessage(e)); }
     };
     /* debounce the search box → dq, and jump back to page 1 on a new query */
@@ -135,25 +153,28 @@ export default function SetRsoTargets() {
             });
             await targetsApi.saveRso(month, payload);
             toast.success('RSO targets saved');
-            await load();
+            invalidate();
         } catch (e) { toast.error(getApiErrorMessage(e)); }
         finally { setSaving(false); }
     };
 
+    /* Cancel an edit → drop unsaved changes by re-seeding from current grid. */
+    const cancelEdit = () => { setEditing(false); if (grid) setRows(seedRows(grid)); };
+
     const copyLastMonth = async () => {
-        try { await targetsApi.copy(prevMonth(month), month); toast.success(`Copied from ${prettyMonth(prevMonth(month))}`); await load(); }
+        try { await targetsApi.copy(prevMonth(month), month); toast.success(`Copied from ${prettyMonth(prevMonth(month))}`); invalidate(); }
         catch (e) { toast.error(getApiErrorMessage(e)); }
     };
     const toggleLock = async () => {
         try {
             if (scheme?.status === 'locked') { await targetsApi.unlock(month); toast.success('Unlocked'); }
             else                            { await targetsApi.lock(month);   toast.success('Locked'); }
-            await load();
+            invalidate();
         } catch (e) { toast.error(getApiErrorMessage(e)); }
     };
     const doClear = async () => {
         setClearing(true);
-        try { const r = await targetsApi.clearRso(month); toast.success(`Cleared ${r.cleared} row(s)`); setConfirmClear(false); await load(); }
+        try { const r = await targetsApi.clearRso(month); toast.success(`Cleared ${r.cleared} row(s)`); setConfirmClear(false); invalidate(); }
         catch (e) { toast.error(getApiErrorMessage(e)); }
         finally { setClearing(false); }
     };
@@ -166,7 +187,7 @@ export default function SetRsoTargets() {
         if (!file) return;
         setImporting(true);
         const tid = toast.loading('Uploading & importing…');
-        try { const r = await targetsApi.rsoImport(month, file); toast.success(`Imported ${r.imported} row(s)`, { id: tid }); await load(); }
+        try { const r = await targetsApi.rsoImport(month, file); toast.success(`Imported ${r.imported} row(s)`, { id: tid }); invalidate(); }
         catch (err) { toast.error(getApiErrorMessage(err), { id: tid }); }
         finally { setImporting(false); }
     };
@@ -288,7 +309,7 @@ export default function SetRsoTargets() {
                             <>
                                 {isAdmin && <AppButton variant="ghost" size="sm" className="tgx-btn-danger" onClick={() => setConfirmClear(true)}>Clear all</AppButton>}
                                 <AppButton variant="ghost" size="sm" loading={importing} onClick={() => fileRef.current?.click()} disabled={importing}>Import Excel</AppButton>
-                                <AppButton variant="ghost" size="sm" onClick={() => { setEditing(false); load(); }}>Cancel</AppButton>
+                                <AppButton variant="ghost" size="sm" onClick={cancelEdit}>Cancel</AppButton>
                                 <AppButton variant="primary" size="sm" loading={saving} onClick={saveRso}>Save this page</AppButton>
                             </>
                         )}

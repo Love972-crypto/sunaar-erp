@@ -12,8 +12,8 @@ import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { crmApi } from '../../api/crm.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
-import { getApiErrorMessage } from '../../utils/errorText.js';
 import { toCsv, downloadCsv } from '../../utils/csv.js';
 import {
     BrandLoader, SectionCard as Section, AppButton,
@@ -51,10 +51,6 @@ export default function CrmDataFillRate() {
     const [from, setFrom] = useState(searchParams.get('from') || fyStartYMD());
     const [to,   setTo]   = useState(searchParams.get('to')   || todayYMD());
 
-    const [data, setData] = useState(null);
-    const [busy, setBusy] = useState(false);
-    const [err, setErr]   = useState(null);
-
     useEffect(() => {
         const sp = new URLSearchParams(searchParams);
         sp.set('from', from); sp.set('to', to);
@@ -62,20 +58,19 @@ export default function CrmDataFillRate() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [from, to]);
 
-    const load = async () => {
-        setBusy(true); setErr(null);
-        try {
-            setData(await crmApi.dataFill({ from, to }));
-        } catch (e) {
-            const m = getApiErrorMessage(e, 'Could not load data fill rate.');
-            setErr(m); toast.error(m);
-        } finally { setBusy(false); }
-    };
+    /* React Query: cached 60s, instant on revisit. Key varies by range so each
+       window caches independently. (No mutations on this page → no invalidate.) */
+    const q = useApiQuery(
+        ['crm', 'data-fill', { from, to }],
+        () => crmApi.dataFill({ from, to }),
+    );
+    const data = q.data;
+    const busy = q.isFetching;
+    const err  = q.error;
+    const load = q.refetch;
 
-    useEffect(() => {
-        load();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [from, to]);
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (q.error) toast.error(q.error); }, [q.error]);
 
     const fields  = data?.fields || [];
     const totals  = data?.totals;

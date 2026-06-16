@@ -10,6 +10,7 @@ import * as insights from '../services/salesInsights.service.js';
 import * as heal     from '../services/salesHealing.service.js';
 import { runHealingNow } from '../cron/salesHealing.js';
 import * as vbi from '../services/vendorBuyIndex.service.js';
+import { withCache, scopeKey, ANALYTICS_TTL_MS } from '../lib/responseCache.js';
 
 const ok   = (res, body) => res.json(body);
 const fail = (res, err, status = 500) => {
@@ -89,12 +90,18 @@ const addDaysYMD = (yyyyMMdd, days) => {
     return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
 };
 const todayIST = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
-/* Pulls the latest N days of sales from MSSQL into PG before the caller
-   reads. Default `maxAgeSec` is the env value (5s) — short enough for
-   most pages, long enough to coalesce burst traffic. Pass `maxAgeSec: 0`
-   on endpoints that MUST always reflect the freshest MSSQL state (e.g.,
-   the Vendor Turn page where every page reload should re-pull). */
-const maybeRefreshLiveRange = async (from, to, { maxAgeSec } = {}) => {
+/* Pulls the latest N days of sales from MSSQL into PG. Returns a promise
+   that NEVER rejects (failures are logged), so each caller picks its own
+   freshness/latency trade-off:
+     • fire-and-forget (default)  maybeRefreshLiveRange(from, to)
+         → response does NOT wait on the MSSQL SP; the next request / the
+           10-min intraday cron serves the freshened data.
+     • block until fresh          await maybeRefreshLiveRange(from, to)
+         → only the live "Today" card (getDay) needs this.
+   requestSyncLocks inside syncDateIfStale coalesces concurrent same-date
+   syncs, so fire-and-forget can't stampede MSSQL. `maxAgeSec: 0` forces a
+   re-pull regardless of recency. */
+const maybeRefreshLiveRange = (from, to, { maxAgeSec } = {}) => {
     const today = todayIST();
     const start = from || today;
     const end   = to   || today;
@@ -105,12 +112,10 @@ const maybeRefreshLiveRange = async (from, to, { maxAgeSec } = {}) => {
             jobs.push(syncDateIfStale(d, { source: 'request-refresh', maxAgeSec }));
         }
     }
-    if (!jobs.length) return;
-    try {
-        await Promise.all(jobs);
-    } catch (err) {
-        console.warn('[sales-live-refresh] skipped:', err.message);
-    }
+    if (!jobs.length) return Promise.resolve();
+    return Promise.all(jobs).catch((err) => {
+        console.warn('[sales-live-refresh] background refresh failed:', err.message);
+    });
 };
 
 /* perPage cap: admins can pull large batches (used for CSV exports);
@@ -136,10 +141,13 @@ const parsePaginated = (req, defaultSort = 'value') => {
 export const getOverviewInsights = async (req, res) => {
     try {
         const range = parseRange(req);
-        await maybeRefreshLiveRange(range.from, range.to);
-        const data = await insights.overviewInsights({
-            user: req.user, ...range,
-        });
+        maybeRefreshLiveRange(range.from, range.to);   // fire-and-forget
+        const data = await withCache(
+            'sales:insights',
+            [scopeKey(req.user), range.from, range.to],
+            ANALYTICS_TTL_MS,
+            () => insights.overviewInsights({ user: req.user, ...range }),
+        );
         ok(res, data);
     } catch (err) { fail(res, err); }
 };
@@ -153,10 +161,13 @@ export const getCategoryInsights = async (req, res) => {
             return res.status(400).json({ message: 'Unknown category.' });
         }
         const range = parseRange(req);
-        await maybeRefreshLiveRange(range.from, range.to);
-        const data = await insights.categoryInsights({
-            user: req.user, cat, ...range,
-        });
+        maybeRefreshLiveRange(range.from, range.to);   // fire-and-forget
+        const data = await withCache(
+            'sales:insights-cat',
+            [scopeKey(req.user), range.from, range.to, cat],
+            ANALYTICS_TTL_MS,
+            () => insights.categoryInsights({ user: req.user, cat, ...range }),
+        );
         ok(res, data);
     } catch (err) { fail(res, err); }
 };
@@ -190,12 +201,20 @@ export const getRsos = async (req, res) => {
 export const getBranchesList = async (req, res) => {
     try {
         const range = parseRange(req);
-        await maybeRefreshLiveRange(range.from, range.to);
-        const data = await insights.branchList({
-            user: req.user, ...range, cat: catParam(req),
-            ...parsePaginated(req),
-            includeCategoryMix: withMix(req),
-        });
+        const cat   = catParam(req);
+        const pg    = parsePaginated(req);
+        const mix   = withMix(req);
+        maybeRefreshLiveRange(range.from, range.to);   // fire-and-forget
+        const data = await withCache(
+            'sales:branches',
+            [scopeKey(req.user), range.from, range.to, cat, pg.page, pg.perPage, pg.q, pg.sortBy, mix ? 1 : 0],
+            ANALYTICS_TTL_MS,
+            () => insights.branchList({
+                user: req.user, ...range, cat,
+                ...pg,
+                includeCategoryMix: mix,
+            }),
+        );
         ok(res, data);
     } catch (err) { fail(res, err); }
 };
@@ -221,16 +240,17 @@ export const getShowroomsByRange = async (req, res) => {
         }
         const cap = isAdminRole(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER;
         const sortByRaw = String(req.query.sortBy || '').trim();
-        await maybeRefreshLiveRange(from, to);
-        const data = await insights.showroomsByRange({
-            user:    req.user,
-            from,
-            to,
-            page:    Math.max(1, Number(req.query.page) || 1),
-            perPage: Math.min(Math.max(1, Number(req.query.perPage) || 20), cap),
-            q:       (req.query.q || '').trim(),
-            sortBy:  SHOWROOM_RANGE_SORT_SET.has(sortByRaw) ? sortByRaw : 'value_desc',
-        });
+        const page    = Math.max(1, Number(req.query.page) || 1);
+        const perPage = Math.min(Math.max(1, Number(req.query.perPage) || 20), cap);
+        const q       = (req.query.q || '').trim();
+        const sortBy  = SHOWROOM_RANGE_SORT_SET.has(sortByRaw) ? sortByRaw : 'value_desc';
+        maybeRefreshLiveRange(from, to);   // fire-and-forget
+        const data = await withCache(
+            'sales:showrooms-range',
+            [scopeKey(req.user), from, to, page, perPage, q, sortBy],
+            ANALYTICS_TTL_MS,
+            () => insights.showroomsByRange({ user: req.user, from, to, page, perPage, q, sortBy }),
+        );
         ok(res, data);
     } catch (err) { fail(res, err); }
 };
@@ -249,7 +269,7 @@ export const exportShowroomsByRangeXlsx = async (req, res) => {
             });
         }
         const sortByRaw = String(req.query.sortBy || '').trim();
-        await maybeRefreshLiveRange(from, to);
+        maybeRefreshLiveRange(from, to);   // fire-and-forget — export reads PG, kept fresh by cron
         const { buffer, filename, contentType } = await insights.showroomsByRangeExportXlsx({
             user:   req.user,
             from,
@@ -272,13 +292,14 @@ export const exportShowroomsByRangeXlsx = async (req, res) => {
 export const getPulse = async (req, res) => {
     try {
         const range = parseRange(req);
-        const data = await insights.pulseInsights({
-            user: req.user,
-            asOf: safeYmd(req.query.asOf),
-            from: range.from,
-            to:   range.to,
-            cat:  catParam(req),
-        });
+        const asOf  = safeYmd(req.query.asOf);
+        const cat   = catParam(req);
+        const data  = await withCache(
+            'sales:pulse',
+            [scopeKey(req.user), range.from, range.to, asOf, cat],
+            ANALYTICS_TTL_MS,
+            () => insights.pulseInsights({ user: req.user, asOf, from: range.from, to: range.to, cat }),
+        );
         ok(res, data);
     } catch (err) { fail(res, err); }
 };
@@ -301,10 +322,14 @@ export const getDay = async (req, res) => {
 export const getBranchesTrend = async (req, res) => {
     try {
         const range = parseRange(req);
-        await maybeRefreshLiveRange(range.from, range.to);
-        const data = await insights.branchTrendGrid({
-            user: req.user, ...range, cat: catParam(req),
-        });
+        const cat   = catParam(req);
+        maybeRefreshLiveRange(range.from, range.to);   // fire-and-forget
+        const data = await withCache(
+            'sales:branch-trend',
+            [scopeKey(req.user), range.from, range.to, cat],
+            ANALYTICS_TTL_MS,
+            () => insights.branchTrendGrid({ user: req.user, ...range, cat }),
+        );
         ok(res, data);
     } catch (err) { fail(res, err); }
 };

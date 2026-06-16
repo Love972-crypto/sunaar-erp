@@ -11,6 +11,8 @@ import { useEffect, useState, Fragment } from 'react';
 import toast from 'react-hot-toast';
 
 import { salesApi } from '../../api/sales.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { queryClient } from '../../api/queryClient.js';
 import {
     IconRefresh, IconDownload, IconCheck, IconX,
     IconShield, IconReports, IconClock,
@@ -121,8 +123,6 @@ export const SalesAudit = () => {
     const [statusFilter, setStatusFilter] = useState('active');
     const [page, setPage]               = useState(1);
     const [perPage, setPerPage]         = useState(PAGE_SIZE);
-    const [data, setData]               = useState(null);
-    const [busy, setBusy]               = useState(false);
     const [busyExport, setBusyExport]   = useState(false);
     const [busyRow, setBusyRow]         = useState(null);
     const [noteFor, setNoteFor]         = useState(null);   // { key, note } when open
@@ -137,26 +137,33 @@ export const SalesAudit = () => {
     const rowKey = (r) =>
         `${String(r.sale_date).slice(0, 10)}::${r.invno}::${r.tagid}`;
 
-    const load = async (nextPage = page) => {
-        setBusy(true);
-        try {
-            const r = await salesApi.rsoAuditSummary({
-                from, to, page: nextPage, perPage,
-                q: dQ, status: statusFilter,
-            });
-            setData(r);
-            setExpanded({});
-            setDetailRows({});
-            setDetailBusy({});
-            setDetailError({});
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load audit log.'));
-        } finally { setBusy(false); }
-    };
+    /* Audit summary — keyed by range/page/search/status so each variant
+       caches independently; cached 60s, instant on revisit. Keep the
+       current page visible while the next loads. */
+    const auditQuery = useApiQuery(
+        ['sales', 'rso-audit', { from, to, page, perPage, q: dQ, status: statusFilter }],
+        () => salesApi.rsoAuditSummary({ from, to, page, perPage, q: dQ, status: statusFilter }),
+        { placeholderData: (prev) => prev },
+    );
+    const data = auditQuery.data;
+    const busy = auditQuery.isFetching;
+    const load = auditQuery.refetch;
+
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (auditQuery.error) toast.error(auditQuery.error); }, [auditQuery.error]);
+
+    /* When the list view changes (page/filter/range), collapse open rows and
+       drop their cached per-row timelines — same reset the old loader did on
+       every fetch. */
+    useEffect(() => {
+        setExpanded({});
+        setDetailRows({});
+        setDetailBusy({});
+        setDetailError({});
+    }, [from, to, page, perPage, dQ, statusFilter]);
 
     const handlePage = (nextPage) => {
         setPage(nextPage);
-        load(nextPage);
     };
 
     const loadDetail = async (r, key = rowKey(r)) => {
@@ -192,8 +199,9 @@ export const SalesAudit = () => {
     };
 
     useEffect(() => { const t = setTimeout(() => setDQ(q.trim()), 250); return () => clearTimeout(t); }, [q]);
-    useEffect(() => { setPage(1); load(1); /* eslint-disable-line */ }, [from, to, dQ, statusFilter, perPage]);
-    useEffect(() => { if (page > 1) load(page); /* eslint-disable-line */ }, [page]);
+    /* New range/filter → snap back to page 1 (the query key carries page, so
+       React Query refetches on change automatically). */
+    useEffect(() => { setPage(1); }, [from, to, dQ, statusFilter, perPage]);
 
     const exportCsv = async () => {
         if (!allowExport) return;
@@ -237,7 +245,7 @@ export const SalesAudit = () => {
             });
             toast.success('Marked reviewed.');
             setNoteFor(null);
-            await load(page);
+            queryClient.invalidateQueries({ queryKey: ['sales', 'rso-audit'] });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not mark reviewed.'));
         } finally { setBusyRow(null); }
@@ -253,7 +261,7 @@ export const SalesAudit = () => {
                 invno: r.invno, tagid: r.tagid,
             });
             toast.success('Review removed.');
-            await load(page);
+            queryClient.invalidateQueries({ queryKey: ['sales', 'rso-audit'] });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not undo review.'));
         } finally { setBusyRow(null); }

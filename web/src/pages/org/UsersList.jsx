@@ -4,6 +4,8 @@ import toast from 'react-hot-toast';
 
 import { useAuth } from '../../context/AuthContext.jsx';
 import { orgApi } from '../../api/org.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { queryClient } from '../../api/queryClient.js';
 import { FormDrawer }       from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog }    from '../../components/ui/ConfirmDialog.jsx';
 import { BulkUploadDialog } from '../../components/ui/BulkUploadDialog.jsx';
@@ -243,11 +245,6 @@ export const UsersList = () => {
         ? ROLE_OPTIONS
         : ROLE_OPTIONS.filter((role) => role.value !== 'super_admin');
 
-    const [data, setData]         = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } });
-    /* busy starts TRUE: the load effect fires on mount, and a false first
-       paint flashes the empty state before the Brand loader appears. */
-    const [busy, setBusy]         = useState(true);
-    const [loadError, setLoadError] = useState('');
     const [q, setQ]               = useState('');
     const [statusFilter, setStatusF] = useState([]);
     const [branchFilter, setBrF]   = useState([]);
@@ -293,29 +290,24 @@ export const UsersList = () => {
         return branchOptions.find((branch) => String(branch.value) === stringValue)?.label || value;
     };
 
-    const load = async () => {
-        setBusy(true);
-        setLoadError('');
-        try {
-            const res = await orgApi.usersList({
-                q,
-                is_active: statusFilter,
-                branch_id: branchFilter,
-                page,
-                perPage,
-            });
-            setData(res);
-        } catch (err) {
-            const message = getApiErrorMessage(err, 'Could not load users.');
-            setLoadError(message);
-            toast.error(message);
-        } finally {
-            setBusy(false);
-        }
-    };
+    const listQ = useApiQuery(
+        ['org', 'users', { q, statusFilter, branchFilter, page, perPage }],
+        () => orgApi.usersList({
+            q,
+            is_active: statusFilter,
+            branch_id: branchFilter,
+            page,
+            perPage,
+        }),
+        { placeholderData: (prev) => prev },   // keep current page visible while the next loads
+    );
+    const data = listQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } };
+    const busy = listQ.isFetching;
+    const loadError = listQ.error || '';
+    const load = listQ.refetch;
 
-    useEffect(() => { load(); /* eslint-disable-line */ },
-        [q, statusFilter, branchFilter, page, perPage]);
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
 
     const setStatusFilter = (next) => {
         setPage(1);
@@ -414,7 +406,7 @@ export const UsersList = () => {
                 toast.success('User added.');
             }
             setDrawer({ open: false, editing: null });
-            load();
+            queryClient.invalidateQueries({ queryKey: ['org', 'users'] });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Save failed.'));
         } finally {
@@ -429,7 +421,7 @@ export const UsersList = () => {
             await orgApi.userDelete(confirm.row.account_type, confirm.row.id);
             toast.success('User deleted.');
             setConfirm({ open: false, row: null });
-            load();
+            queryClient.invalidateQueries({ queryKey: ['org', 'users'] });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Delete failed.'));
         } finally {
@@ -453,7 +445,7 @@ export const UsersList = () => {
                 );
             }
             if (result.inserted > 0) setBulkOpen(false);
-            load();
+            queryClient.invalidateQueries({ queryKey: ['org', 'users'] });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Upload failed.'));
         }

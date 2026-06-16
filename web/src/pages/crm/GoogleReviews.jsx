@@ -16,6 +16,8 @@ import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { googleReviewsApi } from '../../api/googleReviews.js';
+import { queryClient } from '../../api/queryClient.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
@@ -74,20 +76,13 @@ export default function GoogleReviews() {
     const [page, setPage] = useState(Number(searchParams.get('page')) || 1);
     const [perPage, setPerPage] = useState(PER_PAGE);
 
-    const [overview, setOverview] = useState(null);
-    const [data, setData] = useState(null);
-    const [busy, setBusy] = useState(false);
-    const [err, setErr]   = useState(null);
-    const [unassignedData, setUnassignedData] = useState(null);   // AI-named but not mapped (pending backlog)
     const [onlyUnassigned, setOnlyUnassigned] = useState(false);  // list filter
-    /* Assign-RSO drawer state. Keep this before effects that read assignAll /
-       allRsos, otherwise the first render hits the const temporal dead zone. */
+    /* Assign-RSO drawer state. */
     const [assignRow, setAssignRow] = useState(null);
     const [rsoByBranch, setRsoByBranch] = useState({});   // branch_id -> [{emp_code, rso_name}]
     const [assignEmp, setAssignEmp] = useState('');
     const [savingAssign, setSavingAssign] = useState(false);
     const [assignAll, setAssignAll] = useState(false);    // admin: dropdown shows ALL showrooms' RSOs (RSOs transfer)
-    const [allRsos, setAllRsos] = useState(null);
 
     useEffect(() => {
         const id = setTimeout(() => setQDebounced(q.trim()), 300);
@@ -108,59 +103,47 @@ export default function GoogleReviews() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [from, to, qDebounced, rating, branchId, page]);
 
-    const reloadOverview = () => {
-        googleReviewsApi.overview({ from, to })
-            .then(setOverview)
-            .catch((e) => toast.error(getApiErrorMessage(e, 'Could not load summary.')));
-    };
+    /* Overview reloads only when the date window changes (not on paging). */
+    const overviewQ = useApiQuery(
+        ['crm', 'google-reviews-overview', { from, to }],
+        () => googleReviewsApi.overview({ from, to }),
+    );
+    const overview = overviewQ.data;
 
-    useEffect(() => {
-        let alive = true;
-        setOverview(null);
-        googleReviewsApi.overview({ from, to })
-            .then((d) => { if (alive) setOverview(d); })
-            .catch((e) => { if (alive) toast.error(getApiErrorMessage(e, 'Could not load summary.')); });
-        return () => { alive = false; };
-    }, [from, to]);
-
-    const load = async () => {
-        setBusy(true);
-        setErr(null);
-        try {
-            setData(await googleReviewsApi.list({ from, to, page, perPage, q: qDebounced, rating, branchId, unassigned: onlyUnassigned }));
-        } catch (e) {
-            const message = getApiErrorMessage(e, 'Could not load reviews.');
-            setErr(message);
-            toast.error(message);
-        } finally {
-            setBusy(false);
-        }
-    };
-
-    useEffect(() => {
-        load();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [from, to, page, qDebounced, rating, branchId, perPage, onlyUnassigned]);
+    /* Paged register — every filter that changes the response is in the key so
+       each variant caches independently; the current page stays visible while
+       the next loads (placeholderData). */
+    const listQ = useApiQuery(
+        ['crm', 'google-reviews', { from, to, page, perPage, q: qDebounced, rating, branchId, unassigned: onlyUnassigned }],
+        () => googleReviewsApi.list({ from, to, page, perPage, q: qDebounced, rating, branchId, unassigned: onlyUnassigned }),
+        { placeholderData: (prev) => prev },
+    );
+    const data = listQ.data;
+    const busy = listQ.isFetching;
+    const err  = listQ.error;
+    const load = listQ.refetch;
 
     /* Pending RSO mapping (AI-named, not assigned) — manager+ only. */
-    useEffect(() => {
-        if (!canManage) return undefined;
-        let alive = true;
-        googleReviewsApi.unassigned({ from, to })
-            .then((d) => { if (alive) setUnassignedData(d); })
-            .catch(() => {});
-        return () => { alive = false; };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [from, to, canManage]);
+    const unassignedQ = useApiQuery(
+        ['crm', 'google-reviews-unassigned', { from, to }],
+        () => googleReviewsApi.unassigned({ from, to }),
+        { enabled: canManage },
+    );
+    const unassignedData = unassignedQ.data;
 
-    /* Admin "All showrooms" RSO list (RSOs transfer between showrooms). */
-    useEffect(() => {
-        if (assignAll && isAdmin && !allRsos) {
-            googleReviewsApi.rsoOptions({})
-                .then(setAllRsos)
-                .catch((e) => toast.error(getApiErrorMessage(e, 'Could not load RSO list.')));
-        }
-    }, [assignAll, isAdmin, allRsos]);
+    /* Admin "All showrooms" RSO list (RSOs transfer between showrooms) —
+       fetched lazily, only once the admin switches the drawer to "All". */
+    const allRsosQ = useApiQuery(
+        ['crm', 'google-reviews-rso-options', { all: true }],
+        () => googleReviewsApi.rsoOptions({}),
+        { enabled: assignAll && isAdmin },
+    );
+    const allRsos = allRsosQ.data;
+
+    /* Surface load failures the way the old loaders did (toast on error). */
+    useEffect(() => { if (overviewQ.error) toast.error(overviewQ.error); }, [overviewQ.error]);
+    useEffect(() => { if (listQ.error)     toast.error(listQ.error); }, [listQ.error]);
+    useEffect(() => { if (allRsosQ.error)  toast.error(allRsosQ.error); }, [allRsosQ.error]);
 
     const rows = data?.rows || [];
     const total = Number(data?.total) || 0;
@@ -279,9 +262,9 @@ export default function GoogleReviews() {
             const r = await googleReviewsApi.assignRso(assignRow.id, assignEmp);
             toast.success(r.rso_emp_code ? `Mapped to ${r.rso_name}.` : 'RSO cleared.');
             setAssignRow(null);
-            load();
-            reloadOverview();
-            if (canManage) googleReviewsApi.unassigned({ from, to }).then(setUnassignedData).catch(() => {});
+            queryClient.invalidateQueries({ queryKey: ['crm', 'google-reviews'] });
+            queryClient.invalidateQueries({ queryKey: ['crm', 'google-reviews-overview'] });
+            queryClient.invalidateQueries({ queryKey: ['crm', 'google-reviews-unassigned'] });
         } catch (e) {
             toast.error(getApiErrorMessage(e, 'Could not update RSO.'));
         } finally {

@@ -20,6 +20,7 @@ import toast from 'react-hot-toast';
 import { vendorOrderApi } from '../../api/vendorOrder.api.js';
 import { vendorApi } from '../../api/vendor.api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
     AppButton, AppDropdown, BrandLoader, KpiCard, SectionCard,
 } from '../../components/shared/index.js';
@@ -29,7 +30,6 @@ import {
 } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
-import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
 import { compactN, fullN } from '../../utils/numberFormat.js';
 
 import '../../styles/vendors-pages.css';
@@ -87,42 +87,40 @@ export const VendorOrdersDashboard = () => {
         tag: 'Order pipeline, daily activity and top products for any window.',
     });
 
-    const [data, setData] = useState(null);
-    const [busy, setBusy] = useState(true);
     const [vendorF, setVendorF] = useState('');
     const [days, setDays] = useState('30');
     const [dateFrom, setDateFrom] = useState('');
     const [dateTo, setDateTo]     = useState('');
-    const [vendors, setVendors] = useState([]);
 
-    /* Vendor dropdown only for managers. */
-    useEffect(() => {
-        if (!isVendor) {
-            vendorApi.list({ perPage: 200 })
-                .then((r) => setVendors(r.data || []))
-                .catch(() => {});
-        }
-    }, [isVendor]);
+    /* Vendor dropdown only for managers (cached read). */
+    const vendorsQ = useApiQuery(
+        ['vendors', 'list', { perPage: 200 }],
+        () => vendorApi.list({ perPage: 200 }),
+        { enabled: !isVendor },
+    );
+    const vendors = vendorsQ.data?.data || [];
 
-    const load = async () => {
-        setBusy(true);
-        try {
+    /* Analytics read (React Query). Key carries every filter so each
+       window/vendor variant caches independently. Range wins over the
+       rolling-window preset (same precedence the old loader used). */
+    const analyticsQ = useApiQuery(
+        ['vendors', 'order-analytics', { mine: isVendor, vendorF: isVendor ? null : vendorF, days, dateFrom, dateTo }],
+        () => {
             const params = {};
             if (dateFrom) params.date_from = dateFrom;
             if (dateTo)   params.date_to   = dateTo;
             if (!dateFrom && !dateTo && days) params.days = days;
             if (!isVendor && vendorF) params.vendor_id = vendorF;
-            const res = isVendor
-                ? await vendorOrderApi.analyticsMine(params)
-                : await vendorOrderApi.analytics(params);
-            setData(res);
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load analytics.'));
-        } finally { setBusy(false); }
-    };
+            return isVendor ? vendorOrderApi.analyticsMine(params) : vendorOrderApi.analytics(params);
+        },
+        { placeholderData: (prev) => prev },
+    );
+    const data = analyticsQ.data;
+    const busy = analyticsQ.isFetching;
+    const load = () => analyticsQ.refetch();
 
-    useEffect(() => { load(); /* eslint-disable-line */ }, [vendorF, days, dateFrom, dateTo]);
-    useAutoRefresh(load);
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (analyticsQ.error) toast.error(analyticsQ.error); }, [analyticsQ.error]);
 
     const counts = data?.counts || {};
 

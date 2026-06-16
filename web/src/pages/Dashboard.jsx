@@ -8,13 +8,14 @@
  * Styles: styles/dashboard.css (.dbx namespace).
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 
 import { useAuth } from '../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../context/PageHeaderContext.jsx';
 import { salesApi } from '../api/sales.js';
 import { targetsApi } from '../api/targets.js';
+import { useApiQuery, useApiQueries } from '../hooks/useApiQuery.js';
 import { compactRs, fullRs, fullN, formatPct, prettyDate } from '../utils/numberFormat.js';
 import { KpiCard, BrandLoader, SectionCard } from '../components/shared/index.js';
 import {
@@ -75,40 +76,27 @@ export const Dashboard = () => {
     usePageHeaderSet({ label: 'Home', title: 'Dashboard' });
     const { user } = useAuth();
 
-    const [pulse, setPulse]   = useState(null);
-    const [today, setToday]   = useState(null);
-    const [busySales, setBusySales] = useState(true);
-
-    const [tva, setTva]       = useState(null);   // /targets/dashboard
-    const [tvaErr, setTvaErr] = useState(false);
-    const [busyTva, setBusyTva] = useState(true);
-
     const isAdmin = ['super_admin', 'admin'].includes(user?.role);
     const month = thisMonth();
+    const todayYmd = ymd();
 
-    useEffect(() => {
-        let alive = true;
-        (async () => {
-            try {
-                const [p, d] = await Promise.all([
-                    salesApi.pulse({}),                 // MTD vs LM-MTD vs LY-MTD
-                    salesApi.day({ date: ymd() }),
-                ]);
-                if (!alive) return;
-                setPulse(p); setToday(d);
-            } catch { /* sales section shows fallback */ }
-            finally { if (alive) setBusySales(false); }
-        })();
-        (async () => {
-            try {
-                const t = await targetsApi.dashboard(month);
-                if (!alive) return;
-                setTva(t);
-            } catch { if (alive) setTvaErr(true); }
-            finally { if (alive) setBusyTva(false); }
-        })();
-        return () => { alive = false; };
-    }, [month]);
+    /* Sales pulse + today's snapshot — parallel, cached 60s (revisit = instant,
+       no loader). The keys vary by date/month, so a new period refetches. */
+    const salesQ = useApiQueries([
+        { key: ['sales', 'pulse', {}],               fetcher: () => salesApi.pulse({}) },
+        { key: ['sales', 'day', { date: todayYmd }], fetcher: () => salesApi.day({ date: todayYmd }) },
+    ]);
+    const [pulse, today] = salesQ.results;   // `today` = day snapshot (used by the KPI cards below)
+
+    /* Target vs Achievement — best-effort: a failure shows the fallback copy,
+       no retry (mirrors the old catch → setTvaErr behaviour). */
+    const tvaQ = useApiQuery(
+        ['targets', 'dashboard', { month }],
+        () => targetsApi.dashboard(month),
+        { retry: 0 },
+    );
+    const tva    = tvaQ.data;
+    const tvaErr = tvaQ.error !== null;
 
     const totals = pulse?.thisMtd?.totals;
     const g = pulse?.growth;
@@ -143,8 +131,10 @@ export const Dashboard = () => {
     const firstName = user?.full_name?.split(' ')[0] || '';
 
     /* ONE loading state for the whole page (owner rule: never two loaders
-       side by side) — content reveals together once pulse AND targets land. */
-    const booting = busySales || busyTva;
+       side by side) — content reveals together once pulse AND targets land.
+       isPending is true only when nothing is cached yet, so a revisit within
+       the cache window renders instantly with no loader. */
+    const booting = salesQ.loading || tvaQ.loading;
 
     return (
         <div className="page dbx">

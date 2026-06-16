@@ -13,12 +13,13 @@ import toast from 'react-hot-toast';
 
 import { vendorOrderApi } from '../../api/vendorOrder.api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { useApiQueries } from '../../hooks/useApiQuery.js';
+import { queryClient } from '../../api/queryClient.js';
 import { AppButton, BrandLoader } from '../../components/shared/index.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
 import { IconRefresh, IconCheck, IconX, IconArrowL } from '../../components/ui/Icons.jsx';
-import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 
@@ -44,8 +45,6 @@ export const VendorOrderDetail = () => {
     const { id } = useParams();
     const navigate = useNavigate();
 
-    const [order, setOrder]       = useState(null);
-    const [timeline, setTimeline] = useState([]);
     const [loadError, setLoadError] = useState('');
 
     /* Action modals */
@@ -53,6 +52,19 @@ export const VendorOrderDetail = () => {
     const [actionRemarks, setActionRemarks] = useState('');
     const [actionBusy, setActionBusy] = useState(false);
     const [lightboxIdx, setLightboxIdx] = useState(null);
+
+    /* Order + timeline read (React Query). Keyed by :id + role so a route
+       param change refetches and the single BrandLoader fires again — no
+       manual setOrder(null)-on-id-change effect needed. data is null until
+       the first success (RULEBOOK §5 loader gate stays on `!order`). */
+    const coreQ = useApiQueries([
+        { key: ['vendors', 'order', { id, mine: isVendor }],
+          fetcher: () => (isVendor ? vendorOrderApi.getMine(id) : vendorOrderApi.get(id)).then((r) => r.data) },
+        { key: ['vendors', 'order-timeline', { id, mine: isVendor }],
+          fetcher: () => (isVendor ? vendorOrderApi.timelineMine(id) : vendorOrderApi.timeline(id)).then((r) => r.data || []) },
+    ]);
+    const [order, timelineData] = coreQ.results;
+    const timeline = timelineData || [];
 
     usePageHeaderSet({
         label: isVendor ? 'Vendor Portal' : 'Vendors',
@@ -62,30 +74,16 @@ export const VendorOrderDetail = () => {
             : 'Send to vendor, cancel, or mark complete once delivered.',
     });
 
-    const load = async () => {
-        setLoadError('');
-        try {
-            const fn  = isVendor ? vendorOrderApi.getMine      : vendorOrderApi.get;
-            const tfn = isVendor ? vendorOrderApi.timelineMine : vendorOrderApi.timeline;
-            const [o, t] = await Promise.all([fn(id), tfn(id)]);
-            setOrder(o.data);
-            setTimeline(t.data || []);
-        } catch (err) {
-            const m = getApiErrorMessage(err, 'Could not load order.');
-            setLoadError(m); toast.error(m);
-        }
-    };
+    /* refetch both order + timeline (mutations + Retry button). */
+    const load = () => coreQ.refetchAll();
 
-    /* Param change (order → order) = states null reset so the single
-       BrandLoader fires again (RULEBOOK §5). */
-    useEffect(() => {
-        setOrder(null);
-        setTimeline([]);
-        setLightboxIdx(null);
-        load();
-        /* eslint-disable-next-line react-hooks/exhaustive-deps */
-    }, [id]);
-    useAutoRefresh(load);
+    /* Surface load failures as a toast the way the old loader did. */
+    useEffect(() => { if (coreQ.error) { setLoadError(coreQ.error); toast.error(coreQ.error); } }, [coreQ.error]);
+
+    /* New route param → reset transient UI (lightbox) + clear any stale
+       error from a previous order. Data refetch is handled by the id being
+       part of the query key above. */
+    useEffect(() => { setLightboxIdx(null); setLoadError(''); }, [id]);
 
     const openAction = (kind) => {
         setActionModal({ open: true, kind });
@@ -112,6 +110,11 @@ export const VendorOrderDetail = () => {
             toast.success('Order updated.');
             setActionModal({ open: false, kind: null });
             load();
+            /* Order status changed → refresh any orders list / analytics
+               that may be cached so they reflect the new state. */
+            queryClient.invalidateQueries({ queryKey: ['vendors', 'orders'] });
+            queryClient.invalidateQueries({ queryKey: ['vendors', 'order-stats'] });
+            queryClient.invalidateQueries({ queryKey: ['vendors', 'order-analytics'] });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Action failed.'));
         } finally { setActionBusy(false); }

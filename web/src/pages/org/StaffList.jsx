@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { orgApi } from '../../api/org.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { queryClient } from '../../api/queryClient.js';
 import { FormDrawer }       from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog }    from '../../components/ui/ConfirmDialog.jsx';
 import { BulkUploadDialog } from '../../components/ui/BulkUploadDialog.jsx';
@@ -148,9 +150,6 @@ export const StaffList = () => {
         tag: 'Floor Managers & Other Staff (no login) — for incentive & scoring.',
     });
 
-    const [data, setData]         = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } });
-    const [busy, setBusy]         = useState(true);
-    const [loadError, setLoadError] = useState('');
     const [q, setQ]               = useState('');
     const [statusFilter, setStatusF] = useState([]);
     const [roleFilter, setRoleF]  = useState([]);
@@ -181,23 +180,24 @@ export const StaffList = () => {
     );
     const branchLabel = (value) => branchOptions.find((b) => String(b.value) === String(value))?.label || value;
 
-    const load = async () => {
-        setBusy(true); setLoadError('');
-        try {
-            const res = await orgApi.staffList({
-                q,
-                is_active: statusFilter,
-                role: roleFilter,
-                branch_id: branchFilter,
-                page, perPage,
-            });
-            setData(res);
-        } catch (err) {
-            const message = getApiErrorMessage(err, 'Could not load staff.');
-            setLoadError(message); toast.error(message);
-        } finally { setBusy(false); }
-    };
-    useEffect(() => { load(); /* eslint-disable-line */ }, [q, statusFilter, roleFilter, branchFilter, page, perPage]);
+    const listQ = useApiQuery(
+        ['org', 'staff', { q, statusFilter, roleFilter, branchFilter, page, perPage }],
+        () => orgApi.staffList({
+            q,
+            is_active: statusFilter,
+            role: roleFilter,
+            branch_id: branchFilter,
+            page, perPage,
+        }),
+        { placeholderData: (prev) => prev },   // keep current page visible while the next loads
+    );
+    const data = listQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } };
+    const busy = listQ.isFetching;
+    const loadError = listQ.error || '';
+    const load = listQ.refetch;
+
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
 
     const setStatusFilter = (next) => { setPage(1); setStatusF(next); };
     const setRoleFilter   = (next) => { setPage(1); setRoleF(next); };
@@ -245,7 +245,7 @@ export const StaffList = () => {
             if (drawer.editing) { await orgApi.staffUpdate(drawer.editing.id, body); toast.success('Staff updated.'); }
             else                { await orgApi.staffCreate(body); toast.success('Staff added.'); }
             setDrawer({ open: false, editing: null });
-            load();
+            queryClient.invalidateQueries({ queryKey: ['org', 'staff'] });
         } catch (err) { toast.error(getApiErrorMessage(err, 'Save failed.')); }
         finally { setSaving(false); }
     };
@@ -257,7 +257,7 @@ export const StaffList = () => {
             await orgApi.staffDelete(confirm.row.id);
             toast.success('Staff deleted.');
             setConfirm({ open: false, row: null });
-            load();
+            queryClient.invalidateQueries({ queryKey: ['org', 'staff'] });
         } catch (err) { toast.error(getApiErrorMessage(err, 'Delete failed.')); }
         finally { setDelBusy(false); }
     };
@@ -277,7 +277,7 @@ export const StaffList = () => {
                 );
             }
             if (result.inserted > 0) setBulkOpen(false);
-            load();
+            queryClient.invalidateQueries({ queryKey: ['org', 'staff'] });
         } catch (err) { toast.error(getApiErrorMessage(err, 'Upload failed.')); }
     };
 

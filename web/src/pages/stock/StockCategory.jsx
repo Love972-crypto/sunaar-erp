@@ -16,6 +16,7 @@ import { useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { stockApi } from '../../api/stock.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
     IconCircle, IconBox, IconLayers,
     IconRefresh, IconDownload, IconClock, IconReports, IconScale,
@@ -200,59 +201,110 @@ export const StockCategory = () => {
     const [date, setDate] = useState(todayYMD());
     const [q, setQ] = useState('');
     const [debouncedQ, setDQ] = useState('');
-    const [insights, setInsights] = useState(null);
-    const [data, setData] = useState(null);
-    const [busyTbl, setBusyTbl] = useState(false);
-    const [busyIns, setBusyIns] = useState(false);
-    const [insightError, setInsightError] = useState('');
-    const [tagError, setTagError] = useState('');
     const [page, setPage] = useState(1);
     const [perPage, setPerPage] = useState(PAGE_SIZE);
     const [showTags, setShowTags] = useState(false);
 
-    const [dead, setDead] = useState(null);
     const [deadPage, setDeadPage] = useState(1);
     const [deadPerPage, setDeadPerPage] = useState(PAGE_SIZE);
     const [deadQ, setDeadQ] = useState('');
     const [deadDebouncedQ, setDeadDQ] = useState('');
     const [deadSortBy, setDeadSortBy] = useState('age');
-    const [busyDead, setBusyDead] = useState(false);
-    const [deadError, setDeadError] = useState('');
 
-    const [ven, setVen] = useState(null);
     const [venPage, setVenPage] = useState(1);
     const [venPerPage, setVenPerPage] = useState(PAGE_SIZE);
     const [venQ, setVenQ] = useState('');
     const [venDebouncedQ, setVenDQ] = useState('');
     const [venSortBy, setVenSortBy] = useState('weight');
-    const [busyVen, setBusyVen] = useState(false);
-    const [venError, setVenError] = useState('');
 
-    const [sh, setSh] = useState(null);
     const [shPage, setShPage] = useState(1);
     const [shPerPage, setShPerPage] = useState(PAGE_SIZE);
     const [shQ, setShQ] = useState('');
     const [shDebouncedQ, setShDQ] = useState('');
     const [shSortBy, setShSortBy] = useState('weight');
-    const [busySh, setBusySh] = useState(false);
-    const [shError, setShError] = useState('');
 
-    const [karat, setKarat] = useState(null);
-    const [busyKarat, setBusyKarat] = useState(false);
-    const [karatError, setKaratError] = useState('');
-
-    const [sz, setSz] = useState(null);
     const [szPage, setSzPage] = useState(1);
     const [szPerPage, setSzPerPage] = useState(PAGE_SIZE);
     const [szQ, setSzQ] = useState('');
     const [szDebouncedQ, setSzDQ] = useState('');
     const [szSortBy, setSzSortBy] = useState('weight');
-    const [busySz, setBusySz] = useState(false);
-    const [szError, setSzError] = useState('');
 
     const [busyExport, setBusyExport] = useState(null);
 
+    /* ── data (React Query). One key per section, every param that shapes the
+       response folded into the key so variants cache independently and a
+       revisit within the cache window paints instantly (no loader). ── */
+    const insightsQ = useApiQuery(
+        ['stock', 'insights', { cat, date }],
+        () => stockApi.insights(cat, date),
+    );
+    const insights = insightsQ.data;
+    const busyIns = insightsQ.isFetching;
+    const insightError = insightsQ.error;
+    const loadInsights = () => insightsQ.refetch();
+
     const unit = insights?.unit || (cat === 'diamond' ? 'ct' : 'g');
+
+    const karatQ = useApiQuery(
+        ['stock', 'karats', { cat, date }],
+        () => stockApi.karats(cat, date),
+    );
+    const karat = karatQ.data;
+    const busyKarat = karatQ.isFetching;
+    const karatError = karatQ.error;
+    const loadKarat = () => karatQ.refetch();
+
+    const szQuery = useApiQuery(
+        ['stock', 'products', { cat, date, page: szPage, perPage: szPerPage, q: szDebouncedQ, sortBy: szSortBy }],
+        () => stockApi.products(cat, { date, page: szPage, perPage: szPerPage, q: szDebouncedQ, sortBy: szSortBy }),
+        { placeholderData: (prev) => prev },
+    );
+    const sz = szQuery.data;
+    const busySz = szQuery.isFetching;
+    const szError = szQuery.error;
+    const loadSz = () => szQuery.refetch();
+
+    const venQuery = useApiQuery(
+        ['stock', 'cat-vendors', { cat, date, page: venPage, perPage: venPerPage, q: venDebouncedQ, sortBy: venSortBy }],
+        () => stockApi.vendors(cat, { date, page: venPage, perPage: venPerPage, q: venDebouncedQ, sortBy: venSortBy }),
+        { placeholderData: (prev) => prev },
+    );
+    const ven = venQuery.data;
+    const busyVen = venQuery.isFetching;
+    const venError = venQuery.error;
+    const loadVen = () => venQuery.refetch();
+
+    const shQuery = useApiQuery(
+        ['stock', 'cat-showrooms', { cat, date, page: shPage, perPage: shPerPage, q: shDebouncedQ, sortBy: shSortBy }],
+        () => stockApi.showrooms(cat, { date, page: shPage, perPage: shPerPage, q: shDebouncedQ, sortBy: shSortBy }),
+        { placeholderData: (prev) => prev },
+    );
+    const sh = shQuery.data;
+    const busySh = shQuery.isFetching;
+    const shError = shQuery.error;
+    const loadSh = () => shQuery.refetch();
+
+    const deadQuery = useApiQuery(
+        ['stock', 'dead', { cat, date, page: deadPage, perPage: deadPerPage, q: deadDebouncedQ, sortBy: deadSortBy }],
+        () => stockApi.deadStock(cat, { date, page: deadPage, perPage: deadPerPage, q: deadDebouncedQ, sortBy: deadSortBy }),
+        { placeholderData: (prev) => prev },
+    );
+    const dead = deadQuery.data;
+    const busyDead = deadQuery.isFetching;
+    const deadError = deadQuery.error;
+    const loadDead = () => deadQuery.refetch();
+
+    /* Tag drill-down stays lazy — only fetched once "Show tags" is on
+       (enabled gate). Heavy raw rows are never pulled until asked for. */
+    const tagsQ = useApiQuery(
+        ['stock', 'by-category', { cat, date, page, perPage, q: debouncedQ }],
+        () => stockApi.byCategory(cat, { date, q: debouncedQ, page, perPage }),
+        { enabled: showTags, placeholderData: (prev) => prev },
+    );
+    const data = tagsQ.data;
+    const busyTbl = tagsQ.isFetching;
+    const tagError = tagsQ.error;
+    const loadTable = () => tagsQ.refetch();
 
     useEffect(() => {
         const t = setTimeout(() => setDQ(q.trim()), 250);
@@ -279,210 +331,46 @@ export const StockCategory = () => {
         return () => clearTimeout(t);
     }, [szQ]);
 
-    const loadInsights = async () => {
-        setBusyIns(true);
-        setInsightError('');
-        try {
-            const res = await stockApi.insights(cat, date);
-            setInsights(res);
-        } catch (err) {
-            const message = getApiErrorMessage(err, 'Could not load insights.');
-            setInsightError(message);
-            toast.error(message);
-        } finally {
-            setBusyIns(false);
-        }
-    };
+    /* Pager just moves the page — the key change drives the refetch. */
+    const handleTagPage = (nextPage) => setPage(nextPage);
+    const handleDeadPage = (nextPage) => setDeadPage(nextPage);
+    const handleVendorPage = (nextPage) => setVenPage(nextPage);
+    const handleShowroomPage = (nextPage) => setShPage(nextPage);
+    const handleSizePage = (nextPage) => setSzPage(nextPage);
 
-    const loadTable = async (nextPage = page) => {
-        setBusyTbl(true);
-        setTagError('');
-        try {
-            const res = await stockApi.byCategory(cat, {
-                date, q: debouncedQ, page: nextPage, perPage,
-            });
-            setData(res);
-        } catch (err) {
-            const message = getApiErrorMessage(err, 'Could not load stock.');
-            setTagError(message);
-            toast.error(message);
-        } finally {
-            setBusyTbl(false);
-        }
-    };
+    /* Surface load failures the way the old loaders did (toast on error). */
+    useEffect(() => { if (insightsQ.error) toast.error(insightsQ.error); }, [insightsQ.error]);
+    useEffect(() => { if (karatQ.error)    toast.error(karatQ.error); },    [karatQ.error]);
+    useEffect(() => { if (szQuery.error)   toast.error(szQuery.error); },   [szQuery.error]);
+    useEffect(() => { if (venQuery.error)  toast.error(venQuery.error); },  [venQuery.error]);
+    useEffect(() => { if (shQuery.error)   toast.error(shQuery.error); },   [shQuery.error]);
+    useEffect(() => { if (deadQuery.error) toast.error(deadQuery.error); }, [deadQuery.error]);
+    useEffect(() => { if (tagsQ.error)     toast.error(tagsQ.error); },     [tagsQ.error]);
 
-    const loadDead = async (nextPage = deadPage) => {
-        setBusyDead(true);
-        setDeadError('');
-        try {
-            const res = await stockApi.deadStock(cat, {
-                date, page: nextPage, perPage: deadPerPage,
-                q: deadDebouncedQ, sortBy: deadSortBy,
-            });
-            setDead(res);
-        } catch (err) {
-            const message = getApiErrorMessage(err, 'Could not load dead stock.');
-            setDeadError(message);
-            toast.error(message);
-        } finally {
-            setBusyDead(false);
-        }
-    };
-
-    const loadVen = async (nextPage = venPage) => {
-        setBusyVen(true);
-        setVenError('');
-        try {
-            const res = await stockApi.vendors(cat, {
-                date, page: nextPage, perPage: venPerPage,
-                q: venDebouncedQ, sortBy: venSortBy,
-            });
-            setVen(res);
-        } catch (err) {
-            const message = getApiErrorMessage(err, 'Could not load vendors.');
-            setVenError(message);
-            toast.error(message);
-        } finally {
-            setBusyVen(false);
-        }
-    };
-
-    const loadSh = async (nextPage = shPage) => {
-        setBusySh(true);
-        setShError('');
-        try {
-            const res = await stockApi.showrooms(cat, {
-                date, page: nextPage, perPage: shPerPage,
-                q: shDebouncedQ, sortBy: shSortBy,
-            });
-            setSh(res);
-        } catch (err) {
-            const message = getApiErrorMessage(err, 'Could not load showrooms.');
-            setShError(message);
-            toast.error(message);
-        } finally {
-            setBusySh(false);
-        }
-    };
-
-    const loadKarat = async () => {
-        setBusyKarat(true);
-        setKaratError('');
-        try {
-            const res = await stockApi.karats(cat, date);
-            setKarat(res);
-        } catch (err) {
-            const message = getApiErrorMessage(err, 'Could not load karat profile.');
-            setKaratError(message);
-            toast.error(message);
-        } finally {
-            setBusyKarat(false);
-        }
-    };
-
-    const loadSz = async (nextPage = szPage) => {
-        setBusySz(true);
-        setSzError('');
-        try {
-            const res = await stockApi.products(cat, {
-                date, page: nextPage, perPage: szPerPage,
-                q: szDebouncedQ, sortBy: szSortBy,
-            });
-            setSz(res);
-        } catch (err) {
-            const message = getApiErrorMessage(err, 'Could not load product analysis.');
-            setSzError(message);
-            toast.error(message);
-        } finally {
-            setBusySz(false);
-        }
-    };
-
-    const handleTagPage = (nextPage) => {
-        setPage(nextPage);
-        loadTable(nextPage);
-    };
-
-    const handleDeadPage = (nextPage) => {
-        setDeadPage(nextPage);
-        loadDead(nextPage);
-    };
-
-    const handleVendorPage = (nextPage) => {
-        setVenPage(nextPage);
-        loadVen(nextPage);
-    };
-
-    const handleShowroomPage = (nextPage) => {
-        setShPage(nextPage);
-        loadSh(nextPage);
-    };
-
-    const handleSizePage = (nextPage) => {
-        setSzPage(nextPage);
-        loadSz(nextPage);
-    };
-
-    useEffect(() => {
-        setInsights(null);
-        loadInsights();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [cat, date]);
-
+    /* New category / date / filter / page-size → snap paginated lists back
+       to page 1 (the key change then drives the refetch). */
     useEffect(() => {
         setDeadPage(1);
-        loadDead(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [cat, date, deadDebouncedQ, deadSortBy, deadPerPage]);
 
     useEffect(() => {
         setVenPage(1);
-        loadVen(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [cat, date, venDebouncedQ, venSortBy, venPerPage]);
 
     useEffect(() => {
         setShPage(1);
-        loadSh(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [cat, date, shDebouncedQ, shSortBy, shPerPage]);
 
     useEffect(() => {
-        if (deadPage > 1) loadDead(deadPage);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [deadPage]);
-
-    useEffect(() => {
-        if (venPage > 1) loadVen(venPage);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [venPage]);
-
-    useEffect(() => {
-        if (shPage > 1) loadSh(shPage);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [shPage]);
-
-    useEffect(() => {
-        setKarat(null);
-        loadKarat();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [cat, date]);
-
-    useEffect(() => {
         setSzPage(1);
-        loadSz(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [cat, date, szDebouncedQ, szSortBy, szPerPage]);
 
     useEffect(() => {
-        if (szPage > 1) loadSz(szPage);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [szPage]);
-
-    useEffect(() => {
-        if (!showTags) return;
         setPage(1);
-        loadTable(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [showTags, cat, date, debouncedQ, perPage]);
 

@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { orgApi } from '../../api/org.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
     AppButton, BrandLoader, EntityEmptyState, KpiCard, SectionCard,
 } from '../../components/shared/index.js';
 import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
 import { IconArrowR, IconRefresh } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
-import { getApiErrorMessage } from '../../utils/errorText.js';
 import { fullN } from '../../utils/numberFormat.js';
 
 import '../../styles/org-pages.css';
@@ -115,26 +115,14 @@ export const OrgDashboard = () => {
         tag: 'Branches, users and categories in one control view.',
     });
 
-    const [data, setData] = useState(null);
-    const [busy, setBusy] = useState(false);
-    const [loadError, setLoadError] = useState('');
+    const dashQ = useApiQuery(['org', 'dashboard', {}], () => orgApi.dashboard());
+    const data = dashQ.data;
+    const busy = dashQ.isFetching;
+    const loadError = dashQ.error || '';
+    const load = dashQ.refetch;
 
-    const load = async () => {
-        setBusy(true);
-        setLoadError('');
-        try {
-            const result = await orgApi.dashboard();
-            setData(result);
-        } catch (err) {
-            const message = getApiErrorMessage(err, 'Could not load dashboard.');
-            setLoadError(message);
-            toast.error(message);
-        } finally {
-            setBusy(false);
-        }
-    };
-
-    useEffect(() => { load(); /* eslint-disable-line */ }, []);
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (dashQ.error) toast.error(dashQ.error); }, [dashQ.error]);
 
     const kpis = data?.kpis || {};
     const roleRows = useMemo(() => (

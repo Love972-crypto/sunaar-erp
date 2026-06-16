@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { orgApi } from '../../api/org.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { queryClient } from '../../api/queryClient.js';
 import { FormDrawer }      from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog }   from '../../components/ui/ConfirmDialog.jsx';
 import { BulkUploadDialog } from '../../components/ui/BulkUploadDialog.jsx';
@@ -158,11 +160,6 @@ export const CategoriesList = () => {
         tag: 'Create, search and bulk-upload product categories.',
     });
 
-    const [data, setData]       = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } });
-    /* busy starts TRUE: the load effect fires on mount, and a false first
-       paint flashes the empty state before the Brand loader appears. */
-    const [busy, setBusy]       = useState(true);
-    const [loadError, setLoadError] = useState('');
     const [q, setQ]             = useState('');
     const [main, setMain]       = useState([]);
     const [page, setPage]       = useState(1);
@@ -181,22 +178,18 @@ export const CategoriesList = () => {
     const showErr = (key) => (touched[key] || submitAttempted) ? errors[key] : undefined;
     const isValid = Object.keys(errors).length === 0;
 
-    const load = async () => {
-        setBusy(true);
-        setLoadError('');
-        try {
-            const res = await orgApi.categoriesList({ q, main, page, perPage });
-            setData(res);
-        } catch (err) {
-            const message = getApiErrorMessage(err, 'Could not load categories.');
-            setLoadError(message);
-            toast.error(message);
-        } finally {
-            setBusy(false);
-        }
-    };
+    const listQ = useApiQuery(
+        ['org', 'categories', { q, main, page, perPage }],
+        () => orgApi.categoriesList({ q, main, page, perPage }),
+        { placeholderData: (prev) => prev },   // keep current page visible while the next loads
+    );
+    const data = listQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } };
+    const busy = listQ.isFetching;
+    const loadError = listQ.error || '';
+    const load = listQ.refetch;
 
-    useEffect(() => { load(); /* eslint-disable-line */ }, [q, main, page, perPage]);
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
 
     useEffect(() => {
         if (!drawer.open) {
@@ -267,7 +260,7 @@ export const CategoriesList = () => {
                 toast.success('Category added.');
             }
             setDrawer({ open: false, editing: null });
-            load();
+            queryClient.invalidateQueries({ queryKey: ['org', 'categories'] });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Save failed.'));
         } finally {
@@ -282,7 +275,7 @@ export const CategoriesList = () => {
             await orgApi.categoryDelete(confirm.row.id);
             toast.success('Category deleted.');
             setConfirm({ open: false, row: null });
-            load();
+            queryClient.invalidateQueries({ queryKey: ['org', 'categories'] });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Delete failed.'));
         } finally {
@@ -296,7 +289,7 @@ export const CategoriesList = () => {
             toast.success(`Inserted ${result.inserted}, Updated ${result.updated}${result.errors?.length ? ', Errors ' + result.errors.length : ''}`);
             if (result.errors?.length) console.warn('Bulk errors:', result.errors);
             setBulkOpen(false);
-            load();
+            queryClient.invalidateQueries({ queryKey: ['org', 'categories'] });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Upload failed.'));
         }

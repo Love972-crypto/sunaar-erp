@@ -23,6 +23,8 @@ import toast from 'react-hot-toast';
 
 import { vendorProductApi } from '../../api/vendorProduct.api.js';
 import { vendorApi } from '../../api/vendor.api.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { queryClient } from '../../api/queryClient.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
@@ -433,14 +435,7 @@ export const VendorApprovalQueue = () => {
     const [page, setPage] = useState(1);
     const [perPage, setPerPage] = useState(PER_PAGE);
 
-    const [data, setData] = useState({ data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } });
-    /* busy starts TRUE so the first paint shows the loader, not a
-       one-frame empty state (the load effect fires right after mount). */
-    const [busy, setBusy] = useState(true);
-    const [hasLoaded, setHasLoaded] = useState(false);
     const [busyExport, setBusyExport] = useState(false);
-    const [loadError, setLoadError] = useState('');
-    const [vendors, setVendors] = useState([]);
 
     const [openCards, setOpenCards] = useState(() => new Set());
     const [selected, setSelected] = useState(() => new Set());
@@ -461,45 +456,40 @@ export const VendorApprovalQueue = () => {
         return () => clearTimeout(t);
     }, [q]);
 
-    /* ─── Vendor list for the filter (lazy, once) ─── */
-    useEffect(() => {
-        vendorApi.list({ perPage: 200 })
-            .then((r) => setVendors(r.data || []))
-            .catch(() => { /* non-critical */ });
-    }, []);
+    /* ─── Vendor list for the filter (cached read) ─── */
+    const vendorsQ = useApiQuery(
+        ['vendors', 'list', { perPage: 200 }],
+        () => vendorApi.list({ perPage: 200 }),
+    );
+    const vendors = vendorsQ.data?.data || [];
 
-    /* ─── Load queue ─── */
-    const load = async (nextPage = page, { silent = false } = {}) => {
-        if (!silent) setBusy(true);
-        setLoadError('');
-        try {
-            /* Status is omitted → backend defaults to ['submitted'] for
-               approval roles. That IS the queue. */
-            const res = await vendorProductApi.listAll({
-                q: dQ, vendor_id: vendorF, master_category: catF,
-                page: nextPage, perPage,
-            });
-            setData(res);
-            setHasLoaded(true);
-        } catch (err) {
-            const m = getApiErrorMessage(err, 'Could not load approval queue.');
-            setLoadError(m);
-            if (!silent) toast.error(m);
-        } finally {
-            if (!silent) setBusy(false);
-        }
-    };
+    /* ─── Load queue (React Query) ─── Status is omitted → backend defaults
+       to ['submitted'] for approval roles. That IS the queue. Key carries
+       every param so each variant caches independently; placeholderData
+       keeps the page visible (and never null-flashed) during the silent
+       refetches the SSE handler + mutations trigger below. */
+    const queueQ = useApiQuery(
+        ['vendors', 'approval-queue', { q: dQ, vendor_id: vendorF, master_category: catF, page, perPage }],
+        () => vendorProductApi.listAll({ q: dQ, vendor_id: vendorF, master_category: catF, page, perPage }),
+        { placeholderData: (prev) => prev },
+    );
+    const data = queueQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } };
+    const busy = queueQ.isFetching;
+    const loadError = queueQ.error;
+    /* All existing call sites (SSE handler, mutations, animateRemove, Retry)
+       call load() to revalidate — React Query keeps the cached rows on
+       screen meanwhile, so the old `{ silent: true }` behaviour is implicit. */
+    const load = () => queueQ.refetch();
 
+    /* Surface load failures the way the old loader did (toast on error). */
+    useEffect(() => { if (queueQ.error) toast.error(queueQ.error); }, [queueQ.error]);
+
+    /* Filter / page-size change → snap back to page 1 (page is in the key,
+       so the refetch itself is automatic). */
     useEffect(() => {
         setPage(1);
-        load(1);
         /* eslint-disable-next-line react-hooks/exhaustive-deps */
     }, [dQ, vendorF, catF, perPage]);
-
-    useEffect(() => {
-        if (page > 1) load(page);
-        /* eslint-disable-next-line react-hooks/exhaustive-deps */
-    }, [page]);
 
     /* ─── Live updates — refetch silently on any product.* event that
          affects the queue. */
@@ -520,7 +510,7 @@ export const VendorApprovalQueue = () => {
         if (type === 'product.bulk.submitted' && envelope?.payload?.count) {
             toast(`${envelope.payload.count} new submissions`, { duration: 2200 });
         }
-        load(page, { silent: true });
+        load();
     });
 
     /* ─── Sort visible rows client-side. Backend orders by created_at
@@ -573,7 +563,10 @@ export const VendorApprovalQueue = () => {
         setExitingIds((cur) => new Set(cur).add(id));
         setTimeout(() => {
             setExitingIds((cur) => { const next = new Set(cur); next.delete(id); return next; });
-            load(page, { silent: true });
+            /* Approve/reject/delete removed an item — refresh the queue and
+               let other vendor pages (counts/catalog) revalidate too. */
+            queryClient.invalidateQueries({ queryKey: ['vendors', 'approval-queue'] });
+            queryClient.invalidateQueries({ queryKey: ['vendors', 'products'] });
         }, 260);
     };
 
@@ -626,7 +619,8 @@ export const VendorApprovalQueue = () => {
             const skipped = res?.skipped?.length ?? 0;
             toast.success(`${ok} approved${skipped ? ` · ${skipped} skipped` : ''}.`, { id: t });
             clearSelection();
-            load(page, { silent: true });
+            queryClient.invalidateQueries({ queryKey: ['vendors', 'approval-queue'] });
+            queryClient.invalidateQueries({ queryKey: ['vendors', 'products'] });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Bulk approve failed.'), { id: t });
         }
@@ -640,7 +634,8 @@ export const VendorApprovalQueue = () => {
             const skipped = res?.skipped?.length ?? 0;
             toast.success(`${ok} rejected${skipped ? ` · ${skipped} skipped` : ''}.`, { id: t });
             clearSelection();
-            load(page, { silent: true });
+            queryClient.invalidateQueries({ queryKey: ['vendors', 'approval-queue'] });
+            queryClient.invalidateQueries({ queryKey: ['vendors', 'products'] });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Bulk reject failed.'), { id: t });
         }
@@ -654,7 +649,8 @@ export const VendorApprovalQueue = () => {
             const skipped = res?.skipped?.length ?? 0;
             toast.success(`${ok} deleted${skipped ? ` · ${skipped} skipped` : ''}.`, { id: t });
             clearSelection();
-            load(page, { silent: true });
+            queryClient.invalidateQueries({ queryKey: ['vendors', 'approval-queue'] });
+            queryClient.invalidateQueries({ queryKey: ['vendors', 'products'] });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Bulk delete failed.'), { id: t });
         }
@@ -715,11 +711,12 @@ export const VendorApprovalQueue = () => {
         },
     ], [vendors, vendorF, catF]);
 
-    /* ─── Render flags ─── */
+    /* ─── Render flags ─── loader only when nothing is cached yet (first
+       visit); a revisit within the cache window renders instantly. */
     const rows = sortedRows;
-    const showLoader = !hasLoaded && !loadError;
+    const showLoader = queueQ.loading && !loadError;
     const showError = !!loadError && rows.length === 0;
-    const showEmpty = hasLoaded && !busy && !showError && rows.length === 0;
+    const showEmpty = !!queueQ.data && !busy && !showError && rows.length === 0;
 
     /* Bulk-bar actions */
     const bulkActions = useMemo(() => {
@@ -844,7 +841,7 @@ export const VendorApprovalQueue = () => {
                             size="sm"
                             icon={<IconRotate size={13} />}
                             loading={busy}
-                            onClick={() => load(page)}
+                            onClick={() => load()}
                         >
                             Reload
                         </AppButton>
@@ -893,7 +890,7 @@ export const VendorApprovalQueue = () => {
                         <strong>Could not load the queue</strong>
                         {loadError}
                         <div style={{ marginTop: 10 }}>
-                            <AppButton size="sm" variant="secondary" icon={<IconRotate size={13} />} onClick={() => load(page)}>
+                            <AppButton size="sm" variant="secondary" icon={<IconRotate size={13} />} onClick={() => load()}>
                                 Retry
                             </AppButton>
                         </div>

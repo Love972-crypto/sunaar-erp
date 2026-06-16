@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { targetsApi, downloadBlob } from '../../api/targets.js';
+import { queryClient } from '../../api/queryClient.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { PageContainer, AppButton, SectionCard, BrandLoader } from '../../components/shared/index.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -58,37 +60,57 @@ export default function SetRsoIncentive() {
     });
 
     const [cfg, setCfg]       = useState(null);     // { settings, slabs:{head:[...]}, tagBonuses:[], gates:[] }
-    const [scheme, setScheme] = useState(null);
-    const [source, setSource] = useState('default');
-    const [loading, setLoading] = useState(true);
+    const [seededFrom, setSeededFrom] = useState(null);
     const [saving, setSaving]   = useState(false);
     const [editing, setEditing] = useState(false);
     const fileRef = useRef(null);
+
+    /* Incentive config (per month). Drives the editable slab/bonus/gate form. */
+    const cfgQ = useApiQuery(
+        ['targets', 'incentive', { month }],
+        () => targetsApi.incentive(month),
+    );
+    const loading = cfgQ.loading;
+    const scheme  = cfgQ.data?.scheme || null;
+    const source  = cfgQ.data?.source || 'default';
     const isLocked = scheme?.status === 'locked';
 
-    const load = useCallback(async () => {
-        setLoading(true); setEditing(false);
-        try {
-            const d = await targetsApi.incentive(month);
-            setScheme(d.scheme || null);
-            setSource(d.source || 'saved');
-            /* DB numerics arrive as "10.0000" strings — show clean numbers. */
-            const settings = { ...(d.settings || {}) };
-            if (settings.kitty_negative_deduct_pct != null && settings.kitty_negative_deduct_pct !== '') {
-                const n = Number(settings.kitty_negative_deduct_pct);
-                if (Number.isFinite(n)) settings.kitty_negative_deduct_pct = n;
-            }
-            setCfg({
-                settings,
-                slabs: SLAB_HEADS.reduce((acc, h) => { acc[h.slug] = (d.slabs?.[h.slug] || []).map((r) => ({ ...r })); return acc; }, {}),
-                tagBonuses: (d.tagBonuses || []).map((b) => ({ ...b, main_category: b.main_category || '' })),
-                gates: (d.gates || []).map((g) => ({ ...g, gate_category: g.gate_category || '' })),
-                specialTags: (d.specialTags || []).map((t) => ({ ...t, main_category: t.main_category || '' })),
-            });
-        } catch (e) { toast.error(getApiErrorMessage(e, 'Could not load incentive config.')); }
-        finally { setLoading(false); }
-    }, [month]);
-    useEffect(() => { load(); }, [load]);
+    useEffect(() => { if (cfgQ.error) toast.error(cfgQ.error); }, [cfgQ.error]);
+
+    /* Build the editable config from a fetched incentive response. */
+    const seedCfg = (d) => {
+        /* DB numerics arrive as "10.0000" strings — show clean numbers. */
+        const settings = { ...(d.settings || {}) };
+        if (settings.kitty_negative_deduct_pct != null && settings.kitty_negative_deduct_pct !== '') {
+            const n = Number(settings.kitty_negative_deduct_pct);
+            if (Number.isFinite(n)) settings.kitty_negative_deduct_pct = n;
+        }
+        return {
+            settings,
+            slabs: SLAB_HEADS.reduce((acc, h) => { acc[h.slug] = (d.slabs?.[h.slug] || []).map((r) => ({ ...r })); return acc; }, {}),
+            tagBonuses: (d.tagBonuses || []).map((b) => ({ ...b, main_category: b.main_category || '' })),
+            gates: (d.gates || []).map((g) => ({ ...g, gate_category: g.gate_category || '' })),
+            specialTags: (d.specialTags || []).map((t) => ({ ...t, main_category: t.main_category || '' })),
+        };
+    };
+
+    /* Seed during render whenever fresh config arrives (first load — incl. a
+       cached revisit, so no loader frame — or a save/lock refetch). Lands back
+       in read-only, exactly as the old load() did. */
+    if (cfgQ.data && cfgQ.data !== seededFrom) {
+        setSeededFrom(cfgQ.data);
+        setCfg(seedCfg(cfgQ.data));
+        setEditing(false);
+    }
+
+    /* Cancel an edit → drop unsaved changes by re-seeding from current config. */
+    const cancelEdit = () => { setEditing(false); if (cfgQ.data) setCfg(seedCfg(cfgQ.data)); };
+
+    /* Post-mutation refresh: this config + the RSO payout it feeds. */
+    const invalidate = () => {
+        queryClient.invalidateQueries({ queryKey: ['targets', 'incentive', { month }] });
+        queryClient.invalidateQueries({ queryKey: ['targets', 'incentive-payout'] });
+    };
 
     /* ── mutators ── */
     const upd = (fn) => setCfg((c) => { const n = structuredClone(c); fn(n); return n; });
@@ -131,7 +153,7 @@ export default function SetRsoIncentive() {
         try {
             await targetsApi.saveIncentive(month, cfg);
             toast.success('Incentive config saved');
-            await load();
+            invalidate();
         } catch (e) { toast.error(getApiErrorMessage(e, 'Could not save incentive.')); }
         finally { setSaving(false); }
     };
@@ -139,7 +161,8 @@ export default function SetRsoIncentive() {
         try {
             if (isLocked) { await targetsApi.unlock(month); toast.success('Unlocked'); }
             else          { await targetsApi.lock(month);   toast.success('Locked'); }
-            await load();
+            invalidate();
+            queryClient.invalidateQueries({ queryKey: ['targets', 'dashboard'] });
         } catch (e) { toast.error(getApiErrorMessage(e)); }
     };
 
@@ -161,7 +184,7 @@ export default function SetRsoIncentive() {
                 {isAdmin && !editing && <AppButton variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>}
                 {isAdmin && editing && (
                     <>
-                        <AppButton variant="ghost" size="sm" onClick={load}>Cancel</AppButton>
+                        <AppButton variant="ghost" size="sm" onClick={cancelEdit}>Cancel</AppButton>
                         <AppButton variant="primary" size="sm" loading={saving} onClick={onSave}>Save incentive</AppButton>
                     </>
                 )}
