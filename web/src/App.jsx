@@ -9,6 +9,7 @@ import Login from './pages/Login.jsx';
 const ForgotPassword  = lazy(() => import('./pages/ForgotPassword.jsx'));
 const Dashboard       = lazy(() => import('./pages/Dashboard.jsx'));
 const Reports         = lazy(() => import('./pages/Reports.jsx'));
+const TrainingVideos  = lazy(() => import('./pages/TrainingVideos.jsx'));
 const Unauthorized    = lazy(() => import('./pages/Unauthorized.jsx'));
 
 const StockDashboard       = lazy(() => import('./pages/stock/StockDashboard.jsx'));
@@ -99,6 +100,11 @@ export default function App() {
             }>
                 <Route path="/dashboard"        element={
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><Dashboard /></ProtectedRoute>
+                } />
+
+                {/* Training Videos — short how-to guides, watchable in-app by all staff. */}
+                <Route path="/training"         element={
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><TrainingVideos /></ProtectedRoute>
                 } />
 
                 {/* Stock — everyone authenticated; data is filtered by user.branch_ids

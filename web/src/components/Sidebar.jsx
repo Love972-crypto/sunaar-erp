@@ -10,7 +10,7 @@ import {
     IconRupee, IconUserCheck, IconFunnel, IconUserX, IconReturn,
     IconCard, IconReceipt, IconClock, IconCalendar, IconBag,
     IconDots, IconTruck, IconList, IconImage, IconCheckCircle, IconCart,
-    IconSend, IconStar, IconCake,
+    IconSend, IconStar, IconCake, IconPlay,
 } from './ui/Icons.jsx';
 import { SidebarNavBadge } from './shared/SidebarNavBadge.jsx';
 import {
@@ -26,6 +26,12 @@ const NAV = [
         to: '/dashboard',
         label: 'Dashboard',
         icon: IconGrid,
+    },
+    {
+        type: 'item',
+        to: '/training',
+        label: 'Training Videos',
+        icon: IconPlay,
     },
     {
         type: 'group',
