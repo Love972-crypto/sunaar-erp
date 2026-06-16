@@ -1,0 +1,23 @@
+{
+  "name": "sunaar-celebrations-video",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Energetic birthday/anniversary celebrations training video (gem mascot + scoring) — real-flow capture + Remotion.",
+  "scripts": {
+    "capture": "node capture-celeb.mjs",
+    "tts": "powershell -NoProfile -ExecutionPolicy Bypass -File tts.ps1",
+    "music": "node music.mjs",
+    "durations": "node durations.mjs",
+    "studio": "remotion studio",
+    "still": "remotion still src/index.jsx Celebrations out/still.png",
+    "render": "remotion render src/index.jsx Celebrations out/sunaar-celebrations.mp4 --concurrency=2"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.478",
+    "playwright-core": "^1.61.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.478"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "sunaar-training-video",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Training video pipeline: capture the real Add Reference flow and render a narrated MP4 with Remotion.",
+  "scripts": {
+    "capture": "node capture.mjs",
+    "tts": "powershell -NoProfile -ExecutionPolicy Bypass -File tts.ps1",
+    "durations": "node durations.mjs",
+    "studio": "remotion studio",
+    "still": "remotion still src/index.jsx Training out/still.png",
+    "render": "remotion render src/index.jsx Training out/sunaar-add-reference.mp4 --concurrency=2"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.477",
+    "playwright-core": "^1.61.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.477"
+  }
+}

@@ -1,0 +1,83 @@
+[
+  {
+    "id": "intro",
+    "kind": "hype",
+    "title": "Celebrate & Score!",
+    "subtitle": "Birthdays · Anniversaries",
+    "mascot": { "pose": "cheer", "corner": "center" },
+    "confetti": "heavy",
+    "narration": "Hey there, superstar! Every birthday and anniversary you wish makes a customer smile, and adds points to your score. Let's go!"
+  },
+  {
+    "id": "open",
+    "kind": "shot",
+    "asset": "01-overview.png",
+    "caption": "Open  CRM  →  Celebrations",
+    "focus": { "x": 0.066, "y": 0.262 },
+    "zoom": "in",
+    "mascot": { "pose": "point", "corner": "bl" },
+    "confetti": "none",
+    "narration": "First, open the C R M menu, and tap Celebrations."
+  },
+  {
+    "id": "dates",
+    "kind": "shot",
+    "asset": "01-overview.png",
+    "caption": "Set  June 1  →  Yesterday",
+    "focus": { "x": 0.307, "y": 0.108 },
+    "zoom": "soft",
+    "mascot": { "pose": "point", "corner": "bl" },
+    "confetti": "none",
+    "narration": "Got a backlog? Easy! Set the date from June first to yesterday, and clear them all in one go!"
+  },
+  {
+    "id": "wish",
+    "kind": "shot",
+    "asset": "02-wished.png",
+    "caption": "Call,  then mark  WISHED",
+    "focus": { "x": 0.872, "y": 0.547 },
+    "zoom": "soft",
+    "mascot": { "pose": "point", "corner": "bl" },
+    "confetti": "none",
+    "narration": "Tap the number to call, wish them a happy day, then set the status to Wished."
+  },
+  {
+    "id": "celebrate",
+    "kind": "shot",
+    "asset": "04-photo.png",
+    "caption": "Celebrate  +  add a PHOTO",
+    "focus": { "x": 0.87, "y": 0.34 },
+    "zoom": "soft",
+    "mascot": { "pose": "cheer", "corner": "bl" },
+    "confetti": "light",
+    "narration": "Now the fun part! Hit Celebrate, tick Mark as celebrated, and upload a happy photo."
+  },
+  {
+    "id": "save",
+    "kind": "shot",
+    "asset": "06-done.png",
+    "caption": "Saved!  Celebrated  +1",
+    "focus": { "x": 0.878, "y": 0.223 },
+    "zoom": "soft",
+    "mascot": { "pose": "cheer", "corner": "br" },
+    "confetti": "heavy",
+    "narration": "Hit Save, and boom! Your Celebrated count jumps up, and you're on the leaderboard!"
+  },
+  {
+    "id": "scoring",
+    "kind": "scoring",
+    "caption": "5 wishes  =  100%  =  7 points",
+    "mascot": { "pose": "point", "corner": "br" },
+    "confetti": "none",
+    "narration": "Here's the magic. Each celebration with a photo counts as one. Wish five in a month, you hit one hundred percent — that's seven points on your scorecard, straight into your incentive!"
+  },
+  {
+    "id": "outro",
+    "kind": "hype",
+    "title": "Go Sparkle!",
+    "subtitle": "Wish every customer — grow your score",
+    "mascot": { "pose": "wave", "corner": "center" },
+    "confetti": "heavy",
+    "narration": "So go on, clear your June backlog, wish every customer, and watch your score sparkle! You've got this!"
+  }
+]

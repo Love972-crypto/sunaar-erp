@@ -1,0 +1,111 @@
+[
+  {
+    "id": "intro",
+    "kind": "card",
+    "title": "Adding a Customer Reference",
+    "subtitle": "A quick guide for RSOs",
+    "narration": "Welcome to this short training. In the next minute, you'll learn how to add a customer reference in the Sunaar app."
+  },
+  {
+    "id": "login",
+    "kind": "shot",
+    "asset": "01-login.png",
+    "caption": "Sign in with your email & password",
+    "step": 1,
+    "steps": 7,
+    "focus": { "x": 0.77, "y": 0.625 },
+    "action": "click",
+    "narration": "First, open the app. Enter your email and password, then click Sign In."
+  },
+  {
+    "id": "nav",
+    "kind": "shot",
+    "asset": "03-sidebar-crm.png",
+    "caption": "Open CRM → Customer References",
+    "step": 2,
+    "steps": 7,
+    "focus": { "x": 0.066, "y": 0.225 },
+    "action": "click",
+    "narration": "On the left, open the C R M menu, and click Customer References."
+  },
+  {
+    "id": "overview",
+    "kind": "shot",
+    "asset": "04-references-page.png",
+    "caption": "Click + Add Reference",
+    "step": 3,
+    "steps": 7,
+    "focus": { "x": 0.854, "y": 0.108 },
+    "action": "click",
+    "narration": "This is your References register. To add a new one, click the Add Reference button at the top right."
+  },
+  {
+    "id": "drawer",
+    "kind": "shot",
+    "asset": "05-drawer-open.png",
+    "caption": "Showroom & your name fill in automatically",
+    "focus": { "x": 0.86, "y": 0.18 },
+    "action": "highlight",
+    "narration": "The form opens. Your showroom and your name are already filled in for you, automatically."
+  },
+  {
+    "id": "referrer",
+    "kind": "shot",
+    "asset": "06-referrer.png",
+    "caption": "Type who gave the reference",
+    "step": 4,
+    "steps": 7,
+    "focus": { "x": 0.86, "y": 0.325 },
+    "action": "type",
+    "narration": "In the first box, type the name of the person who gave the reference."
+  },
+  {
+    "id": "customer",
+    "kind": "shot",
+    "asset": "07-customer.png",
+    "caption": "Type the referred customer's name",
+    "step": 5,
+    "steps": 7,
+    "focus": { "x": 0.86, "y": 0.42 },
+    "action": "type",
+    "narration": "Next, type the referred customer's name."
+  },
+  {
+    "id": "mobile",
+    "kind": "shot",
+    "asset": "08-mobile-fresh.png",
+    "caption": "Enter the 10-digit mobile number",
+    "step": 6,
+    "steps": 7,
+    "focus": { "x": 0.86, "y": 0.515 },
+    "action": "type",
+    "narration": "Now enter the customer's ten digit mobile number. The app checks it instantly. A green message means this number is new, and has not been referred before."
+  },
+  {
+    "id": "save",
+    "kind": "shot",
+    "asset": "08-mobile-fresh.png",
+    "caption": "Click Save Reference",
+    "step": 7,
+    "steps": 7,
+    "focus": { "x": 0.95, "y": 0.968 },
+    "action": "click",
+    "narration": "Finally, click Save Reference."
+  },
+  {
+    "id": "success",
+    "kind": "shot",
+    "asset": "09-success.png",
+    "caption": "Reference saved ✓",
+    "focus": { "x": 0.5, "y": 0.045 },
+    "action": "highlight",
+    "narration": "Done. You'll see a confirmation, and the new reference appears right at the top of your register."
+  },
+  {
+    "id": "outro",
+    "kind": "card",
+    "title": "That's it!",
+    "subtitle": "Add one for every walk-in.",
+    "narration": "Adding a reference takes less than a minute. Add one for every walk-in, and keep your numbers growing. Thank you."
+  }
+]

@@ -1,0 +1,5 @@
+# Repo-root stray node_modules + Remotion browser/ffmpeg cache.
+# The app's real dependencies live in web/node_modules and backend/node_modules,
+# and each tool under tools/* has its own (ignored) node_modules.
+/node_modules/
+**/.remotion/
