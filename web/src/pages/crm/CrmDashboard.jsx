@@ -64,6 +64,7 @@ export default function CrmDashboard() {
     const q = useApiQuery(
         ['crm', 'dashboard', { from, to }],
         () => crmApi.dashboard({ from, to }),
+        { refetchInterval: 60_000 },   // auto-refresh while viewing
     );
     const data = q.data;
     const busy = q.isFetching;

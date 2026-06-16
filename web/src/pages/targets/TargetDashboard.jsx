@@ -242,7 +242,7 @@ export default function TargetDashboard() {
     });
 
     /* Achievement dashboard — cached 60s, instant on revisit. */
-    const dashQ = useApiQuery(['targets', 'dashboard', { month }], () => targetsApi.dashboard(month));
+    const dashQ = useApiQuery(['targets', 'dashboard', { month }], () => targetsApi.dashboard(month), { refetchInterval: 60_000 });
     const data    = dashQ.data;
     const loading = dashQ.loading;
     const error   = dashQ.error;

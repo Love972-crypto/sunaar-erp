@@ -211,7 +211,7 @@ export const StockDashboard = () => {
     const coreQ = useApiQueries([
         { key: ['stock', 'overview', { date }], fetcher: () => stockApi.overview(date) },
         { key: ['stock', 'summary',  { date }], fetcher: () => stockApi.summary(date) },
-    ]);
+    ], { refetchInterval: 60_000 });   // auto-refresh while viewing
     const [data, summary] = coreQ.results;
     const busy = coreQ.isFetching;
     const loadError = coreQ.error;

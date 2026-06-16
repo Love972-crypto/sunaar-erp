@@ -160,7 +160,7 @@ export const SalesDashboard = () => {
         { key: ['sales', 'pulse',     { from, to }], fetcher: () => salesApi.pulse({ from, to }) },
         { key: ['sales', 'overview',  { from, to }], fetcher: () => salesApi.overview({ from, to }) },
         { key: ['sales', 'showrooms', { from, to }], fetcher: () => salesApi.showroomsByRange({ from, to, page: 1, perPage: 50 }) },
-    ]);
+    ], { refetchInterval: 60_000 });   // auto-refresh while viewing
     const [pulse, overview, showrooms] = coreQ.results;
     const busyCore = coreQ.isFetching;
 

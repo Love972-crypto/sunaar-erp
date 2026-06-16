@@ -1404,6 +1404,7 @@ export const PaymentMethodPage = () => {
     const insightsQ = useApiQuery(
         ['payments', 'insights', { view, from, to }],
         () => paymentsApi.insights({ view, from, to }),
+        { refetchInterval: 60_000 },   // auto-refresh while viewing
     );
     const data  = insightsQ.data;
     const busy  = insightsQ.isFetching;

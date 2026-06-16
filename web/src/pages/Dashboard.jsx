@@ -85,7 +85,7 @@ export const Dashboard = () => {
     const salesQ = useApiQueries([
         { key: ['sales', 'pulse', {}],               fetcher: () => salesApi.pulse({}) },
         { key: ['sales', 'day', { date: todayYmd }], fetcher: () => salesApi.day({ date: todayYmd }) },
-    ]);
+    ], { refetchInterval: 60_000 });   // auto-refresh while viewing → new data appears on its own
     const [pulse, today] = salesQ.results;   // `today` = day snapshot (used by the KPI cards below)
 
     /* Target vs Achievement — best-effort: a failure shows the fallback copy,
@@ -93,7 +93,7 @@ export const Dashboard = () => {
     const tvaQ = useApiQuery(
         ['targets', 'dashboard', { month }],
         () => targetsApi.dashboard(month),
-        { retry: 0 },
+        { retry: 0, refetchInterval: 60_000 },
     );
     const tva    = tvaQ.data;
     const tvaErr = tvaQ.error !== null;

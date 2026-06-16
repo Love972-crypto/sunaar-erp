@@ -6,7 +6,7 @@
 
 import * as svc from '../services/targets.service.js';
 import { syncRecentWindowIfStale } from '../services/sales.service.js';
-import { withCache, scopeKey, ANALYTICS_TTL_MS } from '../lib/responseCache.js';
+import { withCache, scopeKey, ANALYTICS_TTL_MS, bustNamespace } from '../lib/responseCache.js';
 
 const ok   = (res, body) => res.json(body);
 const fail = (res, err) => {
@@ -24,6 +24,10 @@ const currentMonth = () => {
     return ist.slice(0, 7);
 };
 const monthOf = (req) => req.query.month || req.body?.month || currentMonth();
+
+/* After any write that changes targets/scheme, drop the cached achievement
+   dashboard so the edit reflects immediately (not after the 60s TTL). */
+const bustDashboard = () => bustNamespace('targets:dashboard');
 
 /* ─── meta ─────────────────────────────────────────────────────────── */
 export const getHeads    = async (_req, res) => { try { ok(res, await svc.listHeads()); } catch (e) { fail(res, e); } };
@@ -58,7 +62,7 @@ export const getStore = async (req, res) => {
     catch (e) { fail(res, e); }
 };
 export const saveStore = async (req, res) => {
-    try { ok(res, await svc.saveStoreTargets({ month: monthOf(req), rows: req.body?.rows, user: req.user })); }
+    try { const r = await svc.saveStoreTargets({ month: monthOf(req), rows: req.body?.rows, user: req.user }); bustDashboard(); ok(res, r); }
     catch (e) { fail(res, e); }
 };
 
@@ -72,7 +76,7 @@ export const getRso = async (req, res) => {
     } catch (e) { fail(res, e); }
 };
 export const saveRso = async (req, res) => {
-    try { ok(res, await svc.saveRsoTargets({ month: monthOf(req), rows: req.body?.rows, user: req.user })); }
+    try { const r = await svc.saveRsoTargets({ month: monthOf(req), rows: req.body?.rows, user: req.user }); bustDashboard(); ok(res, r); }
     catch (e) { fail(res, e); }
 };
 export const getMissingEmpCode = async (req, res) => {
@@ -193,13 +197,15 @@ export const rsoTemplate = async (req, res) => {
 export const storeImport = async (req, res) => {
     try {
         if (!req.file) throw Object.assign(new Error('Excel file required.'), { status: 400 });
-        ok(res, await svc.importStoreTemplate({ month: monthOf(req), buffer: req.file.buffer, user: req.user }));
+        const r = await svc.importStoreTemplate({ month: monthOf(req), buffer: req.file.buffer, user: req.user });
+        bustDashboard(); ok(res, r);
     } catch (e) { fail(res, e); }
 };
 export const rsoImport = async (req, res) => {
     try {
         if (!req.file) throw Object.assign(new Error('Excel file required.'), { status: 400 });
-        ok(res, await svc.importRsoTemplate({ month: monthOf(req), buffer: req.file.buffer, user: req.user }));
+        const r = await svc.importRsoTemplate({ month: monthOf(req), buffer: req.file.buffer, user: req.user });
+        bustDashboard(); ok(res, r);
     } catch (e) { fail(res, e); }
 };
 
@@ -208,10 +214,11 @@ export const copy = async (req, res) => {
     try {
         const { from_month, to_month } = req.body || {};
         if (!from_month || !to_month) throw Object.assign(new Error('from_month and to_month required.'), { status: 400 });
-        ok(res, await svc.copyScheme({ fromMonth: from_month, toMonth: to_month, user: req.user }));
+        const r = await svc.copyScheme({ fromMonth: from_month, toMonth: to_month, user: req.user });
+        bustDashboard(); ok(res, r);
     } catch (e) { fail(res, e); }
 };
 export const lock   = async (req, res) => { try { ok(res, await svc.setLock(monthOf(req), true,  req.user)); } catch (e) { fail(res, e); } };
 export const unlock = async (req, res) => { try { ok(res, await svc.setLock(monthOf(req), false, req.user)); } catch (e) { fail(res, e); } };
-export const clearStore = async (req, res) => { try { ok(res, await svc.clearTargets({ month: monthOf(req), scope: 'store', user: req.user })); } catch (e) { fail(res, e); } };
-export const clearRso   = async (req, res) => { try { ok(res, await svc.clearTargets({ month: monthOf(req), scope: 'rso',   user: req.user })); } catch (e) { fail(res, e); } };
+export const clearStore = async (req, res) => { try { const r = await svc.clearTargets({ month: monthOf(req), scope: 'store', user: req.user }); bustDashboard(); ok(res, r); } catch (e) { fail(res, e); } };
+export const clearRso   = async (req, res) => { try { const r = await svc.clearTargets({ month: monthOf(req), scope: 'rso',   user: req.user }); bustDashboard(); ok(res, r); } catch (e) { fail(res, e); } };

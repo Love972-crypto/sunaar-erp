@@ -38,10 +38,10 @@ export const useApiQuery = (key, fetcher, options = {}) => {
  * single-booting-gate contract across multiple parallel fetches. `results` is
  * positionally aligned with the descriptors (null where not yet loaded).
  */
-export const useApiQueries = (descriptors = []) => {
+export const useApiQueries = (descriptors = [], shared = {}) => {
     const rs = useQueries({
         queries: descriptors.map(({ key, fetcher, options = {} }) => ({
-            queryKey: key, queryFn: fetcher, ...options,
+            queryKey: key, queryFn: fetcher, ...shared, ...options,
         })),
     });
     return {
