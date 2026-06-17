@@ -62,17 +62,13 @@ export const syncMonth = async (yyyyMM) => {
     return storage.replaceMonth(yyyyMM, rows);
 };
 
-export const syncCurrentMonth = async () => {
-    const now = new Date();
-    const yyyyMM = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    return syncMonth(yyyyMM);
-};
+/* IST month/day — the business runs in Asia/Kolkata. Using the server's
+   local (UTC) clock here would, for the first 5.5h of every month boundary,
+   sync the WRONG calendar month and skip the previous month's last day.
+   todayYmdIST() (defined below) is the single IST source, mirroring sales. */
+export const syncCurrentMonth = async () => syncMonth(todayYmdIST().slice(0, 7));
 
-export const syncToday = async () => {
-    const now = new Date();
-    const ymd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    return syncDay(ymd);
-};
+export const syncToday = async () => syncDay(todayYmdIST());
 
 /* Rolling intraday window — sales mirrors this with
    SALES_INTRADAY_WINDOW_DAYS (default 3). Re-syncs today, yesterday, day

@@ -40,11 +40,17 @@ const store = new Map(); // key -> { data, expires }  |  { pending: Promise }
  */
 export const scopeKey = (user) => {
     const role = user?.role || 'anon';
+    /* admin / super_admin see ALL data (branchScope applies no filter for
+       them), so the role ALONE is a complete, collision-free scope key —
+       and lets every admin share one cache entry. */
+    if (role === 'super_admin' || role === 'admin') return role;
+    /* Non-admins are branch-scoped (and 'user' also emp-scoped). Use the
+       FULL emp_code (not just its digits) so two distinct RSOs can never
+       collide on the same cache entry; drop non-positive branch ids. */
     const ids = Array.isArray(user?.branch_ids)
-        ? user.branch_ids.map(Number).filter(Boolean).sort((a, b) => a - b).join(',')
+        ? user.branch_ids.map(Number).filter((n) => n > 0).sort((a, b) => a - b).join(',')
         : '';
-    const m = String(user?.emp_code ?? '').match(/\d+/);
-    const emp = m ? m[0] : '';
+    const emp = String(user?.emp_code ?? '').trim().toLowerCase();
     return `${role}|${ids}|${emp}`;
 };
 

@@ -13,7 +13,7 @@
                                       sync exists (unless opts.force).
    ─────────────────────────────────────────────────────────────────── */
 
-import { getPool, sql } from '../config/mssql.js';
+import { getPool, resetPool, sql } from '../config/mssql.js';
 import { replaceMonth, replaceDay, ensureSchema } from './salesStorage.service.js';
 import { pool as pgPool } from '../config/db.js';
 
@@ -75,7 +75,7 @@ const isTransient = (err) => {
     if (!err) return false;
     if (TRANSIENT_CODES.has(err.code)) return true;
     if (TRANSIENT_CODES.has(err.originalError?.code)) return true;
-    return /socket|connection is closed|connection lost|not connected/i.test(err.message || '');
+    return /socket|connection is closed|connection lost|not connected|could not open a connection|failed to connect/i.test(err.message || '');
 };
 
 const runSP = async (fromDate, toDate) => {
@@ -92,6 +92,7 @@ const runSP = async (fromDate, toDate) => {
     } catch (err) {
         if (!isTransient(err)) throw err;
         console.warn(`  · ${SP_NAME} transient (${err.code}) — retrying once`);
+        resetPool();   // drop a possibly-dead socket so the retry reconnects
         return await exec();
     }
 };

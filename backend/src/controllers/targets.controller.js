@@ -89,12 +89,13 @@ export const getUntargeted = async (req, res) => {
 };
 export const setRsoActive = async (req, res) => {
     try {
-        ok(res, await svc.setRsoStatus({
+        const r = await svc.setRsoStatus({
             rso_key:  req.body?.rso_key,
             is_active: req.body?.is_active,
             rso_name: req.body?.rso_name,
             user:     req.user,
-        }));
+        });
+        bustDashboard(); ok(res, r);
     } catch (e) { fail(res, e); }
 };
 
@@ -218,7 +219,7 @@ export const copy = async (req, res) => {
         bustDashboard(); ok(res, r);
     } catch (e) { fail(res, e); }
 };
-export const lock   = async (req, res) => { try { ok(res, await svc.setLock(monthOf(req), true,  req.user)); } catch (e) { fail(res, e); } };
-export const unlock = async (req, res) => { try { ok(res, await svc.setLock(monthOf(req), false, req.user)); } catch (e) { fail(res, e); } };
+export const lock   = async (req, res) => { try { const r = await svc.setLock(monthOf(req), true,  req.user); bustDashboard(); ok(res, r); } catch (e) { fail(res, e); } };
+export const unlock = async (req, res) => { try { const r = await svc.setLock(monthOf(req), false, req.user); bustDashboard(); ok(res, r); } catch (e) { fail(res, e); } };
 export const clearStore = async (req, res) => { try { const r = await svc.clearTargets({ month: monthOf(req), scope: 'store', user: req.user }); bustDashboard(); ok(res, r); } catch (e) { fail(res, e); } };
 export const clearRso   = async (req, res) => { try { const r = await svc.clearTargets({ month: monthOf(req), scope: 'rso',   user: req.user }); bustDashboard(); ok(res, r); } catch (e) { fail(res, e); } };

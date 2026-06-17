@@ -5,7 +5,7 @@
    month each sync (replaceMonth is idempotent).
    ─────────────────────────────────────────────────────────────────── */
 
-import { getPool, sql } from '../config/mssql.js';
+import { getPool, resetPool, sql } from '../config/mssql.js';
 import { replaceMonth, ensureSchema } from './collectionsStorage.service.js';
 import { pool as pgPool } from '../config/db.js';
 
@@ -21,7 +21,7 @@ const currentYyyyMM = () =>
 
 const TRANSIENT = new Set(['ESOCKET','ECONNCLOSED','ECONNRESET','ETIMEOUT','ETIMEDOUT','EPIPE','EAI_AGAIN','ENOTOPEN']);
 const isTransient = (err) => !!err && (TRANSIENT.has(err.code) || TRANSIENT.has(err.originalError?.code)
-    || /socket|connection is closed|connection lost|not connected/i.test(err.message || ''));
+    || /socket|connection is closed|connection lost|not connected|could not open a connection|failed to connect/i.test(err.message || ''));
 
 const runSP = async (fromDate, toDate) => {
     const exec = async () => {
@@ -36,6 +36,7 @@ const runSP = async (fromDate, toDate) => {
     catch (err) {
         if (!isTransient(err)) throw err;
         console.warn(`  · ${SP_NAME} transient (${err.code}) — retrying once`);
+        resetPool();   // drop a possibly-dead socket so the retry reconnects
         return await exec();
     }
 };

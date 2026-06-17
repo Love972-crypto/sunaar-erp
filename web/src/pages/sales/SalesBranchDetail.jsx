@@ -109,16 +109,10 @@ export const SalesBranchDetail = () => {
     const [openRsos, setOpenRsos] = useState({});
     const [showMonthBreakdown, setShowMonthBreakdown] = useState(false);
 
-    const branchTitle = `${decodeURIComponent(code || '')}${data?.name ? ` - ${data.name}` : ''}`;
-    usePageHeaderSet({
-        label: 'Sales',
-        title: branchTitle || 'Showroom Profile',
-        tag: 'Showroom-level sales pulse, category mix, RSO ranking and product contribution.',
-    });
-
     /* Showroom profile — keyed by route param + range, so a new branch or
        a new range refetches automatically (React Query nulls→loads the
-       gate on key change; no manual setData(null) needed). Cached 60s. */
+       gate on key change; no manual setData(null) needed). Cached 60s.
+       NOTE: declared BEFORE branchTitle below, which reads data?.name. */
     const branchQuery = useApiQuery(
         ['sales', 'branch-detail', { code: decodeURIComponent(code || ''), from, to }],
         () => salesApi.branchDetail(decodeURIComponent(code), { from, to }),
@@ -126,6 +120,13 @@ export const SalesBranchDetail = () => {
     const data = branchQuery.data;
     const busy = branchQuery.isFetching;
     const load = branchQuery.refetch;
+
+    const branchTitle = `${decodeURIComponent(code || '')}${data?.name ? ` - ${data.name}` : ''}`;
+    usePageHeaderSet({
+        label: 'Sales',
+        title: branchTitle || 'Showroom Profile',
+        tag: 'Showroom-level sales pulse, category mix, RSO ranking and product contribution.',
+    });
 
     /* Surface load failures the way the old loader did (toast on error). */
     useEffect(() => { if (branchQuery.error) toast.error(branchQuery.error); }, [branchQuery.error]);

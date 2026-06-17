@@ -967,7 +967,7 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
         const heads = {};
         let total = 0;
         const add = (key, h, extra) => { if (h) { heads[key] = { ...h, ...extra }; total += h.total; } };
-        add('sale',    headPay('sale',    saleAch, null,    false), { target: saleTarget, actual: sale });
+        add('sale',    headPay('sale',    saleAch, sale,    false), { target: saleTarget, actual: sale });
         add('diamond', headPay('diamond', diaPct,  diamond, gate),  { actual: diamond });
         add('antique', headPay('antique', antPct,  antique, gate),  { actual: antique });
         add('kitty',   headPay('kitty',   kittyAch, kittyVal, false), { target: kittyTarget, actual: kittyVal });

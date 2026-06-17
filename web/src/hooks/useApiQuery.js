@@ -23,7 +23,10 @@ export const useApiQuery = (key, fetcher, options = {}) => {
     return {
         data:       r.data ?? null,
         loading:    r.isPending,
-        error:      r.error ? (r.error.message || 'Request failed') : null,
+        /* Surface error ONLY on a load failure (no data yet). A failed
+           BACKGROUND refetch keeps cached data on screen silently — this is
+           what stops toast-spam during the 60s polling on a flaky network. */
+        error:      (r.error && r.data == null) ? (r.error.message || 'Request failed') : null,
         isFetching: r.isFetching,
         refetch:    r.refetch,
     };
@@ -47,7 +50,7 @@ export const useApiQueries = (descriptors = [], shared = {}) => {
     return {
         results:    rs.map((r) => r.data ?? null),
         loading:    rs.some((r) => r.isPending),
-        error:      rs.find((r) => r.error)?.error?.message ?? null,
+        error:      rs.find((r) => r.error && r.data == null)?.error?.message ?? null,   // load-failure only (see useApiQuery)
         isFetching: rs.some((r) => r.isFetching),
         refetchAll: () => rs.forEach((r) => r.refetch()),
     };

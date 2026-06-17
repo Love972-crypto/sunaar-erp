@@ -115,7 +115,7 @@ export const sendOtpEmail = ({ to, name, otp, minutes }) =>
     transporter.sendMail({
         from: cleanFrom(fromAddress),
         to,
-        subject: `Sunaar - Your verification code (${otp})`,
+        subject: 'Sunaar - Your verification code',
         text: `Hi ${name || 'there'},\n\nYour Sunaar verification code is: ${otp}\nIt is valid for ${minutes} minutes.\n\nIf you did not request this, you can ignore this email.\n\n- Sunaar The Jeweller`,
         html: otpTemplate({ name, otp, minutes }),
     });

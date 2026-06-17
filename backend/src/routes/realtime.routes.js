@@ -30,6 +30,7 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { verifyToken } from '../utils/jwt.js';
+import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
 import { addClient, removeClient, connectedCount } from '../realtime/eventBus.js';
 
 const router = Router();
@@ -117,7 +118,7 @@ router.get('/stream', (req, res) => {
 
 /* Tiny diagnostic — handy when debugging "are events even reaching the
    browser?" without spinning up a separate observability stack. */
-router.get('/diag', (_req, res) => {
+router.get('/diag', requireAuth, requireRole('super_admin', 'admin'), (_req, res) => {
     res.json({ connected: connectedCount() });
 });
 

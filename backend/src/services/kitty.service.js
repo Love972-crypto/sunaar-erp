@@ -16,7 +16,7 @@
    Mirrors collections.service.js for sync/backfill orchestration.
    ─────────────────────────────────────────────────────────────────── */
 
-import { getPool, sql } from '../config/mssql.js';
+import { getPool, resetPool, sql } from '../config/mssql.js';
 import {
     replaceMonth, ensureSchema, getSchemeCutoffs, upsertSchemes, DEFAULT_CUTOFF,
 } from './kittyStorage.service.js';
@@ -43,7 +43,7 @@ const GRACE_DAYS = Math.max(0, Number(process.env.KITTY_MONTH_GRACE_DAYS || 3));
 
 const TRANSIENT = new Set(['ESOCKET','ECONNCLOSED','ECONNRESET','ETIMEOUT','ETIMEDOUT','EPIPE','EAI_AGAIN','ENOTOPEN']);
 const isTransient = (err) => !!err && (TRANSIENT.has(err.code) || TRANSIENT.has(err.originalError?.code)
-    || /socket|connection is closed|connection lost|not connected/i.test(err.message || ''));
+    || /socket|connection is closed|connection lost|not connected|could not open a connection|failed to connect/i.test(err.message || ''));
 
 /** Run the SP once at a given pre-matured cutoff. Returns the recordset. */
 const runSP = async (fromDate, toDate, prematuredInstNo) => {
@@ -60,6 +60,7 @@ const runSP = async (fromDate, toDate, prematuredInstNo) => {
     catch (err) {
         if (!isTransient(err)) throw err;
         console.warn(`  · ${SP_NAME} transient (${err.code}) — retrying once`);
+        resetPool();   // drop a possibly-dead socket so the retry reconnects
         return await exec();
     }
 };

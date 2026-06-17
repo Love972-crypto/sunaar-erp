@@ -47,7 +47,8 @@ const isTransient = (err) => {
     const msg = String(err.message || '').toLowerCase();
     return msg.includes('socket') || msg.includes('connection is closed')
         || msg.includes('connection lost') || msg.includes('connection reset')
-        || msg.includes('not connected');
+        || msg.includes('not connected') || msg.includes('could not open a connection')
+        || msg.includes('failed to connect');
 };
 
 const runOnce = async (proc, paramSpecs) => {

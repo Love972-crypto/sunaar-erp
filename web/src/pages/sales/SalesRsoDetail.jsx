@@ -122,6 +122,18 @@ export const SalesRsoDetail = () => {
             </span>
         );
     }, [decodedName]);
+    /* RSO profile — keyed by route param + range, so a new RSO or a new
+       range refetches automatically (and React Query nulls→loads the gate
+       on key change; no manual setData(null) needed). Cached 60s.
+       NOTE: declared BEFORE currentBranch below, which reads data?.currentBranch. */
+    const rsoQuery = useApiQuery(
+        ['sales', 'rso-detail', { name: decodedName, from, to }],
+        () => salesApi.rsoDetail(decodeURIComponent(name), { from, to }),
+    );
+    const data = rsoQuery.data;
+    const busy = rsoQuery.isFetching;
+    const load = rsoQuery.refetch;
+
     const currentBranch = data?.currentBranch
         ? `${data.currentBranch.code}${data.currentBranch.name ? ` - ${data.currentBranch.name}` : ''}`
         : '';
@@ -132,17 +144,6 @@ export const SalesRsoDetail = () => {
             ? `Current showroom ${currentBranch}. RSO sales contribution, trend and category mix.`
             : 'RSO sales contribution, trend, showroom history and category mix.',
     });
-
-    /* RSO profile — keyed by route param + range, so a new RSO or a new
-       range refetches automatically (and React Query nulls→loads the gate
-       on key change; no manual setData(null) needed). Cached 60s. */
-    const rsoQuery = useApiQuery(
-        ['sales', 'rso-detail', { name: decodedName, from, to }],
-        () => salesApi.rsoDetail(decodeURIComponent(name), { from, to }),
-    );
-    const data = rsoQuery.data;
-    const busy = rsoQuery.isFetching;
-    const load = rsoQuery.refetch;
 
     /* Surface load failures the way the old loader did (toast on error). */
     useEffect(() => { if (rsoQuery.error) toast.error(rsoQuery.error); }, [rsoQuery.error]);
