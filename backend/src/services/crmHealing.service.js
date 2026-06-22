@@ -89,7 +89,13 @@ export const detectAndQueueMissing = async () => {
         )
         INSERT INTO crm.branch_heal_queue (created_date, branch_id)
         SELECT month_start, branch_id FROM missing
-            ON CONFLICT (created_date, branch_id) DO NOTHING
+            ON CONFLICT (created_date, branch_id) DO UPDATE
+               SET status = 'pending', attempt_count = 0,
+                   next_attempt_at = NOW(), last_error = NULL
+             WHERE branch_heal_queue.status IN ('healed', 'stuck')
+               AND COALESCE(branch_heal_queue.last_attempt_at,
+                            branch_heal_queue.healed_at,
+                            branch_heal_queue.first_detected_at) < NOW() - INTERVAL '6 hours'
         RETURNING created_date, branch_id
     `;
     const r = await pool.query(sql, [

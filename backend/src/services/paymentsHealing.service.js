@@ -70,7 +70,13 @@ export const detectAndQueueMissing = async () => {
         )
         INSERT INTO payments.branch_heal_queue (invoice_date, branch_code)
         SELECT invoice_date, branch_code FROM missing
-            ON CONFLICT (invoice_date, branch_code) DO NOTHING
+            ON CONFLICT (invoice_date, branch_code) DO UPDATE
+               SET status = 'pending', attempt_count = 0,
+                   next_attempt_at = NOW(), last_error = NULL
+             WHERE branch_heal_queue.status IN ('healed', 'stuck')
+               AND COALESCE(branch_heal_queue.last_attempt_at,
+                            branch_heal_queue.healed_at,
+                            branch_heal_queue.first_detected_at) < NOW() - INTERVAL '6 hours'
         RETURNING invoice_date, branch_code
     `;
     const r = await pool.query(sql, [LOOKBACK_DAYS, ACTIVITY_WINDOW, MIN_PEERS_ON_DATE]);

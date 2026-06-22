@@ -35,7 +35,13 @@ export const detectAndQueueMissing = async () => {
         )
         INSERT INTO collections.branch_heal_queue (sale_date, branch_code)
         SELECT sale_date, branch_code FROM missing
-            ON CONFLICT (sale_date, branch_code) DO NOTHING
+            ON CONFLICT (sale_date, branch_code) DO UPDATE
+               SET status = 'pending', attempt_count = 0,
+                   next_attempt_at = NOW(), last_error = NULL
+             WHERE branch_heal_queue.status IN ('healed', 'stuck')
+               AND COALESCE(branch_heal_queue.last_attempt_at,
+                            branch_heal_queue.healed_at,
+                            branch_heal_queue.first_detected_at) < NOW() - INTERVAL '6 hours'
         RETURNING sale_date
     `, [LOOKBACK_DAYS, ACTIVITY_WINDOW, MIN_PEERS_ON_DATE]);
     return { queued: r.rowCount || 0 };

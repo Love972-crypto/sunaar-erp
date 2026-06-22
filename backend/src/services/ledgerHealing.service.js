@@ -110,7 +110,13 @@ export const detectAndQueueMissing = async () => {
         )
         INSERT INTO analytics.ledger_branch_heal_queue (ledger_date, _branch_id)
         SELECT ledger_date, _branch_id FROM missing
-            ON CONFLICT (ledger_date, _branch_id) DO NOTHING
+            ON CONFLICT (ledger_date, _branch_id) DO UPDATE
+               SET status = 'pending', attempt_count = 0,
+                   next_attempt_at = NOW(), last_error = NULL
+             WHERE ledger_branch_heal_queue.status IN ('healed', 'stuck')
+               AND COALESCE(ledger_branch_heal_queue.last_attempt_at,
+                            ledger_branch_heal_queue.healed_at,
+                            ledger_branch_heal_queue.first_detected_at) < NOW() - INTERVAL '6 hours'
         RETURNING ledger_date, _branch_id
     `;
     const r = await pool.query(sql, [LOOKBACK_DAYS, MIN_PEERS_ON_DATE]);
