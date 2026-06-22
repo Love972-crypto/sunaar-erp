@@ -1970,7 +1970,7 @@ const categorySplit = async ({ month, schemeId, tagThreshold }) => {
                 COALESCE(SUM(b.amt) FILTER (WHERE st.tag_id IS NOT NULL),0)::float AS special_sale,
                 COALESCE(SUM(b.amt * st.rate/100.0) FILTER (WHERE st.tag_id IS NOT NULL AND st.rate_type='pct'),0)::float AS special_pct_pay,
                 COALESCE(SUM(st.rate) FILTER (WHERE st.tag_id IS NOT NULL AND st.rate_type='flat'),0)::float AS special_flat_pay,
-                COALESCE(SUM(b.amt) FILTER (WHERE st.tag_id IS NULL AND b.amt < $3),0)::float AS sub_tag
+                COALESCE(SUM(b.amt) FILTER (WHERE st.tag_id IS NULL AND b.amt > 0 AND b.amt < $3),0)::float AS sub_tag
            FROM base b
            LEFT JOIN targets.incentive_special_tags st
              ON st.scheme_id = $2 AND st.tag_id = b.tagid::text AND (st.main_category IS NULL OR st.main_category = b.cat)
@@ -2094,7 +2094,7 @@ export const computeIncentive = async ({ month, user }) => {
             const base = Math.max(0, cs.total - cs.special);
             const slabPay = !slab ? 0 : (slab.rate_type === 'flat' ? rate : base * rate / 100);
             const bonus = (cfg.tagBonuses || []).find((b) => b.head_slug === head && (!b.main_category || b.main_category === cat));
-            const bonusPay = (slab && bonus && (effIdx + 1) >= Number(bonus.min_tier || 1)) ? cs.subTag * Number(bonus.bonus_pct || 0) / 100 : 0;
+            const bonusPay = (slab && bonus && (effIdx + 1) >= Number(bonus.min_tier || 1)) ? Math.max(0, cs.subTag) * Number(bonus.bonus_pct || 0) / 100 : 0;
             const specialPay = cs.specialPct + cs.specialFlat;
             const headTotal = slabPay + bonusPay + specialPay;
             total += headTotal;
