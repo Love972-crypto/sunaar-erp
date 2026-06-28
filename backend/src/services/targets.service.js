@@ -915,10 +915,11 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
     const empty = () => ({ month: normMonth(month).slice(0, 7), scheme: cfg.scheme || null, locked: cfg.locked, staff_class: staffClass, grandTotal: 0, rows: [], finalized: false });
     if (user?.role === 'user') return empty();                 // RSOs have no staff payout
 
-    const [storeAct, storeTargets, kitty, maps] = await Promise.all([
+    const [storeAct, storeTargets, kitty, kittyNetBranch, maps] = await Promise.all([
         storeAchievement({ month, user }),
         getStoreTargets({ month, user }),
-        kittyAchievement({ month }).then((k) => k.byBranch),
+        kittyAchievement({ month }).then((k) => k.byBranch),   // GROSS new → slab basis (= dashboard ach%)
+        kittyNetByBranch({ month }),                           // NET (new − pre-matured) → SM payout base
         liveBranchMaps(),
     ]);
 
@@ -957,11 +958,12 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
         const tg = stTarget.get(bid) || {};
         const sale = Number(sa.sale || 0), diamond = Number(sa.diamond || 0), antique = Number(sa.antique || 0);
         const saleTarget = Number(tg.sale || 0), kittyTarget = Number(tg.kitty || 0);
-        const kittyVal = Number(kitty.get(bid) || 0);
+        const kittyVal = Number(kitty.get(bid) || 0);            // GROSS new (dashboard achievement)
+        const kittyNetVal = Number(kittyNetBranch.get(bid) || 0); // NET (new − pre-matured) = SM payout base
         const saleAch  = saleTarget > 0 ? (sale / saleTarget) * 100 : null;
         const diaPct   = sale > 0 ? (diamond / sale) * 100 : 0;
         const antPct   = sale > 0 ? (antique / sale) * 100 : 0;
-        const kittyAch = kittyTarget > 0 ? (kittyVal / kittyTarget) * 100 : null;
+        const kittyAch = kittyTarget > 0 ? (kittyVal / kittyTarget) * 100 : null;  // slab on GROSS
         const gate = saleAch != null && saleAch < 80;
 
         const heads = {};
@@ -970,7 +972,8 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
         add('sale',    headPay('sale',    saleAch, sale,    false), { target: saleTarget, actual: sale });
         add('diamond', headPay('diamond', diaPct,  diamond, gate),  { actual: diamond });
         add('antique', headPay('antique', antPct,  antique, gate),  { actual: antique });
-        add('kitty',   headPay('kitty',   kittyAch, kittyVal, false), { target: kittyTarget, actual: kittyVal });
+        // slab on GROSS ach% (matches dashboard); payout base = NET value (pct heads only — flat ₹ ignores base)
+        add('kitty',   headPay('kitty',   kittyAch, kittyNetVal, false), { target: kittyTarget, actual: kittyVal, net_value: r2(kittyNetVal) });
 
         return {
             rso_key: `${staffClass}:${p.emp_code || p.full_name}`,
@@ -1949,6 +1952,20 @@ const kittyNetByRso = async ({ month }) => {
                FROM kitty.monthly_performance WHERE period_month = $1 AND rso_key IS NOT NULL GROUP BY rso_key`, [pm]);
         for (const r of rows) map.set(r.rso_key, Number(r.v || 0));
     } catch (e) { if (e.code !== '42P01') console.warn('[targets] kittyNet:', e.message); }
+    return map;
+};
+
+/** Kitty NET value (new − pre-matured) per SHOWROOM (_branch_id) — store-manager
+ *  incentive base (owner 2026-06-28: SM kitty paid on net, showroom-wise, like RSO). */
+const kittyNetByBranch = async ({ month }) => {
+    const pm = normMonth(month);
+    const map = new Map();
+    try {
+        const { rows } = await pool.query(
+            `SELECT _branch_id, COALESCE(SUM(net_value_total), 0)::float AS v
+               FROM kitty.monthly_performance WHERE period_month = $1 AND _branch_id IS NOT NULL GROUP BY _branch_id`, [pm]);
+        for (const r of rows) map.set(Number(r._branch_id), Number(r.v || 0));
+    } catch (e) { if (e.code !== '42P01') console.warn('[targets] kittyNetBranch:', e.message); }
     return map;
 };
 
