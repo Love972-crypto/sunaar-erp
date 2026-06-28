@@ -1970,8 +1970,9 @@ const kittyNetByBranch = async ({ month }) => {
 };
 
 /** Per (rso_key, main_category): total sale, special-tag sale + payout, and the
- *  non-special value below the tag-bonus threshold. */
-const categorySplit = async ({ month, schemeId, tagThreshold }) => {
+ *  non-special final-sale value of items whose TAG ID (numeric) <= the tag-bonus
+ *  threshold (the tag-bonus pays bonus_pct of THIS value, per owner 2026-06-28). */
+const categorySplit = async ({ month, schemeId, tagThresholds }) => {
     const pm = normMonth(month);
     const map = new Map();
     const { rows } = await pool.query(
@@ -1987,13 +1988,13 @@ const categorySplit = async ({ month, schemeId, tagThreshold }) => {
                 COALESCE(SUM(b.amt) FILTER (WHERE st.tag_id IS NOT NULL),0)::float AS special_sale,
                 COALESCE(SUM(b.amt * st.rate/100.0) FILTER (WHERE st.tag_id IS NOT NULL AND st.rate_type='pct'),0)::float AS special_pct_pay,
                 COALESCE(SUM(st.rate) FILTER (WHERE st.tag_id IS NOT NULL AND st.rate_type='flat'),0)::float AS special_flat_pay,
-                COALESCE(SUM(b.amt) FILTER (WHERE st.tag_id IS NULL AND b.amt > 0 AND b.amt < $3),0)::float AS sub_tag
+                COALESCE(SUM(b.amt) FILTER (WHERE st.tag_id IS NULL AND b.amt > 0 AND b.tagid ~ '^[0-9]+$' AND b.tagid::numeric <= COALESCE(($3::jsonb ->> b.cat)::numeric, 0)),0)::float AS sub_tag
            FROM base b
            LEFT JOIN targets.incentive_special_tags st
              ON st.scheme_id = $2 AND st.tag_id = b.tagid::text AND (st.main_category IS NULL OR st.main_category = b.cat)
           WHERE b.emp IS NOT NULL
           GROUP BY b.emp, b.cat`,
-        [pm, schemeId || 0, tagThreshold]);
+        [pm, schemeId || 0, JSON.stringify(tagThresholds || {})]);
     for (const r of rows) {
         if (!map.has(r.rso_key)) map.set(r.rso_key, {});
         map.get(r.rso_key)[r.main_category] = {
@@ -2030,7 +2031,12 @@ const rsoPrimaryBranch = async ({ month }) => {
 export const computeIncentive = async ({ month, user }) => {
     const cfg = await getIncentiveConfig({ month });
     const schemeId = cfg.scheme?.id || null;
-    const tagThreshold = Number(cfg.tagBonuses?.[0]?.tag_threshold) || 40000;
+    /* Per-head tag-id threshold, keyed by the head's main_category — each rule
+       carries its OWN cutoff (fully dynamic from the Set RSO Incentive config,
+       never hardcoded). The SQL applies the right cutoff per category. */
+    const tagThresholds = {};
+    for (const b of (cfg.tagBonuses || [])) { const c = HEAD_CAT[b.head_slug]; if (c) tagThresholds[c] = Number(b.tag_threshold) || 0; }
+    const tagThreshold = Number(cfg.tagBonuses?.[0]?.tag_threshold) || 40000;   // representative value (return payload only)
 
     /* A plain 'user' sees only their OWN row regardless of branch — so compute
        unscoped, then filter to their emp code at the end (their salary row may
@@ -2045,7 +2051,7 @@ export const computeIncentive = async ({ month, user }) => {
         storeAchievement({ month, user: su }),
         getStoreTargets({ month, user: su }),
         kittyAchievement({ month }),
-        categorySplit({ month, schemeId, tagThreshold }),
+        categorySplit({ month, schemeId, tagThresholds }),
         rsoPrimaryBranch({ month }),
         liveBranchMaps(),
     ]);

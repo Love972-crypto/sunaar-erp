@@ -116,7 +116,7 @@ A target row stores **method + param → resolved value**:
 | **Diamond** | same, filtered `_main_category='diamond-jewellery'` |
 | **Antique** | same, filtered by antique rule (Open Q-2) |
 | **Diamond/Antique mix %** (store) | diamond(or antique) sale ÷ total sale |
-| **tag < 40000** (for RSO bonus) | per-line-item: rows where `finalsalepricewithtax < 40000` |
+| **tag ≤ 40000** (for RSO bonus) | per-line-item: rows where `tagid <= 40000` (the numeric TAG ID, not the sale value); bonus = bonus_pct of those rows' `finalsalepricewithtax` |
 | **Kitty collection** | from kitty source (Open Q-3) |
 
 Scope filters reuse `salesInsights.service.js` → `buildWhere(user, from, to, cat)` / `branchScope()`.
@@ -170,7 +170,7 @@ Floor/store multipliers **differ per head** — so they live in config, never ha
 
 ### 5d. Modifier types the engine must support
 1. `slab_down_if` — gate on another metric (store sale <80%, kitty <80% of store, collection <75%)
-2. `tag_value_bonus` — extra % when line-item value < threshold (40000)
+2. `tag_value_bonus` — extra % (of the line-item's final sale price) when the line-item's TAG ID ≤ threshold (40000)
 3. `role_multiplier` — floor=1.5× / store=2× / floor=½×store (per head)
 4. `premature_handling` — net-value at current slab
 
