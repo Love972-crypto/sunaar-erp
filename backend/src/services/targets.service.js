@@ -2020,19 +2020,24 @@ export const computeIncentive = async ({ month, user }) => {
        carry no branch, which branch-scoping would otherwise drop). */
     const su = user?.role === 'user' ? { role: 'super_admin' } : user;
 
-    const [saved, rsoAct, collAct, kittyNet, storeActMap, storeTargets, kittyBranch, split, primary, maps] = await Promise.all([
+    const [saved, rsoAct, collAct, kittyNet, storeActMap, storeTargets, kittyGross, split, primary, maps] = await Promise.all([
         getRsoSaved({ month, user: su }),
         rsoAchievement({ month }),
         collectionAchievement({ month }),
         kittyNetByRso({ month }),
         storeAchievement({ month, user: su }),
         getStoreTargets({ month, user: su }),
-        kittyAchievement({ month }).then((k) => k.byBranch),
+        kittyAchievement({ month }),
         categorySplit({ month, schemeId, tagThreshold }),
         rsoPrimaryBranch({ month }),
         liveBranchMaps(),
     ]);
     const { salaries, targets } = saved;
+    /* Kitty has TWO numbers: GROSS new value (= the achievement % shown on the
+       dashboard, owner rule 2026-06-09) drives the SLAB; NET value (new −
+       pre-matured) is the payout base. Slab on gross, pay on net — spec §5
+       "incentive on net value at current slab". */
+    const kittyBranch = kittyGross.byBranch;
 
     const stMap = new Map();
     for (const t of storeTargets.rows) { const m = stMap.get(t.branch_id) || {}; m[t.head_slug] = Number(t.resolved_value || 0); stMap.set(t.branch_id, m); }
@@ -2110,8 +2115,9 @@ export const computeIncentive = async ({ month, user }) => {
 
         if (slabsSorted.kitty?.length) {
             const target = Number(tgt.kitty || 0);
-            const net = Number(kittyNet.get(rk) || 0);
-            const ach = pctOf(net, target);
+            const net = Number(kittyNet.get(rk) || 0);            // payout base (net of pre-matured)
+            const gross = Number(kittyGross.byRso.get(rk) || 0);  // slab basis = dashboard achievement
+            const ach = pctOf(gross, target);                    // GROSS ach % → drives slab (matches dashboard)
             let kittyPay = 0, negCut = 0, down = 0; const gateNotes = [];
             if (net < 0) {
                 negCut = Math.abs(net) * Number(cfg.settings?.kitty_negative_deduct_pct || 0) / 100;
@@ -2129,7 +2135,7 @@ export const computeIncentive = async ({ month, user }) => {
                 kittyPay = net * Number(slab?.rate || 0) / 100;
             }
             total += kittyPay - negCut;
-            heads.kitty = { target, actual: r2(net), achievement_pct: round1(ach), slab_down: down, gates: gateNotes, pay: r2(kittyPay), negative_cut: r2(negCut), total: r2(kittyPay - negCut) };
+            heads.kitty = { target, actual: r2(gross), net_value: r2(net), achievement_pct: round1(ach), slab_down: down, gates: gateNotes, pay: r2(kittyPay), negative_cut: r2(negCut), total: r2(kittyPay - negCut) };
         }
 
         if (slabsSorted.collection?.length && Number(tgt.collection) > 0) {   // only RSOs WITH a collection target

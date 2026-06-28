@@ -59,7 +59,7 @@ const HeadLine = ({ label, h }) => {
             </div>
             <div className="tva-mini__sub">
                 {h.achievement_pct != null && <>ach {h.achievement_pct}% · </>}
-                {h.target != null && <>target {compactRs(h.target)} · actual {compactRs(h.actual)} · </>}
+                {h.target != null && <>target {compactRs(h.target)} · actual {compactRs(h.actual)} · {h.net_value != null && <>net {compactRs(h.net_value)} · </>}</>}
                 {h.target == null && h.actual != null && <>value {compactRs(h.actual)} · </>}
                 {bits.join(' · ')}
                 {h.gates?.length ? ` · gate: ${h.gates.join(', ')}` : ''}
