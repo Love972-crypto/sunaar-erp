@@ -10,6 +10,7 @@
 
 import { paymentWiseCollection } from './reports.service.js';
 import * as storage from './paymentsStorage.service.js';
+import { pool } from '../config/db.js';
 
 const MAX_RETRY = 3;
 const RETRY_DELAY_MS = 30_000;
@@ -27,7 +28,7 @@ const runSpWithRetry = async ({ fromDate, toDate }) => {
     for (let i = 0; i < MAX_RETRY; i += 1) {
         try {
             const res = await paymentWiseCollection({ fromDate, toDate });
-            return res?.rows || [];
+            return res?.recordset || [];
         } catch (e) {
             lastErr = e;
             console.warn(`[payments.sync] SP attempt ${i + 1} failed:`, e.message);
@@ -37,12 +38,52 @@ const runSpWithRetry = async ({ fromDate, toDate }) => {
     throw lastErr;
 };
 
+const existingRowsForDate = async (yyyyMMdd) => {
+    const { rows } = await pool.query(
+        `SELECT COUNT(*)::int AS n
+           FROM payments.collections
+          WHERE invoice_date = $1::date`,
+        [yyyyMMdd],
+    );
+    return rows[0]?.n || 0;
+};
+
+const existingRowsForMonth = async (yyyyMM) => {
+    const [y, m] = yyyyMM.split('-').map(Number);
+    const start = `${y}-${String(m).padStart(2, '0')}-01`;
+    const nextY = m === 12 ? y + 1 : y;
+    const nextM = m === 12 ? 1 : m + 1;
+    const end = `${nextY}-${String(nextM).padStart(2, '0')}-01`;
+    const { rows } = await pool.query(
+        `SELECT COUNT(*)::int AS n
+           FROM payments.collections
+          WHERE invoice_date >= $1::date
+            AND invoice_date <  $2::date`,
+        [start, end],
+    );
+    return rows[0]?.n || 0;
+};
+
+const assertNoSuspiciousEmptySync = async ({ rows, scope, label }) => {
+    if (rows.length > 0) return;
+    const existing = scope === 'month'
+        ? await existingRowsForMonth(label)
+        : await existingRowsForDate(label);
+    if (existing === 0) return;
+
+    throw new Error(
+        `Payment ${scope} sync for ${label} returned 0 MSSQL rows while PostgreSQL already has ${existing} rows. ` +
+        'Aborting to avoid wiping existing payment data.',
+    );
+};
+
 /** Sync a single day (yyyy-mm-dd). The `opts` arg is accepted for parity
  *  with sales.service.syncDate(date, opts) — the source string flows into
  *  payments.sync_log so we can tell heal-runs from cron-runs in audit. */
 export const syncDay = async (yyyyMMdd, opts = {}) => {
     const d = toDdMmYyyy(yyyyMMdd);
     const rows = await runSpWithRetry({ fromDate: d, toDate: d });
+    await assertNoSuspiciousEmptySync({ rows, scope: 'day', label: yyyyMMdd });
     return storage.replaceDay(yyyyMMdd, rows, opts.source || 'sp_PaymentWiseCollection');
 };
 
@@ -59,6 +100,7 @@ export const syncMonth = async (yyyyMM) => {
     const lastDayDate = new Date(Date.UTC(nextY, nextM - 1, 0));
     const last = `${y}-${String(m).padStart(2, '0')}-${String(lastDayDate.getUTCDate()).padStart(2, '0')}`;
     const rows = await runSpWithRetry({ fromDate: toDdMmYyyy(first), toDate: toDdMmYyyy(last) });
+    await assertNoSuspiciousEmptySync({ rows, scope: 'month', label: yyyyMM });
     return storage.replaceMonth(yyyyMM, rows);
 };
 
