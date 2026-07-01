@@ -23,6 +23,18 @@ const STATUSES = new Set(['pending', 'wished', 'no_answer', 'wrong_number', 'wro
 const YMD_RE   = /^\d{4}-\d{2}-\d{2}$/;
 const safeYmd  = (v, fallback = null) => (YMD_RE.test(String(v || '')) ? String(v) : fallback);
 
+/* Month lock: call status / celebrated / photo can only be changed during the
+   celebration's OWN calendar month (IST). Once the month rolls over the record
+   is frozen — e.g. in July a June celebration can no longer be touched. */
+const CELEB_TZ = process.env.CRM_CRON_TZ || 'Asia/Kolkata';
+const monthIST = () => new Intl.DateTimeFormat('en-CA', { timeZone: CELEB_TZ }).format(new Date()).slice(0, 7);
+const assertEditableMonth = (cd) => {
+    if (String(cd).slice(0, 7) < monthIST()) {
+        const e = new Error('This celebration is from a previous month and is locked — call status, celebrated and photo can only be updated during the celebration month.');
+        e.status = 403; throw e;
+    }
+};
+
 const actorOf = (user) => ({
     id:   Number(user?.id) || null,
     name: user?.name || user?.full_name || user?.username || user?.email || null,
@@ -253,6 +265,7 @@ export const report = async ({ user, from, to, branchId } = {}) => {
 export const update = async ({ user, branchId, custId, celebrationDate, call_status, celebrated, notes } = {}) => {
     const cd = safeYmd(celebrationDate);
     if (!cd) { const e = new Error('celebrationDate (YYYY-MM-DD) required.'); e.status = 400; throw e; }
+    assertEditableMonth(cd);
     if (call_status != null && !STATUSES.has(call_status)) { const e = new Error('Invalid call_status.'); e.status = 400; throw e; }
     const bId = Number(branchId);
     if (!bId || !custId) { const e = new Error('branchId and custId required.'); e.status = 400; throw e; }
@@ -305,6 +318,7 @@ export const update = async ({ user, branchId, custId, celebrationDate, call_sta
 export const savePhoto = async ({ user, branchId, custId, celebrationDate, buffer } = {}) => {
     const cd = safeYmd(celebrationDate);
     if (!cd) { const e = new Error('celebrationDate (YYYY-MM-DD) required.'); e.status = 400; throw e; }
+    assertEditableMonth(cd);
     const bId = Number(branchId);
     if (!bId || !custId) { const e = new Error('branchId and custId required.'); e.status = 400; throw e; }
     if (!buffer || !buffer.length) { const e = new Error('No image uploaded.'); e.status = 400; throw e; }

@@ -28,7 +28,7 @@ import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
 import {
     IconCake, IconHeart, IconPhone, IconImage, IconUpload, IconCheck, IconX,
-    IconCheckCircle, IconRefresh, IconEdit, IconDownload,
+    IconCheckCircle, IconRefresh, IconEdit, IconDownload, IconLock,
 } from '../../components/ui/Icons.jsx';
 import {
     CrmKpiCard, CrmErrorBanner, CrmEmptyState, CrmBars, RsoCell, TONES, todayYMD, fmtN, safePct,
@@ -42,6 +42,12 @@ const lastOfMonth  = () => {
     const d = new Date(); const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(last).padStart(2, '0')}`;
 };
+
+/* Past-month lock — call status / celebrated / photo can only be changed in the
+   celebration's OWN month (IST, matches the server guard). In July a June row
+   is frozen (view-only). */
+const currentMonthIST = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
+const isLockedMonth = (ymd) => !!ymd && String(ymd).slice(0, 7) < currentMonthIST();
 
 const STATUS_OPTS = [
     { value: 'pending',      label: 'Pending' },
@@ -275,6 +281,7 @@ export default function Celebrations() {
 
     /* ── inline call-status (optimistic + KPI refresh) ── */
     const setStatus = async (row, call_status) => {
+        if (isLockedMonth(row.celebration_date)) return;   // previous-month rows are frozen
         const key = `${row.branch_id}-${row.customer_id}-${row.celebration_date}`;
         /* Optimistically patch the cached page so the dropdown updates at once. */
         queryClient.setQueryData(listKey, (d) => (d ? { ...d, rows: d.rows.map((r) =>
@@ -321,6 +328,10 @@ export default function Celebrations() {
     };
     const saveCeleb = async () => {
         if (!celebRow) return;
+        if (isLockedMonth(celebRow.celebration_date)) {
+            toast.error('Yeh celebration pichhle mahine ka hai — ab update nahi ho sakta.');
+            return;
+        }
         /* Counts ONLY when BOTH are true: "Mark as celebrated" ticked AND a
            photo on file. The checkbox is the authoritative signal — a photo
            alone (box unticked) does NOT count. Ticking requires a photo. */
@@ -376,6 +387,9 @@ export default function Celebrations() {
         } catch (e) { toast.error(getApiErrorMessage(e, 'Could not correct date.')); }
         finally { setSavingEdit(false); }
     };
+
+    /* Celebrate drawer lock — the open row is frozen if it's a previous month. */
+    const celebLocked = celebRow ? isLockedMonth(celebRow.celebration_date) : false;
 
     return (
         <div className="page crx">
@@ -518,7 +532,7 @@ export default function Celebrations() {
                             <span role="columnheader">Celebrate</span>
                         </div>
 
-                        {rows.map((row) => (
+                        {rows.map((row) => { const locked = isLockedMonth(row.celebration_date); return (
                             <div className="sov-tr" role="row" key={`${row.branch_id}-${row.customer_id}-${row.celebration_date}`}>
                                 <span className="hide-md" role="cell">
                                     <span className="sov-code">{row.showroom_code || '—'}</span>
@@ -566,6 +580,8 @@ export default function Celebrations() {
                                 <span role="cell">
                                     <select className="celeb-status" data-status={row.call_status}
                                         value={row.call_status} onChange={(e) => setStatus(row, e.target.value)}
+                                        disabled={locked}
+                                        title={locked ? 'Locked — only the celebration month can be updated' : undefined}
                                         aria-label="Call status">
                                         {STATUS_OPTS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                                     </select>
@@ -576,9 +592,13 @@ export default function Celebrations() {
                                             <CelebPhoto id={row.celebration_id} onClick={() => openCeleb(row)} />
                                         ) : row.celebrated ? (
                                             <button type="button" className="celeb-done" onClick={() => openCeleb(row)}
-                                                title="Celebrated — add a photo">
+                                                title={locked ? 'Celebrated — previous month (view only)' : 'Celebrated — add a photo'}>
                                                 <IconCheckCircle size={14} /> Done
                                             </button>
+                                        ) : locked ? (
+                                            <span className="celeb-locked" title="Locked — only the celebration month can be updated">
+                                                <IconLock size={12} /> Locked
+                                            </span>
                                         ) : (
                                             <button type="button" className="celeb-btn" onClick={() => openCeleb(row)}>
                                                 <IconImage size={13} /> Celebrate
@@ -587,7 +607,7 @@ export default function Celebrations() {
                                     </span>
                                 </span>
                             </div>
-                        ))}
+                        ); })}
 
                         {!rows.length && <CrmEmptyState>No celebrations in this window.</CrmEmptyState>}
                     </div>
@@ -611,7 +631,7 @@ export default function Celebrations() {
                             <AppButton variant="ghost" size="md" onClick={closeCeleb}
                                        disabled={saving} icon={<IconX size={13} />}>Cancel</AppButton>
                             <AppButton variant="primary" size="md" onClick={saveCeleb}
-                                       loading={saving} icon={<IconCheck size={13} />}>
+                                       loading={saving} disabled={celebLocked} icon={<IconCheck size={13} />}>
                                 {saving ? 'Saving…' : 'Save'}
                             </AppButton>
                         </div>
@@ -640,10 +660,19 @@ export default function Celebrations() {
                             </p>
                         </div>
 
-                        <label className="celeb-check">
-                            <input type="checkbox" checked={celChecked} onChange={(e) => setCelChecked(e.target.checked)} />
-                            Mark as celebrated
-                        </label>
+                        {celebLocked && (
+                            <p className="celeb-lockbanner">
+                                <IconLock size={13} /> Yeh celebration pichhle mahine ka hai — ab update nahi ho sakta.
+                                Call status, celebrated aur photo sirf celebration wale mahine me change hote hain.
+                            </p>
+                        )}
+
+                        {!celebLocked && (
+                            <label className="celeb-check">
+                                <input type="checkbox" checked={celChecked} onChange={(e) => setCelChecked(e.target.checked)} />
+                                Mark as celebrated
+                            </label>
+                        )}
 
                         <div className="celeb-uploadwrap">
                             {preview ? (
@@ -651,25 +680,29 @@ export default function Celebrations() {
                             ) : celebRow.has_photo ? (
                                 <CelebPhoto id={celebRow.celebration_id} className="celeb-thumb--lg" />
                             ) : null}
-                            <div className="celeb-drop" role="button" tabIndex={0}
-                                 onClick={() => fileRef.current?.click()}
-                                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') fileRef.current?.click(); }}>
-                                <IconUpload size={18} />
-                                {file ? file.name : (celebRow.has_photo ? 'Replace celebration photo' : 'Upload celebration photo (JPG / PNG)')}
-                            </div>
-                            <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp"
-                                   style={{ display: 'none' }}
-                                   onChange={(e) => { onPick(e.target.files?.[0]); e.target.value = ''; }} />
+                            {!celebLocked && (
+                                <div className="celeb-drop" role="button" tabIndex={0}
+                                     onClick={() => fileRef.current?.click()}
+                                     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') fileRef.current?.click(); }}>
+                                    <IconUpload size={18} />
+                                    {file ? file.name : (celebRow.has_photo ? 'Replace celebration photo' : 'Upload celebration photo (JPG / PNG)')}
+                                </div>
+                            )}
+                            {!celebLocked && (
+                                <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp"
+                                       style={{ display: 'none' }}
+                                       onChange={(e) => { onPick(e.target.files?.[0]); e.target.value = ''; }} />
+                            )}
                         </div>
 
-                        {celChecked && !file && !celebRow.has_photo && (
+                        {!celebLocked && celChecked && !file && !celebRow.has_photo && (
                             <p className="celeb-orig">A celebration photo is <strong>required</strong> to mark as celebrated.</p>
                         )}
 
                         <label className="celeb-field">
                             <span className="celeb-field__lbl">Notes (optional)</span>
                             <textarea className="celeb-notes" rows={3} value={notes}
-                                      onChange={(e) => setNotes(e.target.value)}
+                                      onChange={(e) => setNotes(e.target.value)} disabled={celebLocked}
                                       placeholder="e.g. wished on call, gift sent, visited showroom…" />
                         </label>
                     </div>
