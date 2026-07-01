@@ -22,6 +22,12 @@
      node scripts/purge-backdated-celebrations.mjs --date=2026-07-01
      node scripts/purge-backdated-celebrations.mjs --date=2026-07-01 --apply
 
+   To delete ONE specific row (or a few), target its id — this overrides the
+   date/month filter and touches only the id(s) you pass:
+     node scripts/purge-backdated-celebrations.mjs --id=2215           # preview
+     node scripts/purge-backdated-celebrations.mjs --id=2215 --apply   # delete
+     node scripts/purge-backdated-celebrations.mjs --ids=2215,2301 --apply
+
    It prints the target DB host so you can confirm you're on the right server.
    ─────────────────────────────────────────────────────────────────── */
 import 'dotenv/config';
@@ -29,6 +35,16 @@ import { pool } from '../src/config/db.js';
 
 const APPLY = process.argv.includes('--apply');
 const TZ    = 'Asia/Kolkata';
+
+/* Target specific celebration id(s) — precise single/multi-row delete.
+   e.g. --id=2215  or  --ids=2215,2301  (overrides the date/month filter). */
+const idsArg = (process.argv.find((a) => a.startsWith('--id=') || a.startsWith('--ids=')) || '').split('=')[1] || '';
+const ids    = idsArg.split(',').map((s) => s.trim()).filter(Boolean);
+if (idsArg && (!ids.length || ids.some((s) => !/^\d+$/.test(s)))) {
+    console.error('Bad --id= value. Use numeric id(s), e.g. --id=2215 or --ids=2215,2301');
+    process.exit(1);
+}
+const BY_ID = ids.length > 0;
 
 const dateArg = (process.argv.find((a) => a.startsWith('--date=')) || '').slice(7);
 if (dateArg && !/^\d{4}-\d{2}-\d{2}$/.test(dateArg)) {
@@ -39,12 +55,17 @@ if (dateArg && !/^\d{4}-\d{2}-\d{2}$/.test(dateArg)) {
 const istToday      = dateArg || new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date()); // YYYY-MM-DD
 const istMonthStart = `${istToday.slice(0, 7)}-01`;                                                      // YYYY-MM-01
 
-/* WHERE shared by preview, breakdown and delete — params: $1=today, $2=month start. */
-const WHERE = `
-    (updated_at AT TIME ZONE '${TZ}')::date = $1::date
-    AND celebration_date < $2::date`;
+/* WHERE shared by preview, breakdown and delete. Two modes:
+     · by id   → exact rows      (params: $1 = id[])
+     · by date → touched today + back-dated (params: $1 = today, $2 = month start) */
+const WHERE = BY_ID
+    ? `id = ANY($1::bigint[])`
+    : `(updated_at AT TIME ZONE '${TZ}')::date = $1::date AND celebration_date < $2::date`;
+const whereCe = BY_ID
+    ? `ce.id = ANY($1::bigint[])`
+    : `(ce.updated_at AT TIME ZONE '${TZ}')::date = $1::date AND ce.celebration_date < $2::date`;
 
-const params = [istToday, istMonthStart];
+const params = BY_ID ? [ids] : [istToday, istMonthStart];
 
 const log = (...a) => console.log(...a);
 
@@ -52,7 +73,7 @@ try {
     log('─────────────────────────────────────────────────────────────');
     log(`  DB host : ${process.env.DB_HOST}   db: ${process.env.DB_NAME}`);
     log(`  Today   : ${istToday} (IST)`);
-    log(`  Deletes : celebrations TOUCHED today with celebration_date < ${istMonthStart}`);
+    log(`  Deletes : ${BY_ID ? `celebration id(s) ${ids.join(', ')}` : `celebrations TOUCHED ${istToday} (IST) with celebration_date < ${istMonthStart}`}`);
     log(`  Mode    : ${APPLY ? '⚠  APPLY (will DELETE)' : 'DRY RUN (no changes)'}`);
     log('─────────────────────────────────────────────────────────────');
 
@@ -91,7 +112,7 @@ try {
               FROM crm.celebrations ce
               JOIN core.branches   b ON b.id = ce.branch_id
               LEFT JOIN crm.customers c ON c.branch_id = ce.branch_id AND c.cust_id = ce.cust_id
-             WHERE ${WHERE.replace(/updated_at/g, 'ce.updated_at').replace(/celebration_date/g, 'ce.celebration_date')}
+             WHERE ${whereCe}
              ORDER BY ce.celebration_date, b.code, ce.cust_id
              LIMIT 50`, params)).rows;
         log(`\nSample (up to 50 of ${summary.total}):`);
