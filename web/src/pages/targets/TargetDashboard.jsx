@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
+import toast from 'react-hot-toast';
 
 import { targetsApi } from '../../api/targets.js';
 import { PageContainer, AppButton, KpiCard, SectionCard, Pager, BrandLoader } from '../../components/shared/index.js';
-import { IconChevR, IconChevD, IconTarget, IconGem, IconSparkle, IconStore } from '../../components/ui/Icons.jsx';
+import { IconChevR, IconChevD, IconTarget, IconGem, IconSparkle, IconStore, IconDownload } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { compactRs, prettyMonth } from '../../utils/numberFormat.js';
+import { toCsv, downloadCsv } from '../../utils/csv.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import '../../styles/targets.css';
 import '../../styles/targets-pages.css';
@@ -292,6 +294,25 @@ export default function TargetDashboard() {
     const heads = tab === 'showrooms' ? STORE_HEADS : RSO_HEADS;
     const onTrack = stores.filter((s) => (s.heads?.sale?.achievement_pct ?? 0) >= 100).length;
 
+    /* Export the current view (Showrooms or Salespeople) with every head's
+       actual / target / achievement% — matches what's on screen (filtered). */
+    const exportPerf = () => {
+        if (!rows.length) return;
+        const isStore = tab === 'showrooms';
+        const num = (v) => (v == null || v === '' ? '' : Math.round(Number(v)));
+        const pctFmt = (v) => (v == null ? '' : v);
+        const idCols = isStore
+            ? [{ key: 'branch_code', label: 'Showroom Code' }, { key: 'branch_name', label: 'Showroom' }]
+            : [{ key: 'emp_code', label: 'Emp Code' }, { key: 'rso_name', label: 'RSO Name' }, { key: 'branch_code', label: 'Showroom' }];
+        const headCols = heads.flatMap((h) => [
+            { key: `heads.${h.slug}.actual`,          label: `${h.label} Actual (₹)`, format: num },
+            { key: `heads.${h.slug}.target`,          label: `${h.label} Target (₹)`, format: num },
+            { key: `heads.${h.slug}.achievement_pct`, label: `${h.label} Ach %`,      format: pctFmt },
+        ]);
+        downloadCsv(`achievement-${tab}-${month}.csv`, toCsv(rows, [...idCols, ...headCols]));
+        toast.success(`${rows.length} ${isStore ? 'showrooms' : 'RSOs'} downloaded.`);
+    };
+
     return (
         <PageContainer className="tgx">
             <div className="tva-toolbar">
@@ -367,9 +388,15 @@ export default function TargetDashboard() {
                         title={tab === 'showrooms' ? 'Showroom Performance' : 'RSO Performance'}
                         sub={`${rows.length} ${tab === 'showrooms' ? 'showrooms' : 'RSOs'} · ${prettyMonth(month)}`}
                         right={
-                            <input type="search" className="tva-input tva-search"
-                                placeholder={tab === 'showrooms' ? 'Search showroom…' : 'Search name / emp code…'}
-                                value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
+                            <div className="tgx-tools">
+                                <input type="search" className="tva-input tva-search"
+                                    placeholder={tab === 'showrooms' ? 'Search showroom…' : 'Search name / emp code…'}
+                                    value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
+                                <AppButton variant="secondary" size="sm" onClick={exportPerf} disabled={!rows.length}
+                                    icon={<IconDownload size={13} />} aria-label="Download CSV" title="Download CSV">
+                                    CSV
+                                </AppButton>
+                            </div>
                         }
                     >
                         <div className="tgx-tabs" role="tablist" aria-label="Performance view">

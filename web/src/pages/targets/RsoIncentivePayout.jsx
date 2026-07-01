@@ -3,13 +3,14 @@ import { useSearchParams, Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
-import { targetsApi, downloadBlob } from '../../api/targets.js';
+import { targetsApi } from '../../api/targets.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { PageContainer, AppButton, SectionCard, Pager, KpiCard, BrandLoader } from '../../components/shared/index.js';
 import { IconChevR, IconChevD, IconRupee, IconUsers, IconCoins, IconAward, IconGem, IconStore } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { compactRs, prettyMonth } from '../../utils/numberFormat.js';
+import { toCsv, downloadCsv } from '../../utils/csv.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import '../../styles/targets.css';
 import '../../styles/targets-pages.css';
@@ -290,13 +291,42 @@ export default function RsoIncentivePayout() {
     const topEarner = allRows.length ? allRows.reduce((b, r) => (r.total > (b?.total || 0) ? r : b), null) : null;
 
     const download = () => {
-        const head = ['Emp Code', 'Name', 'Branch', ...headDefs.map((h) => h.label), 'Total'];
-        const lines = (data?.rows || []).map((r) => [
-            r.emp_code || '', `"${(r.name || '').replace(/"/g, '""')}"`, r.branch_code || '',
-            ...headDefs.map((h) => r.heads?.[h.key]?.total || 0), r.total || 0,
-        ].join(','));
-        const csv = head.join(',') + '\n' + lines.join('\n') + '\n';
-        downloadBlob(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }), `incentive-${tab}-${month}.csv`);
+        const rowsAll = data?.rows || [];
+        if (!rowsAll.length) return;
+
+        /* Union of scoring parameters across everyone — same scorecard per
+           class, but built defensively so columns line up even if a row is
+           missing one. Empty when the class has no scoring (RSO/staff pre-scoring). */
+        const scoreParams = [];
+        const seen = new Set();
+        for (const r of rowsAll) {
+            for (const p of (r.scoring?.params || [])) {
+                if (!seen.has(p.param_key)) { seen.add(p.param_key); scoreParams.push({ key: p.param_key, label: p.label }); }
+            }
+        }
+        const hasScoring = scoreParams.length > 0;
+        const num  = (v) => Math.round(Number(v || 0));
+        const pctF = (v) => (v == null ? '' : v);
+        const findP = (r, key) => (r.scoring?.params || []).find((x) => x.param_key === key);
+
+        const cols = [
+            { key: 'emp_code',    label: 'Emp Code', format: (v) => v || '' },
+            { key: 'name',        label: 'Name',     format: (v) => v || '' },
+            { key: 'branch_code', label: 'Branch',   format: (v) => v || '' },
+            ...headDefs.map((h) => ({ key: `heads.${h.key}.total`, label: `${h.label} (₹)`, format: num })),
+        ];
+        if (hasScoring) cols.push({ key: 'base_incentive', label: 'Base Incentive (₹)', format: (v, r) => num(v ?? r.total) });
+        cols.push({ key: 'total', label: 'Incentive Total (₹)', format: num });
+        if (hasScoring) {
+            cols.push({ key: 'scoring.total_score_pct', label: 'Score %',  format: pctF });
+            cols.push({ key: 'scoring.payout_pct',      label: 'Payout %', format: pctF });
+            for (const sp of scoreParams) {
+                cols.push({ key: `score:${sp.key}:score`, label: `${sp.label} Score`, format: (_v, r) => { const p = findP(r, sp.key); return p ? p.score : ''; } });
+                cols.push({ key: `score:${sp.key}:ach`,   label: `${sp.label} Ach %`, format: (_v, r) => { const p = findP(r, sp.key); return p ? pctF(p.ach_pct) : ''; } });
+            }
+        }
+        downloadCsv(`incentive-${tab}-${month}.csv`, toCsv(rowsAll, cols));
+        toast.success(`${rowsAll.length} ${tabDef.unit}${rowsAll.length === 1 ? '' : 's'} downloaded${hasScoring ? ' (with scoring)' : ''}.`);
     };
 
     return (
