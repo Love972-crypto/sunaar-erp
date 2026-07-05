@@ -24,6 +24,7 @@ const midnightAlreadySynced = async () => {
     try {
         const { rows } = await pool.query(
             `SELECT 1 FROM kitty.sync_log WHERE status='success'
+              AND sync_kind='month'
               AND source IN ('midnight-cron','midnight-cron-retry')
               AND (started_at AT TIME ZONE $2)::date = $1::date LIMIT 1`, [todayYMD(), TZ]);
         return rows.length > 0;

@@ -245,9 +245,11 @@ CREATE TABLE IF NOT EXISTS targets.incentive_gates (
     gate_metric   TEXT     NOT NULL,                      -- store_total_sale | store_category_sale | kitty_vs_store_kitty | collection
     gate_category TEXT,                                   -- for store_category_sale
     threshold_pct NUMERIC(8,2)  NOT NULL,                 -- e.g. 80, 75
-    slabs_down    SMALLINT NOT NULL DEFAULT 1,
+    slabs_down    SMALLINT NOT NULL DEFAULT 1,            -- magnitude for BOTH directions (see direction)
+    direction     TEXT     NOT NULL DEFAULT 'down',       -- 'down': metric < threshold → slabs down · 'up': metric ≥ threshold → slabs up (owner 2026-07-05)
     note          TEXT
 );
+ALTER TABLE targets.incentive_gates ADD COLUMN IF NOT EXISTS direction TEXT NOT NULL DEFAULT 'down';
 CREATE INDEX IF NOT EXISTS idx_inc_gates_scheme ON targets.incentive_gates (scheme_id);
 
 -- Scheme-level incentive base settings (kitty net/instalment/premature)
@@ -257,9 +259,11 @@ CREATE TABLE IF NOT EXISTS targets.incentive_settings (
     kitty_from_instalment SMALLINT NOT NULL DEFAULT 6,
     premature_on_net      BOOLEAN NOT NULL DEFAULT TRUE,
     kitty_negative_deduct_pct NUMERIC(8,4) NOT NULL DEFAULT 0,  -- if net (new−pre) < 0, deduct this % of |net| from incentive
+    kitty_periods_count   SMALLINT NOT NULL DEFAULT 1,          -- RSO kitty: 1 = monthly (legacy); K≥2 = month split into K day-windows, target = monthly ÷ K each
     updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_by            TEXT
 );
+ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_periods_count SMALLINT NOT NULL DEFAULT 1;
 
 -- Special-tag incentives: specific (main_category, tag_id) line items that
 -- earn their OWN rate INSTEAD of the head slab (CSV-uploaded; change monthly).

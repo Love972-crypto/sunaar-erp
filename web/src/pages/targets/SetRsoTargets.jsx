@@ -75,13 +75,17 @@ export default function SetRsoTargets() {
         { key: ['targets', 'rso', { month, page, perPage, q: dq }], fetcher: () => targetsApi.rso(month, page, perPage, dq) },
         { key: ['targets', 'rso-missing',    { month }], fetcher: () => targetsApi.rsoMissing(month).catch(() => []),    options: { staleTime: 10 * 60 * 1000, retry: 0 } },
         { key: ['targets', 'rso-untargeted', { month }], fetcher: () => targetsApi.rsoUntargeted(month).catch(() => []), options: { staleTime: 10 * 60 * 1000, retry: 0 } },
+        /* Kitty periods (÷K) chip — same config the incentive engine reads;
+           best-effort (admin-only endpoint) so it never blocks the grid. */
+        { key: ['targets', 'incentive', { month }], fetcher: () => targetsApi.incentive(month).catch(() => null), options: { staleTime: 5 * 60 * 1000, retry: 0 } },
     ]);
-    const [grid, miss, untgt] = loadQ.results;
+    const [grid, miss, untgt, incCfg] = loadQ.results;
     const loading = loadQ.loading;
     const scheme  = grid?.scheme || null;
     const total   = grid?.total || 0;
     const missing = Array.isArray(miss) ? miss : [];
     const untargeted = untgt && Array.isArray(untgt.rows) ? untgt : { rows: [], inactive: [] };
+    const kPeriods = Math.max(1, Math.trunc(Number(incCfg?.settings?.kitty_periods_count) || 1));
 
     useEffect(() => { if (loadQ.error) toast.error(loadQ.error); }, [loadQ.error]);
 
@@ -187,7 +191,12 @@ export default function SetRsoTargets() {
         if (!file) return;
         setImporting(true);
         const tid = toast.loading('Uploading & importing…');
-        try { const r = await targetsApi.rsoImport(month, file); toast.success(`Imported ${r.imported} row(s)`, { id: tid }); invalidate(); }
+        try {
+            const r = await targetsApi.rsoImport(month, file);
+            toast.success(`Imported ${r.imported} row(s)${r.kitty_periods ? ` · Kitty periods: ${r.kitty_periods}` : ''}`, { id: tid });
+            queryClient.invalidateQueries({ queryKey: ['targets', 'incentive'] });   // periods chip + config page
+            invalidate();
+        }
         catch (err) { toast.error(getApiErrorMessage(err), { id: tid }); }
         finally { setImporting(false); }
     };
@@ -200,6 +209,11 @@ export default function SetRsoTargets() {
                 <input type="month" className="sov-date"
                     value={month} onChange={(e) => { setPage(1); setParams({ month: e.target.value }); }} aria-label="Select month" />
                 {scheme && <span className={`tva-status tva-status--${scheme.status}`}>{scheme.status === 'locked' ? 'Locked' : 'Draft'} · {prettyMonth(month)}</span>}
+                {isAdmin && kPeriods > 1 && (
+                    <Link to={`/targets/incentive?month=${month}`} title={`Kitty target mahine ke ${kPeriods} hisso me batega (monthly ÷ ${kPeriods}) — Set RSO Incentive se badlo, ya template me "Kitty Periods" column se.`}>
+                        <span className="tva-status tva-status--draft">Kitty ÷ {kPeriods}</span>
+                    </Link>
+                )}
                 <span className="tva-toolbar__spacer" />
                 <Link to={`/targets?month=${month}`}><AppButton variant="ghost" size="sm">Dashboard</AppButton></Link>
                 <Link to={`/targets/set/showroom?month=${month}`}><AppButton variant="ghost" size="sm">Showroom targets</AppButton></Link>

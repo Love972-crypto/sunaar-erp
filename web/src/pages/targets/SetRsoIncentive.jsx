@@ -46,7 +46,13 @@ const MAIN_CATS = [
 
 const blankSlab  = (head) => ({ threshold_pct: '', rate: '', rate_type: head === 'collection' ? 'flat' : 'pct' });
 const blankBonus = () => ({ head_slug: 'diamond', main_category: '', tag_threshold: 40000, bonus_pct: '', min_tier: 2 });
-const blankGate  = () => ({ head_slug: 'diamond', gate_metric: 'store_total_sale', gate_category: '', threshold_pct: 80, slabs_down: 1 });
+const blankGate  = () => ({ head_slug: 'diamond', gate_metric: 'store_total_sale', gate_category: '', threshold_pct: 80, slabs_down: 1, direction: 'down' });
+/* Gate direction — Down: metric threshold se NEECHE ho to slab girti hai;
+   Up: metric threshold par/upar ho to slab chadhti hai (owner 2026-07-05). */
+const GATE_DIRECTIONS = [
+    { v: 'down', label: 'Down — if below %' },
+    { v: 'up',   label: 'Up — if ≥ %' },
+];
 
 export default function SetRsoIncentive() {
     const { user } = useAuth();
@@ -85,11 +91,15 @@ export default function SetRsoIncentive() {
             const n = Number(settings.kitty_negative_deduct_pct);
             if (Number.isFinite(n)) settings.kitty_negative_deduct_pct = n;
         }
+        {   // periods count arrives as a DB numeric string → clean integer (default 1 = monthly)
+            const n = Number(settings.kitty_periods_count);
+            settings.kitty_periods_count = Number.isFinite(n) && n >= 1 ? Math.trunc(n) : 1;
+        }
         return {
             settings,
             slabs: SLAB_HEADS.reduce((acc, h) => { acc[h.slug] = (d.slabs?.[h.slug] || []).map((r) => ({ ...r })); return acc; }, {}),
             tagBonuses: (d.tagBonuses || []).map((b) => ({ ...b, main_category: b.main_category || '' })),
-            gates: (d.gates || []).map((g) => ({ ...g, gate_category: g.gate_category || '' })),
+            gates: (d.gates || []).map((g) => ({ ...g, gate_category: g.gate_category || '', direction: g.direction === 'up' ? 'up' : 'down' })),
             specialTags: (d.specialTags || []).map((t) => ({ ...t, main_category: t.main_category || '' })),
         };
     };
@@ -202,17 +212,27 @@ export default function SetRsoIncentive() {
 
             {loading || !cfg ? <BrandLoader label="Loading incentive config…" className="tgx-loader" /> : (
                 <>
-                    {/* Kitty negative-value cut */}
-                    <SectionCard id="tgx-inc-negcut" title="Kitty — negative value cut" sub={prettyMonth(month)}>
+                    {/* Kitty settings — negative-value cut + dynamic periods */}
+                    <SectionCard id="tgx-inc-negcut" title="Kitty — negative cut & periods" sub={prettyMonth(month)}>
                         <div className="tva-store-grid">
                             <label className="tva-head-box">
                                 <div className="tva-head-box__title">Deduct % of negative (new − pre-matured)</div>
                                 <input type="number" step="0.01" min={0} className="tva-input" value={cfg.settings.kitty_negative_deduct_pct ?? 0} disabled={ro}
                                     onChange={(e) => setSetting({ kitty_negative_deduct_pct: e.target.value })} />
                             </label>
+                            <label className="tva-head-box">
+                                <div className="tva-head-box__title">Kitty periods this month (1 = poora month)</div>
+                                <input type="number" step="1" min={1} max={10} className="tva-input" value={cfg.settings.kitty_periods_count ?? 1} disabled={ro}
+                                    onChange={(e) => setSetting({ kitty_periods_count: e.target.value })} />
+                            </label>
                         </div>
                         <p className="tva-card__hint" style={{ marginTop: 'var(--space-3)' }}>
                             Agar kisi RSO ki kitty net value (new − pre-matured) <strong>negative</strong> aaye, to us negative value ka itna % uske incentive se kaat liya jayega. (har mahine badal sakta hai — 10, 2, …)
+                            <br />
+                            <strong>Periods:</strong> 1 = abhi jaisa (poore month ka ek target). 2/3/4… = mahina utne din-ke hisso me batega
+                            (jaise July me 3 → 1–10, 11–20, 21–31), har hisse ka target = monthly kitty target ÷ periods, har hissa apne
+                            GROSS ach% se apna slab uthata hai, payout uske NET par; month-end gates (collection / showroom kitty) sab
+                            hisso par ek saath lagti hain. Sirf RSO par — SM/FM/Other monthly hi rehte hain.
                         </p>
                     </SectionCard>
 
@@ -287,12 +307,13 @@ export default function SetRsoIncentive() {
                         {cfg.gates.length === 0 ? <div className="tva-empty">No gates.</div> : (
                             <div className="tva-table-wrap">
                                 <table className="tva-table tva-table--left">
-                                    <thead><tr><th>Head</th><th>If metric</th><th>Category</th><th>&lt; %</th><th>Slabs down</th><th aria-label="action" /></tr></thead>
+                                    <thead><tr><th>Head</th><th>If metric</th><th>Category</th><th>Direction</th><th>% threshold</th><th>Slabs</th><th aria-label="action" /></tr></thead>
                                     <tbody>{cfg.gates.map((g, i) => (
                                         <tr key={i}>
                                             <td><select className="tva-input" value={g.head_slug} disabled={ro} onChange={(e) => setGate(i, { head_slug: e.target.value })}>{GATE_HEADS.map((h) => <option key={h} value={h}>{HEAD_LABEL[h]}</option>)}</select></td>
                                             <td><select className="tva-input" value={g.gate_metric} disabled={ro} onChange={(e) => setGate(i, { gate_metric: e.target.value })}>{GATE_METRICS.map((m) => <option key={m.v} value={m.v}>{m.label}</option>)}</select></td>
                                             <td><select className="tva-input" value={g.gate_category || ''} disabled={ro || g.gate_metric !== 'store_category_sale'} onChange={(e) => setGate(i, { gate_category: e.target.value })}>{MAIN_CATS.map((c) => <option key={c.v} value={c.v}>{c.label}</option>)}</select></td>
+                                            <td><select className="tva-input" value={g.direction || 'down'} disabled={ro} onChange={(e) => setGate(i, { direction: e.target.value })}>{GATE_DIRECTIONS.map((d) => <option key={d.v} value={d.v}>{d.label}</option>)}</select></td>
                                             <td><input type="number" className="tva-input tva-input--sm" value={g.threshold_pct} disabled={ro} onChange={(e) => setGate(i, { threshold_pct: e.target.value })} /></td>
                                             <td><input type="number" min={1} className="tva-input tva-input--sm" value={g.slabs_down} disabled={ro} onChange={(e) => setGate(i, { slabs_down: e.target.value })} /></td>
                                             <td>{!ro && <button type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmGate(i)}>✕</button>}</td>
@@ -302,8 +323,10 @@ export default function SetRsoIncentive() {
                             </div>
                         )}
                         <p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>
-                            Har row padhein: “agar <strong>metric</strong> apne <strong>%</strong> se neeche ho → us <strong>head</strong> ka incentive utne slab neeche.”
-                            Misal: store total sale &lt; 80% → Diamond &amp; Antique/PJWS dono ek-ek slab neeche; Kitty &lt; store-kitty ka 80% (ya Collection &lt; 75%) → Kitty ek slab neeche.
+                            Har row padhein — <strong>Down</strong>: “agar <strong>metric</strong> apne <strong>%</strong> se neeche ho → us <strong>head</strong> ka incentive utne slab neeche.”
+                            <strong> Up</strong>: “agar metric % par ya upar ho → utne slab UPAR” (top slab par cap).
+                            Misal: store total sale &lt; 80% → Diamond &amp; Antique ek slab neeche; Collection ≥ 100% (Up rule) → Kitty ek slab upar.
+                            Kitty periods mode me up/down <strong>sabhi periods par ek saath</strong> lagta hai (3 hain to 3'no me, 2 hain to dono me).
                         </p>
                     </SectionCard>
 

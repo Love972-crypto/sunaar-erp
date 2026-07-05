@@ -24,7 +24,7 @@ import {
 } from '../../components/shared/index.js';
 import {
     IconPlus, IconUpload, IconDownload, IconCheck, IconX,
-    IconEdit, IconTrash, IconSearch, IconRefresh,
+    IconEdit, IconTrash, IconSearch, IconRefresh, IconUserX,
 } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
@@ -76,6 +76,7 @@ const EMPTY = {
     password2: '',
     role: 'user',
     branch_ids: [],
+    is_active: true,
 };
 
 const validate = (user, { isEdit = false } = {}) => {
@@ -135,7 +136,7 @@ const BranchChips = ({ row }) => {
 
 /* ─── Single user row (grid table) with expandable detail ───────────── */
 
-const UserRow = ({ row, isOpen, onToggle, onEdit, onDelete, roleText }) => {
+const UserRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, toggleBusy, isSelf, roleText }) => {
     const rowKey = `${row.account_type}-${row.id}`;
     const detailId = `user-${rowKey}-detail`;
     const tone = ROLE_TONE[row.role] || 'slate';
@@ -173,6 +174,18 @@ const UserRow = ({ row, isOpen, onToggle, onEdit, onDelete, roleText }) => {
                     </span>
                 </span>
                 <span role="cell" className="orgx-acts" onClick={(e) => e.stopPropagation()}>
+                    {!isSelf && (
+                        <button
+                            type="button"
+                            className="orgx-act"
+                            disabled={toggleBusy}
+                            title={row.is_active ? 'Mark inactive (blocks sign-in)' : 'Mark active'}
+                            aria-label={`${row.is_active ? 'Deactivate' : 'Activate'} ${row.full_name}`}
+                            onClick={() => onToggleActive(row)}
+                        >
+                            {row.is_active ? <IconUserX size={13} /> : <IconCheck size={13} />}
+                        </button>
+                    )}
                     <button
                         type="button"
                         className="orgx-act"
@@ -258,6 +271,7 @@ export const UsersList = () => {
     const [saving, setSaving]     = useState(false);
     const [confirm, setConfirm]   = useState({ open: false, row: null });
     const [delBusy, setDelBusy]   = useState(false);
+    const [toggleKey, setToggleKey] = useState(null);   // row currently being (de)activated
     const [bulkOpen, setBulkOpen] = useState(false);
     const [openIds, setOpenIds]   = useState(() => new Set());
 
@@ -354,6 +368,7 @@ export const UsersList = () => {
             email: row.email || '',
             role: row.role,
             branch_ids: branchIds,
+            is_active: row.is_active !== false,
         });
         setTouched({});
         setSubmitAttempted(false);
@@ -392,7 +407,9 @@ export const UsersList = () => {
             role: form.role,
             emp_code: isEmployeeRole(form.role) ? form.emp_code.trim() : null,
             branch_ids: isEmployeeRole(form.role) ? form.branch_ids.map(Number) : [],
-            is_active: true,
+            /* Edit keeps the chosen status (Status control below) — new users
+               always start Active. Never silently re-activate on edit. */
+            is_active: drawer.editing ? !!form.is_active : true,
         };
         if (form.password) body.password = form.password;
 
@@ -411,6 +428,35 @@ export const UsersList = () => {
             toast.error(getApiErrorMessage(err, 'Save failed.'));
         } finally {
             setSaving(false);
+        }
+    };
+
+    /* One-click Activate/Deactivate from the row (reversible — no confirm).
+       Full-row PUT (the update endpoint has no PATCH); password untouched. */
+    const onToggleActive = async (row) => {
+        if (toggleKey) return;
+        const key = `${row.account_type}-${row.id}`;
+        setToggleKey(key);
+        try {
+            const branchIds = Array.isArray(row.branches) && row.branches.length
+                ? row.branches.map((branch) => Number(branch.id))
+                : (row.branch_id ? [Number(row.branch_id)] : []);
+            await orgApi.userUpdate(row.account_type, row.id, {
+                full_name: row.full_name,
+                email: row.email,
+                role: row.role,
+                emp_code: row.emp_code || null,
+                branch_ids: branchIds,
+                is_active: !row.is_active,
+            });
+            toast.success(row.is_active
+                ? `${row.full_name} marked inactive — sign-in blocked.`
+                : `${row.full_name} marked active.`);
+            queryClient.invalidateQueries({ queryKey: ['org', 'users'] });
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Status change failed.'));
+        } finally {
+            setToggleKey(null);
         }
     };
 
@@ -611,6 +657,9 @@ export const UsersList = () => {
                                 onToggle={() => toggleOpen(`${row.account_type}-${row.id}`)}
                                 onEdit={openEdit}
                                 onDelete={(r) => setConfirm({ open: true, row: r })}
+                                onToggleActive={onToggleActive}
+                                toggleBusy={toggleKey === `${row.account_type}-${row.id}`}
+                                isSelf={!!me?.email && String(row.email).toLowerCase() === String(me.email).toLowerCase()}
                                 roleText={row.role_display || roleLabel(row.role)}
                             />
                         ))}
@@ -665,6 +714,16 @@ export const UsersList = () => {
                         allowClear={false}
                         error={showErr('role')}
                     />
+
+                    {drawer.editing && (
+                        <AppDropdown
+                            label="Status"
+                            value={form.is_active ? 'true' : 'false'}
+                            onChange={(value) => setForm((current) => ({ ...current, is_active: value === 'true' }))}
+                            options={STATUS_OPTIONS}
+                            allowClear={false}
+                        />
+                    )}
 
                     {isEmployeeRole(form.role) && (
                         <>

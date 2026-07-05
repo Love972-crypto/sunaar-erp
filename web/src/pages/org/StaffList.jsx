@@ -23,7 +23,7 @@ import {
 } from '../../components/shared/index.js';
 import {
     IconPlus, IconUpload, IconDownload, IconCheck, IconX,
-    IconEdit, IconTrash, IconRefresh,
+    IconEdit, IconTrash, IconRefresh, IconUserX,
 } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
@@ -73,7 +73,7 @@ const roleLabel   = (value) => ROLE_OPTIONS.find((r) => r.value === value)?.labe
 const branchTextOf = (row) => row.branch_code ? `${row.branch_code} - ${row.branch_name || ''}`.trim() : '—';
 
 /* ─── Single staff row (grid) with expandable detail ────────────────── */
-const StaffRow = ({ row, isOpen, onToggle, onEdit, onDelete }) => {
+const StaffRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, toggleBusy }) => {
     const detailId = `staff-${row.id}-detail`;
     const tone = ROLE_TONE[row.staff_role] || 'slate';
     return (
@@ -109,6 +109,16 @@ const StaffRow = ({ row, isOpen, onToggle, onEdit, onDelete }) => {
                     </span>
                 </span>
                 <span role="cell" className="orgx-acts" onClick={(e) => e.stopPropagation()}>
+                    <button
+                        type="button"
+                        className="orgx-act"
+                        disabled={toggleBusy}
+                        title={row.is_active ? 'Mark inactive (drops from incentive & scoring)' : 'Mark active'}
+                        aria-label={`${row.is_active ? 'Deactivate' : 'Activate'} ${row.full_name}`}
+                        onClick={() => onToggleActive(row)}
+                    >
+                        {row.is_active ? <IconUserX size={13} /> : <IconCheck size={13} />}
+                    </button>
                     <button type="button" className="orgx-act" title="Edit staff" aria-label={`Edit ${row.full_name}`} onClick={() => onEdit(row)}>
                         <IconEdit size={13} />
                     </button>
@@ -164,6 +174,7 @@ export const StaffList = () => {
     const [saving, setSaving]     = useState(false);
     const [confirm, setConfirm]   = useState({ open: false, row: null });
     const [delBusy, setDelBusy]   = useState(false);
+    const [toggleKey, setToggleKey] = useState(null);   // row currently being (de)activated
     const [bulkOpen, setBulkOpen] = useState(false);
     const [openIds, setOpenIds]   = useState(() => new Set());
 
@@ -248,6 +259,31 @@ export const StaffList = () => {
             queryClient.invalidateQueries({ queryKey: ['org', 'staff'] });
         } catch (err) { toast.error(getApiErrorMessage(err, 'Save failed.')); }
         finally { setSaving(false); }
+    };
+
+    /* One-click Activate/Deactivate from the row (reversible — no confirm).
+       Full-row PUT (no PATCH); inactive staff drop out of the incentive &
+       scoring rosters (computeStaffPayout filters is_active). */
+    const onToggleActive = async (row) => {
+        if (toggleKey) return;
+        setToggleKey(row.id);
+        try {
+            await orgApi.staffUpdate(row.id, {
+                emp_code: row.emp_code,
+                full_name: row.full_name,
+                staff_role: row.staff_role,
+                branch_id: Number(row.branch_id),
+                is_active: !row.is_active,
+            });
+            toast.success(row.is_active
+                ? `${row.full_name} marked inactive — dropped from incentive & scoring.`
+                : `${row.full_name} marked active.`);
+            queryClient.invalidateQueries({ queryKey: ['org', 'staff'] });
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Status change failed.'));
+        } finally {
+            setToggleKey(null);
+        }
     };
 
     const onDelete = async () => {
@@ -367,6 +403,8 @@ export const StaffList = () => {
                                 onToggle={() => toggleOpen(row.id)}
                                 onEdit={openEdit}
                                 onDelete={(r) => setConfirm({ open: true, row: r })}
+                                onToggleActive={onToggleActive}
+                                toggleBusy={toggleKey === row.id}
                             />
                         ))}
                     </div>

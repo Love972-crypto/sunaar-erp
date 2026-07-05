@@ -60,6 +60,39 @@ CREATE INDEX IF NOT EXISTS idx_kitty_mp_branch  ON kitty.monthly_performance (_b
 CREATE INDEX IF NOT EXISTS idx_kitty_mp_code    ON kitty.monthly_performance (code);
 CREATE INDEX IF NOT EXISTS idx_kitty_mp_month   ON kitty.monthly_performance (period_month);
 
+-- ─── 1b. Per-(month, period, store, rso) Kitty performance ────────────
+--   RSO incentive "dynamic periods" (targets.incentive_settings.
+--   kitty_periods_count K ≥ 2): the month is split into K consecutive
+--   day-windows and the SAME SP is run per window (it aggregates whatever
+--   date range it's given). K = 1 months never write here. Small table
+--   (rows ≈ RSOs × K per month) — no partitioning.
+CREATE TABLE IF NOT EXISTS kitty.period_performance (
+    period_month     DATE        NOT NULL,           -- first-of-month (same key as monthly_performance)
+    period_no        SMALLINT    NOT NULL,           -- 1..K within the month
+    period_start     DATE        NOT NULL,
+    period_end       DATE        NOT NULL,           -- inclusive
+    synced_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    store_code       TEXT        NOT NULL,
+    code             TEXT,
+    rso_name_raw     TEXT        NOT NULL,
+    rso_name         TEXT,
+    emp_code         TEXT,
+    rso_key          TEXT,
+    _branch_id       INTEGER,
+    new_acc_total    INTEGER,
+    new_value_total  NUMERIC(18,2),
+    pre_acc_total    INTEGER,
+    pre_value_total  NUMERIC(18,2),
+    net_acc_total    INTEGER,
+    net_value_total  NUMERIC(18,2),
+    schemes          JSONB,
+    raw_row          JSONB,
+    PRIMARY KEY (period_month, period_no, store_code, rso_name_raw)
+);
+CREATE INDEX IF NOT EXISTS idx_kitty_pp_rso_key ON kitty.period_performance (rso_key);
+CREATE INDEX IF NOT EXISTS idx_kitty_pp_branch  ON kitty.period_performance (_branch_id);
+CREATE INDEX IF NOT EXISTS idx_kitty_pp_month   ON kitty.period_performance (period_month);
+
 -- ─── 2. Per-(month, scheme) pre-matured instalment-no config ──────────
 --   scheme_name = '*'  → "Same for all" / default for the month.
 --   Resolution order in code: specific scheme row → '*' row → hard default 6.

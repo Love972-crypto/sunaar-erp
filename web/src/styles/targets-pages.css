@@ -631,6 +631,31 @@
 
 .tgx .tva-mini .tgx-bar { margin-top: 8px; }
 
+/* Kitty dynamic periods (kitty_periods_count ≥ 2) — nested window rows
+   inside the kitty head card of the payout expand. */
+.tgx .tva-mini__periods {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed rgba(18, 28, 60, 0.10);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.tgx .tva-mini__prow {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    font-size: var(--fs-xs);
+    color: #7a8398;
+    font-variant-numeric: tabular-nums;
+}
+.tgx .tva-mini__pwin { flex: 0 0 auto; min-width: 5.5rem; font-weight: 600; color: #5b647a; }
+.tgx .tva-mini__pmid { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.tgx .tva-mini__prow .tva-pill { flex: 0 0 auto; margin-left: auto; }
+.tgx .tva-mini__note { margin-top: 6px; font-size: var(--fs-2xs); color: #8a93a8; }
+.tgx .tva-mini__note--warn { color: #b45309; }
+
 /* ---------- Scoring breakdown (inside the RSO payout expand) ---------- */
 /* .tva-rso-body > * already adds L/R space-4; the header + footer get a
    matching inset so they line up with the param cards (which carry the inner

@@ -582,7 +582,7 @@ const prevMonthKey = (month) => {
    template when a month has no saved config yet (and no previous month to
    copy). It is never silently written; the admin reviews + Saves it. */
 const DEFAULT_INCENTIVE = {
-    settings: { kitty_basis: 'net_after_refund', kitty_from_instalment: 6, premature_on_net: true, kitty_negative_deduct_pct: 10 },
+    settings: { kitty_basis: 'net_after_refund', kitty_from_instalment: 6, premature_on_net: true, kitty_negative_deduct_pct: 10, kitty_periods_count: 1 },
     slabs: {
         kitty:      [{ threshold_pct: 0, rate: 3, rate_type: 'pct' }, { threshold_pct: 100, rate: 5, rate_type: 'pct' }, { threshold_pct: 150, rate: 8, rate_type: 'pct' }, { threshold_pct: 350, rate: 9, rate_type: 'pct' }, { threshold_pct: 500, rate: 10, rate_type: 'pct' }],
         diamond:    [{ threshold_pct: 0, rate: 0.25, rate_type: 'pct' }, { threshold_pct: 50, rate: 0.5, rate_type: 'pct' }, { threshold_pct: 100, rate: 1, rate_type: 'pct' }],
@@ -593,11 +593,15 @@ const DEFAULT_INCENTIVE = {
         { head_slug: 'diamond', main_category: null, tag_threshold: 40000, bonus_pct: 0.50, min_tier: 2 },
         { head_slug: 'antique', main_category: null, tag_threshold: 40000, bonus_pct: 0.25, min_tier: 2 },
     ],
+    /* direction: 'down' = metric < threshold → slabs down (penalty);
+       'up' = metric ≥ threshold → slabs up (reward, owner 2026-07-05).
+       slabs_down is the magnitude for BOTH directions. No up-rows are
+       seeded — the owner adds them per month with his own thresholds. */
     gates: [
-        { head_slug: 'diamond', gate_metric: 'store_total_sale',     gate_category: null, threshold_pct: 80, slabs_down: 1 },
-        { head_slug: 'antique', gate_metric: 'store_total_sale',     gate_category: null, threshold_pct: 80, slabs_down: 1 },
-        { head_slug: 'kitty',   gate_metric: 'kitty_vs_store_kitty', gate_category: null, threshold_pct: 80, slabs_down: 1 },
-        { head_slug: 'kitty',   gate_metric: 'collection',          gate_category: null, threshold_pct: 75, slabs_down: 1 },
+        { head_slug: 'diamond', gate_metric: 'store_total_sale',     gate_category: null, threshold_pct: 80, slabs_down: 1, direction: 'down' },
+        { head_slug: 'antique', gate_metric: 'store_total_sale',     gate_category: null, threshold_pct: 80, slabs_down: 1, direction: 'down' },
+        { head_slug: 'kitty',   gate_metric: 'kitty_vs_store_kitty', gate_category: null, threshold_pct: 80, slabs_down: 1, direction: 'down' },
+        { head_slug: 'kitty',   gate_metric: 'collection',          gate_category: null, threshold_pct: 75, slabs_down: 1, direction: 'down' },
     ],
     specialTags: [],   // owner uploads these via CSV
 };
@@ -627,6 +631,7 @@ const ensureIncentive = async () => {
                 head_slug TEXT NOT NULL, staff_class TEXT NOT NULL DEFAULT 'rso',
                 gate_metric TEXT NOT NULL, gate_category TEXT,
                 threshold_pct NUMERIC(8,2) NOT NULL, slabs_down SMALLINT NOT NULL DEFAULT 1, note TEXT);
+            ALTER TABLE targets.incentive_gates ADD COLUMN IF NOT EXISTS direction TEXT NOT NULL DEFAULT 'down';
             CREATE TABLE IF NOT EXISTS targets.incentive_settings (
                 scheme_id INTEGER PRIMARY KEY REFERENCES targets.schemes(id) ON DELETE CASCADE,
                 kitty_basis TEXT NOT NULL DEFAULT 'net_after_refund' CHECK (kitty_basis IN ('net_after_refund','gross')),
@@ -635,6 +640,7 @@ const ensureIncentive = async () => {
                 kitty_negative_deduct_pct NUMERIC(8,4) NOT NULL DEFAULT 0,
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_by TEXT);
             ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_negative_deduct_pct NUMERIC(8,4) NOT NULL DEFAULT 0;
+            ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_periods_count SMALLINT NOT NULL DEFAULT 1;
             CREATE TABLE IF NOT EXISTS targets.incentive_special_tags (
                 id SERIAL PRIMARY KEY,
                 scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
@@ -672,8 +678,8 @@ const loadIncentiveFor = async (schemeId) => {
     const [slabs, bonuses, gates, settings, special] = await Promise.all([
         pool.query(`SELECT head_slug, tier, threshold_pct, rate, rate_type FROM targets.incentive_slabs WHERE scheme_id=$1 AND staff_class='rso' ORDER BY head_slug, tier`, [schemeId]),
         pool.query(`SELECT head_slug, main_category, tag_threshold, bonus_pct, min_tier FROM targets.incentive_tag_bonuses WHERE scheme_id=$1 ORDER BY head_slug`, [schemeId]),
-        pool.query(`SELECT head_slug, gate_metric, gate_category, threshold_pct, slabs_down FROM targets.incentive_gates WHERE scheme_id=$1 ORDER BY head_slug`, [schemeId]),
-        pool.query(`SELECT kitty_basis, kitty_from_instalment, premature_on_net, kitty_negative_deduct_pct FROM targets.incentive_settings WHERE scheme_id=$1`, [schemeId]),
+        pool.query(`SELECT head_slug, gate_metric, gate_category, threshold_pct, slabs_down, direction FROM targets.incentive_gates WHERE scheme_id=$1 ORDER BY head_slug`, [schemeId]),
+        pool.query(`SELECT kitty_basis, kitty_from_instalment, premature_on_net, kitty_negative_deduct_pct, kitty_periods_count FROM targets.incentive_settings WHERE scheme_id=$1`, [schemeId]),
         pool.query(`SELECT main_category, tag_id, rate, rate_type FROM targets.incentive_special_tags WHERE scheme_id=$1 ORDER BY main_category, tag_id`, [schemeId]),
     ]);
     const slabsByHead = {};
@@ -684,7 +690,7 @@ const loadIncentiveFor = async (schemeId) => {
         hasRows: slabs.rows.length > 0 || bonuses.rows.length > 0 || gates.rows.length > 0 || special.rows.length > 0,
         slabs: slabsByHead,
         tagBonuses: bonuses.rows.map((b) => ({ head_slug: b.head_slug, main_category: b.main_category, tag_threshold: Number(b.tag_threshold), bonus_pct: Number(b.bonus_pct), min_tier: b.min_tier })),
-        gates: gates.rows.map((g) => ({ head_slug: g.head_slug, gate_metric: g.gate_metric, gate_category: g.gate_category, threshold_pct: Number(g.threshold_pct), slabs_down: g.slabs_down })),
+        gates: gates.rows.map((g) => ({ head_slug: g.head_slug, gate_metric: g.gate_metric, gate_category: g.gate_category, threshold_pct: Number(g.threshold_pct), slabs_down: g.slabs_down, direction: g.direction === 'up' ? 'up' : 'down' })),
         specialTags: special.rows.map((s) => ({ main_category: s.main_category, tag_id: s.tag_id, rate: Number(s.rate), rate_type: s.rate_type })),
         settings: settings.rows[0] || null,
     };
@@ -762,9 +768,9 @@ export const saveIncentiveConfig = async ({ month, payload = {}, user }) => {
         for (const g of (payload.gates || [])) {
             if (!g || !g.gate_metric || g.threshold_pct === '' || g.threshold_pct == null) continue;
             await client.query(
-                `INSERT INTO targets.incentive_gates (scheme_id, head_slug, gate_metric, gate_category, threshold_pct, slabs_down)
-                 VALUES ($1,$2,$3,$4,$5,$6)`,
-                [scheme.id, g.head_slug, g.gate_metric, g.gate_category || null, Number(g.threshold_pct), Number(g.slabs_down) || 1]);
+                `INSERT INTO targets.incentive_gates (scheme_id, head_slug, gate_metric, gate_category, threshold_pct, slabs_down, direction)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+                [scheme.id, g.head_slug, g.gate_metric, g.gate_category || null, Number(g.threshold_pct), Number(g.slabs_down) || 1, g.direction === 'up' ? 'up' : 'down']);
         }
         for (const t of (payload.specialTags || [])) {
             if (!t || t.tag_id == null || String(t.tag_id).trim() === '' || t.rate === '' || t.rate == null) continue;
@@ -774,14 +780,17 @@ export const saveIncentiveConfig = async ({ month, payload = {}, user }) => {
                 [scheme.id, t.main_category || null, String(t.tag_id).trim(), Number(t.rate), t.rate_type === 'flat' ? 'flat' : 'pct']);
         }
         const s = payload.settings || {};
+        /* K clamp 1..10: 1 = monthly (legacy); a fat-fingered 31/999 would
+           multiply SP sync calls — 10 is already far beyond the owner's 1-4. */
+        const kPeriods = Math.min(10, Math.max(1, Math.trunc(Number(s.kitty_periods_count) || 1)));
         await client.query(
-            `INSERT INTO targets.incentive_settings (scheme_id, kitty_basis, kitty_from_instalment, premature_on_net, kitty_negative_deduct_pct, updated_by)
-             VALUES ($1,$2,$3,$4,$5,$6)
+            `INSERT INTO targets.incentive_settings (scheme_id, kitty_basis, kitty_from_instalment, premature_on_net, kitty_negative_deduct_pct, kitty_periods_count, updated_by)
+             VALUES ($1,$2,$3,$4,$5,$6,$7)
              ON CONFLICT (scheme_id) DO UPDATE
                 SET kitty_basis=EXCLUDED.kitty_basis, kitty_from_instalment=EXCLUDED.kitty_from_instalment,
                     premature_on_net=EXCLUDED.premature_on_net, kitty_negative_deduct_pct=EXCLUDED.kitty_negative_deduct_pct,
-                    updated_by=EXCLUDED.updated_by, updated_at=NOW()`,
-            [scheme.id, s.kitty_basis === 'gross' ? 'gross' : 'net_after_refund', Number(s.kitty_from_instalment) || 6, s.premature_on_net !== false, Number(s.kitty_negative_deduct_pct) || 0, user?.email || user?.id || null]);
+                    kitty_periods_count=EXCLUDED.kitty_periods_count, updated_by=EXCLUDED.updated_by, updated_at=NOW()`,
+            [scheme.id, s.kitty_basis === 'gross' ? 'gross' : 'net_after_refund', Number(s.kitty_from_instalment) || 6, s.premature_on_net !== false, Number(s.kitty_negative_deduct_pct) || 0, kPeriods, user?.email || user?.id || null]);
 
         await client.query('COMMIT');
     } catch (e) {
@@ -1004,6 +1013,25 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
     return { month: normMonth(month).slice(0, 7), scheme: cfg.scheme || null, locked: cfg.locked, staff_class: staffClass, grandTotal: r2(rows.reduce((a, r) => a + r.total, 0)), rows, finalized: false };
 };
 
+/* Finalize snapshot envelope (v2) — the FULL row detail (heads + scoring
+   layer) so a saved month's UI + CSV round-trip identically to the live
+   view. Legacy rows (bare heads object, pre-Jul-2026) unpack as heads-only;
+   Re-finalize upgrades them. ONE pack + ONE unpack — used by both the RSO
+   and the staff snapshot so the two can never drift. */
+const packPayoutBreakdown = (r) => JSON.stringify(
+    { v: 2, heads: r.heads || {}, base_incentive: r.base_incentive ?? null, payout_pct: r.payout_pct ?? null, scoring: r.scoring ?? null });
+const unpackPayoutBreakdown = (breakdown) => {
+    const bd = breakdown || {};
+    const isV2 = bd && bd.v === 2;
+    const out = { heads: isV2 ? (bd.heads || {}) : bd };
+    if (isV2) {
+        if (bd.base_incentive != null) out.base_incentive = Number(bd.base_incentive);
+        if (bd.payout_pct != null) out.payout_pct = Number(bd.payout_pct);
+        if (bd.scoring != null) out.scoring = bd.scoring;
+    }
+    return out;
+};
+
 /** Finalize a staff class's payout: compute (all, unscoped) → snapshot into
  *  targets.staff_payouts + stamp staff_payout_runs. Admin-only (route-guarded).
  *  Mirrors finalizeIncentive but for SM/FM/Other, in its own tables. */
@@ -1017,7 +1045,7 @@ export const finalizeStaffPayout = async ({ month, staffClass, user }) => {
     computed.rows.forEach((r, i) => {
         const b = i * cols;
         ph.push(`($${b + 1},$${b + 2},$${b + 3},$${b + 4},$${b + 5},$${b + 6},$${b + 7},$${b + 8},$${b + 9})`);
-        vals.push(scheme.id, staffClass, r.rso_key, r.emp_code ?? null, r.name ?? null, r.branch_id ?? null, r.branch_code ?? null, r.total, JSON.stringify(r.heads || {}));
+        vals.push(scheme.id, staffClass, r.rso_key, r.emp_code ?? null, r.name ?? null, r.branch_id ?? null, r.branch_code ?? null, r.total, packPayoutBreakdown(r));
     });
     const client = await pool.connect();
     try {
@@ -1053,7 +1081,10 @@ export const loadStaffPayout = async ({ month, staffClass, user, live = false })
     if (scheme && finalizedAt && !live) {
         const { rows } = await pool.query(
             'SELECT subject_key, emp_code, name, branch_id, branch_code, total, breakdown FROM targets.staff_payouts WHERE scheme_id=$1 AND staff_class=$2', [scheme.id, staffClass]);
-        let mapped = rows.map((r) => ({ rso_key: r.subject_key, emp_code: r.emp_code, name: r.name, branch_code: r.branch_code, branch_id: r.branch_id, total: Number(r.total), heads: r.breakdown || {} }));
+        let mapped = rows.map((r) => ({
+            rso_key: r.subject_key, emp_code: r.emp_code, name: r.name, branch_code: r.branch_code, branch_id: r.branch_id,
+            total: Number(r.total), ...unpackPayoutBreakdown(r.breakdown),
+        }));
         if (user?.role === 'user') mapped = [];                       // RSOs have no staff payout
         else if (!seesAllBranches(user)) {                            // BM/manager → own branch(es)
             const allow = allowedBranchIds(user);
@@ -1898,11 +1929,17 @@ export const importStoreTemplate = async ({ month, buffer, user }) => {
 
 export const buildRsoTemplate = async ({ month, user }) => {
     const grid = await getRsoGrid({ month, user, page: 1, perPage: 10000 });
-    const aoa = [['Emp Code', 'RSO Name', 'Branch Code', 'Salary', 'Sale x', 'Diamond x', 'Antique/PJWS x', 'Kitty x', 'Collection (Rs)']];
+    /* Kitty Periods = month-level setting (÷K), pre-filled on every row for
+       visibility — the import reads the FIRST filled value. Same source the
+       engine uses (saved → last month → default). */
+    const cfg = await getIncentiveConfig({ month });
+    const kPeriods = Math.max(1, Math.trunc(Number(cfg.settings?.kitty_periods_count) || 1));
+    const aoa = [['Emp Code', 'RSO Name', 'Branch Code', 'Salary', 'Sale x', 'Diamond x', 'Antique/PJWS x', 'Kitty x', 'Collection (Rs)', 'Kitty Periods (1=month)']];
     for (const r of grid.rows) aoa.push([
         r.emp_code || '', r.rso_name || '', r.branch_code || '', r.salary || '',
         r.heads.sale?.multiple ?? '', r.heads.diamond?.multiple ?? '',
         r.heads.antique?.multiple ?? '', r.heads.kitty?.multiple ?? '', r.heads.collection?.param ?? '',
+        kPeriods,
     ]);
     return xlsxBuffer(aoa, 'RSO Targets');
 };
@@ -1914,7 +1951,10 @@ export const importRsoTemplate = async ({ month, buffer, user }) => {
     const byCode = new Map(branches.map((b) => [String(b.code).toUpperCase(), b.id]));
     const m = (v) => (v === '' || v == null ? null : Number(v));
     const rows = [];
+    let kPeriods = null;   // month-level: first filled "Kitty Periods" cell wins
     for (const r of data) {
+        const kp = m(r['Kitty Periods (1=month)'] ?? r['Kitty Periods']);
+        if (kPeriods == null && kp != null && Number.isFinite(kp) && kp >= 1) kPeriods = Math.min(10, Math.trunc(kp));
         const emp = r['Emp Code'];
         if (emp === '' || emp == null) continue;
         const heads = [];
@@ -1929,7 +1969,20 @@ export const importRsoTemplate = async ({ month, buffer, user }) => {
     }
     if (!rows.length) throw Object.assign(new Error('No valid rows found in the file.'), { status: 400 });
     await saveRsoTargets({ month, rows, user });
-    return { imported: rows.length };
+    /* Month-level kitty periods rides the same upload (owner 2026-07-05:
+       "CSV me bhi setup") — only the ONE settings column is touched. */
+    if (kPeriods != null) {
+        await ensureIncentive();
+        const scheme = await ensureScheme(month, user);
+        await pool.query(
+            `INSERT INTO targets.incentive_settings (scheme_id, kitty_periods_count, updated_by)
+             VALUES ($1, $2, $3)
+             ON CONFLICT (scheme_id) DO UPDATE
+                SET kitty_periods_count = EXCLUDED.kitty_periods_count,
+                    updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+            [scheme.id, kPeriods, user?.email || user?.id || null]);
+    }
+    return { imported: rows.length, kitty_periods: kPeriods };
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -1966,6 +2019,69 @@ const kittyNetByBranch = async ({ month }) => {
                FROM kitty.monthly_performance WHERE period_month = $1 AND _branch_id IS NOT NULL GROUP BY _branch_id`, [pm]);
         for (const r of rows) map.set(Number(r._branch_id), Number(r.v || 0));
     } catch (e) { if (e.code !== '42P01') console.warn('[targets] kittyNetBranch:', e.message); }
+    return map;
+};
+
+/* ─── RSO kitty PERIODS (kitty.period_performance; K ≥ 2 months only) ───
+   kitty_periods_count K splits the month into K day-windows; the sync
+   pipeline (kitty.service.js) fills the table. These readers stay pure
+   Postgres, 42P01-guarded like every other kitty reader here. */
+
+/** Pure twin of computePeriodWindows in kitty.service.js — keep identical.
+ *  pm = 'YYYY-MM-01'. floor(days/K) per window, remainder days +1 on the
+ *  LAST windows (July K=3 → 1-10, 11-20, 21-31). */
+const kittyPeriodWindows = (pm, K) => {
+    const ym = pm.slice(0, 7);
+    const [y, m] = ym.split('-').map(Number);
+    const totalDays = new Date(y, m, 0).getDate();
+    const k = Math.max(1, Math.min(Math.trunc(Number(K) || 1), totalDays));
+    const base = Math.floor(totalDays / k);
+    const rem = totalDays - base * k;
+    const windows = [];
+    let day = 1;
+    for (let i = 1; i <= k; i++) {
+        const len = base + (i > k - rem ? 1 : 0);
+        const from = day, to = Math.min(totalDays, day + len - 1);
+        windows.push({ no: i, from, to, days: to - from + 1,
+            start: `${ym}-${String(from).padStart(2, '0')}`, end: `${ym}-${String(to).padStart(2, '0')}` });
+        day = to + 1;
+    }
+    return windows;
+};
+
+/** Stored windows for the month → Map(period_no → {start, end, rows}).
+ *  Used to detect stale/mismatched period data (K changed mid-month, sync
+ *  not caught up) so the engine can fall back to the monthly path. */
+const kittyStoredWindows = async ({ month }) => {
+    const pm = normMonth(month);
+    const map = new Map();
+    try {
+        const { rows } = await pool.query(
+            `SELECT period_no, MIN(period_start)::text AS s, MIN(period_end)::text AS e, COUNT(*)::int AS n
+               FROM kitty.period_performance WHERE period_month = $1 GROUP BY period_no`, [pm]);
+        for (const r of rows) map.set(Number(r.period_no), { start: r.s, end: r.e, rows: Number(r.n) });
+    } catch (e) { if (e.code !== '42P01') console.warn('[targets] kittyStoredWindows:', e.message); }
+    return map;
+};
+
+/** Per-RSO per-period gross/net → Map(rso_key → Map(period_no → {gross, net})). */
+const kittyPeriodsByRso = async ({ month }) => {
+    const pm = normMonth(month);
+    const map = new Map();
+    try {
+        const { rows } = await pool.query(
+            `SELECT rso_key, period_no,
+                    COALESCE(SUM(new_value_total), 0)::float AS gross,
+                    COALESCE(SUM(net_value_total), 0)::float AS net
+               FROM kitty.period_performance
+              WHERE period_month = $1 AND rso_key IS NOT NULL
+              GROUP BY rso_key, period_no`, [pm]);
+        for (const r of rows) {
+            const inner = map.get(r.rso_key) || new Map();
+            inner.set(Number(r.period_no), { gross: Number(r.gross) || 0, net: Number(r.net) || 0 });
+            map.set(r.rso_key, inner);
+        }
+    } catch (e) { if (e.code !== '42P01') console.warn('[targets] kittyPeriodsByRso:', e.message); }
     return map;
 };
 
@@ -2062,6 +2178,23 @@ export const computeIncentive = async ({ month, user }) => {
        "incentive on net value at current slab". */
     const kittyBranch = kittyGross.byBranch;
 
+    /* RSO kitty periods (K ≥ 2 only — K = 1 stays on the legacy monthly path
+       with ZERO extra queries). Stale = stored windows missing/mismatched vs
+       the computed split (K just changed / first sync pending) → fall back to
+       the monthly path for now and flag it; the 10-min sync self-heals. */
+    const kPeriods = Math.max(1, Math.trunc(Number(cfg.settings?.kitty_periods_count) || 1));
+    let periodWindows = null, periodData = new Map(), periodsStale = false;
+    if (kPeriods > 1) {
+        const [storedWin, byRso] = await Promise.all([kittyStoredWindows({ month }), kittyPeriodsByRso({ month })]);
+        periodWindows = kittyPeriodWindows(normMonth(month), kPeriods);
+        periodData = byRso;
+        periodsStale = storedWin.size > periodWindows.length
+            || !periodWindows.every((w) => {
+                const s = storedWin.get(w.no);
+                return s && s.rows > 0 && s.start === w.start && s.end === w.end;
+            });
+    }
+
     const stMap = new Map();
     for (const t of storeTargets.rows) { const m = stMap.get(t.branch_id) || {}; m[t.head_slug] = Number(t.resolved_value || 0); stMap.set(t.branch_id, m); }
     const tgtMap = new Map();
@@ -2091,6 +2224,27 @@ export const computeIncentive = async ({ month, user }) => {
         return null;
     };
 
+    /* Direction-aware gates for a head (owner 2026-07-05 — "1 slab up"):
+       direction 'down' → metric < threshold → slabs DOWN (penalty, as always);
+       direction 'up'   → metric ≥ threshold → slabs UP (reward). Each side
+       takes the strongest single rule (max, not additive), mirroring the
+       original down-only behaviour. metricOf(g) returns the gate's ach% or
+       null (null = gate doesn't apply, no effect). */
+    const gateShift = (head, metricOf) => {
+        let down = 0, up = 0; const gateNotes = [];
+        for (const g of (cfg.gates || [])) {
+            if (g.head_slug !== head) continue;
+            const m = metricOf(g);
+            if (m == null) continue;
+            if (g.direction === 'up') {
+                if (m >= Number(g.threshold_pct)) { up = Math.max(up, Number(g.slabs_down) || 1); gateNotes.push(`${g.gate_metric} ≥ ${g.threshold_pct}% ↑${Number(g.slabs_down) || 1}`); }
+            } else if (m < Number(g.threshold_pct)) {
+                down = Math.max(down, Number(g.slabs_down) || 1); gateNotes.push(`${g.gate_metric} < ${g.threshold_pct}%`);
+            }
+        }
+        return { down, up, gateNotes };
+    };
+
     const rows = salaries.map((s) => {
         const rk = s.rso_key;
         const tgt = tgtMap.get(rk) || {};
@@ -2110,13 +2264,10 @@ export const computeIncentive = async ({ month, user }) => {
             const cs = sp[cat] || { total: 0, special: 0, specialPct: 0, specialFlat: 0, subTag: 0 };
             const ach = pctOf(cs.total, target);
             const idx = pickIdx(slabs, ach);
-            let down = 0; const gateNotes = [];
-            if (idx >= 0) for (const g of (cfg.gates || [])) {
-                if (g.head_slug !== head) continue;
-                const m = storeMetric(branchId, g.gate_metric, head);
-                if (m != null && m < Number(g.threshold_pct)) { down = Math.max(down, Number(g.slabs_down) || 1); gateNotes.push(`${g.gate_metric} < ${g.threshold_pct}%`); }
-            }
-            const effIdx = idx < 0 ? -1 : Math.max(0, idx - down);
+            const { down, up, gateNotes } = idx >= 0
+                ? gateShift(head, (g) => storeMetric(branchId, g.gate_metric, head))
+                : { down: 0, up: 0, gateNotes: [] };
+            const effIdx = idx < 0 ? -1 : Math.min(slabs.length - 1, Math.max(0, idx - down + up));
             const slab = effIdx >= 0 ? slabs[effIdx] : null;
             const rate = Number(slab?.rate || 0);
             const base = Math.max(0, cs.total - cs.special);
@@ -2126,7 +2277,7 @@ export const computeIncentive = async ({ month, user }) => {
             const specialPay = cs.specialPct + cs.specialFlat;
             const headTotal = slabPay + bonusPay + specialPay;
             total += headTotal;
-            heads[head] = { target, actual: cs.total, achievement_pct: round1(ach), slab_rate: rate, slab_down: down, gates: gateNotes, slab_pay: r2(slabPay), tag_bonus_pay: r2(bonusPay), special_sale: r2(cs.special), special_pay: r2(specialPay), total: r2(headTotal) };
+            heads[head] = { target, actual: cs.total, achievement_pct: round1(ach), slab_rate: rate, slab_down: down, ...(up ? { slab_up: up } : {}), gates: gateNotes, slab_pay: r2(slabPay), tag_bonus_pay: r2(bonusPay), special_sale: r2(cs.special), special_pay: r2(specialPay), total: r2(headTotal) };
         }
 
         let otherSpecial = 0;
@@ -2137,28 +2288,69 @@ export const computeIncentive = async ({ month, user }) => {
         if (otherSpecial > 0) { total += otherSpecial; heads.special_other = { special_pay: r2(otherSpecial), total: r2(otherSpecial) }; }
 
         if (slabsSorted.kitty?.length) {
+            if (kPeriods > 1 && !periodsStale) {
+                /* ── K ≥ 2: dynamic periods (owner 2026-07-05). Monthly target ÷ K
+                   equal parts (last absorbs paise rounding so Σ = monthly); each
+                   window's own GROSS ach% picks from the SAME ladder; the month-
+                   level gates demote EVERY window by the same `down`; pay = window
+                   NET × rate; a negative window pays 0 + the deduct% cut. */
+                const target = Number(tgt.kitty || 0);
+                // collection gate only applies if the RSO HAS a collection target
+                const { down, up, gateNotes } = gateShift('kitty', (g) => g.gate_metric === 'collection'
+                    ? (Number(tgt.collection) > 0 ? pctOf(Number(collAct.get(rk) || 0), Number(tgt.collection)) : null)
+                    : storeMetric(branchId, g.gate_metric, 'kitty'));
+                const perRso = periodData.get(rk);
+                const baseTarget = r2(target / kPeriods);
+                let sumGross = 0, sumNet = 0, sumPay = 0, sumCut = 0;
+                const periods = periodWindows.map((w, i) => {
+                    const pTarget = i === periodWindows.length - 1 ? r2(target - baseTarget * (kPeriods - 1)) : baseTarget;
+                    const d = perRso?.get(w.no) || { gross: 0, net: 0 };
+                    const pAch = pctOf(d.gross, pTarget);
+                    let pPay = 0, pCut = 0, pRate = null;
+                    if (d.net < 0) {
+                        pCut = Math.abs(d.net) * Number(cfg.settings?.kitty_negative_deduct_pct || 0) / 100;
+                    } else {
+                        const idx = pickIdx(slabsSorted.kitty, pAch);
+                        const slab = slabsSorted.kitty[Math.min(slabsSorted.kitty.length - 1, Math.max(0, idx - down + up))] || slabsSorted.kitty[0];
+                        pRate = Math.max(0, Number(slab?.rate || 0));   // floored — a slab can never pay negative
+                        pPay = d.net * pRate / 100;
+                    }
+                    sumGross += d.gross; sumNet += d.net; sumPay += pPay; sumCut += pCut;
+                    return { no: w.no, from: w.start, to: w.end, days: w.days, target: pTarget, actual: r2(d.gross),
+                        net_value: r2(d.net), achievement_pct: round1(pAch), slab_rate: pRate, pay: r2(pPay),
+                        negative_cut: r2(pCut), total: r2(pPay - pCut) };
+                });
+                total += sumPay - sumCut;
+                heads.kitty = { target, actual: r2(sumGross), net_value: r2(sumNet), achievement_pct: round1(pctOf(sumGross, target)),
+                    slab_down: down, ...(up ? { slab_up: up } : {}), gates: gateNotes, pay: r2(sumPay), negative_cut: r2(sumCut), total: r2(sumPay - sumCut),
+                    periods_count: kPeriods, periods };
+                /* Self-check: Σ window NET should equal the month table's NET (the
+                   SP is date-range aggregated — if premature values don't split
+                   cleanly by window, this surfaces it instead of hiding it). */
+                const monthNet = Number(kittyNet.get(rk) || 0);
+                if (Math.abs(sumNet - monthNet) > 1) heads.kitty.reconcile = { periods_net: r2(sumNet), month_net: r2(monthNet) };
+            } else {
             const target = Number(tgt.kitty || 0);
             const net = Number(kittyNet.get(rk) || 0);            // payout base (net of pre-matured)
             const gross = Number(kittyGross.byRso.get(rk) || 0);  // slab basis = dashboard achievement
             const ach = pctOf(gross, target);                    // GROSS ach % → drives slab (matches dashboard)
-            let kittyPay = 0, negCut = 0, down = 0; const gateNotes = [];
+            let kittyPay = 0, negCut = 0, down = 0, up = 0; let gateNotes = [];
             if (net < 0) {
                 negCut = Math.abs(net) * Number(cfg.settings?.kitty_negative_deduct_pct || 0) / 100;
             } else {
                 const idx = pickIdx(slabsSorted.kitty, ach);
-                for (const g of (cfg.gates || [])) {
-                    if (g.head_slug !== 'kitty') continue;
-                    // collection gate only applies if the RSO HAS a collection target
-                    const m = g.gate_metric === 'collection'
-                        ? (Number(tgt.collection) > 0 ? pctOf(Number(collAct.get(rk) || 0), Number(tgt.collection)) : null)
-                        : storeMetric(branchId, g.gate_metric, 'kitty');
-                    if (m != null && m < Number(g.threshold_pct)) { down = Math.max(down, Number(g.slabs_down) || 1); gateNotes.push(`${g.gate_metric} < ${g.threshold_pct}%`); }
-                }
-                const slab = slabsSorted.kitty[Math.max(0, idx - down)] || slabsSorted.kitty[0];
-                kittyPay = net * Number(slab?.rate || 0) / 100;
+                // collection gate only applies if the RSO HAS a collection target
+                const shift = gateShift('kitty', (g) => g.gate_metric === 'collection'
+                    ? (Number(tgt.collection) > 0 ? pctOf(Number(collAct.get(rk) || 0), Number(tgt.collection)) : null)
+                    : storeMetric(branchId, g.gate_metric, 'kitty'));
+                down = shift.down; up = shift.up; gateNotes = shift.gateNotes;
+                const slab = slabsSorted.kitty[Math.min(slabsSorted.kitty.length - 1, Math.max(0, idx - down + up))] || slabsSorted.kitty[0];
+                kittyPay = net * Math.max(0, Number(slab?.rate || 0)) / 100;   // floor = identity for valid (≥0) rates — negative-leak rule
             }
             total += kittyPay - negCut;
-            heads.kitty = { target, actual: r2(gross), net_value: r2(net), achievement_pct: round1(ach), slab_down: down, gates: gateNotes, pay: r2(kittyPay), negative_cut: r2(negCut), total: r2(kittyPay - negCut) };
+            heads.kitty = { target, actual: r2(gross), net_value: r2(net), achievement_pct: round1(ach), slab_down: down, ...(up ? { slab_up: up } : {}), gates: gateNotes, pay: r2(kittyPay), negative_cut: r2(negCut), total: r2(kittyPay - negCut) };
+            if (kPeriods > 1 && periodsStale) heads.kitty.periods_stale = true;   // period data resyncing → monthly fallback shown
+            }
         }
 
         if (slabsSorted.collection?.length && Number(tgt.collection) > 0) {   // only RSOs WITH a collection target
@@ -2216,8 +2408,12 @@ export const finalizeIncentive = async ({ month, user }) => {
     computed.rows.forEach((r, i) => {
         const b = i * cols;
         ph.push(`($${b + 1},$${b + 2},$${b + 3},$${b + 4},$${b + 5},$${b + 6},$${b + 7},$${b + 8})`);
-        vals.push(scheme.id, r.rso_key, r.emp_code ?? null, r.name ?? null, r.branch_id ?? null, r.branch_code ?? null, r.total, JSON.stringify(r.heads || {}));
+        vals.push(scheme.id, r.rso_key, r.emp_code ?? null, r.name ?? null, r.branch_id ?? null, r.branch_code ?? null, r.total, packPayoutBreakdown(r));
     });
+    /* Surface a loud signal when a re-finalize lands a different grand total
+       than the stored run (e.g. data/config moved since) — admin sees it. */
+    const prevRun = await pool.query('SELECT grand_total FROM targets.incentive_settings WHERE scheme_id=$1', [scheme.id]);
+    const previousGrandTotal = prevRun.rows[0]?.grand_total == null ? null : Number(prevRun.rows[0].grand_total);
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
@@ -2232,7 +2428,8 @@ export const finalizeIncentive = async ({ month, user }) => {
         await client.query('COMMIT');
     } catch (e) { await client.query('ROLLBACK'); throw e; }
     finally { client.release(); }
-    return { finalized: true, count: computed.rows.length, grandTotal: computed.grandTotal };
+    const changed = previousGrandTotal != null && Math.abs(previousGrandTotal - computed.grandTotal) > 0.5;
+    return { finalized: true, count: computed.rows.length, grandTotal: computed.grandTotal, previousGrandTotal, grandTotalChanged: changed };
 };
 
 /** Payout for the page: the saved (finalized) snapshot if it exists and the
@@ -2248,7 +2445,10 @@ export const loadIncentivePayout = async ({ month, user, live = false }) => {
     if (scheme && finalizedAt && !live) {
         const { rows } = await pool.query(
             'SELECT rso_key, emp_code, rso_name, branch_id, branch_code, total, breakdown FROM targets.incentive_payouts WHERE scheme_id=$1', [scheme.id]);
-        let mapped = rows.map((r) => ({ rso_key: r.rso_key, emp_code: r.emp_code, name: r.rso_name, branch_code: r.branch_code, branch_id: r.branch_id, total: Number(r.total), heads: r.breakdown || {} }));
+        let mapped = rows.map((r) => ({
+            rso_key: r.rso_key, emp_code: r.emp_code, name: r.rso_name, branch_code: r.branch_code, branch_id: r.branch_id,
+            total: Number(r.total), ...unpackPayoutBreakdown(r.breakdown),
+        }));
         if (user?.role === 'user') {                                   // own row only (by emp code, any branch)
             const own = keyFromEmpCode(user?.emp_code);
             mapped = own ? mapped.filter((r) => r.rso_key === own) : [];

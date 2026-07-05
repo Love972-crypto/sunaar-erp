@@ -19,6 +19,7 @@
 import { getPool, resetPool, sql } from '../config/mssql.js';
 import {
     replaceMonth, ensureSchema, getSchemeCutoffs, upsertSchemes, DEFAULT_CUTOFF,
+    replacePeriod, prunePeriodsAbove, getStoredPeriodWindows,
 } from './kittyStorage.service.js';
 import { pool as pgPool } from '../config/db.js';
 
@@ -116,26 +117,26 @@ const indexRows = (recordset, colIdx) => {
 
 const _syncing = new Set();   // in-process guard: never run two syncs for the same month at once
 
-/** Sync one month: resolve cutoffs → run SP per distinct cutoff → stitch → replace. */
-const _syncMonthImpl = async (yyyyMM, { source = 'manual' } = {}) => {
-    await ensureSchema();
-    const { fromDate, toDate } = monthBounds(yyyyMM);
+/** Run the SP(s) for an arbitrary [fromDate, toDate] window (dd/mm/yyyy) and
+ *  stitch (store, rso) rows — the shared core of the MONTH sync and the RSO
+ *  PERIOD sync (same cutoff resolution, same scheme discovery, same stitch).
+ *  `label` only affects logs. Returns { serviceRows, schemeNames, spCalls,
+ *  spRows, cutoffs, empty } — empty = SP returned 0 rows (usually transient;
+ *  callers must SKIP their replace so existing data is kept). */
+const stitchWindow = async (yyyyMM, fromDate, toDate, label = yyyyMM) => {
     const cfg = await getSchemeCutoffs(yyyyMM);          // { default, perScheme }
     const defaultCutoff = cfg.default ?? DEFAULT_CUTOFF;
-    const t0 = Date.now();
+    const cutoffs = { default: defaultCutoff, perScheme: cfg.perScheme };
 
     // 1) default run — establishes the (store,rso) universe + NEW columns + columns.
-    console.log(`[kitty-sync] ${yyyyMM}  SP ${fromDate} → ${toDate}  cutoff=${defaultCutoff}`);
+    console.log(`[kitty-sync] ${label}  SP ${fromDate} → ${toDate}  cutoff=${defaultCutoff}`);
     const baseRS = await runSP(fromDate, toDate, defaultCutoff);
     if (!baseRS || baseRS.length === 0) {
-        // Empty SP response (usually transient) — do NOT wipe the month's existing
-        // data. Skip the replace entirely (no DELETE, no misleading 0-row log).
-        console.warn(`[kitty-sync] ${yyyyMM}  SP returned 0 rows — skipping replace (existing data kept).`);
-        return { yyyyMM, skipped: true, reason: 'sp-empty', inserted: 0, deleted: 0, schemes: [], cutoffs: { default: defaultCutoff, perScheme: cfg.perScheme } };
+        return { serviceRows: [], schemeNames: [], spCalls: 1, spRows: 0, cutoffs, empty: true };
     }
     const colIdx = buildColumnIndex(baseRS);
     if (!colIdx.boKey || !colIdx.rsoKey) {
-        console.warn(`[kitty-sync] ${yyyyMM}  could not find BO_CODE / RSO_NAME columns — got keys: ${Object.keys(baseRS[0] || {}).join(', ')}`);
+        console.warn(`[kitty-sync] ${label}  could not find BO_CODE / RSO_NAME columns — got keys: ${Object.keys(baseRS[0] || {}).join(', ')}`);
     }
     const schemeNames = Object.keys(colIdx.schemes);
     await upsertSchemes(schemeNames, yyyyMM);
@@ -149,7 +150,7 @@ const _syncMonthImpl = async (yyyyMM, { source = 'manual' } = {}) => {
         const rs = await runSP(fromDate, toDate, c);
         rsByCutoff.set(c, indexRows(rs, colIdx));
         spCalls += 1; spRows += rs.length;
-        console.log(`[kitty-sync] ${yyyyMM}  extra cutoff=${c}  ${rs.length} rows`);
+        console.log(`[kitty-sync] ${label}  extra cutoff=${c}  ${rs.length} rows`);
     }
 
     // 3) stitch per (store, rso): NEW from default run, PRE from each scheme's cutoff run.
@@ -187,11 +188,27 @@ const _syncMonthImpl = async (yyyyMM, { source = 'manual' } = {}) => {
             raw_row: baseRow,
         });
     }
+    return { serviceRows, schemeNames, spCalls, spRows, cutoffs, empty: false };
+};
 
-    console.log(`[kitty-sync] ${yyyyMM}  ${serviceRows.length} rsos, ${schemeNames.length} schemes, ${spCalls} SP call(s) in ${Date.now() - t0}ms`);
-    const result = await replaceMonth(yyyyMM, serviceRows, { source, spCalls, spRows });
+/** Sync one month: resolve cutoffs → run SP per distinct cutoff → stitch → replace. */
+const _syncMonthImpl = async (yyyyMM, { source = 'manual' } = {}) => {
+    await ensureSchema();
+    const { fromDate, toDate } = monthBounds(yyyyMM);
+    const t0 = Date.now();
+
+    const st = await stitchWindow(yyyyMM, fromDate, toDate);
+    if (st.empty) {
+        // Empty SP response (usually transient) — do NOT wipe the month's existing
+        // data. Skip the replace entirely (no DELETE, no misleading 0-row log).
+        console.warn(`[kitty-sync] ${yyyyMM}  SP returned 0 rows — skipping replace (existing data kept).`);
+        return { yyyyMM, skipped: true, reason: 'sp-empty', inserted: 0, deleted: 0, schemes: [], cutoffs: st.cutoffs };
+    }
+
+    console.log(`[kitty-sync] ${yyyyMM}  ${st.serviceRows.length} rsos, ${st.schemeNames.length} schemes, ${st.spCalls} SP call(s) in ${Date.now() - t0}ms`);
+    const result = await replaceMonth(yyyyMM, st.serviceRows, { source, spCalls: st.spCalls, spRows: st.spRows });
     console.log(`[kitty-sync] ${yyyyMM}  deleted=${result.deleted} inserted=${result.inserted}`);
-    return { ...result, schemes: schemeNames, cutoffs: { default: defaultCutoff, perScheme: cfg.perScheme } };
+    return { ...result, schemes: st.schemeNames, cutoffs: st.cutoffs };
 };
 
 /** Public entry — guards against two concurrent syncs for the same month
@@ -210,14 +227,124 @@ export const syncMonth = async (yyyyMM, opts = {}) => {
 export const syncCurrentMonth = async ({ source = 'midnight-cron' } = {}) =>
     syncMonth(currentYyyyMM(), { source });
 
+/* ═══ RSO PERIODS (kitty.period_performance) ═══════════════════════════
+   targets.incentive_settings.kitty_periods_count (K) splits a month into K
+   consecutive day-windows and the SAME SP is run per window. K ≤ 1 → the
+   feature is off for that month (table stays empty; incentive engine takes
+   the legacy monthly path). Twin of the pure splitter in targets.service.js
+   (kittyPeriodWindows) — the two MUST stay identical. */
+
+/** K consecutive day-windows: floor(days/K) each, remainder days +1 on the
+ *  LAST windows (July K=3 → 1-10, 11-20, 21-31). */
+export const computePeriodWindows = (yyyyMM, K) => {
+    const [y, m] = yyyyMM.split('-').map(Number);
+    const total = new Date(y, m, 0).getDate();
+    const k = Math.max(1, Math.min(Math.trunc(Number(K) || 1), total));
+    const base = Math.floor(total / k);
+    const rem = total - base * k;
+    const windows = [];
+    let day = 1;
+    for (let i = 1; i <= k; i++) {
+        const len = base + (i > k - rem ? 1 : 0);
+        const from = day, to = Math.min(total, day + len - 1);
+        windows.push({ no: i, from, to, days: to - from + 1,
+            start: `${yyyyMM}-${String(from).padStart(2, '0')}`, end: `${yyyyMM}-${String(to).padStart(2, '0')}` });
+        day = to + 1;
+    }
+    return windows;
+};
+
+/** K for a month from targets.incentive_settings (via the month's scheme).
+ *  Missing scheme / settings row / tables / column → 1 (feature off). */
+const kittyPeriodsCountFor = async (yyyyMM) => {
+    try {
+        const { rows } = await pgPool.query(
+            `SELECT s.kitty_periods_count AS k
+               FROM targets.incentive_settings s
+               JOIN targets.schemes sc ON sc.id = s.scheme_id
+              WHERE sc.period_month = $1::date`, [`${yyyyMM}-01`]);
+        const k = Number(rows[0]?.k);
+        return Number.isFinite(k) && k >= 1 ? Math.trunc(k) : 1;
+    } catch (e) {
+        // 42P01 = targets tables absent · 42703 = column not added yet → off
+        if (e.code !== '42P01' && e.code !== '42703') console.warn(`[kitty-periods] ${yyyyMM} K lookup: ${e.message}`);
+        return 1;
+    }
+};
+
+const _periodSyncing = new Set();   // guard: one period-sync per month at a time
+
+/** Sync period windows for a month (K ≥ 2 months only; K ≤ 1 prunes + skips).
+ *  onlyPeriodNos = restrict to those windows (intraday); null = all windows. */
+export const syncPeriods = async (yyyyMM, { source = 'manual', onlyPeriodNos = null } = {}) => {
+    if (_periodSyncing.has(yyyyMM)) {
+        console.warn(`[kitty-periods] ${yyyyMM} already syncing — skipping concurrent run.`);
+        return { yyyyMM, skipped: true, reason: 'in-progress' };
+    }
+    _periodSyncing.add(yyyyMM);
+    try {
+        await ensureSchema();
+        const K = await kittyPeriodsCountFor(yyyyMM);
+        if (K <= 1) { await prunePeriodsAbove(yyyyMM, 0); return { yyyyMM, K, skipped: true, reason: 'k<=1' }; }
+
+        const windows = computePeriodWindows(yyyyMM, K);
+        await prunePeriodsAbove(yyyyMM, K);
+        const wanted = onlyPeriodNos ? windows.filter((w) => onlyPeriodNos.includes(w.no)) : windows;
+        const [y, m] = yyyyMM.split('-').map(Number);
+        const results = [];
+        for (const w of wanted) {
+            const st = await stitchWindow(yyyyMM, formatDmy(y, m, w.from), formatDmy(y, m, w.to), `${yyyyMM} P${w.no}`);
+            if (st.empty) {   // transient empty SP response — keep the window's existing rows
+                console.warn(`[kitty-periods] ${yyyyMM} P${w.no}  SP returned 0 rows — skipping replace.`);
+                results.push({ no: w.no, skipped: true, reason: 'sp-empty' });
+                continue;
+            }
+            const r = await replacePeriod(yyyyMM, w, st.serviceRows, { source, spCalls: st.spCalls, spRows: st.spRows });
+            console.log(`[kitty-periods] ${yyyyMM} P${w.no}  deleted=${r.deleted} inserted=${r.inserted}`);
+            results.push({ no: w.no, deleted: r.deleted, inserted: r.inserted });
+        }
+        return { yyyyMM, K, synced: results };
+    } finally { _periodSyncing.delete(yyyyMM); }
+};
+
+/** Intraday period freshness: the window the IST day falls in (previous
+ *  month during grace → its LAST window), PLUS any window that is missing,
+ *  empty, or whose stored dates mismatch the computed split (K changed
+ *  mid-month / failed earlier sync) — self-healing within one tick. */
+export const syncPeriodsIntraday = async (yyyyMM, { source = 'intraday-cron' } = {}) => {
+    const K = await kittyPeriodsCountFor(yyyyMM);
+    if (K <= 1) return { yyyyMM, K, skipped: true, reason: 'k<=1' };
+    const windows = computePeriodWindows(yyyyMM, K);
+    const need = new Set();
+    if (yyyyMM === currentYyyyMM()) {
+        const today = istDay();
+        const cur = windows.find((w) => today >= w.from && today <= w.to);
+        if (cur) need.add(cur.no);
+    } else {
+        need.add(windows[windows.length - 1].no);   // grace re-sync → tail window catches late entries
+    }
+    const stored = new Map((await getStoredPeriodWindows(yyyyMM)).map((r) => [Number(r.period_no), r]));
+    for (const w of windows) {
+        const s = stored.get(w.no);
+        if (!s || !Number(s.row_count) || s.period_start !== w.start || s.period_end !== w.end) need.add(w.no);
+    }
+    return syncPeriods(yyyyMM, { source, onlyPeriodNos: [...need].sort((a, b) => a - b) });
+};
+
 /** Sync the "active" months: current always; previous during the first
- *  GRACE_DAYS of a new month. */
+ *  GRACE_DAYS of a new month. Periods ride along after each month sync —
+ *  midnight = all windows, intraday = current + self-heal; a period failure
+ *  never blocks the month sync (warn + next tick heals). */
 export const syncActive = async ({ source = 'midnight-cron' } = {}) => {
     const months = istDay() <= GRACE_DAYS ? [prevYyyyMM(), currentYyyyMM()] : [currentYyyyMM()];
     let inserted = 0, deleted = 0;
     for (const mm of months) {
         const r = await syncMonth(mm, { source });
         inserted += Number(r.inserted || 0); deleted += Number(r.deleted || 0);
+        try {
+            if (source.includes('intraday')) await syncPeriodsIntraday(mm, { source });
+            else await syncPeriods(mm, { source });
+        } catch (e) { console.warn(`[kitty-periods] ${mm} sync failed: ${e.message}`); }
     }
     return { months, inserted, deleted };
 };

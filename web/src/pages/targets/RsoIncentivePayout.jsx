@@ -43,7 +43,15 @@ const HEAD_DEFS_STAFF = [
     { key: 'kitty',   label: 'Kitty',          tone: '#f59e0b' },
 ];
 
-/* One head's payout line inside the expanded panel. */
+/* "2026-07-01".."2026-07-10" → "1–10 Jul" (period window label). */
+const fmtWin = (from, to) => {
+    const d1 = Number(String(from).slice(8, 10)), d2 = Number(String(to).slice(8, 10));
+    const mon = new Date(`${String(to).slice(0, 7)}-01T00:00:00`).toLocaleString('en-IN', { month: 'short' });
+    return `${d1}–${d2} ${mon}`;
+};
+
+/* One head's payout line inside the expanded panel. Kitty in period mode
+   (kitty_periods_count ≥ 2) additionally lists each window's own line. */
 const HeadLine = ({ label, h }) => {
     if (!h) return null;
     const bits = [];
@@ -55,7 +63,7 @@ const HeadLine = ({ label, h }) => {
     return (
         <div className="tva-mini">
             <div className="tva-mini__top">
-                <span className="tva-mini__label">{label}{h.slab_down ? <span className="tva-tag">−{h.slab_down} slab</span> : null}</span>
+                <span className="tva-mini__label">{label}{h.slab_down ? <span className="tva-tag">−{h.slab_down} slab</span> : null}{h.slab_up ? <span className="tva-tag">+{h.slab_up} slab</span> : null}</span>
                 <span className="tva-pill tva-pill--good">{rs(h.total)}</span>
             </div>
             <div className="tva-mini__sub">
@@ -65,6 +73,22 @@ const HeadLine = ({ label, h }) => {
                 {bits.join(' · ')}
                 {h.gates?.length ? ` · gate: ${h.gates.join(', ')}` : ''}
             </div>
+            {h.periods?.length > 0 && (
+                <div className="tva-mini__periods">
+                    {h.periods.map((p) => (
+                        <div className="tva-mini__prow" key={p.no}>
+                            <span className="tva-mini__pwin">P{p.no} · {fmtWin(p.from, p.to)}</span>
+                            <span className="tva-mini__pmid">
+                                tgt {compactRs(p.target)} · net {compactRs(p.net_value)} · ach {p.achievement_pct}%
+                                {p.slab_rate != null ? ` @${p.slab_rate}%` : ''}{p.negative_cut ? ` · −cut ${rs(p.negative_cut)}` : ''}
+                            </span>
+                            <span className="tva-pill">{rs(p.total)}</span>
+                        </div>
+                    ))}
+                </div>
+            )}
+            {h.periods_stale && <div className="tva-mini__note">Period data sync ho raha hai — abhi monthly basis par dikh raha hai (agle sync me apne-aap period-wise ho jayega).</div>}
+            {h.reconcile && <div className="tva-mini__note tva-mini__note--warn">⚠ Periods net {compactRs(h.reconcile.periods_net)} ≠ month net {compactRs(h.reconcile.month_net)} — sync catch-up pending, verify karein.</div>}
         </div>
     );
 };
@@ -242,6 +266,9 @@ export default function RsoIncentivePayout() {
         try {
             const r = await targetsApi.finalizeIncentive(month, tab);
             toast.success(`Finalized — ${r.count} ${tabDef.unit}${r.count === 1 ? '' : 's'} · ${rs(r.grandTotal)}`);
+            if (r.grandTotalChanged && r.previousGrandTotal != null) {
+                toast(`Dhyan dein: pichhle finalize se total badla — ${rs(r.previousGrandTotal)} → ${rs(r.grandTotal)}`, { icon: '⚠️', duration: 7000 });
+            }
             setLive(false); load();
         } catch (e) { toast.error(getApiErrorMessage(e)); }
         finally { setFinalizing(false); }

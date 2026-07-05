@@ -155,8 +155,37 @@ Floor/store multipliers **differ per head** — so they live in config, never ha
 **Kitty incentive (% of collection):** below→3% · 100%→5% · 150%→8% · 350%→9% · 500%→10%
 - if kitty achievement < 80% of store kitty target → **one slab down**
 - if 75% collection target not achieved → **one slab down**
+- gates carry a **direction** (owner 2026-07-05): `down` = metric **below** threshold →
+  slabs down (the rules above); `up` = metric **at/above** threshold → slabs **UP**
+  (e.g. Collection ≥ 100% → +1 slab; capped at the top slab; strongest single rule
+  per side, net shift = earned slab − down + up). No up-rows are seeded — the owner
+  adds them per month in Set RSO Incentive → Gates. In periods mode (K ≥ 2) the
+  shift applies to **every window together** (3 hain to 3'no me, 2 hain to dono me).
 - after premature → incentive on net value at current slab
 - base = net value after refund, all saving schemes, from 6th instalment
+
+**Kitty — dynamic periods (owner 2026-07-05, live from Jul 2026):**
+`targets.incentive_settings.kitty_periods_count` (K, per month — set via Set
+RSO Incentive **or** the RSO-targets Excel template's "Kitty Periods
+(1=month)" column, first filled cell wins; default **1** = the monthly
+behaviour above, exactly). For K ≥ 2:
+- the month splits into K consecutive day-windows — `floor(days/K)` days each,
+  remainder days +1 on the LAST windows (July K=3 → 1–10, 11–20, 21–31);
+- each window's target = **monthly kitty target ÷ K** (equal ₹ split; last
+  window absorbs paise rounding so Σ = monthly). The monthly target itself is
+  still whatever Set RSO Targets resolves (salary × multiple) — dashboards
+  and Set Targets are untouched by K;
+- each window picks its OWN slab from the SAME ladder on its own **GROSS**
+  ach%; payout = window **NET** × rate; a negative window pays 0 and takes
+  the negative-cut% deduction (per window);
+- the month-level gates above (collection <75% only when the RSO has a
+  collection target; showroom kitty <80%) are evaluated **once** and demote
+  **every** window's slab together;
+- data = `kitty.period_performance` (same SP per window; synced by the kitty
+  cron — intraday keeps the current window fresh, midnight resyncs all; if
+  stored windows don't match the configured K yet, the engine falls back to
+  the monthly path with a `periods_stale` flag until the sync catches up);
+- **RSO only** — SM/FM/Other staff kitty stays monthly.
 
 **Diamond (% of diamond sale value):** < target→0.25% · 50%→0.50% · 100%→1%
 - **+0.50%** extra if tag < 40000

@@ -191,7 +191,7 @@ const buildValues = (n) => {
 
 /** Finalize a service row: parse identity + resolve branch + compute net.
  *  Returns null for summary / unusable rows. */
-const finalizeRow = (r, monthStart) => {
+export const finalizeRow = (r, monthStart) => {
     const store_code   = r.store_code == null ? null : String(r.store_code).trim();
     const rso_name_raw = r.rso_name_raw == null ? null : String(r.rso_name_raw).trim();
     if (!store_code || !rso_name_raw) return null;
@@ -296,6 +296,97 @@ export const replaceMonth = async (yyyyMM, serviceRows = [], { source = 'manual'
     } finally {
         client.release();
     }
+};
+
+/* ─── RSO-period rows (kitty.period_performance, K ≥ 2 months only) ───
+   Same stitched-row shape as the month table + period_no/start/end. Kept as
+   a parallel writer (NOT folded into replaceMonth) so the month path stays
+   byte-identical. */
+const PERIOD_COLS = ['period_month','period_no','period_start','period_end','store_code','code','rso_name_raw',
+    'rso_name','emp_code','rso_key','_branch_id','new_acc_total','new_value_total','pre_acc_total','pre_value_total',
+    'net_acc_total','net_value_total','schemes','raw_row'];
+const buildPeriodValues = (n) => {
+    const groups = [];
+    let p = 1;
+    for (let i = 0; i < n; i++) {
+        const cells = [];
+        for (let c = 0; c < PERIOD_COLS.length; c++) cells.push('$' + (p++));
+        groups.push('(' + cells.join(',') + ')');
+    }
+    return groups.join(',');
+};
+
+/** Replace ONE period's rows: DELETE that (month, period_no) → INSERT fresh.
+ *  Mirrors replaceMonth (sync_log, batching, de-dup) scoped to a period. */
+export const replacePeriod = async (yyyyMM, { no, start, end }, serviceRows = [], { source = 'manual', spCalls = 1, spRows = 0 } = {}) => {
+    await ensureSchema();
+    await loadHelpers();
+    const monthStart = `${yyyyMM}-01`;
+
+    const startRes = await pool.query(
+        `INSERT INTO kitty.sync_log (month_key, sync_kind, source, sp_calls, sp_rows, status)
+         VALUES ($1, 'period', $2, $3, $4, 'running') RETURNING id`,
+        [`${yyyyMM}#P${no}`, source, spCalls, spRows]);
+    const logId = startRes.rows[0].id;
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const delRes = await client.query(
+            `DELETE FROM kitty.period_performance WHERE period_month = $1 AND period_no = $2`, [monthStart, no]);
+
+        const seen = new Set();
+        const normalised = [];
+        for (const r of serviceRows) {
+            const base = finalizeRow(r, monthStart);
+            if (!base) continue;
+            const k = `${base.store_code}|${base.rso_name_raw}`;
+            if (seen.has(k)) continue;
+            seen.add(k);
+            normalised.push({ ...base, period_no: no, period_start: start, period_end: end });
+        }
+
+        let inserted = 0;
+        for (let i = 0; i < normalised.length; i += BATCH) {
+            const batch = normalised.slice(i, i + BATCH);
+            const params = [];
+            for (const r of batch) for (const c of PERIOD_COLS) {
+                if (c === 'schemes' || c === 'raw_row') params.push(JSON.stringify(r[c] ?? {}));
+                else params.push(r[c] ?? null);
+            }
+            const res = await client.query(
+                `INSERT INTO kitty.period_performance (${PERIOD_COLS.join(',')}) VALUES ${buildPeriodValues(batch.length)}
+                 ON CONFLICT (period_month, period_no, store_code, rso_name_raw) DO NOTHING`, params);
+            inserted += res.rowCount;
+        }
+        await client.query('COMMIT');
+        await pool.query(`UPDATE kitty.sync_log SET finished_at=NOW(), inserted=$2, deleted=$3, status='success' WHERE id=$1`,
+            [logId, inserted, delRes.rowCount]);
+        return { yyyyMM, periodNo: no, deleted: delRes.rowCount, inserted, success: true };
+    } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        await pool.query(`UPDATE kitty.sync_log SET finished_at=NOW(), status='failed', error=$2 WHERE id=$1`, [logId, err.message]);
+        throw err;
+    } finally {
+        client.release();
+    }
+};
+
+/** Drop stale periods beyond K (K shrank, or the month went back to K=1). */
+export const prunePeriodsAbove = async (yyyyMM, keepMaxPeriodNo) => {
+    await ensureSchema();
+    await pool.query(`DELETE FROM kitty.period_performance WHERE period_month = $1 AND period_no > $2`,
+        [`${yyyyMM}-01`, keepMaxPeriodNo]);
+};
+
+/** Stored (window, row_count) per period_no — freshness/mismatch detection. */
+export const getStoredPeriodWindows = async (yyyyMM) => {
+    await ensureSchema();
+    const { rows } = await pool.query(
+        `SELECT period_no, MIN(period_start)::text AS period_start, MIN(period_end)::text AS period_end, COUNT(*)::int AS row_count
+           FROM kitty.period_performance WHERE period_month = $1 GROUP BY period_no ORDER BY period_no`,
+        [`${yyyyMM}-01`]);
+    return rows;
 };
 
 export const listSyncLog = async (limit = 50) => {
