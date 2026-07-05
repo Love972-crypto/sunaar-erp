@@ -390,7 +390,7 @@ export default function GoogleReviews() {
                                 </div>
                             </div>
                         </div>
-                        <p className="gr-uhint">Kisi pe click karo → neeche list usi pe filter ho jayegi (sirf unassigned); ✎ se assign karo. Assign hote hi yahan se hat jayega.</p>
+                        <p className="gr-uhint">Click a person to filter the list below to them (unassigned only); use ✎ to assign. Once assigned, the review leaves this list.</p>
                     </Section>
                 )}
 

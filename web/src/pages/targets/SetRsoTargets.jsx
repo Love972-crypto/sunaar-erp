@@ -132,7 +132,7 @@ export default function SetRsoTargets() {
     const addToTargets = async (u) => {
         try {
             await targetsApi.saveRso(month, [{ emp_code: u.rso_key.replace(/^E:/, ''), rso_name: u.name, salary: '', heads: [] }]);
-            toast.success(`${u.name} added — ab iske targets set karo neeche`);
+            toast.success(`${u.name} added — set their targets below`);
             invalidate();
         } catch (e) { toast.error(getApiErrorMessage(e)); }
     };
@@ -210,7 +210,7 @@ export default function SetRsoTargets() {
                     value={month} onChange={(e) => { setPage(1); setParams({ month: e.target.value }); }} aria-label="Select month" />
                 {scheme && <span className={`tva-status tva-status--${scheme.status}`}>{scheme.status === 'locked' ? 'Locked' : 'Draft'} · {prettyMonth(month)}</span>}
                 {isAdmin && kPeriods > 1 && (
-                    <Link to={`/targets/incentive?month=${month}`} title={`Kitty target mahine ke ${kPeriods} hisso me batega (monthly ÷ ${kPeriods}) — Set RSO Incentive se badlo, ya template me "Kitty Periods" column se.`}>
+                    <Link to={`/targets/incentive?month=${month}`} title={`Kitty target splits into ${kPeriods} windows this month (monthly ÷ ${kPeriods}). Change it in Set RSO Incentive, or via the "Kitty Periods" column in the Excel template.`}>
                         <span className="tva-status tva-status--draft">Kitty ÷ {kPeriods}</span>
                     </Link>
                 )}
@@ -236,7 +236,7 @@ export default function SetRsoTargets() {
                                 <tbody>{missing.map((m, i) => <tr key={i}><td>{m.rsoname}</td><td>{compactRs(m.value)}</td></tr>)}</tbody>
                             </table>
                             <p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>
-                                Inko sahi karwao — sales/POS mein RSO ka naam emp code ke saath ho (jaise VIPIN-310), tabhi track hoga.
+                                Fix these at the source — the RSO name in sales/POS must carry the emp code (e.g. VIPIN-310) to be tracked.
                             </p>
                         </div>
                     )}
@@ -274,8 +274,8 @@ export default function SetRsoTargets() {
                                 </table>
                             )}
                             <p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>
-                                Inke targets set karo (Excel se ya user banake). Emp code se match ho jayega.
-                                {canEdit && ' Jo RSO track nahi karne, unhe “Mark inactive” karo — phir yaha nahi dikhenge.'}
+                                Set their targets (via Excel or by creating the user) — they match by emp code.
+                                {canEdit && ' To stop tracking an RSO, use “Mark inactive” — they disappear from this list.'}
                             </p>
                             {untargeted.inactive.length > 0 && (
                                 <div style={{ marginTop: 'var(--space-3)' }}>
@@ -417,8 +417,8 @@ export default function SetRsoTargets() {
                             </label>
                         </div>
                         <p className="tva-card__hint" style={{ marginTop: 'var(--space-3)' }}>
-                            Row pe tap karke target set karo. Branch user record se aati hai; calculation emp code se chalti hai.
-                            Page change se pehle <strong>Save this page</strong> daba dena.
+                            Tap a row to set its targets. Branch comes from the user record; calculations run on the emp code.
+                            Press <strong>Save this page</strong> before moving to another page.
                         </p>
                     </>
                 )}

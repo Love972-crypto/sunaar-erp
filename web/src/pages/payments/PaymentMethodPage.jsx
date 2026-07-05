@@ -1178,13 +1178,12 @@ const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) 
             <div className="pmx-note">
                 <span className="pmx-note__icon" aria-hidden>i</span>
                 <p style={{ margin: 0 }}>
-                    <strong>{label} dikhata kya hai —</strong> yeh page un sale-invoices ko count
-                    karta hai jin pe {label} use hua tha (vouchers <strong>applied</strong> to
-                    invoices). Legacy ERP ka Revenue Report alag event measure karta hai — woh tab
-                    record hota hai jab showroom ne customer se old gold liya aur voucher{' '}
-                    <strong>issue</strong> kiya tha. Issued ≠ applied (timing different hota hai),
-                    so dono numbers same nahi aayenge. CSV download karke bill-by-bill
-                    cross-verify kar sakte hain.
+                    <strong>What {label} shows —</strong> this page counts sale invoices where
+                    {' '}{label} was <strong>applied</strong> (vouchers applied to invoices). The
+                    legacy ERP Revenue Report measures a different event — it records when the
+                    showroom took old gold from the customer and <strong>issued</strong> the
+                    voucher. Issued ≠ applied (the timing differs), so the two numbers will not
+                    match. Download the CSV to cross-verify bill by bill.
                 </p>
             </div>
 

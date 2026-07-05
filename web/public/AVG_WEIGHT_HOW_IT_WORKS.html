@@ -183,16 +183,16 @@
 <body>
 <div class="page">
 
-<h1>Avg Weight kaise nikalti hai?</h1>
-<p class="lead">Practical walkthrough — actual BABY BANGLE data ke saath. Jo "<strong>X.X g</strong>" har norm input ke neeche dikh raha hai, woh kahaan se aaya — pura math.</p>
+<h1>How is Avg Weight calculated?</h1>
+<p class="lead">A practical walkthrough with actual BABY BANGLE data — where the "<strong>X.X g</strong>" shown under each norm input comes from, with the full math.</p>
 
-<h2>1. Final Formula</h2>
+<h2>1. Final formula</h2>
 <div class="formula">
     <span class="var">Norm Weight</span> = <span class="var">Norm Pcs</span> × <span class="var">Avg Weight</span>
 </div>
-<p>Yaani har cell me "39.33 g" dikh raha hai woh = aapne norm me jo pcs dali × us slab × branch ka avg weight per piece.</p>
+<p>So the "39.33 g" you see in a cell = the pcs you entered in the norm × that slab + branch's average weight per piece.</p>
 
-<h2>2. Cell ka anatomy — har row kya hai?</h2>
+<h2>2. Anatomy of a cell — what is each row?</h2>
 <div class="cell-mock">
     <div class="row norm">10</div>
     <div class="row nw">39.33 g</div>
@@ -204,53 +204,53 @@
     </div>
 </div>
 <table style="display: inline-table; width: auto; vertical-align: top; margin-left: 18px;">
-    <tr><th>Row</th><th>Kya hai</th></tr>
-    <tr><td><strong>10</strong></td><td>Norm pcs (aap set karte ho)</td></tr>
+    <tr><th>Row</th><th>What it is</th></tr>
+    <tr><td><strong>10</strong></td><td>Norm pcs (you set this)</td></tr>
     <tr><td><strong>39.33 g</strong></td><td><strong>Norm Weight</strong> — computed (NEW)</td></tr>
-    <tr><td><strong>17</strong></td><td>Actual stock pcs aaj</td></tr>
+    <tr><td><strong>17</strong></td><td>Actual stock pcs today</td></tr>
     <tr><td><strong>+7</strong></td><td>Actual − Norm</td></tr>
-    <tr><td><strong>5 pcs 18.09g</strong></td><td>FY 25-26 sales (÷ divisor agar set)</td></tr>
+    <tr><td><strong>5 pcs 18.09g</strong></td><td>FY 25-26 sales (÷ divisor if set)</td></tr>
 </table>
 
-<h2>3. ⚠ Important: TURN se avg kyun nahi nikalte?</h2>
-<p>Common question: "Cell me TURN FY 25-26 5 pcs 18.09g dikh raha hai. Toh avg = 18.09 ÷ 5 = 3.62g hona chahiye na?"</p>
-<p><strong>Nahi.</strong> Ye galat aata hai <em>ceiling rounding</em> ki wajah se. Dekho:</p>
+<h2>3. ⚠ Important: why NOT derive avg from TURN?</h2>
+<p>Common question: "The cell shows TURN FY 25-26 as 5 pcs 18.09g. So shouldn't avg = 18.09 ÷ 5 = 3.62g?"</p>
+<p><strong>No.</strong> That comes out wrong because of <em>ceiling rounding</em>. See:</p>
 
 <table>
 <tr><th>Source</th><th>Pcs</th><th>NW (g)</th><th>Calc</th><th>Avg</th></tr>
 <tr><td>Raw FY sales (database)</td><td class="num">23</td><td class="num">90.46</td><td class="num">90.46 ÷ 23</td><td class="num"><strong>3.93g</strong> ✓</td></tr>
-<tr style="background: #fbe8e6;"><td>TURN display (visible cell)</td><td class="num">5 (ceil 23/5)</td><td class="num">18.09 (90.46/5)</td><td class="num">18.09 ÷ 5</td><td class="num"><strong>3.62g</strong> ✗ galat</td></tr>
+<tr style="background: #fbe8e6;"><td>TURN display (visible cell)</td><td class="num">5 (ceil 23/5)</td><td class="num">18.09 (90.46/5)</td><td class="num">18.09 ÷ 5</td><td class="num"><strong>3.62g</strong> ✗ wrong</td></tr>
 <tr style="background: #d4f0d8;"><td>TURN without ceil</td><td class="num">4.6 (23/5)</td><td class="num">18.09</td><td class="num">18.09 ÷ 4.6</td><td class="num"><strong>3.93g</strong> ✓ same as raw</td></tr>
 </table>
 
 <div class="step">
-    <strong>Conclusion:</strong> Per-piece avg <strong>intrinsic</strong> hota hai — ek piece ka weight TURN se nahi badalta. TURN sirf totals ko divide karta hai, per-piece avg nahi.
-    Ceiling karne se 5 pcs display hota hai (jabki real 4.6), is liye 18.09÷5 galat answer deta hai. Backend isliye <strong>raw values</strong> use karta hai: <code>90.46 ÷ 23 = 3.93g</code>.
+    <strong>Conclusion:</strong> The per-piece avg is <strong>intrinsic</strong> — a piece's weight does not change with TURN. TURN only divides totals, not the per-piece avg.
+    Ceiling makes the display show 5 pcs (when the real figure is 4.6), which is why 18.09÷5 gives the wrong answer. That's why the backend uses <strong>raw values</strong>: <code>90.46 ÷ 23 = 3.93g</code>.
 </div>
 
-<p>Aap khud verify kar sakte ho: TURN <strong>without ceil</strong> calculation karo (jaise `18.09 ÷ 4.6`) — answer raw avg ke barabar aayega (3.93g).</p>
+<p>You can verify this yourself: compute TURN <strong>without ceil</strong> (e.g. `18.09 ÷ 4.6`) — the answer equals the raw avg (3.93g).</p>
 
-<h2>4. Avg Weight ka NAYA formula (boundary-based)</h2>
+<h2>4. The NEW Avg Weight formula (boundary-based)</h2>
 <p>
-    Pehle 4-tier hybrid logic thi jo sales/stock data dekhke avg nikalti thi.
-    Ab ek <strong>simpler, deterministic</strong> formula hai — slab ki min aur max boundaries se hi avg banta hai.
-    Data ka koi role nahi. Har slab ka avg <strong>fixed</strong> hai — saare branches ke liye same.
+    Earlier there was a 4-tier hybrid logic that derived the avg from sales/stock data.
+    Now there is a <strong>simpler, deterministic</strong> formula — the avg comes purely from the slab's min and max boundaries.
+    Data plays no role. Every slab's avg is <strong>fixed</strong> — the same across all branches.
 </p>
 
 <div class="tier-card t1">
-    <div class="tier-title">Rule 1 — Top slab (sabse bada max_weight)</div>
+    <div class="tier-title">Rule 1 — Top slab (largest max_weight)</div>
     <div class="formula" style="margin: 6px 0;">
         avg = <strong>min_weight × 1.20</strong> &nbsp;&nbsp; (min + 20% of min)
     </div>
-    Top slab ka max usually 1000g/5ct jaisa sentinel hota hai. Real items min ke aas-paas ya thoda upar hote hain — isliye min me 20% add karke realistic centre liya.
+    The top slab's max is usually a sentinel like 1000g/5ct. Real items sit at or slightly above the min — so we add 20% to the min for a realistic centre.
 </div>
 
 <div class="tier-card t2">
-    <div class="tier-title">Rule 2 — Baki sab slabs</div>
+    <div class="tier-title">Rule 2 — All other slabs</div>
     <div class="formula" style="margin: 6px 0;">
         avg = <strong>max_weight × 0.80</strong> &nbsp;&nbsp; (max − 20% of max)
     </div>
-    Normal range slabs ke liye max ke just niche centre lete hain — kyunki most pieces slab ke top half me distribute hote hain.
+    For normal-range slabs we take a centre just below the max — because most pieces sit in the top half of the slab.
 </div>
 
 <h2>5. Worked example — Gold Plain slabs</h2>
@@ -288,37 +288,37 @@
 </tr>
 </table>
 
-<h2>6. Norm Weight calculate karna</h2>
-<p>Avg nikalne ke baad, Norm Weight ka formula same hai:</p>
+<h2>6. Calculating Norm Weight</h2>
+<p>Once the avg is known, the Norm Weight formula stays the same:</p>
 <div class="formula">
     <strong>Norm Weight = Norm Pcs × Avg Weight</strong>
 </div>
 
 <div class="step">
-    <span class="step-num">1</span><strong>Slab 0-5g:</strong> avg = 4g. Agar aap Norm Pcs = 10 set karte ho:
+    <span class="step-num">1</span><strong>Slab 0-5g:</strong> avg = 4g. If you set Norm Pcs = 10:
     <div class="calc">Norm Weight = 10 × 4 = <strong>40 g</strong></div>
 </div>
 <div class="step">
-    <span class="step-num">2</span><strong>Slab 5-10g:</strong> avg = 8g. Norm Pcs = 5 set karne pe:
+    <span class="step-num">2</span><strong>Slab 5-10g:</strong> avg = 8g. Setting Norm Pcs = 5:
     <div class="calc">Norm Weight = 5 × 8 = <strong>40 g</strong></div>
 </div>
 <div class="step">
-    <span class="step-num">3</span><strong>Slab 20-1000g (top):</strong> avg = 24g. Norm Pcs = 2 set karne pe:
+    <span class="step-num">3</span><strong>Slab 20-1000g (top):</strong> avg = 24g. Setting Norm Pcs = 2:
     <div class="calc">Norm Weight = 2 × 24 = <strong>48 g</strong></div>
 </div>
 
-<h2>7. Top slab — special case kyun?</h2>
+<h2>7. Why is the top slab a special case?</h2>
 <p>
-    Agar top slab me bhi <code>max × 0.80</code> use karte, to 20-1000g slab me:
+    If we used <code>max × 0.80</code> for the top slab too, the 20-1000g slab would give:
     <code>1000 × 0.80 = 800g</code> per piece — completely unrealistic.
 </p>
 <p>
-    Top slab ka <code>max</code> ek sentinel hota hai ("upper bound, koi max nahi"). Iski jagah <code>min</code> ko anchor banaya:
-    <code>20 × 1.20 = 24g</code> — yeh realistic centre hai jo "heavier than slab below" represent karta hai.
+    The top slab's <code>max</code> is a sentinel ("upper bound, no real max"). So the <code>min</code> is used as the anchor instead:
+    <code>20 × 1.20 = 24g</code> — a realistic centre that represents "heavier than the slab below".
 </p>
 
 <h2>8. Diamond category — same formula, different unit</h2>
-<p>Diamond ke liye unit carat hota hai (gram nahi). Formula bilkul same:</p>
+<p>For diamond the unit is carat (not gram). The formula is exactly the same:</p>
 <table>
 <tr><th>Slab (carat)</th><th>Rule</th><th>Avg Weight (carat)</th></tr>
 <tr><td>0 – 0.5 ct</td><td>max − 20%</td><td><strong>0.40 ct</strong></td></tr>
@@ -326,42 +326,42 @@
 <tr><td>1 – 5 ct (top)</td><td>min + 20%</td><td><strong>1.20 ct</strong></td></tr>
 </table>
 
-<h2>9. Dashboard pe kahan dikhega</h2>
+<h2>9. Where it appears on the dashboard</h2>
 <p>
-    Product Norms page pe Weight Slab column ke neeche ek chip dikhega:
+    On the Product Norms page, a chip appears under the Weight Slab column:
 </p>
 <div class="formula" style="font-size: 13pt; text-align: center;">
     0 - 5 g<br>
     <span style="font-size: 9pt; color: #5a5a5a; font-style: italic;">avg 4.00 g</span>
 </div>
 <p>
-    Yeh same avg har cell ke "Norm Weight" calculation me use hota hai. Tooltip me poora breakdown bhi milega.
+    This same avg is used in every cell's "Norm Weight" calculation. The tooltip shows the full breakdown too.
 </p>
 
 <h2>10. Tooltip help</h2>
-<p>Cell me Norm Weight value pe hover karo:</p>
+<p>Hover over the Norm Weight value in a cell:</p>
 <div class="formula">
 Norm weight = 10 pcs × 4.00g avg<br>
 Avg source: max-minus-20
 </div>
-<p>Slab column ke avg chip pe hover karne se exact formula dikhega:</p>
+<p>Hover over the avg chip in the Slab column to see the exact formula:</p>
 <div class="formula">
 Avg weight = 5 × 0.80 (max − 20%) = 4.00g
 </div>
 
-<h2>11. Old 4-tier system ka kya hua?</h2>
+<h2>11. What happened to the old 4-tier system?</h2>
 <p>
-    Pehle backend sales aur stock data dekh-ke 4 levels tak fallback karta tha:
+    Earlier the backend looked at sales and stock data and fell back through 4 levels:
     Tier 1 (sales avg), Tier 2 (stock avg), Tier 3 (thin data), Tier 4 (geometry).
-    Yeh adaptive tha lekin <strong>3 problems</strong> the:
+    It was adaptive, but it had <strong>3 problems</strong>:
 </p>
 <ol style="line-height: 1.7;">
-    <li>Same product ka avg branch-by-branch alag aata tha (data noise se).</li>
-    <li>"Confidence" colors (blue/gray/amber) hard to interpret the.</li>
-    <li>Slab definition fix karne ke baad bhi avg badalti rehti thi as sales aate.</li>
+    <li>The same product's avg differed branch by branch (from data noise).</li>
+    <li>The "confidence" colors (blue/gray/amber) were hard to interpret.</li>
+    <li>Even after fixing the slab definition, the avg kept shifting as sales came in.</li>
 </ol>
 <p>
-    Naya boundary formula <strong>deterministic</strong> hai — slab change na ho to avg bhi nahi change hoti. Cleaner, easier to verify.
+    The new boundary formula is <strong>deterministic</strong> — if the slab doesn't change, the avg doesn't change. Cleaner, easier to verify.
 </p>
 
 <h2>TL;DR — 1 line summary</h2>

@@ -221,18 +221,18 @@ export default function SetRsoIncentive() {
                                     onChange={(e) => setSetting({ kitty_negative_deduct_pct: e.target.value })} />
                             </label>
                             <label className="tva-head-box">
-                                <div className="tva-head-box__title">Kitty periods this month (1 = poora month)</div>
+                                <div className="tva-head-box__title">Kitty periods this month (1 = whole month)</div>
                                 <input type="number" step="1" min={1} max={10} className="tva-input" value={cfg.settings.kitty_periods_count ?? 1} disabled={ro}
                                     onChange={(e) => setSetting({ kitty_periods_count: e.target.value })} />
                             </label>
                         </div>
                         <p className="tva-card__hint" style={{ marginTop: 'var(--space-3)' }}>
-                            Agar kisi RSO ki kitty net value (new − pre-matured) <strong>negative</strong> aaye, to us negative value ka itna % uske incentive se kaat liya jayega. (har mahine badal sakta hai — 10, 2, …)
+                            If an RSO's kitty net value (new − pre-matured) turns <strong>negative</strong>, this % of the negative amount is deducted from their incentive. (Editable every month — 10, 2, …)
                             <br />
-                            <strong>Periods:</strong> 1 = abhi jaisa (poore month ka ek target). 2/3/4… = mahina utne din-ke hisso me batega
-                            (jaise July me 3 → 1–10, 11–20, 21–31), har hisse ka target = monthly kitty target ÷ periods, har hissa apne
-                            GROSS ach% se apna slab uthata hai, payout uske NET par; month-end gates (collection / showroom kitty) sab
-                            hisso par ek saath lagti hain. Sirf RSO par — SM/FM/Other monthly hi rehte hain.
+                            <strong>Periods:</strong> 1 = one target for the whole month (default). 2/3/4… = the month splits into that many day-windows
+                            (e.g. July with 3 → 1–10, 11–20, 21–31), each with target = monthly kitty target ÷ periods. Each window picks its own slab
+                            from its GROSS ach% and pays out on its NET; month-end gates (collection / showroom kitty) shift every window together.
+                            RSO only — SM/FM/Other stay monthly.
                         </p>
                     </SectionCard>
 
@@ -323,10 +323,10 @@ export default function SetRsoIncentive() {
                             </div>
                         )}
                         <p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>
-                            Har row padhein — <strong>Down</strong>: “agar <strong>metric</strong> apne <strong>%</strong> se neeche ho → us <strong>head</strong> ka incentive utne slab neeche.”
-                            <strong> Up</strong>: “agar metric % par ya upar ho → utne slab UPAR” (top slab par cap).
-                            Misal: store total sale &lt; 80% → Diamond &amp; Antique ek slab neeche; Collection ≥ 100% (Up rule) → Kitty ek slab upar.
-                            Kitty periods mode me up/down <strong>sabhi periods par ek saath</strong> lagta hai (3 hain to 3'no me, 2 hain to dono me).
+                            Read each row — <strong>Down</strong>: “if the <strong>metric</strong> is below its <strong>%</strong>, that <strong>head</strong> drops that many slabs.”
+                            <strong> Up</strong>: “if the metric is at or above the %, it climbs that many slabs” (capped at the top slab).
+                            Example: store total sale &lt; 80% → Diamond &amp; Antique drop one slab; Collection ≥ 100% (Up rule) → Kitty climbs one.
+                            In kitty periods mode the up/down shift applies to <strong>all periods together</strong>.
                         </p>
                     </SectionCard>
 
@@ -369,7 +369,7 @@ export default function SetRsoIncentive() {
                             </div>
                         )}
                         <p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>
-                            In tags ko slab se <strong>alag</strong> incentive milega (slab base se hata kar). Misal: PJWS ₹10 lac me se ₹2 lac special tags → ₹8 lac pe normal slab, ₹2 lac pe special rate. CSV mahino same rahe to apne-aap last month se aa jata hai; naya chahiye to Upload CSV.
+                            These tags earn their <strong>own</strong> rate instead of the slab (their value is removed from the slab base). Example: of ₹10 lac PJWS, ₹2 lac is special tags → normal slab on ₹8 lac, special rate on ₹2 lac. If the list is unchanged it carries over from last month automatically; upload a new CSV to replace it.
                         </p>
                     </SectionCard>
                 </>

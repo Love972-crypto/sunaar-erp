@@ -262,7 +262,7 @@ export default function SetScoring() {
                             </div>
                         )}
                         <p className="tva-card__hint" style={{ marginTop: 'var(--space-3)' }}>
-                            Sirf “On” showroom ke {activeLabel} staff scoring/payout mein aayenge. “Off” showroom poori tarah scoring se bahar. Har role tab ka apna on/off; copy-last-month se carry forward.
+                            Only “On” showrooms’ {activeLabel} enter staff scoring/payout — an “Off” showroom is excluded from scoring entirely. Each role tab has its own on/off; copy-last-month carries it forward.
                         </p>
                     </SectionCard>
 
@@ -294,7 +294,7 @@ export default function SetScoring() {
                                     </div>
                                 ))}
                                 <p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>
-                                    Har showroom ka manual number (e.g. Mystery Audit %). Sirf “On” showrooms dikhte hain. Ye value us showroom ke sabhi {activeLabel} pe lagti hai. Har mahine update karo.
+                                    Manual number per showroom (e.g. Mystery Audit %). Only “On” showrooms are listed. The value applies to every {activeLabel} in that showroom. Update it every month.
                                 </p>
                             </SectionCard>
                         );
@@ -329,12 +329,12 @@ export default function SetScoring() {
                             </div>
                         )}
                         <p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>
-                            Total Score % us tier ke “up to %” tak/neeche aaye to wo payout % milega; aakhri row khaali “up to” = sabse upar (∞). Misal: ≤90 → 90%, ≤100.99 → 100%, ≤124.99 → 110%, ∞ → 120%.
+                            A Total Score % at or below a tier's “up to %” earns that payout %; leave the last “up to” blank for the top band (∞). Example: ≤90 → 90%, ≤100.99 → 100%, ≤124.99 → 110%, ∞ → 120%.
                         </p>
                     </SectionCard>
 
                     <div className="tva-note">
-                        Weightage 0 + Active off = us mahine wo parameter band. Active weightage ka total <strong>100</strong> hona chahiye (abhi {activeWeight}). Calculation (Ach% → Score → Total Score% → payout) abhi pending hai — aap batayenge, phir add karunga.
+                        Weightage 0 + Active off = that parameter is off for the month. Active weightages must total <strong>100</strong> (currently {activeWeight}). Scores flow automatically into payout: Ach% → Score → Total Score % → payout %.
                     </div>
                 </>
             )}

@@ -656,6 +656,12 @@
 .tgx .tva-mini__note { margin-top: 6px; font-size: var(--fs-2xs); color: #8a93a8; }
 .tgx .tva-mini__note--warn { color: #b45309; }
 
+/* Gate reasons — one readable line per rule (▼ down = amber, ▲ up = green,
+   same tones the pills already use on this page). */
+.tgx .tva-mini__gates { margin-top: 5px; display: flex; flex-direction: column; gap: 2px; }
+.tgx .tva-mini__gate { font-size: var(--fs-2xs); color: #b45309; }
+.tgx .tva-mini__gate.is-up { color: #047857; }
+
 /* ---------- Scoring breakdown (inside the RSO payout expand) ---------- */
 /* .tva-rso-body > * already adds L/R space-4; the header + footer get a
    matching inset so they line up with the param cards (which carry the inner

@@ -100,7 +100,7 @@ export const forgotPassword = async (req, res, next) => {
 
     const account = await findAccountByEmail(req.body.email);
     const genericResponse = {
-        message: 'Agar yeh email registered hai, toh aapko OTP bhej diya gaya hai.',
+        message: 'If this email is registered, an OTP has been sent to it.',
     };
 
     if (!account || !account.is_active) return res.json(genericResponse);
@@ -131,7 +131,7 @@ export const forgotPassword = async (req, res, next) => {
         });
     } catch (err) {
         console.error('Failed to send OTP email:', err.message);
-        return res.status(500).json({ message: 'Email bhejne me dikkat aayi. Thodi der baad try karein.' });
+        return res.status(500).json({ message: 'Could not send the email. Try again in a little while.' });
     }
 
     return res.json(genericResponse);

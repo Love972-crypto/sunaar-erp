@@ -329,7 +329,7 @@ export default function Celebrations() {
     const saveCeleb = async () => {
         if (!celebRow) return;
         if (isLockedMonth(celebRow.celebration_date)) {
-            toast.error('Yeh celebration pichhle mahine ka hai — ab update nahi ho sakta.');
+            toast.error('This celebration is from a previous month — it can no longer be updated.');
             return;
         }
         /* Counts ONLY when BOTH are true: "Mark as celebrated" ticked AND a
@@ -662,8 +662,8 @@ export default function Celebrations() {
 
                         {celebLocked && (
                             <p className="celeb-lockbanner">
-                                <IconLock size={13} /> Yeh celebration pichhle mahine ka hai — ab update nahi ho sakta.
-                                Call status, celebrated aur photo sirf celebration wale mahine me change hote hain.
+                                <IconLock size={13} /> This celebration is from a previous month — it can no longer be updated.
+                                Call status, celebrated and photo can only be changed during the celebration month.
                             </p>
                         )}
 

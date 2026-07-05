@@ -182,7 +182,7 @@ export default function SetStaffIncentive() {
                         ))}
                     </div>
                     <p className="tva-card__hint" style={{ marginTop: 'var(--space-3)' }}>
-                        “≥ X% → Y” = us % par/upar Y milega (flat ₹, ya us head ki value ka %). Diamond/Antique ka threshold = wo category total store sale ka kitna % hai; Sale/Kitty ka threshold = target ke against achievement %. Gate: agar store total sale &lt; 80% → Diamond &amp; Antique ek slab neeche. Har mahine yahan se badal sakte ho.
+                        “≥ X% → Y” = at or above X%, pay Y (flat ₹, or a % of that head's value). Diamond/Antique threshold = that category as a % of total store sale; Sale/Kitty threshold = achievement % against target. Gate: store total sale &lt; 80% → Diamond &amp; Antique drop one slab. Editable here every month.
                     </p>
                 </SectionCard>
             )}

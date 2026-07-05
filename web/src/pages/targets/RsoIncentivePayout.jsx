@@ -50,16 +50,35 @@ const fmtWin = (from, to) => {
     return `${d1}–${d2} ${mon}`;
 };
 
+/* Gate metric slugs → owner-readable labels. The saved note strings
+   ("kitty_vs_store_kitty < 80%", "collection ≥ 100% ↑1") are PARSED for
+   display only — works for live rows and old finalized snapshots alike. */
+const GATE_LABEL = {
+    kitty_vs_store_kitty: 'Showroom kitty',
+    collection:           'Collection',
+    store_total_sale:     'Store sale',
+    store_category_sale:  'Store category sale',
+};
+const gateInfo = (s) => {
+    const m = /^(\S+)\s*(<|≥)\s*([\d.]+)\s*%(?:\s*↑(\d+))?$/.exec(String(s || '').trim());
+    if (!m) return { dir: 'down', text: s };
+    const name = GATE_LABEL[m[1]] || m[1].replace(/_/g, ' ');
+    return m[2] === '<'
+        ? { dir: 'down', text: `${name} was below ${m[3]}% → slab down` }
+        : { dir: 'up',   text: `${name} crossed ${m[3]}% → slab up` };
+};
+
 /* One head's payout line inside the expanded panel. Kitty in period mode
-   (kitty_periods_count ≥ 2) additionally lists each window's own line. */
+   (kitty_periods_count ≥ 2) additionally lists each window's own line.
+   Reading rule shown to users: ach% GROSS (actual) par, paisa NET par. */
 const HeadLine = ({ label, h }) => {
     if (!h) return null;
     const bits = [];
-    if (h.slab_pay != null)      bits.push(`slab ${rs(h.slab_pay)}${h.slab_rate != null ? ` @${h.slab_rate}%` : ''}`);
-    if (h.tag_bonus_pay)         bits.push(`tag +${rs(h.tag_bonus_pay)}`);
+    if (h.slab_pay)              bits.push(`slab ${rs(h.slab_pay)}${h.slab_rate != null ? ` @${h.slab_rate}%` : ''}`);
+    if (h.tag_bonus_pay)         bits.push(`tag bonus +${rs(h.tag_bonus_pay)}`);
     if (h.special_pay)           bits.push(`special ${rs(h.special_pay)}`);
-    if (h.pay != null)           bits.push(`${rs(h.pay)}`);
-    if (h.negative_cut)          bits.push(`− cut ${rs(h.negative_cut)}`);
+    if (h.negative_cut)          bits.push(`pay ${rs(h.pay)} − cut ${rs(h.negative_cut)}`);
+    const netDiffers = h.net_value != null && Number(h.net_value) !== Number(h.actual);
     return (
         <div className="tva-mini">
             <div className="tva-mini__top">
@@ -67,28 +86,50 @@ const HeadLine = ({ label, h }) => {
                 <span className="tva-pill tva-pill--good">{rs(h.total)}</span>
             </div>
             <div className="tva-mini__sub">
-                {h.achievement_pct != null && <>ach {h.achievement_pct}% · </>}
-                {h.target != null && <>target {compactRs(h.target)} · actual {compactRs(h.actual)} · {h.net_value != null && <>net {compactRs(h.net_value)} · </>}</>}
-                {h.target == null && h.actual != null && <>value {compactRs(h.actual)} · </>}
-                {bits.join(' · ')}
-                {h.gates?.length ? ` · gate: ${h.gates.join(', ')}` : ''}
+                {h.target != null && (
+                    <>
+                        target {compactRs(h.target)} · achieved {compactRs(h.actual)}
+                        {h.achievement_pct != null && <> ({h.achievement_pct}%)</>}
+                        {netDiffers && <> · net {compactRs(h.net_value)} ← paid on this</>}
+                    </>
+                )}
+                {h.target == null && h.actual != null && <>value {compactRs(h.actual)}</>}
+                {bits.length > 0 && <> · {bits.join(' · ')}</>}
             </div>
-            {h.periods?.length > 0 && (
-                <div className="tva-mini__periods">
-                    {h.periods.map((p) => (
-                        <div className="tva-mini__prow" key={p.no}>
-                            <span className="tva-mini__pwin">P{p.no} · {fmtWin(p.from, p.to)}</span>
-                            <span className="tva-mini__pmid">
-                                tgt {compactRs(p.target)} · net {compactRs(p.net_value)} · ach {p.achievement_pct}%
-                                {p.slab_rate != null ? ` @${p.slab_rate}%` : ''}{p.negative_cut ? ` · −cut ${rs(p.negative_cut)}` : ''}
+            {h.gates?.length > 0 && (
+                <div className="tva-mini__gates">
+                    {h.gates.map((g, i) => {
+                        const gi = gateInfo(g);
+                        return (
+                            <span key={i} className={`tva-mini__gate${gi.dir === 'up' ? ' is-up' : ''}`}>
+                                {gi.dir === 'up' ? '▲' : '▼'} {gi.text}
                             </span>
-                            <span className="tva-pill">{rs(p.total)}</span>
-                        </div>
-                    ))}
+                        );
+                    })}
                 </div>
             )}
-            {h.periods_stale && <div className="tva-mini__note">Period data sync ho raha hai — abhi monthly basis par dikh raha hai (agle sync me apne-aap period-wise ho jayega).</div>}
-            {h.reconcile && <div className="tva-mini__note tva-mini__note--warn">⚠ Periods net {compactRs(h.reconcile.periods_net)} ≠ month net {compactRs(h.reconcile.month_net)} — sync catch-up pending, verify karein.</div>}
+            {h.periods?.length > 0 && (
+                <div className="tva-mini__periods">
+                    {h.periods.map((p) => {
+                        const pNetDiffers = p.net_value != null && Number(p.net_value) !== Number(p.actual);
+                        return (
+                            <div className="tva-mini__prow" key={p.no}>
+                                <span className="tva-mini__pwin">P{p.no} · {fmtWin(p.from, p.to)}</span>
+                                <span className="tva-mini__pmid">
+                                    target {compactRs(p.target)} · achieved {compactRs(p.actual)} ({p.achievement_pct}%)
+                                    {pNetDiffers && <> · net {compactRs(p.net_value)}</>}
+                                    {p.negative_cut > 0
+                                        ? <> · cut −{rs(p.negative_cut)}</>
+                                        : (p.slab_rate != null && <> → slab {p.slab_rate}%</>)}
+                                </span>
+                                <span className="tva-pill">{rs(p.total)}</span>
+                            </div>
+                        );
+                    })}
+                </div>
+            )}
+            {h.periods_stale && <div className="tva-mini__note">Period data is syncing — showing the monthly figure for now (switches to period-wise automatically on the next sync).</div>}
+            {h.reconcile && <div className="tva-mini__note tva-mini__note--warn">⚠ Period net {compactRs(h.reconcile.periods_net)} ≠ month net {compactRs(h.reconcile.month_net)} — sync catch-up pending; verify before finalizing.</div>}
         </div>
     );
 };
@@ -261,7 +302,7 @@ export default function RsoIncentivePayout() {
     useEffect(() => { setShPage(1); setOpenShrooms(new Set()); }, [month, live, tab]);
 
     const finalize = async () => {
-        if (!window.confirm(`${prettyMonth(month)} ka ${tabDef.label} incentive finalize & save karein? Yeh us mahine ka payout freeze kar dega (baad mein Re-finalize se update ho sakta hai).`)) return;
+        if (!window.confirm(`Finalize & save ${tabDef.label} incentive for ${prettyMonth(month)}? This freezes the month's payout (Re-finalize can update it later).`)) return;
         setFinalizing(true);
         try {
             const r = await targetsApi.finalizeIncentive(month, tab);
@@ -527,11 +568,11 @@ export default function RsoIncentivePayout() {
                         <p className="tva-card__hint" style={{ marginTop: 'var(--space-3)' }}>
                             {isRso
                                 ? (data?.finalized && !live
-                                    ? <>Saved snapshot — finalized payout for {prettyMonth(month)} (frozen). {isAdmin && 'Admin “Re-finalize” se dobara compute + save; “View live” se abhi ke numbers.'}</>
-                                    : <>Live — RSO incentive config (slabs + gates + tag bonus + special tags + kitty negative cut) × actual sales/kitty/collection. {isAdmin && '“Finalize & Save” se mahine ka payout freeze hota hai.'}</>)
+                                    ? <>Saved snapshot — finalized payout for {prettyMonth(month)} (frozen). {isAdmin && '“Re-finalize” recomputes and saves again; “View live” shows current numbers.'}</>
+                                    : <>Live — RSO incentive config (slabs + gates + tag bonus + special tags + kitty negative cut) × actual sales/kitty/collection. {isAdmin && '“Finalize & Save” freezes the month’s payout.'}</>)
                                 : (data?.finalized && !live
-                                    ? <>Saved snapshot — finalized {tabDef.label} payout for {prettyMonth(month)} (frozen). {isAdmin && 'Admin “Re-finalize” se dobara compute + save; “View live” se abhi ke numbers.'}</>
-                                    : <>Live — har {tabDef.unit} ko apne showroom ki performance pe incentive: Sale ach%, Diamond/Antique (% of total sale), Kitty ach% × Staff incentive config ke slabs. Gate: store sale &lt; 80% → Diamond &amp; Antique ek slab neeche. {isAdmin && '“Finalize & Save” se freeze; slabs “Staff config” se badlo.'}</>)}
+                                    ? <>Saved snapshot — finalized {tabDef.label} payout for {prettyMonth(month)} (frozen). {isAdmin && '“Re-finalize” recomputes and saves again; “View live” shows current numbers.'}</>
+                                    : <>Live — each {tabDef.unit} earns on their showroom’s performance: Sale ach%, Diamond/Antique (% of total sale), Kitty ach% × Staff incentive config slabs. Gate: store sale &lt; 80% → Diamond &amp; Antique drop one slab. {isAdmin && '“Finalize & Save” freezes the month; edit slabs via “Staff config”.'}</>)}
                         </p>
                     </SectionCard>
                 </>

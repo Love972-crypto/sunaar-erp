@@ -1364,8 +1364,8 @@ export const StockNorms = () => {
                                                target="_blank"
                                                rel="noopener noreferrer"
                                                className="norms-help-btn"
-                                               aria-label="Avg weight kaise calculate hota hai? — open guide"
-                                               title="Avg weight kaise nikalti hai? — full guide kholne ke liye click karo">
+                                               aria-label="How is avg weight calculated? — open guide"
+                                               title="How is avg weight calculated? — click to open the full guide">
                                                 <IconInfo size={14}/>
                                             </a>
                                         </div>
