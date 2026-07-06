@@ -298,6 +298,12 @@ const INVENTORY_NAV = [
         ],
     },
     {
+        type: 'item',
+        to: '/advance-orders',
+        label: 'Advance Orders',
+        icon: IconBag,
+    },
+    {
         type: 'group',
         label: 'Vendors',
         icon: IconTruck,

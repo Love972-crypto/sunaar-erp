@@ -153,7 +153,7 @@ export default function App() {
                 }/>
                 <Route path="/sales/vendor-turn-2" element={<Navigate to="/sales/vendor-turn" replace />} />
                 <Route path="/advance-orders" element={
-                    <ProtectedRoute roles={CORE_STAFF_ROLES}><AdvanceOrdersList /></ProtectedRoute>
+                    <ProtectedRoute roles={STAFF_ROLES}><AdvanceOrdersList /></ProtectedRoute>
                 }/>
                 {/* Achievement + Incentive live UNDER Sales now (owner: Targets group
                    is set-only). Both branch/own-scoped server-side. Must come
