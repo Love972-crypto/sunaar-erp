@@ -24,8 +24,9 @@ import {
     KpiCard, BrandLoader, SectionCard as Section, Pager, AppSearchBar,
 } from '../../components/shared/index.js';
 import {
-    IconBag, IconRupee, IconStore, IconClock, IconRefresh, IconPhone, IconCalendar,
+    IconBag, IconRupee, IconStore, IconClock, IconRefresh, IconPhone, IconCalendar, IconDownload,
 } from '../../components/ui/Icons.jsx';
+import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
 import { AdvanceOrderDrawer, StagePill } from './AdvanceOrderDrawer.jsx';
 
 import '../../styles/sales-overview.css';
@@ -135,6 +136,7 @@ export const AdvanceOrdersList = () => {
     const [sortBy, setSortBy]   = useState('date_desc');
     const [page, setPage]       = useState(1);
     const [syncing, setSyncing] = useState(false);
+    const [downloading, setDownloading] = useState(false);
     const [drawerOrder, setDrawerOrder] = useState(null);   // row whose tracking drawer is open
 
     /* Debounce search. */
@@ -191,6 +193,24 @@ export const AdvanceOrdersList = () => {
         } finally { setSyncing(false); }
     };
 
+    const downloadReport = async () => {
+        setDownloading(true);
+        try {
+            const blob = await advanceOrdersApi.exportReport({ status, branch, month, q: dQ });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `advance-orders-report-${new Date().toISOString().slice(0, 10)}.xlsx`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            toast.success('Report downloaded.');
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Export failed.'));
+        } finally { setDownloading(false); }
+    };
+
     const showBranchFilter = branches.length > 1 || (admin && branches.length >= 1);
 
     return (
@@ -215,20 +235,18 @@ export const AdvanceOrdersList = () => {
                 </div>
 
                 {showBranchFilter && (
-                    <select
-                        className="sov-date"
-                        value={branch}
-                        onChange={(e) => setBranch(e.target.value)}
-                        aria-label="Filter by showroom"
-                        title="Filter by showroom"
-                    >
-                        <option value="">All showrooms</option>
-                        {branches.map((b) => (
-                            <option key={b.branch_code} value={b.branch_code}>
-                                {b.branch_code} ({fullN(b.open_count)})
-                            </option>
-                        ))}
-                    </select>
+                    <div className="aox-ss" title="Filter by showroom">
+                        <SearchableSelect
+                            value={branch}
+                            onChange={setBranch}
+                            allowClear={false}
+                            options={[
+                                { value: '', label: 'All showrooms' },
+                                ...branches.map((b) => ({ value: b.branch_code, label: `${b.branch_code} (${fullN(b.open_count)})` })),
+                            ]}
+                            placeholder="All showrooms"
+                        />
+                    </div>
                 )}
 
                 <input
@@ -262,15 +280,24 @@ export const AdvanceOrdersList = () => {
                 </div>
 
                 <div className="sov-toolbar__end">
-                    <select
-                        className="sov-date"
-                        value={sortBy}
-                        onChange={(e) => setSortBy(e.target.value)}
-                        aria-label="Sort orders by"
-                        title="Sort orders"
+                    <div className="aox-ss aox-ss--sort" title="Sort orders">
+                        <SearchableSelect
+                            value={sortBy}
+                            onChange={setSortBy}
+                            allowClear={false}
+                            options={SORT_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                        />
+                    </div>
+                    <button
+                        type="button"
+                        className="sov-iconbtn"
+                        onClick={downloadReport}
+                        disabled={downloading}
+                        aria-label="Download report"
+                        title="Download full report (Excel — orders + all activity)"
                     >
-                        {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                    </select>
+                        <IconDownload size={15} />
+                    </button>
                     <button
                         type="button"
                         className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}

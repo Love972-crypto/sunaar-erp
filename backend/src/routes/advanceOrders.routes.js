@@ -28,6 +28,7 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 *
 router.get ('/',         allowRead,  ctrl.list);
 router.get ('/summary',  allowRead,  ctrl.summary);
 router.get ('/by-month', allowRead,  ctrl.byMonth);
+router.get ('/export',   allowRead,  ctrl.exportXlsx);
 router.get ('/status',   allowAdmin, ctrl.status);
 router.post('/sync',     allowAdmin, ctrl.syncNow);
 
@@ -47,6 +48,9 @@ router.post('/fulfilment/cancel',      allowInv, ful.cancel);
 
 /* ── fulfilment transition (branch manager) ── */
 router.post('/fulfilment/branch-receive', allowBM, ful.branchReceive);
+
+/* ── admin-only: directly mark a legacy order done ── */
+router.post('/fulfilment/mark-done', allowAdmin, ful.markDone);
 
 /* ── fulfilment transitions (vendor, own order enforced in service) ── */
 router.post('/fulfilment/vendor/confirm',  allowVendor, ful.vendorConfirm);

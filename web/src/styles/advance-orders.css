@@ -19,8 +19,17 @@
    .sov-toolbar { align-items:center } lines them all up (no stacked captions). */
 .aox .aox-search { flex: 1 1 220px; min-width: 180px; display: flex; }
 .aox .aox-search > .app-searchbar { width: 100%; }
-.aox .aox-month { min-width: 140px; }
+.aox .aox-month { min-width: 150px; }
 .aox .aox-monthclear { white-space: nowrap; }
+
+/* Searchable dropdowns in the toolbar (match the app's other pages). */
+.aox .aox-ss { min-width: 150px; }
+.aox .aox-ss--sort { min-width: 190px; }
+.aox .aox-ss .ss-trigger { min-height: 36px; }
+
+/* Clear vertical gaps between the toolbar card, KPI strip and sections. */
+.aox > .sov-toolbar { margin-bottom: 16px; }
+.aox > .sov-kpis { margin-bottom: 16px; }
 
 .aox .aox-syncbtn {
     border: 1px solid transparent; border-radius: 8px; padding: 7px 14px;

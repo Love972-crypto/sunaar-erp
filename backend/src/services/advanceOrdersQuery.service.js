@@ -7,10 +7,25 @@
    Sort columns are chosen from an allowlist (never interpolate raw input).
    ─────────────────────────────────────────────────────────────────── */
 
+import * as XLSX from 'xlsx';
 import { pool } from '../config/db.js';
 import { ensureSchema } from './advanceOrdersStorage.service.js';
 
+const STAGE_LABEL = {
+    pending_send: 'Pending send', sent_to_vendor: 'Sent to vendor', confirmed_by_vendor: 'Confirmed by vendor',
+    rejected_by_vendor: 'Rejected by vendor', dispatched: 'Dispatched', received_at_ho: 'Received at HO',
+    sent_to_showroom: 'Sent to showroom', received_at_showroom: 'Received at showroom', delivered: 'Delivered', cancelled: 'Cancelled',
+};
+const fmtTs = (v) => (v ? new Date(v).toLocaleString('en-CA', { timeZone: 'Asia/Kolkata', hour12: false }).replace(',', '') : '');
+const fmtDate = (v) => (v ? new Date(v).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : '');
+
 const empDigits = (u) => { const m = String(u?.emp_code ?? '').match(/\d+/); return m ? String(Number(m[0])) : null; };
+
+/* Tracking floor — the system started mid-2026, so orders booked before this
+   are legacy backlog (many already delivered) and are hidden from the tracking
+   view. Adjustable via env; default 1-Jun-2026. */
+const TRACKING_FROM = /^\d{4}-\d{2}-\d{2}$/.test(process.env.ORDERS_TRACKING_FROM || '')
+    ? process.env.ORDERS_TRACKING_FROM : '2026-06-01';
 
 /** Parameterised RBAC fragment starting at $startIdx. Returns ' AND …' or ''.
  *  admin + inventory = all branches (central procurement drives fulfilment). */
@@ -44,6 +59,8 @@ const buildWhere = (user, { status, branch, month, q }, { withStatus = true } = 
     const parts = [];
     const params = [];
     let idx = 1;
+    // Tracking floor: hide pre-launch legacy orders everywhere (list/summary/by-month).
+    parts.push(`order_date >= $${idx++}::date`); params.push(TRACKING_FROM);
     if (withStatus && (status === 'open' || status === 'closed')) { parts.push(`status = $${idx++}`); params.push(status); }
     if (branch) { parts.push(`branch_code = $${idx++}`); params.push(String(branch).toUpperCase().trim()); }
     if (month && /^\d{4}-\d{2}$/.test(month)) {
@@ -136,4 +153,95 @@ export const ordersByMonth = async ({ user, branch = null, months = 18 } = {}) =
           ORDER BY 1`,
         [...params, win]);
     return res.rows;
+};
+
+/** Full report workbook: Orders sheet (one row/order + all stage timestamps)
+ *  + Activity sheet (one row per timeline event). Respects filters + RBAC +
+ *  tracking floor. Returns { buffer, filename, contentType }. */
+export const exportOrdersXlsx = async ({ user, status = 'all', branch = null, month = null, q = '' } = {}) => {
+    await ensureSchema();
+    const { whereSql, params } = buildWhere(user, { status, branch, month, q });
+
+    // Orders + their fulfilment (CTE keeps the filtered snapshot unambiguous, then joins).
+    const ordRes = await pool.query(
+        `WITH ord AS (
+            SELECT branch_code, order_id, fy_year, order_no, cnno, order_date, customer_name, mobile,
+                   product, total_order_wt, goldrate, rate_freeze, balance_amount, rso_name, emp_code, status
+              FROM orders.advance_orders ${whereSql}
+         )
+         SELECT ord.*, f.id AS ful_id, f.stage, v.vendor_name, b.name AS dest_branch_name,
+                f.inventory_remark, f.vendor_remark,
+                f.sent_at, f.confirmed_at, f.rejected_at, f.dispatched_at, f.ho_received_at,
+                f.showroom_sent_at, f.showroom_received_at, f.delivered_at, f.cancelled_at,
+                (SELECT string_agg(t.tag_id, ', ' ORDER BY t.entered_at)
+                   FROM orders.fulfilment_tags t WHERE t.fulfilment_id = f.id) AS tag_ids
+           FROM ord
+           LEFT JOIN orders.advance_fulfilment f
+                  ON f.branch_code = ord.branch_code AND f.order_id = ord.order_id AND f.fy_year = ord.fy_year
+           LEFT JOIN vendors.accounts v ON v.id = f.vendor_id
+           LEFT JOIN branches b         ON b.id = f.dest_branch_id
+          ORDER BY ord.order_date DESC, ord.branch_code, ord.order_id`,
+        params);
+    const rows = ordRes.rows;
+
+    const fulIds = rows.map((r) => r.ful_id).filter(Boolean);
+    let activity = [];
+    if (fulIds.length) {
+        const a = await pool.query(
+            `SELECT f.branch_code, f.order_id, f.order_no, h.event_type, h.from_stage, h.to_stage,
+                    h.actor_name, h.actor_role, h.reason, h.created_at
+               FROM orders.fulfilment_history h
+               JOIN orders.advance_fulfilment f ON f.id = h.fulfilment_id
+              WHERE h.fulfilment_id = ANY($1::bigint[])
+              ORDER BY f.branch_code, f.order_id, h.created_at ASC, h.id ASC`,
+            [fulIds]);
+        activity = a.rows;
+    }
+
+    const wb = XLSX.utils.book_new();
+
+    // ── Sheet 1: Orders ──
+    const oHead = ['Branch', 'FY', 'Order No', 'CN No', 'Order Date', 'Customer', 'Mobile', 'Product',
+        'Weight (g)', 'Gold Rate', 'Rate Frozen', 'Balance', 'RSO', 'RSO Emp', 'Snapshot Status', 'Stage',
+        'Vendor', 'Showroom', 'Tag IDs', 'Inventory Remark', 'Vendor Remark',
+        'Sent At', 'Confirmed At', 'Rejected At', 'Dispatched At', 'HO Received At',
+        'Showroom Sent At', 'Showroom Received At', 'Delivered At', 'Cancelled At'];
+    const oAoa = [oHead];
+    for (const r of rows) {
+        oAoa.push([
+            r.branch_code, r.fy_year ? `${r.fy_year}-${String((r.fy_year + 1)).slice(2)}` : '',
+            r.order_no || r.order_id, r.cnno || '', fmtDate(r.order_date), r.customer_name || '', r.mobile || '',
+            r.product || '', Number(r.total_order_wt) || '', Number(r.goldrate) || '', r.rate_freeze ? 'Yes' : 'No',
+            Number(r.balance_amount) || 0, r.rso_name || '', r.emp_code || '', r.status || '',
+            STAGE_LABEL[r.stage] || 'Pending send', r.vendor_name || '', r.dest_branch_name || '',
+            r.tag_ids || '', r.inventory_remark || '', r.vendor_remark || '',
+            fmtTs(r.sent_at), fmtTs(r.confirmed_at), fmtTs(r.rejected_at), fmtTs(r.dispatched_at), fmtTs(r.ho_received_at),
+            fmtTs(r.showroom_sent_at), fmtTs(r.showroom_received_at), fmtTs(r.delivered_at), fmtTs(r.cancelled_at),
+        ]);
+    }
+    const wsO = XLSX.utils.aoa_to_sheet(oAoa);
+    wsO['!cols'] = oHead.map((h, i) => ({ wch: [8, 8, 9, 9, 12, 20, 13, 16, 9, 9, 6, 12, 16, 8, 10, 18, 20, 14, 18, 24, 24, 17, 17, 17, 17, 17, 17, 17, 17, 17][i] || 14 }));
+    XLSX.utils.book_append_sheet(wb, wsO, 'Orders');
+
+    // ── Sheet 2: Activity (full timeline) ──
+    const aHead = ['Branch', 'Order No', 'Event', 'From Stage', 'To Stage', 'By', 'Role', 'Remark / Reason', 'At'];
+    const aAoa = [aHead];
+    for (const e of activity) {
+        aAoa.push([
+            e.branch_code, e.order_no || e.order_id, e.event_type || '',
+            STAGE_LABEL[e.from_stage] || e.from_stage || '', STAGE_LABEL[e.to_stage] || e.to_stage || '',
+            e.actor_name || 'system', e.actor_role || '', e.reason || '', fmtTs(e.created_at),
+        ]);
+    }
+    const wsA = XLSX.utils.aoa_to_sheet(aAoa);
+    wsA['!cols'] = [{ wch: 8 }, { wch: 9 }, { wch: 14 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 12 }, { wch: 36 }, { wch: 17 }];
+    XLSX.utils.book_append_sheet(wb, wsA, 'Activity');
+
+    const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+    const stamp = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    return {
+        buffer,
+        filename: `advance-orders-report-${stamp}.xlsx`,
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    };
 };

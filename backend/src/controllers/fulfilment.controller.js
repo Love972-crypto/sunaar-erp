@@ -95,6 +95,15 @@ export const cancel = async (req, res) => {
     } catch (e) { onErr(res, e, 'cancel'); }
 };
 
+/** Admin-only: directly mark a legacy/already-delivered order done. */
+export const markDone = async (req, res) => {
+    try {
+        const key = keyFrom(req.body);
+        if (!validKey(key)) return res.status(400).json({ message: 'branch_code and order_id are required.' });
+        res.json(await svc.markDoneDirect({ actor: req.user, key, note: req.body.note }));
+    } catch (e) { onErr(res, e, 'mark-done'); }
+};
+
 /* ── vendor-facing ── */
 export const vendorList = async (req, res) => {
     try { res.json(await svc.listVendorFulfilments({ user: req.user, status: (req.query.status || 'active') })); }

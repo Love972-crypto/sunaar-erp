@@ -14,6 +14,7 @@ import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { compactRs, fullRs, fullN, prettyDate } from '../../utils/numberFormat.js';
 import { BrandLoader } from '../../components/shared/index.js';
+import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
 import { IconX, IconPhone, IconClock, IconCheckCircle } from '../../components/ui/Icons.jsx';
 
 /* stage → { label, tone } — tone drives the pill colour (see CSS). */
@@ -34,6 +35,7 @@ export const StagePill = ({ stage }) => {
     return <span className={`aox-stage aox-stage--${m.tone}`}>{m.label}</span>;
 };
 
+const isAdmin = (u) => ['super_admin', 'admin'].includes(u?.role);
 const isInv = (u) => ['super_admin', 'admin', 'inventory'].includes(u?.role);
 const isBM  = (u) => ['super_admin', 'admin', 'inventory', 'branch_manager', 'manager'].includes(u?.role);
 const isVendor = (u) => u?.role === 'vendor';
@@ -171,16 +173,21 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                             {canConfirm && form !== 'reject' && <button className="aox-btn aox-btn--ghost" onClick={() => setForm('reject')} disabled={busy}>Reject</button>}
                             {canDispatch && form !== 'dispatch' && <button className="aox-btn aox-btn--primary" onClick={() => setForm('dispatch')} disabled={busy}>Mark dispatched</button>}
                             {canCancel && form !== 'cancel' && <button className="aox-btn aox-btn--ghost" onClick={() => setForm('cancel')} disabled={busy}>Cancel</button>}
+                            {isAdmin(user) && !['delivered', 'cancelled'].includes(stage) && form !== 'markdone' &&
+                                <button className="aox-btn aox-btn--ghost" onClick={() => setForm('markdone')} disabled={busy}
+                                    title="This order was already delivered before the system — close it directly">Mark done</button>}
                         </div>
 
                         {/* send-to-vendor form */}
                         {form === 'send' && (
                             <div className="aox-form">
                                 <label>Vendor
-                                    <select value={vendorId} onChange={(e) => setVendorId(e.target.value)}>
-                                        <option value="">Select vendor…</option>
-                                        {(vendorsQ.data || []).map((v) => <option key={v.id} value={v.id}>{v.vendor_name}</option>)}
-                                    </select>
+                                    <SearchableSelect
+                                        value={vendorId}
+                                        onChange={setVendorId}
+                                        placeholder="Select vendor…"
+                                        options={(vendorsQ.data || []).map((v) => ({ value: String(v.id), label: v.vendor_name }))}
+                                    />
                                 </label>
                                 <label>Photos (up to 5)
                                     <input type="file" accept="image/*" multiple onChange={onPickFiles} />
@@ -229,6 +236,22 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                                     <button className="aox-btn aox-btn--danger" disabled={busy || reason.trim().length < 3}
                                         onClick={() => act(() => advanceOrdersApi.cancelFulfilment({ key, reason }), 'Order cancelled.')}>
                                         {busy ? 'Cancelling…' : 'Confirm cancel'}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* admin direct-done form (legacy already-delivered orders) */}
+                        {form === 'markdone' && (
+                            <div className="aox-form">
+                                <label>Note (optional)
+                                    <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. already delivered before this system" />
+                                </label>
+                                <div className="aox-form__btns">
+                                    <button className="aox-btn aox-btn--ghost" onClick={reset} disabled={busy}>Back</button>
+                                    <button className="aox-btn aox-btn--primary" disabled={busy}
+                                        onClick={() => act(() => advanceOrdersApi.markDone({ key, note: reason }), 'Marked done.')}>
+                                        {busy ? 'Saving…' : 'Confirm done'}
                                     </button>
                                 </div>
                             </div>

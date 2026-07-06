@@ -47,6 +47,24 @@ export const byMonth = async (req, res) => {
     }
 };
 
+/** Full XLSX report (Orders + Activity), respecting the current filters + RBAC. */
+export const exportXlsx = async (req, res) => {
+    try {
+        const status = ['open', 'closed', 'all'].includes(req.query.status) ? req.query.status : 'all';
+        const branch = (req.query.branch || '').trim() || null;
+        const month  = (req.query.month || '').trim() || null;
+        const search = (req.query.q || '').trim();
+        const { buffer, filename, contentType } = await q.exportOrdersXlsx({ user: req.user, status, branch, month, q: search });
+        res.setHeader('Content-Type', contentType);
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        res.setHeader('Content-Length', buffer.length);
+        res.end(buffer);
+    } catch (err) {
+        console.error('[adv-orders] export failed:', err.message);
+        res.status(500).json({ message: 'Export failed.' });
+    }
+};
+
 /** Admin-only: pipeline health — recent sync runs + per-branch completeness. */
 export const status = async (_req, res) => {
     try {

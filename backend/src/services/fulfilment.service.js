@@ -229,6 +229,48 @@ export const cancel = async ({ actor, key, reason }) => {
     });
 };
 
+/**
+ * Admin-only shortcut for legacy orders already delivered before this system
+ * existed: jump straight to 'delivered' from ANY stage (incl. pending_send).
+ */
+export const markDoneDirect = async ({ actor, key, note }) => {
+    await ensureSchema();
+    if (!['super_admin', 'admin'].includes(actor?.role)) throw fail(403, 'Only an admin can directly mark an order done.');
+    const reason = (note && String(note).trim()) || 'Marked done directly (legacy / pre-system order).';
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const order = await loadOrder(client, key);
+        if (!order) throw fail(404, 'Advance order not found.');
+        const existing = await lockFulfilment(client, key);
+        let ful;
+        if (!existing) {
+            const destBranchId = order._branch_id ?? await resolveBranchId(client, key.branch_code);
+            const ins = await client.query(
+                `INSERT INTO orders.advance_fulfilment
+                    (fy_year, branch_code, order_id, order_no, cnno, stage, dest_branch_id, delivered_at,
+                     inventory_remark, created_by_type, created_by_id, created_by_name)
+                 VALUES ($1,$2,$3,$4,$5,'delivered',$6,NOW(),$7,$8,$9,$10) RETURNING *`,
+                [key.fy_year, key.branch_code, key.order_id, order.order_no, order.cnno, destBranchId,
+                 reason, actorType(actor), actor?.sub ?? null, actor?.full_name ?? null]);
+            ful = ins.rows[0];
+        } else {
+            if (existing.stage === 'delivered') throw fail(409, 'Order is already marked delivered.');
+            const upd = await client.query(
+                `UPDATE orders.advance_fulfilment SET stage='delivered', delivered_at=NOW(), updated_at=NOW() WHERE id=$1 RETURNING *`,
+                [existing.id]);
+            ful = upd.rows[0];
+        }
+        await insertHistory(client, { fulfilmentId: ful.id, fromStage: existing?.stage || 'pending_send', toStage: 'delivered', eventType: 'direct_done', actor, reason });
+        await client.query('COMMIT');
+        safeBroadcast(['staff:orders'], { type: 'fulfilment.delivered', payload: eventPayload(order, ful) });
+        return getFulfilment({ user: actor, key });
+    } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+    } finally { client.release(); }
+};
+
 /* ═══════════════════════ VENDOR transitions ═══════════════════════ */
 
 export const vendorConfirm = async ({ actor, key }) =>

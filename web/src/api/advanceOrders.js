@@ -24,6 +24,15 @@ export const advanceOrdersApi = {
     byMonth: ({ branch } = {}) =>
         api.get(`/advance-orders/by-month${buildQS({ branch })}`).then((r) => r.data),
 
+    /** Full XLSX report (Orders + Activity) respecting current filters → Blob. */
+    exportReport: ({ status, branch, month, q } = {}) =>
+        api.get(`/advance-orders/export${buildQS({ status, branch, month, q })}`,
+            { responseType: 'blob', timeout: 120_000 }).then((r) => r.data),
+
+    /** Admin-only: directly mark a legacy order delivered/done. */
+    markDone: ({ key, note }) =>
+        api.post('/advance-orders/fulfilment/mark-done', { ...key, note }).then((r) => r.data),
+
     /** Admin-only: pipeline health (sync log + branch snapshot). */
     status: () => api.get('/advance-orders/status').then((r) => r.data),
 
