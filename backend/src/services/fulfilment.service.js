@@ -467,9 +467,12 @@ export const getPhoto = async (photoId) => {
 export const listVendorFulfilments = async ({ user, status = 'active' }) => {
     await ensureSchema();
     if (user?.role !== 'vendor') throw fail(403, 'Vendor only.');
+    // A vendor's involvement ends when HO receives the goods — never surface
+    // received_at_ho / showroom / delivered stages to them.
     const stageFilter =
         status === 'active'  ? `AND f.stage IN ('sent_to_vendor','confirmed_by_vendor')` :
-        status === 'history' ? `AND f.stage NOT IN ('sent_to_vendor','confirmed_by_vendor')` : '';
+        status === 'history' ? `AND f.stage IN ('rejected_by_vendor','dispatched')` :
+                               `AND f.stage IN ('sent_to_vendor','confirmed_by_vendor','rejected_by_vendor','dispatched')`;
     const r = await pool.query(
         `SELECT f.id, f.fy_year, f.branch_code, f.order_id, f.stage, f.order_no, f.cnno,
                 f.sent_at, f.confirmed_at, f.dispatched_at, f.inventory_remark,

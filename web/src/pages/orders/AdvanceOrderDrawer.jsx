@@ -15,6 +15,7 @@ import { getApiErrorMessage } from '../../utils/errorText.js';
 import { compactRs, fullRs, fullN, prettyDate } from '../../utils/numberFormat.js';
 import { BrandLoader } from '../../components/shared/index.js';
 import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
+import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
 import { IconX, IconPhone, IconClock, IconCheckCircle } from '../../components/ui/Icons.jsx';
 
 /* stage → { label, tone } — tone drives the pill colour (see CSS). */
@@ -49,18 +50,8 @@ const relTime = (iso) => {
     return `${Math.floor(s / 86400)}d ago`;
 };
 
-/* One photo (blob fetched with the auth header). */
-const Photo = ({ id }) => {
-    const [url, setUrl] = useState(null);
-    useEffect(() => {
-        let live = true, made = null;
-        advanceOrdersApi.fulfilmentPhotoUrl(id).then((u) => { if (live) { made = u; setUrl(u); } }).catch(() => {});
-        return () => { live = false; if (made) URL.revokeObjectURL(made); };
-    }, [id]);
-    return <span className="aox-photo">{url ? <img src={url} alt="order" /> : <span className="aox-photo__ph" />}</span>;
-};
-
 export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
+    const vendorView = isVendor(user);   // vendors don't see amount / RSO / showroom / tags
     const key = useMemo(() => ({ fy_year: order.fy_year, branch_code: order.branch_code, order_id: order.order_id }), [order]);
     const detailQ = useApiQuery(
         ['adv-orders', 'fulfilment', key],
@@ -80,6 +71,24 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
 
     const vendorsQ = useApiQuery(['adv-orders', 'ful-vendors'], () => advanceOrdersApi.fulfilmentVendors(),
         { staleTime: 300_000, enabled: isInv(user) });
+
+    /* Order photos: fetch each as an auth'd blob URL, keep them as a gallery for
+       the click-to-zoom lightbox. Re-fetch only when the set of photo ids changes. */
+    const [photoUrls, setPhotoUrls] = useState([]);   // [{ url }]
+    const [lightbox, setLightbox]   = useState(null);  // open photo index, or null
+    const photoIds = (d?.photos || []).map((p) => p.id).join(',');
+    useEffect(() => {
+        const ids = photoIds ? photoIds.split(',').map(Number) : [];
+        if (!ids.length) { setPhotoUrls([]); return undefined; }
+        let live = true; const made = [];
+        Promise.all(ids.map((id) => advanceOrdersApi.fulfilmentPhotoUrl(id).catch(() => null)))
+            .then((urls) => {
+                if (!live) { urls.forEach((u) => u && URL.revokeObjectURL(u)); return; }
+                urls.forEach((u) => u && made.push(u));
+                setPhotoUrls(urls.filter(Boolean).map((url) => ({ url, alt: 'Order photo' })));
+            });
+        return () => { live = false; made.forEach((u) => URL.revokeObjectURL(u)); };
+    }, [photoIds]);
 
     const reset = () => { setForm(null); setVendorId(''); setRemark(''); setFiles([]); setTags(''); setReason(''); };
 
@@ -132,26 +141,32 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                         {/* summary */}
                         <div className="aox-drawer__summary">
                             <StagePill stage={stage} />
-                            <span className="aox-drawer__bal" title={fullRs(order.balance_amount)}>{compactRs(order.balance_amount)} pending</span>
-                            {order.mobile && <a className="aox-mob" href={`tel:${String(order.mobile).replace(/[^\d+]/g, '')}`}><IconPhone size={12} /> {order.mobile}</a>}
+                            {!vendorView && (
+                                <span className="aox-drawer__bal" title={fullRs(order.balance_amount)}>{compactRs(order.balance_amount)} pending</span>
+                            )}
+                            {!vendorView && order.mobile && <a className="aox-mob" href={`tel:${String(order.mobile).replace(/[^\d+]/g, '')}`}><IconPhone size={12} /> {order.mobile}</a>}
                         </div>
                         <div className="aox-drawer__meta">
                             <span>Product: <b>{order.product || '—'}</b></span>
                             <span>Booked: <b>{order.order_date ? prettyDate(String(order.order_date).slice(0, 10)) : '—'}</b></span>
-                            <span>RSO: <b>{order.rso_name || '—'}</b>{order.emp_code ? ` (#${order.emp_code})` : ''}</span>
+                            {!vendorView && <span>RSO: <b>{order.rso_name || '—'}</b>{order.emp_code ? ` (#${order.emp_code})` : ''}</span>}
                             {d.fulfilment?.vendor_name && <span>Vendor: <b>{d.fulfilment.vendor_name}</b></span>}
-                            {d.fulfilment?.dest_branch_name && <span>Showroom: <b>{d.fulfilment.dest_branch_name}</b></span>}
+                            {!vendorView && d.fulfilment?.dest_branch_name && <span>Showroom: <b>{d.fulfilment.dest_branch_name}</b></span>}
                         </div>
 
-                        {/* photos */}
-                        {d.photos?.length > 0 && (
+                        {/* photos — click to enlarge / zoom */}
+                        {photoUrls.length > 0 && (
                             <div className="aox-drawer__photos">
-                                {d.photos.map((p) => <Photo key={p.id} id={p.id} />)}
+                                {photoUrls.map((p, i) => (
+                                    <button key={i} type="button" className="aox-photo aox-photo--btn" onClick={() => setLightbox(i)} title="Click to enlarge">
+                                        <img src={p.url} alt="order" />
+                                    </button>
+                                ))}
                             </div>
                         )}
 
-                        {/* tags */}
-                        {d.tags?.length > 0 && (
+                        {/* tags (staff only) */}
+                        {!vendorView && d.tags?.length > 0 && (
                             <div className="aox-drawer__tags">
                                 <div className="aox-drawer__lbl">Tag IDs</div>
                                 {d.tags.map((t) => (
@@ -322,28 +337,45 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                             </div>
                         )}
 
-                        {/* timeline */}
+                        {/* timeline — vendors see only their own stages (up to dispatch), no staff identities */}
                         <div className="aox-drawer__lbl">Timeline</div>
-                        {(!d.timeline || d.timeline.length === 0) ? (
-                            <div className="aox-drawer__empty">Not sent to a vendor yet. Use “Send to vendor” to start tracking.</div>
-                        ) : (
-                            <ol className="aox-timeline">
-                                {d.timeline.map((s) => (
-                                    <li key={s.id}>
-                                        <span className="aox-timeline__dot" aria-hidden />
-                                        <div>
-                                            <div className="aox-timeline__stage">{STAGE_META[s.to_stage]?.label || s.to_stage}</div>
-                                            <div className="aox-timeline__meta">
-                                                {s.actor_name || 'system'}{s.actor_role ? ` · ${s.actor_role}` : ''} · {relTime(s.created_at)}
+                        {(() => {
+                            const V = ['sent_to_vendor', 'confirmed_by_vendor', 'rejected_by_vendor', 'dispatched'];
+                            const tl = vendorView ? (d.timeline || []).filter((s) => V.includes(s.to_stage)) : (d.timeline || []);
+                            return tl.length === 0 ? (
+                                <div className="aox-drawer__empty">
+                                    {vendorView ? 'No activity yet.' : 'Not sent to a vendor yet. Use “Send to vendor” to start tracking.'}
+                                </div>
+                            ) : (
+                                <ol className="aox-timeline">
+                                    {tl.map((s) => (
+                                        <li key={s.id}>
+                                            <span className="aox-timeline__dot" aria-hidden />
+                                            <div>
+                                                <div className="aox-timeline__stage">{STAGE_META[s.to_stage]?.label || s.to_stage}</div>
+                                                <div className="aox-timeline__meta">
+                                                    {vendorView
+                                                        ? relTime(s.created_at)
+                                                        : `${s.actor_name || 'system'}${s.actor_role ? ` · ${s.actor_role}` : ''} · ${relTime(s.created_at)}`}
+                                                </div>
+                                                {s.reason && <div className="aox-timeline__reason">“{s.reason}”</div>}
                                             </div>
-                                            {s.reason && <div className="aox-timeline__reason">“{s.reason}”</div>}
-                                        </div>
-                                    </li>
-                                ))}
-                            </ol>
-                        )}
+                                        </li>
+                                    ))}
+                                </ol>
+                            );
+                        })()}
                     </div>
                 )}
+
+                <PhotoLightbox
+                    open={lightbox !== null}
+                    photos={photoUrls}
+                    index={lightbox || 0}
+                    onIndexChange={setLightbox}
+                    onClose={() => setLightbox(null)}
+                    caption="Order photo"
+                />
             </aside>
         </div>
     );

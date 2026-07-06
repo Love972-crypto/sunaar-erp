@@ -217,7 +217,9 @@
 
 .aox .aox-drawer__photos { display: flex; gap: 8px; flex-wrap: wrap; }
 .aox .aox-photo { width: 68px; height: 68px; border-radius: 8px; overflow: hidden; background: #f1f2f7; display: inline-flex; }
-.aox .aox-photo img { width: 100%; height: 100%; object-fit: cover; }
+.aox .aox-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.aox .aox-photo--btn { border: 1px solid #e4e7f0; padding: 0; cursor: zoom-in; transition: filter 0.12s ease, box-shadow 0.12s ease; }
+.aox .aox-photo--btn:hover { filter: brightness(0.96); box-shadow: 0 2px 8px rgba(16,20,38,0.12); }
 .aox .aox-photo__ph { width: 100%; height: 100%; background: linear-gradient(90deg, #eef0f6, #f6f7fb, #eef0f6); }
 
 .aox .aox-drawer__tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
