@@ -25,6 +25,7 @@ const SalesAudit           = lazy(() => import('./pages/sales/SalesAudit.jsx'));
 const SalesRsoDetail       = lazy(() => import('./pages/sales/SalesRsoDetail.jsx'));
 const SalesBranchDetail    = lazy(() => import('./pages/sales/SalesBranchDetail.jsx'));
 const VendorTurnDashboard  = lazy(() => import('./pages/sales/VendorTurnDashboard.jsx'));
+const AdvanceOrdersList    = lazy(() => import('./pages/orders/AdvanceOrdersList.jsx'));
 
 const OrgDashboard   = lazy(() => import('./pages/org/OrgDashboard.jsx'));
 const BranchesList   = lazy(() => import('./pages/org/BranchesList.jsx'));
@@ -150,6 +151,9 @@ export default function App() {
                     <ProtectedRoute roles={PRIV_ROLES}><VendorTurnDashboard /></ProtectedRoute>
                 }/>
                 <Route path="/sales/vendor-turn-2" element={<Navigate to="/sales/vendor-turn" replace />} />
+                <Route path="/advance-orders" element={
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><AdvanceOrdersList /></ProtectedRoute>
+                }/>
                 {/* Achievement + Incentive live UNDER Sales now (owner: Targets group
                    is set-only). Both branch/own-scoped server-side. Must come
                    BEFORE /sales/:cat or the catchall eats them. */}

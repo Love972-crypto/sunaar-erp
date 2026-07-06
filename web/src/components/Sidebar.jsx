@@ -107,9 +107,10 @@ const NAV = [
         type: 'group',
         label: 'Sales',
         icon: IconTrendUp,
-        match: '/sales',
+        match: ['/sales', '/advance-orders'],
         children: [
             { type: 'item', to: '/sales/dashboard',   label: 'Sales Dashboard',  icon: IconChartBars },
+            { type: 'item', to: '/advance-orders',    label: 'Advance Orders',   icon: IconBag },
             { type: 'item', to: '/sales/achievement', label: 'Achievement',      icon: IconTarget },
             { type: 'item', to: '/sales/incentive',   label: 'Incentive (₹)',    icon: IconRupee },
             { type: 'item', to: '/sales/gold-plain',  label: 'Gold Plain Sales', icon: IconRing    },

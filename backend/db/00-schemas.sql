@@ -35,6 +35,7 @@ CREATE SCHEMA IF NOT EXISTS vendors;
 CREATE SCHEMA IF NOT EXISTS targets;
 CREATE SCHEMA IF NOT EXISTS collections;
 CREATE SCHEMA IF NOT EXISTS kitty;
+CREATE SCHEMA IF NOT EXISTS orders;
 /* Owner-named domains (2026-06-13): Google review exports + the showroom
    customer-reference (referral) register. Tables live in
    google-reviews-schema.sql / customer-reference-schema.sql. */

@@ -1,0 +1,57 @@
+/* Advance-orders controllers — list + summary (RBAC-scoped via req.user),
+   plus admin-only pipeline status + on-demand sync. */
+
+import * as q from '../services/advanceOrdersQuery.service.js';
+import { listSyncLog, listBranchSnapshot } from '../services/advanceOrdersStorage.service.js';
+import { syncSnapshot } from '../services/advanceOrders.service.js';
+
+const isAdmin = (req) => ['super_admin', 'admin'].includes(req.user?.role);
+const MAX_PER_PAGE = (req) => (isAdmin(req) ? 5000 : 500);
+
+export const list = async (req, res) => {
+    try {
+        const page    = Math.max(1, Number(req.query.page) || 1);
+        const perPage = Math.min(Math.max(1, Number(req.query.perPage) || 25), MAX_PER_PAGE(req));
+        const status  = ['open', 'closed', 'all'].includes(req.query.status) ? req.query.status : 'open';
+        const branch  = (req.query.branch || '').trim() || null;
+        const search  = (req.query.q || '').trim();
+        const sortBy  = (req.query.sortBy || 'date_desc').trim();
+        const data = await q.listOrders({ user: req.user, status, branch, q: search, page, perPage, sortBy });
+        res.json(data);
+    } catch (err) {
+        console.error('[adv-orders] list failed:', err.message);
+        res.status(500).json({ message: 'Failed to load advance orders.' });
+    }
+};
+
+export const summary = async (req, res) => {
+    try {
+        const branch = (req.query.branch || '').trim() || null;
+        const search = (req.query.q || '').trim();
+        res.json(await q.ordersSummary({ user: req.user, branch, q: search }));
+    } catch (err) {
+        console.error('[adv-orders] summary failed:', err.message);
+        res.status(500).json({ message: 'Failed to load summary.' });
+    }
+};
+
+/** Admin-only: pipeline health — recent sync runs + per-branch completeness. */
+export const status = async (_req, res) => {
+    try {
+        res.json({ syncLog: await listSyncLog(20), branches: await listBranchSnapshot() });
+    } catch (err) {
+        console.error('[adv-orders] status failed:', err.message);
+        res.status(500).json({ message: 'Failed to load pipeline status.' });
+    }
+};
+
+/** Admin-only: pull the latest snapshot from MSSQL on demand. */
+export const syncNow = async (_req, res) => {
+    try {
+        const r = await syncSnapshot({ source: 'manual-api' });
+        res.json(r);
+    } catch (err) {
+        console.error('[adv-orders] sync failed:', err.message);
+        res.status(502).json({ message: `Sync failed: ${err.message}` });
+    }
+};

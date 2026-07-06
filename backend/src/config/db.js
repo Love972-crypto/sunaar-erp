@@ -9,7 +9,7 @@ const { Pool } = pg;
    core.branches, stock_snapshots → inventory.stock_snapshots, etc.).
    See backend/db/00-schemas.sql for the full mapping. Order matters only
    when two schemas hold tables of the same name — none do here. */
-const SEARCH_PATH = 'identity,hr,core,audit,inventory,sales,payments,crm,vendors,analytics,targets,collections,kitty,public';
+const SEARCH_PATH = 'identity,hr,core,audit,inventory,sales,payments,crm,vendors,analytics,targets,collections,kitty,orders,public';
 
 export const pool = new Pool({
     host:     process.env.DB_HOST,

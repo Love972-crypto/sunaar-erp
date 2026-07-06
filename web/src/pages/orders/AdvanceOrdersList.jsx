@@ -1,0 +1,346 @@
+/* ───────────────────────────────────────────────────────────────────────
+   Advance Orders — currently-open advance orders across showrooms.
+   Page: /advance-orders
+
+   Source: orders.advance_orders (MSSQL SP_ADVPROORDERSTATUSREPORTS_AllBranchsInHo,
+   snapshot + lifecycle). RBAC-scoped in the query layer:
+     admin → all · branch_manager/manager → own branch · user(RSO) → own orders.
+
+   Anvatrix v2 language (mirrors Sales Overview / Vendor Turn):
+     slim .sov-toolbar (status chips · branch · search · sort · refresh · sync)
+     shared KpiCard row · SectionCard grid table · shared Pager · ONE BrandLoader.
+   Styles: styles/sales-overview.css (.sov-*) + styles/advance-orders.css (.aox-*)
+   ─────────────────────────────────────────────────────────────────── */
+import { useEffect, useMemo, useState } from 'react';
+import toast from 'react-hot-toast';
+
+import { advanceOrdersApi } from '../../api/advanceOrders.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
+import { getApiErrorMessage } from '../../utils/errorText.js';
+import { compactRs, fullRs, fullN, prettyDate } from '../../utils/numberFormat.js';
+import {
+    KpiCard, BrandLoader, SectionCard as Section, Pager, AppSearchBar,
+} from '../../components/shared/index.js';
+import {
+    IconBag, IconRupee, IconStore, IconClock, IconRefresh, IconPhone,
+} from '../../components/ui/Icons.jsx';
+
+import '../../styles/sales-overview.css';
+import '../../styles/advance-orders.css';
+
+const PAGE_SIZE = 25;
+const isAdmin = (u) => ['super_admin', 'admin'].includes(u?.role);
+
+const STATUS_TABS = [
+    { value: 'open',   label: 'Open' },
+    { value: 'closed', label: 'Delivered / closed' },
+    { value: 'all',    label: 'All' },
+];
+const SORT_OPTIONS = [
+    { value: 'date_desc',    label: 'Newest order first' },
+    { value: 'date_asc',     label: 'Oldest pending first' },
+    { value: 'balance_desc', label: 'Highest balance first' },
+    { value: 'balance_asc',  label: 'Lowest balance first' },
+    { value: 'branch',       label: 'Branch (A–Z)' },
+];
+
+const daysSince = (ymd) => {
+    if (!ymd) return null;
+    const d = new Date(String(ymd).slice(0, 10));
+    if (Number.isNaN(d.getTime())) return null;
+    return Math.max(0, Math.floor((Date.now() - d.getTime()) / 86_400_000));
+};
+const ageTone = (days) => (days == null ? '' : days >= 365 ? 'aox-age--hot' : days >= 180 ? 'aox-age--warn' : '');
+
+/* ─── Row ────────────────────────────────────────────────────────────── */
+const OrderRow = ({ r, showStatus }) => {
+    const age = daysSince(r.order_date);
+    const tel = String(r.mobile || '').replace(/[^\d+]/g, '');
+    return (
+        <div className="sov-tr aox-tr" role="row">
+            <span className="aox-branch" role="cell">{r.branch_code}</span>
+
+            <span className="aox-order" role="cell">
+                <strong>#{r.order_no || r.order_id}</strong>
+                {r.cnno ? <small>CN {r.cnno}</small> : null}
+            </span>
+
+            <span className="aox-date hide-sm" role="cell">
+                {r.order_date ? prettyDate(String(r.order_date).slice(0, 10)) : '—'}
+                {age != null && <small className={`aox-age ${ageTone(age)}`}>{fullN(age)}d pending</small>}
+            </span>
+
+            <span className="aox-cust" role="cell">
+                <strong title={r.customer_name}>{r.customer_name || '—'}</strong>
+                {r.mobile
+                    ? <a className="aox-mob" href={`tel:${tel}`} title={`Call ${r.customer_name || ''}`}>
+                        <IconPhone size={11} /> {r.mobile}
+                      </a>
+                    : null}
+            </span>
+
+            <span className="aox-prod hide-md" role="cell" title={r.product}>{r.product || '—'}</span>
+
+            <span className="aox-wt hide-md num" role="cell">
+                {r.total_order_wt != null ? `${fullN(r.total_order_wt)} g` : '—'}
+                {r.rate_freeze ? <small className="aox-freeze" title="Gold rate frozen for this order">rate froze</small> : null}
+            </span>
+
+            <span className="aox-bal num" role="cell" title={fullRs(r.balance_amount)}>
+                {compactRs(r.balance_amount)}
+            </span>
+
+            <span className="aox-rso hide-sm" role="cell">
+                <strong title={r.rso_name_raw || r.rso_name}>{r.rso_name || '—'}</strong>
+                {r.emp_code ? <span className="aox-emp">#{r.emp_code}</span> : null}
+            </span>
+
+            {showStatus && (
+                <span className="aox-st" role="cell">
+                    <span className={`aox-pill aox-pill--${r.status}`}>
+                        {r.status === 'open' ? 'Open' : 'Closed'}
+                    </span>
+                </span>
+            )}
+        </div>
+    );
+};
+
+/* ─── Page ───────────────────────────────────────────────────────────── */
+export const AdvanceOrdersList = () => {
+    usePageHeaderSet({
+        label: 'Sales',
+        title: 'Advance Orders',
+        tag: 'Booked advance orders with balance pending — live from the showroom order books.',
+    });
+
+    const { user } = useAuth();
+    const admin = isAdmin(user);
+
+    const [status, setStatus]   = useState('open');
+    const [branch, setBranch]   = useState('');
+    const [q, setQ]             = useState('');
+    const [dQ, setDQ]           = useState('');
+    const [sortBy, setSortBy]   = useState('date_desc');
+    const [page, setPage]       = useState(1);
+    const [syncing, setSyncing] = useState(false);
+
+    /* Debounce search. */
+    useEffect(() => {
+        const t = setTimeout(() => setDQ(q.trim()), 250);
+        return () => clearTimeout(t);
+    }, [q]);
+
+    /* Any filter change → back to page 1. */
+    useEffect(() => { setPage(1); }, [status, branch, dQ, sortBy]);
+
+    const summaryQ = useApiQuery(
+        ['adv-orders', 'summary', { branch, q: dQ }],
+        () => advanceOrdersApi.summary({ branch, q: dQ }),
+        { staleTime: 0, refetchInterval: 60_000, placeholderData: (p) => p },
+    );
+    const listQ = useApiQuery(
+        ['adv-orders', 'list', { status, branch, q: dQ, sortBy, page }],
+        () => advanceOrdersApi.list({ status, branch, q: dQ, sortBy, page, perPage: PAGE_SIZE }),
+        { staleTime: 0, refetchInterval: 60_000, placeholderData: (p) => p },
+    );
+
+    useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
+
+    const s = summaryQ.data || {};
+    const data = listQ.data;
+    const rows = data?.rows || [];
+    const busy = listQ.isFetching || summaryQ.isFetching;
+    const branches = s.branches || [];
+    const oldestAge = daysSince(s.oldest_open_date);
+
+    const statusCount = useMemo(() => ({
+        open: s.open_count ?? 0,
+        closed: s.closed_count ?? 0,
+        all: (s.open_count ?? 0) + (s.closed_count ?? 0),
+    }), [s.open_count, s.closed_count]);
+
+    const runSync = async () => {
+        setSyncing(true);
+        try {
+            const r = await advanceOrdersApi.syncNow();
+            toast.success(`Synced — ${r.opened} new · ${r.updated} updated · ${r.closed} closed`);
+            summaryQ.refetch();
+            listQ.refetch();
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Sync failed.'));
+        } finally { setSyncing(false); }
+    };
+
+    const showBranchFilter = branches.length > 1 || (admin && branches.length >= 1);
+
+    return (
+        <div className="page sales-page sdx aox">
+
+            {/* ── Toolbar ── */}
+            <div className="sov-toolbar" role="group" aria-label="Advance order filters">
+                <div className="aox-tabs" role="tablist" aria-label="Order status">
+                    {STATUS_TABS.map((t) => (
+                        <button
+                            key={t.value}
+                            type="button"
+                            role="tab"
+                            aria-selected={status === t.value}
+                            className={`sov-chip ${status === t.value ? 'is-on' : ''}`}
+                            onClick={() => setStatus(t.value)}
+                        >
+                            {t.label}
+                            {summaryQ.data ? <span className="aox-chipcount">{fullN(statusCount[t.value])}</span> : null}
+                        </button>
+                    ))}
+                </div>
+
+                {showBranchFilter && (
+                    <label className="aox-fld">
+                        <span className="aox-fld__lab">Showroom</span>
+                        <select
+                            className="sov-date"
+                            value={branch}
+                            onChange={(e) => setBranch(e.target.value)}
+                            aria-label="Filter by showroom"
+                        >
+                            <option value="">All showrooms</option>
+                            {branches.map((b) => (
+                                <option key={b.branch_code} value={b.branch_code}>
+                                    {b.branch_code} ({fullN(b.open_count)})
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                )}
+
+                <label className="aox-fld aox-fld--grow">
+                    <span className="aox-fld__lab">Search</span>
+                    <AppSearchBar
+                        value={q}
+                        onChange={setQ}
+                        placeholder="Customer, mobile, order no, CN, product…"
+                        ariaLabel="Search advance orders"
+                    />
+                </label>
+
+                <div className="sov-toolbar__end">
+                    <select
+                        className="sov-date"
+                        value={sortBy}
+                        onChange={(e) => setSortBy(e.target.value)}
+                        aria-label="Sort orders by"
+                        title="Sort orders"
+                    >
+                        {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                    </select>
+                    <button
+                        type="button"
+                        className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
+                        onClick={() => { summaryQ.refetch(); listQ.refetch(); }}
+                        disabled={busy}
+                        aria-label="Reload"
+                        title="Reload"
+                    >
+                        <IconRefresh size={15} />
+                    </button>
+                    {admin && (
+                        <button
+                            type="button"
+                            className={`aox-syncbtn ${syncing ? 'is-busy' : ''}`}
+                            onClick={runSync}
+                            disabled={syncing}
+                            title="Pull the latest snapshot from the showroom order books now"
+                        >
+                            {syncing ? 'Syncing…' : 'Sync now'}
+                        </button>
+                    )}
+                </div>
+            </div>
+
+            {/* ONE BrandLoader, gated on data existence. */}
+            {!data ? (
+                <BrandLoader label="Loading advance orders…" />
+            ) : (
+                <>
+                    {/* ── KPI row ── */}
+                    <div className="sov-kpis">
+                        <KpiCard
+                            accent="indigo"
+                            icon={<IconBag size={16} />}
+                            label="Open advance orders"
+                            value={fullN(s.open_count)}
+                            title="Orders booked with balance still pending (not yet delivered)"
+                            sub={`across ${fullN(s.open_branches || branches.length)} showroom${(s.open_branches || branches.length) === 1 ? '' : 's'}`}
+                        />
+                        <KpiCard
+                            accent="emerald"
+                            icon={<IconRupee size={16} />}
+                            label="Pending balance"
+                            value={compactRs(s.open_value)}
+                            title={fullRs(s.open_value)}
+                            sub="total balance yet to be collected"
+                        />
+                        <KpiCard
+                            accent="amber"
+                            icon={<IconClock size={16} />}
+                            label="Oldest pending"
+                            value={oldestAge != null ? `${fullN(oldestAge)} d` : '—'}
+                            title={s.oldest_open_date ? prettyDate(String(s.oldest_open_date).slice(0, 10)) : '—'}
+                            sub={s.oldest_open_date ? `since ${prettyDate(String(s.oldest_open_date).slice(0, 10))}` : 'no open orders'}
+                        />
+                        <KpiCard
+                            accent="violet"
+                            icon={<IconStore size={16} />}
+                            label="Delivered / closed"
+                            value={fullN(s.closed_count)}
+                            title="Orders that have dropped off the live order book (delivered or cancelled)"
+                            sub="lifecycle-tracked"
+                        />
+                    </div>
+
+                    {/* ── Orders table ── */}
+                    <Section
+                        id="aox-list"
+                        title={status === 'closed' ? 'Delivered / closed orders' : status === 'all' ? 'All advance orders' : 'Open advance orders'}
+                        sub={`${fullN(data.total)} order${data.total === 1 ? '' : 's'}${dQ ? ` matching “${dQ}”` : ''}${branch ? ` · ${branch}` : ''}`}
+                        right={<Pager page={data.page} pages={data.pages} busy={busy} onPage={setPage} />}
+                    >
+                        {rows.length === 0 ? (
+                            <div className="sov-empty">
+                                No advance orders match these filters. Try a different status or clear the search.
+                            </div>
+                        ) : (
+                            <div className={`aox-table ${status === 'all' ? 'aox-table--wide' : ''} ${busy ? 'is-busy' : ''}`} role="table" aria-label="Advance orders">
+                                <div className="sov-tr aox-tr aox-tr--head" role="row">
+                                    <span role="columnheader">Branch</span>
+                                    <span role="columnheader">Order</span>
+                                    <span role="columnheader" className="hide-sm">Order date</span>
+                                    <span role="columnheader">Customer</span>
+                                    <span role="columnheader" className="hide-md">Product</span>
+                                    <span role="columnheader" className="hide-md num">Weight</span>
+                                    <span role="columnheader" className="num">Balance</span>
+                                    <span role="columnheader" className="hide-sm">RSO</span>
+                                    {status === 'all' && <span role="columnheader">Status</span>}
+                                </div>
+                                {rows.map((r) => (
+                                    <OrderRow key={`${r.branch_code}-${r.order_id}`} r={r} showStatus={status === 'all'} />
+                                ))}
+                            </div>
+                        )}
+
+                        {data.total > PAGE_SIZE && (
+                            <div className="aox-foot">
+                                <Pager page={data.page} pages={data.pages} busy={busy} onPage={setPage} />
+                            </div>
+                        )}
+                    </Section>
+                </>
+            )}
+        </div>
+    );
+};
+
+export default AdvanceOrdersList;

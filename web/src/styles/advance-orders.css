@@ -1,0 +1,123 @@
+/* ───────────────────────────────────────────────────────────────────────
+   Advance Orders (.aox) — layers on top of sales-overview.css (.sov-*).
+   Only defines the order-table grid + a few page-specific bits; toolbar,
+   KPI grid, chips, empty state and Pager come from .sov-* / shared comps.
+   Column responsiveness mirrors the .sov-tr breakpoint machinery
+   (hide-md dropped ≤1100, hide-sm dropped ≤760).
+   ─────────────────────────────────────────────────────────────────── */
+
+/* ── toolbar bits ── */
+.aox .aox-tabs { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.aox .aox-chipcount {
+    margin-left: 6px; padding: 0 6px; border-radius: 999px;
+    background: rgba(99, 102, 241, 0.12); color: #4f46e5;
+    font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.aox .sov-chip.is-on .aox-chipcount { background: rgba(255, 255, 255, 0.24); color: #fff; }
+
+.aox .aox-fld { display: flex; flex-direction: column; gap: 3px; }
+.aox .aox-fld--grow { flex: 1 1 220px; min-width: 180px; }
+.aox .aox-fld__lab { font-size: 11px; color: #7a8398; letter-spacing: 0.03em; }
+
+.aox .aox-syncbtn {
+    border: 1px solid transparent; border-radius: 8px; padding: 7px 14px;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed); color: #fff;
+    font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+    white-space: nowrap; transition: filter 0.14s ease, opacity 0.14s ease;
+}
+.aox .aox-syncbtn:hover:not(:disabled) { filter: brightness(1.08); }
+.aox .aox-syncbtn:disabled { opacity: 0.6; cursor: default; }
+
+/* ── table ── */
+.aox .aox-table { display: flex; flex-direction: column; }
+.aox .aox-table.is-busy { opacity: 0.6; pointer-events: none; transition: opacity 0.15s ease; }
+
+/* 8 columns default: branch · order · date · customer · product · weight · balance · rso */
+.aox .aox-table .aox-tr {
+    grid-template-columns:
+        54px minmax(84px, 0.7fr) minmax(118px, 1fr) minmax(150px, 1.7fr)
+        minmax(110px, 1.1fr) minmax(84px, 0.7fr) minmax(90px, 0.9fr) minmax(120px, 1.1fr);
+}
+/* status='all' → + trailing 72px status column */
+.aox .aox-table--wide .aox-tr {
+    grid-template-columns:
+        54px minmax(84px, 0.7fr) minmax(118px, 1fr) minmax(150px, 1.7fr)
+        minmax(110px, 1.1fr) minmax(84px, 0.7fr) minmax(90px, 0.9fr) minmax(120px, 1.1fr) 74px;
+}
+
+@media (max-width: 1100px) {   /* hide-md (product, weight) drops → 6 / 7 cols */
+    .aox .aox-table .aox-tr {
+        grid-template-columns:
+            54px minmax(84px, 0.7fr) minmax(110px, 1fr) minmax(150px, 1.7fr)
+            minmax(90px, 0.9fr) minmax(118px, 1.1fr);
+    }
+    .aox .aox-table--wide .aox-tr {
+        grid-template-columns:
+            54px minmax(84px, 0.7fr) minmax(110px, 1fr) minmax(150px, 1.7fr)
+            minmax(90px, 0.9fr) minmax(118px, 1.1fr) 74px;
+    }
+}
+@media (max-width: 760px) {    /* hide-sm (date, rso) drops → 4 / 5 cols */
+    .aox .aox-table .aox-tr {
+        grid-template-columns: 48px minmax(78px, 0.8fr) minmax(130px, 1.8fr) minmax(84px, 1fr);
+    }
+    .aox .aox-table--wide .aox-tr {
+        grid-template-columns: 48px minmax(78px, 0.8fr) minmax(120px, 1.8fr) minmax(84px, 1fr) 66px;
+    }
+}
+
+/* ── cells ── */
+.aox .aox-branch {
+    font-weight: 700; font-size: 12px; letter-spacing: 0.03em; color: #4f46e5;
+}
+.aox .aox-order { display: flex; flex-direction: column; line-height: 1.15; }
+.aox .aox-order strong { font-size: 13px; color: #101426; font-variant-numeric: tabular-nums; }
+.aox .aox-order small { font-size: 10.5px; color: #7a8398; }
+
+.aox .aox-date { display: flex; flex-direction: column; line-height: 1.2; font-size: 12.5px; color: #3c4357; }
+.aox .aox-age { font-size: 10.5px; color: #7a8398; }
+.aox .aox-age.aox-age--warn { color: #b45309; }
+.aox .aox-age.aox-age--hot  { color: #be123c; font-weight: 600; }
+
+.aox .aox-cust { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
+.aox .aox-cust strong { font-size: 13px; color: #101426; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aox .aox-mob {
+    display: inline-flex; align-items: center; gap: 3px; margin-top: 1px;
+    font-size: 11px; color: #4f46e5; text-decoration: none; font-variant-numeric: tabular-nums;
+}
+.aox .aox-mob:hover { text-decoration: underline; }
+
+.aox .aox-prod {
+    font-size: 12.5px; color: #3c4357;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.aox .aox-wt { display: flex; flex-direction: column; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.aox .aox-freeze { font-size: 10px; color: #059669; }
+
+.aox .aox-bal {
+    font-size: 14px; font-weight: 700; color: #101426; font-variant-numeric: tabular-nums;
+}
+
+.aox .aox-rso { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
+.aox .aox-rso strong { font-size: 12.5px; color: #101426; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aox .aox-emp {
+    align-self: flex-start; margin-top: 1px; padding: 0 5px; border-radius: 4px;
+    background: rgba(99, 102, 241, 0.1); color: #4f46e5; font-size: 10px; font-weight: 600;
+}
+
+.aox .aox-pill {
+    display: inline-block; padding: 2px 9px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; letter-spacing: 0.02em;
+}
+.aox .aox-pill--open   { background: #dcfce7; color: #166534; }
+.aox .aox-pill--closed { background: #e5e7eb; color: #4b5563; }
+
+.aox .aox-foot { display: flex; justify-content: flex-end; padding: 12px 4px 2px; }
+
+/* dark theme parity (indigo Anvatrix) */
+@media (prefers-color-scheme: dark) {
+    .aox .aox-order strong, .aox .aox-cust strong, .aox .aox-rso strong, .aox .aox-bal { color: #e8eaf3; }
+    .aox .aox-date { color: #aab2c8; }
+    .aox .aox-prod { color: #aab2c8; }
+    .aox .aox-pill--closed { background: #2a2f3e; color: #aab2c8; }
+}

@@ -20,6 +20,7 @@ import googleReviewsRoutes from './src/routes/googleReviews.routes.js';
 import targetsRoutes from './src/routes/targets.routes.js';
 import collectionsRoutes from './src/routes/collections.routes.js';
 import kittyRoutes   from './src/routes/kitty.routes.js';
+import advanceOrdersRoutes from './src/routes/advanceOrders.routes.js';
 import vendorRoutes  from './src/routes/vendor.routes.js';
 import { vendorSelfRouter, vendorProductReviewRouter } from './src/routes/vendorProduct.routes.js';
 import { managerOrdersRouter, vendorOrdersRouter }     from './src/routes/vendorOrder.routes.js';
@@ -43,6 +44,7 @@ import { startCollectionsCron }        from './src/cron/collectionsDaily.js';
 import { startCollectionsHealingCron } from './src/cron/collectionsHealing.js';
 import { startKittyCron }        from './src/cron/kittyDaily.js';
 import { startKittyHealingCron } from './src/cron/kittyHealing.js';
+import { startAdvanceOrdersCron } from './src/cron/advanceOrdersDaily.js';
 import { pool as pgPool }        from './src/config/db.js';
 // DISABLED 2026-05-26: drafts now persist until vendor acts (new approval workflow).
 // import { startVendorDraftCleanupCron } from './src/cron/vendorDraftCleanup.js';
@@ -147,6 +149,7 @@ app.use('/api/google-reviews', googleReviewsRoutes);
 app.use('/api/targets', targetsRoutes);
 app.use('/api/collections', collectionsRoutes);
 app.use('/api/kitty',       kittyRoutes);
+app.use('/api/advance-orders', advanceOrdersRoutes);
 /* More-specific paths must be mounted BEFORE the catch-all /api/vendors
    router — Express resolves in mount order. Otherwise `/api/vendors/products`
    would be swallowed by the `/api/vendors/:id` GET route in vendorRoutes. */
@@ -345,6 +348,9 @@ const startBackgroundJobs = async () => {
     // (midnight 00:15 + every 10 min) mirroring sales, feeds the Kitty target head.
     if (process.env.DISABLE_KITTY_CRON !== '1') startKittyCron();
     if (process.env.DISABLE_KITTY_HEAL_CRON !== '1') startKittyHealingCron();
+    // Advance orders (SP_ADVPROORDERSTATUSREPORTS_AllBranchsInHo) — full open-order
+    // snapshot reconcile (midnight 00:15 + every 20 min), feeds the Advance Orders page.
+    if (process.env.DISABLE_ORDERS_CRON !== '1') startAdvanceOrdersCron();
     // DISABLED 2026-05-26: drafts now persist until vendor acts (new approval workflow).
     // The cleanup logic still lives in src/cron/vendorDraftCleanup.js in case we
     // need to re-enable later — just uncomment the import and the line below.
