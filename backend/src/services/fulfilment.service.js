@@ -111,7 +111,9 @@ export const sendToVendor = async ({ actor, key, vendorId, remark, photos = [] }
     await ensureSchema();
     if (!isInventoryActor(actor)) throw fail(403, 'Only the inventory team can send orders to a vendor.');
     if (!vendorId) throw fail(400, 'Select a vendor.');
+    if (photos.length < 1) throw fail(400, 'Upload at least 1 photo of the order.');
     if (photos.length > 5) throw fail(400, 'At most 5 photos.');
+    if (!remark || !String(remark).trim()) throw fail(400, 'A remark is required.');
 
     const client = await pool.connect();
     try {

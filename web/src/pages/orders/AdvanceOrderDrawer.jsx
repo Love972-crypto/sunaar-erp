@@ -189,16 +189,20 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                                         options={(vendorsQ.data || []).map((v) => ({ value: String(v.id), label: v.vendor_name }))}
                                     />
                                 </label>
-                                <label>Photos (up to 5)
+                                <label>Photos (1–5, required)
                                     <input type="file" accept="image/*" multiple onChange={onPickFiles} />
-                                    {files.length > 0 && <small>{files.length} selected</small>}
+                                    <small className={files.length ? 'is-ok' : 'is-req'}>
+                                        {files.length ? `${files.length} selected` : 'At least 1 photo required'}
+                                    </small>
                                 </label>
-                                <label>Remark
+                                <label>Remark (required)
                                     <textarea rows={2} value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="Notes for the vendor…" />
                                 </label>
                                 <div className="aox-form__btns">
                                     <button className="aox-btn aox-btn--ghost" onClick={reset} disabled={busy}>Cancel</button>
-                                    <button className="aox-btn aox-btn--primary" disabled={busy || !vendorId}
+                                    <button className="aox-btn aox-btn--primary"
+                                        disabled={busy || !vendorId || files.length < 1 || !remark.trim()}
+                                        title={files.length < 1 ? 'Add at least 1 photo' : !remark.trim() ? 'Add a remark' : ''}
                                         onClick={() => act(() => advanceOrdersApi.sendToVendor({ key, vendorId, remark, files }), 'Sent to vendor.')}>
                                         {busy ? 'Sending…' : 'Send'}
                                     </button>
