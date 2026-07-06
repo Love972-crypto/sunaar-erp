@@ -14,9 +14,10 @@ export const list = async (req, res) => {
         const perPage = Math.min(Math.max(1, Number(req.query.perPage) || 25), MAX_PER_PAGE(req));
         const status  = ['open', 'closed', 'all'].includes(req.query.status) ? req.query.status : 'open';
         const branch  = (req.query.branch || '').trim() || null;
+        const month   = (req.query.month || '').trim() || null;
         const search  = (req.query.q || '').trim();
         const sortBy  = (req.query.sortBy || 'date_desc').trim();
-        const data = await q.listOrders({ user: req.user, status, branch, q: search, page, perPage, sortBy });
+        const data = await q.listOrders({ user: req.user, status, branch, month, q: search, page, perPage, sortBy });
         res.json(data);
     } catch (err) {
         console.error('[adv-orders] list failed:', err.message);
@@ -27,11 +28,22 @@ export const list = async (req, res) => {
 export const summary = async (req, res) => {
     try {
         const branch = (req.query.branch || '').trim() || null;
+        const month  = (req.query.month || '').trim() || null;
         const search = (req.query.q || '').trim();
-        res.json(await q.ordersSummary({ user: req.user, branch, q: search }));
+        res.json(await q.ordersSummary({ user: req.user, branch, month, q: search }));
     } catch (err) {
         console.error('[adv-orders] summary failed:', err.message);
         res.status(500).json({ message: 'Failed to load summary.' });
+    }
+};
+
+export const byMonth = async (req, res) => {
+    try {
+        const branch = (req.query.branch || '').trim() || null;
+        res.json(await q.ordersByMonth({ user: req.user, branch }));
+    } catch (err) {
+        console.error('[adv-orders] by-month failed:', err.message);
+        res.status(500).json({ message: 'Failed to load monthly counts.' });
     }
 };
 

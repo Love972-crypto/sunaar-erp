@@ -38,13 +38,18 @@ const SORTS = {
     branch:       'branch_code ASC, order_date DESC',
 };
 
-/** Build the WHERE clause (status/branch/search) + scope. Returns { whereSql, params, nextIdx }. */
-const buildWhere = (user, { status, branch, q }, { withStatus = true } = {}) => {
+/** Build the WHERE clause (status/branch/month/search) + scope. Returns { whereSql, params, nextIdx }. */
+const buildWhere = (user, { status, branch, month, q }, { withStatus = true } = {}) => {
     const parts = [];
     const params = [];
     let idx = 1;
     if (withStatus && (status === 'open' || status === 'closed')) { parts.push(`status = $${idx++}`); params.push(status); }
     if (branch) { parts.push(`branch_code = $${idx++}`); params.push(String(branch).toUpperCase().trim()); }
+    if (month && /^\d{4}-\d{2}$/.test(month)) {
+        // [monthStart, nextMonth) — index-friendly on idx_adv_order_dt (no function on the column).
+        parts.push(`order_date >= $${idx}::date AND order_date < ($${idx}::date + INTERVAL '1 month')`);
+        params.push(`${month}-01`); idx++;
+    }
     if (q) {
         parts.push(`(UPPER(customer_name) LIKE UPPER($${idx}) OR mobile LIKE $${idx}
                     OR UPPER(product) LIKE UPPER($${idx}) OR order_no LIKE $${idx}
@@ -59,9 +64,9 @@ const buildWhere = (user, { status, branch, q }, { withStatus = true } = {}) => 
 };
 
 /** Paginated + filtered order list. */
-export const listOrders = async ({ user, status = 'open', branch = null, q = '', page = 1, perPage = 25, sortBy = 'date_desc' } = {}) => {
+export const listOrders = async ({ user, status = 'open', branch = null, month = null, q = '', page = 1, perPage = 25, sortBy = 'date_desc' } = {}) => {
     await ensureSchema();
-    const { whereSql, params, nextIdx } = buildWhere(user, { status, branch, q });
+    const { whereSql, params, nextIdx } = buildWhere(user, { status, branch, month, q });
     const base = `FROM orders.advance_orders ${whereSql}`;
 
     const totalRes = await pool.query(`SELECT COUNT(*)::int AS n ${base}`, params);
@@ -81,9 +86,9 @@ export const listOrders = async ({ user, status = 'open', branch = null, q = '',
 };
 
 /** Scoped KPI summary (both open + closed) + per-branch open breakdown. Ignores status filter. */
-export const ordersSummary = async ({ user, branch = null, q = '' } = {}) => {
+export const ordersSummary = async ({ user, branch = null, month = null, q = '' } = {}) => {
     await ensureSchema();
-    const { whereSql, params } = buildWhere(user, { branch, q }, { withStatus: false });
+    const { whereSql, params } = buildWhere(user, { branch, month, q }, { withStatus: false });
     const base = `FROM orders.advance_orders ${whereSql}`;
 
     const aggRes = await pool.query(
@@ -102,4 +107,23 @@ export const ordersSummary = async ({ user, branch = null, q = '' } = {}) => {
         params);
 
     return { ...aggRes.rows[0], branches: branchRes.rows };
+};
+
+/** Orders bucketed by BOOKING month (order_date), last `months` months, scoped.
+ *  Ignores open/closed status — counts every order booked in each month. */
+export const ordersByMonth = async ({ user, branch = null, months = 18 } = {}) => {
+    await ensureSchema();
+    const { whereSql, params, nextIdx } = buildWhere(user, { branch }, { withStatus: false });
+    const win = Math.max(1, Math.min(60, Number(months) || 18));
+    const res = await pool.query(
+        `SELECT to_char(date_trunc('month', order_date), 'YYYY-MM')          AS month,
+                COUNT(*)::int                                                AS orders,
+                COALESCE(SUM(balance_amount), 0)::numeric(18,2)              AS balance
+           FROM orders.advance_orders ${whereSql}
+            AND order_date IS NOT NULL
+            AND order_date >= (date_trunc('month', CURRENT_DATE) - (($${nextIdx}::int - 1) || ' months')::interval)
+          GROUP BY 1
+          ORDER BY 1`,
+        [...params, win]);
+    return res.rows;
 };

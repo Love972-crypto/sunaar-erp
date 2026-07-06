@@ -12,8 +12,9 @@ router.use(requireAuth);
 const allowRead  = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
 const allowAdmin = requireRole('super_admin', 'admin');
 
-router.get ('/',        allowRead,  ctrl.list);
-router.get ('/summary', allowRead,  ctrl.summary);
+router.get ('/',         allowRead,  ctrl.list);
+router.get ('/summary',  allowRead,  ctrl.summary);
+router.get ('/by-month', allowRead,  ctrl.byMonth);
 router.get ('/status',  allowAdmin, ctrl.status);
 router.post('/sync',    allowAdmin, ctrl.syncNow);
 

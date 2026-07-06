@@ -19,12 +19,12 @@ import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
-import { compactRs, fullRs, fullN, prettyDate } from '../../utils/numberFormat.js';
+import { compactRs, fullRs, fullN, prettyDate, prettyMonth } from '../../utils/numberFormat.js';
 import {
     KpiCard, BrandLoader, SectionCard as Section, Pager, AppSearchBar,
 } from '../../components/shared/index.js';
 import {
-    IconBag, IconRupee, IconStore, IconClock, IconRefresh, IconPhone,
+    IconBag, IconRupee, IconStore, IconClock, IconRefresh, IconPhone, IconCalendar,
 } from '../../components/ui/Icons.jsx';
 
 import '../../styles/sales-overview.css';
@@ -32,6 +32,10 @@ import '../../styles/advance-orders.css';
 
 const PAGE_SIZE = 25;
 const isAdmin = (u) => ['super_admin', 'admin'].includes(u?.role);
+
+/* "YYYY-MM" for the current month in IST — matches the Targets/Kitty idiom. */
+const currentMonth = () =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
 
 const STATUS_TABS = [
     { value: 'open',   label: 'Open' },
@@ -121,6 +125,7 @@ export const AdvanceOrdersList = () => {
 
     const [status, setStatus]   = useState('open');
     const [branch, setBranch]   = useState('');
+    const [month, setMonth]     = useState('');       // '' = all months, else 'YYYY-MM'
     const [q, setQ]             = useState('');
     const [dQ, setDQ]           = useState('');
     const [sortBy, setSortBy]   = useState('date_desc');
@@ -134,17 +139,23 @@ export const AdvanceOrdersList = () => {
     }, [q]);
 
     /* Any filter change → back to page 1. */
-    useEffect(() => { setPage(1); }, [status, branch, dQ, sortBy]);
+    useEffect(() => { setPage(1); }, [status, branch, month, dQ, sortBy]);
 
     const summaryQ = useApiQuery(
-        ['adv-orders', 'summary', { branch, q: dQ }],
-        () => advanceOrdersApi.summary({ branch, q: dQ }),
+        ['adv-orders', 'summary', { branch, month, q: dQ }],
+        () => advanceOrdersApi.summary({ branch, month, q: dQ }),
         { staleTime: 0, refetchInterval: 60_000, placeholderData: (p) => p },
     );
     const listQ = useApiQuery(
-        ['adv-orders', 'list', { status, branch, q: dQ, sortBy, page }],
-        () => advanceOrdersApi.list({ status, branch, q: dQ, sortBy, page, perPage: PAGE_SIZE }),
+        ['adv-orders', 'list', { status, branch, month, q: dQ, sortBy, page }],
+        () => advanceOrdersApi.list({ status, branch, month, q: dQ, sortBy, page, perPage: PAGE_SIZE }),
         { staleTime: 0, refetchInterval: 60_000, placeholderData: (p) => p },
+    );
+    /* Orders-by-month (last 12 months) — RBAC-scoped, respects branch filter. */
+    const byMonthQ = useApiQuery(
+        ['adv-orders', 'by-month', { branch }],
+        () => advanceOrdersApi.byMonth({ branch }),
+        { staleTime: 60_000, placeholderData: (p) => p },
     );
 
     useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
@@ -169,6 +180,7 @@ export const AdvanceOrdersList = () => {
             toast.success(`Synced — ${r.opened} new · ${r.updated} updated · ${r.closed} closed`);
             summaryQ.refetch();
             listQ.refetch();
+            byMonthQ.refetch();
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Sync failed.'));
         } finally { setSyncing(false); }
@@ -198,33 +210,51 @@ export const AdvanceOrdersList = () => {
                 </div>
 
                 {showBranchFilter && (
-                    <label className="aox-fld">
-                        <span className="aox-fld__lab">Showroom</span>
-                        <select
-                            className="sov-date"
-                            value={branch}
-                            onChange={(e) => setBranch(e.target.value)}
-                            aria-label="Filter by showroom"
-                        >
-                            <option value="">All showrooms</option>
-                            {branches.map((b) => (
-                                <option key={b.branch_code} value={b.branch_code}>
-                                    {b.branch_code} ({fullN(b.open_count)})
-                                </option>
-                            ))}
-                        </select>
-                    </label>
+                    <select
+                        className="sov-date"
+                        value={branch}
+                        onChange={(e) => setBranch(e.target.value)}
+                        aria-label="Filter by showroom"
+                        title="Filter by showroom"
+                    >
+                        <option value="">All showrooms</option>
+                        {branches.map((b) => (
+                            <option key={b.branch_code} value={b.branch_code}>
+                                {b.branch_code} ({fullN(b.open_count)})
+                            </option>
+                        ))}
+                    </select>
                 )}
 
-                <label className="aox-fld aox-fld--grow">
-                    <span className="aox-fld__lab">Search</span>
+                <input
+                    type="month"
+                    className="sov-date aox-month"
+                    value={month}
+                    max={currentMonth()}
+                    onChange={(e) => setMonth(e.target.value)}
+                    aria-label="Filter by order month"
+                    title="Filter by order month (clear to see all)"
+                />
+                {month && (
+                    <button
+                        type="button"
+                        className="sov-chip aox-monthclear"
+                        onClick={() => setMonth('')}
+                        title="Clear month filter"
+                    >
+                        {prettyMonth(month)} ✕
+                    </button>
+                )}
+
+                <div className="aox-search">
                     <AppSearchBar
                         value={q}
                         onChange={setQ}
                         placeholder="Customer, mobile, order no, CN, product…"
                         ariaLabel="Search advance orders"
+                        width="100%"
                     />
-                </label>
+                </div>
 
                 <div className="sov-toolbar__end">
                     <select
@@ -239,7 +269,7 @@ export const AdvanceOrdersList = () => {
                     <button
                         type="button"
                         className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
-                        onClick={() => { summaryQ.refetch(); listQ.refetch(); }}
+                        onClick={() => { summaryQ.refetch(); listQ.refetch(); byMonthQ.refetch(); }}
                         disabled={busy}
                         aria-label="Reload"
                         title="Reload"
@@ -300,6 +330,38 @@ export const AdvanceOrdersList = () => {
                             sub="lifecycle-tracked"
                         />
                     </div>
+
+                    {/* ── Orders by month (booking month, last 12) ── */}
+                    {byMonthQ.data?.length > 0 && (
+                        <Section
+                            id="aox-bymonth"
+                            title="Orders by month"
+                            sub={`booking month · last ${byMonthQ.data.length} month${byMonthQ.data.length === 1 ? '' : 's'}${branch ? ` · ${branch}` : ''} · tap a month to filter`}
+                            defaultOpen
+                        >
+                            <div className="aox-months">
+                                {(() => {
+                                    const maxN = Math.max(1, ...byMonthQ.data.map((m) => Number(m.orders) || 0));
+                                    return byMonthQ.data.map((m) => (
+                                        <button
+                                            key={m.month}
+                                            type="button"
+                                            className={`aox-mrow ${month === m.month ? 'is-on' : ''}`}
+                                            onClick={() => setMonth(month === m.month ? '' : m.month)}
+                                            title={`${prettyMonth(m.month)} — ${fullN(m.orders)} orders · ${fullRs(m.balance)} balance pending`}
+                                        >
+                                            <span className="aox-mrow__lab"><IconCalendar size={12} /> {prettyMonth(m.month)}</span>
+                                            <span className="aox-mrow__bar" aria-hidden>
+                                                <span className="aox-mrow__fill" style={{ width: `${(Number(m.orders) / maxN) * 100}%` }} />
+                                            </span>
+                                            <span className="aox-mrow__n">{fullN(m.orders)}</span>
+                                            <span className="aox-mrow__bal">{compactRs(m.balance)}</span>
+                                        </button>
+                                    ));
+                                })()}
+                            </div>
+                        </Section>
+                    )}
 
                     {/* ── Orders table ── */}
                     <Section
