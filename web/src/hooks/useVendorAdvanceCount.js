@@ -11,7 +11,7 @@ import { useAutoRefresh } from './useAutoRefresh.js';
 
 const EVENTS = [
     'fulfilment.sent_to_vendor', 'fulfilment.confirmed_by_vendor',
-    'fulfilment.rejected_by_vendor', 'fulfilment.dispatched', 'fulfilment.cancelled',
+    'fulfilment.rejected_by_vendor', 'fulfilment.dispatched', 'fulfilment.cancelled', 'fulfilment.reassigned',
 ];
 
 export const useVendorAdvanceCount = () => {

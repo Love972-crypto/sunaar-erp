@@ -41,6 +41,7 @@ router.get ('/fulfilment',              allowReadV,  ful.detail);
 
 /* ── fulfilment transitions (inventory/HO) ── */
 router.post('/fulfilment/send',        allowInv, upload.array('photos', 5), ful.send);
+router.post('/fulfilment/reassign',    allowInv, ful.reassign);
 router.post('/fulfilment/ho-receive',  allowInv, ful.hoReceive);
 router.post('/fulfilment/to-showroom', allowInv, ful.toShowroom);
 router.post('/fulfilment/deliver',     allowInv, ful.deliver);

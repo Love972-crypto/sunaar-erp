@@ -59,6 +59,8 @@ export const advanceOrdersApi = {
         files.forEach((f) => fd.append('photos', f));
         return api.post('/advance-orders/fulfilment/send', fd, { timeout: 60_000 }).then((r) => r.data);
     },
+    reassignVendor: ({ key, newVendorId, reason }) =>
+        api.post('/advance-orders/fulfilment/reassign', { ...key, newVendorId, reason }).then((r) => r.data),
     hoReceive: ({ key, tagIds, remark }) =>
         api.post('/advance-orders/fulfilment/ho-receive', { ...key, tagIds, remark }).then((r) => r.data),
     toShowroom: ({ key, remark }) =>

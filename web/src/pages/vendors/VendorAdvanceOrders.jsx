@@ -40,7 +40,7 @@ export const VendorAdvanceOrders = () => {
     );
     /* Live: refetch when any of our order stages change. */
     useRealTimeEvents(
-        ['fulfilment.sent_to_vendor', 'fulfilment.confirmed_by_vendor', 'fulfilment.dispatched', 'fulfilment.cancelled'],
+        ['fulfilment.sent_to_vendor', 'fulfilment.confirmed_by_vendor', 'fulfilment.dispatched', 'fulfilment.cancelled', 'fulfilment.reassigned'],
         () => listQ.refetch(),
     );
 

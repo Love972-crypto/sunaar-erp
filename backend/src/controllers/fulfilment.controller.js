@@ -53,6 +53,18 @@ export const send = async (req, res) => {
     } catch (e) { onErr(res, e, 'send'); }
 };
 
+export const reassign = async (req, res) => {
+    try {
+        const key = keyFrom(req.body);
+        if (!validKey(key)) return res.status(400).json({ message: 'branch_code and order_id are required.' });
+        res.json(await svc.reassignVendor({
+            actor: req.user, key,
+            newVendorId: Number(req.body.newVendorId) || null,
+            reason: req.body.reason,
+        }));
+    } catch (e) { onErr(res, e, 'reassign'); }
+};
+
 export const hoReceive = async (req, res) => {
     try {
         const key = keyFrom(req.body);

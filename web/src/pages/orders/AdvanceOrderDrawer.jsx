@@ -104,6 +104,7 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
     /* which staff actions are available at this stage */
     const canSend    = isInv(user) && ['pending_send', 'rejected_by_vendor', 'cancelled'].includes(stage);
     const canHo      = isInv(user) && ['confirmed_by_vendor', 'dispatched'].includes(stage);
+    const canReassign = isInv(user) && ['sent_to_vendor', 'confirmed_by_vendor'].includes(stage);
     const canShowroom = isInv(user) && stage === 'received_at_ho';
     const canBranch  = isBM(user)  && stage === 'sent_to_showroom';
     const canDeliver = isInv(user) && stage === 'received_at_showroom';
@@ -166,6 +167,7 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                         <div className="aox-drawer__actions">
                             {canSend && form !== 'send' && <button className="aox-btn aox-btn--primary" onClick={() => setForm('send')} disabled={busy}>{stage === 'pending_send' ? 'Send to vendor' : 'Re-send to vendor'}</button>}
                             {canHo && form !== 'ho' && <button className="aox-btn aox-btn--primary" onClick={() => setForm('ho')} disabled={busy}>Received at HO (+ Tag ID)</button>}
+                            {canReassign && form !== 'reassign' && <button className="aox-btn aox-btn--ghost" onClick={() => { setVendorId(''); setReason(''); setForm('reassign'); }} disabled={busy} title="Vendor is delaying — move this order to a different vendor">Change vendor</button>}
                             {canShowroom && <button className="aox-btn aox-btn--primary" onClick={() => act(() => advanceOrdersApi.toShowroom({ key, remark: null }), 'Sent to showroom.')} disabled={busy}>Send to showroom</button>}
                             {canBranch && <button className="aox-btn aox-btn--primary" onClick={() => act(() => advanceOrdersApi.branchReceive({ key }), 'Receiving confirmed.')} disabled={busy}>Confirm showroom receiving</button>}
                             {canDeliver && <button className="aox-btn aox-btn--primary" onClick={() => act(() => advanceOrdersApi.deliver({ key }), 'Marked delivered.')} disabled={busy}>Mark delivered</button>}
@@ -205,6 +207,33 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                                         title={files.length < 1 ? 'Add at least 1 photo' : !remark.trim() ? 'Add a remark' : ''}
                                         onClick={() => act(() => advanceOrdersApi.sendToVendor({ key, vendorId, remark, files }), 'Sent to vendor.')}>
                                         {busy ? 'Sending…' : 'Send'}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* change-vendor (reassign) form */}
+                        {form === 'reassign' && (
+                            <div className="aox-form">
+                                <label>New vendor
+                                    <SearchableSelect
+                                        value={vendorId}
+                                        onChange={setVendorId}
+                                        placeholder="Select a different vendor…"
+                                        options={(vendorsQ.data || [])
+                                            .filter((v) => String(v.id) !== String(d.fulfilment?.vendor_id))
+                                            .map((v) => ({ value: String(v.id), label: v.vendor_name }))}
+                                    />
+                                </label>
+                                <label>Reason for change (required)
+                                    <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. vendor delaying / not responding" />
+                                </label>
+                                <small className="aox-form__note">The current vendor ({d.fulfilment?.vendor_name || '—'}) will lose this order.</small>
+                                <div className="aox-form__btns">
+                                    <button className="aox-btn aox-btn--ghost" onClick={reset} disabled={busy}>Back</button>
+                                    <button className="aox-btn aox-btn--primary" disabled={busy || !vendorId || reason.trim().length < 3}
+                                        onClick={() => act(() => advanceOrdersApi.reassignVendor({ key, newVendorId: vendorId, reason }), 'Vendor changed.')}>
+                                        {busy ? 'Changing…' : 'Change vendor'}
                                     </button>
                                 </div>
                             </div>

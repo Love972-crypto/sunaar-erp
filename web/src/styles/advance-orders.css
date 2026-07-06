@@ -249,6 +249,7 @@
 .aox .aox-form textarea { resize: vertical; }
 .aox .aox-form small { font-weight: 500; color: #059669; }
 .aox .aox-form small.is-req { color: #b45309; }
+.aox .aox-form__note { font-size: 11.5px; color: #7a8398; font-weight: 500; }
 .aox .aox-form__btns { display: flex; justify-content: flex-end; gap: 8px; }
 
 .aox .aox-timeline { list-style: none; margin: 0; padding: 0 0 0 4px; display: flex; flex-direction: column; gap: 12px; }

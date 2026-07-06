@@ -169,6 +169,59 @@ export const sendToVendor = async ({ actor, key, vendorId, remark, photos = [] }
     } finally { client.release(); }
 };
 
+/**
+ * Change the vendor on an in-flight order (vendor is delaying). Removes it from
+ * the old vendor (it disappears from their list) with a recorded reason, and
+ * re-sends to the new vendor at 'sent_to_vendor'. Existing order photos are kept.
+ */
+export const reassignVendor = async ({ actor, key, newVendorId, reason }) => {
+    await ensureSchema();
+    if (!isInventoryActor(actor)) throw fail(403, 'Only the inventory team can change the vendor.');
+    if (!newVendorId) throw fail(400, 'Select a new vendor.');
+    if (!reason || String(reason).trim().length < 3) throw fail(400, 'A reason for changing the vendor is required.');
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const nv = await client.query(`SELECT id, vendor_name, is_active FROM vendors.accounts WHERE id = $1 FOR SHARE`, [newVendorId]);
+        if (!nv.rows[0]) throw fail(404, 'New vendor not found.');
+        if (nv.rows[0].is_active === false) throw fail(409, 'That vendor is inactive.');
+
+        const ful = await lockFulfilment(client, key);
+        if (!ful) throw fail(404, 'This order has not been sent to a vendor yet.');
+        if (!['sent_to_vendor', 'confirmed_by_vendor'].includes(ful.stage))
+            throw fail(409, `Cannot change vendor: order is "${STAGE_DISPLAY[ful.stage]}".`);
+        if (Number(ful.vendor_id) === Number(newVendorId)) throw fail(409, 'That vendor is already assigned.');
+
+        const ov = await client.query(`SELECT vendor_name FROM vendors.accounts WHERE id = $1`, [ful.vendor_id]);
+        const oldVendorName = ov.rows[0]?.vendor_name || `#${ful.vendor_id}`;
+        const order = await loadOrder(client, key);
+        const trimmed = String(reason).trim();
+
+        const upd = await client.query(
+            `UPDATE orders.advance_fulfilment
+                SET vendor_id=$2, stage='sent_to_vendor', sent_at=NOW(),
+                    confirmed_at=NULL, rejected_at=NULL, dispatched_at=NULL, vendor_remark=NULL, updated_at=NOW()
+              WHERE id=$1 RETURNING *`,
+            [ful.id, newVendorId]);
+        const fresh = upd.rows[0];
+
+        await insertHistory(client, {
+            fulfilmentId: ful.id, fromStage: ful.stage, toStage: 'sent_to_vendor', eventType: 'vendor_reassigned', actor,
+            reason: `Vendor changed from ${oldVendorName} to ${nv.rows[0].vendor_name}: ${trimmed}`,
+            metadata: { old_vendor_id: ful.vendor_id, new_vendor_id: newVendorId },
+        });
+        await client.query('COMMIT');
+        // old vendor: it disappears from their list · new vendor: it appears
+        safeBroadcast([`vendor:${ful.vendor_id}`, `vendor:${newVendorId}`, 'staff:orders'],
+            { type: 'fulfilment.reassigned', payload: eventPayload(order, fresh) });
+        return getFulfilment({ user: actor, key });
+    } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+    } finally { client.release(); }
+};
+
 /** HO receiving — record Tag ID(s), stage → received_at_ho. */
 export const hoReceive = async ({ actor, key, tagIds = [], remark }) => {
     await ensureSchema();
