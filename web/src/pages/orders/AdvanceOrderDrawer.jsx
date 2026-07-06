@@ -1,0 +1,257 @@
+/* ───────────────────────────────────────────────────────────────────────
+   Advance Order fulfilment drawer — order detail + timeline + stage-gated
+   action bar. Opened from an AdvanceOrdersList row.
+
+   Staff console (inventory/admin drive send → HO-receive → to-showroom →
+   deliver; the destination branch manager confirms receiving). Vendor actions
+   (confirm/dispatch) live in the vendor portal — Phase 3.
+   ─────────────────────────────────────────────────────────────────── */
+import { useEffect, useMemo, useState } from 'react';
+import toast from 'react-hot-toast';
+
+import { advanceOrdersApi } from '../../api/advanceOrders.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { getApiErrorMessage } from '../../utils/errorText.js';
+import { compactRs, fullRs, fullN, prettyDate } from '../../utils/numberFormat.js';
+import { BrandLoader } from '../../components/shared/index.js';
+import { IconX, IconPhone, IconClock, IconCheckCircle } from '../../components/ui/Icons.jsx';
+
+/* stage → { label, tone } — tone drives the pill colour (see CSS). */
+export const STAGE_META = {
+    pending_send:         { label: 'Pending send',      tone: 'slate'   },
+    sent_to_vendor:       { label: 'Sent to vendor',    tone: 'indigo'  },
+    confirmed_by_vendor:  { label: 'Vendor confirmed',  tone: 'cyan'    },
+    rejected_by_vendor:   { label: 'Vendor rejected',   tone: 'rose'    },
+    dispatched:           { label: 'Dispatched',        tone: 'violet'  },
+    received_at_ho:       { label: 'Received at HO',     tone: 'amber'   },
+    sent_to_showroom:     { label: 'Sent to showroom',  tone: 'blue'    },
+    received_at_showroom: { label: 'At showroom',       tone: 'emerald' },
+    delivered:            { label: 'Delivered',         tone: 'emerald' },
+    cancelled:            { label: 'Cancelled',         tone: 'slate'   },
+};
+export const StagePill = ({ stage }) => {
+    const m = STAGE_META[stage] || STAGE_META.pending_send;
+    return <span className={`aox-stage aox-stage--${m.tone}`}>{m.label}</span>;
+};
+
+const isInv = (u) => ['super_admin', 'admin', 'inventory'].includes(u?.role);
+const isBM  = (u) => ['super_admin', 'admin', 'inventory', 'branch_manager', 'manager'].includes(u?.role);
+
+const relTime = (iso) => {
+    if (!iso) return '';
+    const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+    if (s < 60) return 'just now';
+    if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+    if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+    return `${Math.floor(s / 86400)}d ago`;
+};
+
+/* One photo (blob fetched with the auth header). */
+const Photo = ({ id }) => {
+    const [url, setUrl] = useState(null);
+    useEffect(() => {
+        let live = true, made = null;
+        advanceOrdersApi.fulfilmentPhotoUrl(id).then((u) => { if (live) { made = u; setUrl(u); } }).catch(() => {});
+        return () => { live = false; if (made) URL.revokeObjectURL(made); };
+    }, [id]);
+    return <span className="aox-photo">{url ? <img src={url} alt="order" /> : <span className="aox-photo__ph" />}</span>;
+};
+
+export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
+    const key = useMemo(() => ({ fy_year: order.fy_year, branch_code: order.branch_code, order_id: order.order_id }), [order]);
+    const detailQ = useApiQuery(
+        ['adv-orders', 'fulfilment', key],
+        () => advanceOrdersApi.fulfilment(key),
+        { staleTime: 0 },
+    );
+    const d = detailQ.data;
+    const stage = d?.stage || 'pending_send';
+
+    const [busy, setBusy] = useState(false);
+    const [form, setForm] = useState(null);          // which action form is open
+    const [vendorId, setVendorId] = useState('');
+    const [remark, setRemark] = useState('');
+    const [files, setFiles] = useState([]);
+    const [tags, setTags] = useState('');
+    const [reason, setReason] = useState('');
+
+    const vendorsQ = useApiQuery(['adv-orders', 'ful-vendors'], () => advanceOrdersApi.fulfilmentVendors(),
+        { staleTime: 300_000, enabled: isInv(user) });
+
+    const reset = () => { setForm(null); setVendorId(''); setRemark(''); setFiles([]); setTags(''); setReason(''); };
+
+    const act = async (fn, okMsg) => {
+        setBusy(true);
+        try {
+            await fn();
+            toast.success(okMsg);
+            reset();
+            detailQ.refetch();
+            onChanged?.();
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Action failed.'));
+        } finally { setBusy(false); }
+    };
+
+    const onPickFiles = (e) => {
+        const list = Array.from(e.target.files || []).slice(0, 5);
+        setFiles(list);
+    };
+
+    /* which staff actions are available at this stage */
+    const canSend    = isInv(user) && ['pending_send', 'rejected_by_vendor', 'cancelled'].includes(stage);
+    const canHo      = isInv(user) && ['confirmed_by_vendor', 'dispatched'].includes(stage);
+    const canShowroom = isInv(user) && stage === 'received_at_ho';
+    const canBranch  = isBM(user)  && stage === 'sent_to_showroom';
+    const canDeliver = isInv(user) && stage === 'received_at_showroom';
+    const canCancel  = isInv(user) && !['delivered', 'cancelled'].includes(stage);
+
+    return (
+        <div className="aox-drawer-overlay" onClick={onClose}>
+            <aside className="aox-drawer" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Order tracking">
+                <header className="aox-drawer__head">
+                    <div>
+                        <div className="aox-drawer__title">
+                            {order.branch_code} · Order #{order.order_no || order.order_id}
+                            {order.fy_year ? <small> · FY {String(order.fy_year).slice(2)}-{String(order.fy_year + 1).slice(2)}</small> : null}
+                        </div>
+                        <div className="aox-drawer__sub">{order.customer_name}{order.cnno ? ` · CN ${order.cnno}` : ''}</div>
+                    </div>
+                    <button type="button" className="aox-drawer__x" onClick={onClose} aria-label="Close"><IconX size={18} /></button>
+                </header>
+
+                {!d ? <BrandLoader label="Loading order…" /> : (
+                    <div className="aox-drawer__body">
+                        {/* summary */}
+                        <div className="aox-drawer__summary">
+                            <StagePill stage={stage} />
+                            <span className="aox-drawer__bal" title={fullRs(order.balance_amount)}>{compactRs(order.balance_amount)} pending</span>
+                            {order.mobile && <a className="aox-mob" href={`tel:${String(order.mobile).replace(/[^\d+]/g, '')}`}><IconPhone size={12} /> {order.mobile}</a>}
+                        </div>
+                        <div className="aox-drawer__meta">
+                            <span>Product: <b>{order.product || '—'}</b></span>
+                            <span>Booked: <b>{order.order_date ? prettyDate(String(order.order_date).slice(0, 10)) : '—'}</b></span>
+                            <span>RSO: <b>{order.rso_name || '—'}</b>{order.emp_code ? ` (#${order.emp_code})` : ''}</span>
+                            {d.fulfilment?.vendor_name && <span>Vendor: <b>{d.fulfilment.vendor_name}</b></span>}
+                            {d.fulfilment?.dest_branch_name && <span>Showroom: <b>{d.fulfilment.dest_branch_name}</b></span>}
+                        </div>
+
+                        {/* photos */}
+                        {d.photos?.length > 0 && (
+                            <div className="aox-drawer__photos">
+                                {d.photos.map((p) => <Photo key={p.id} id={p.id} />)}
+                            </div>
+                        )}
+
+                        {/* tags */}
+                        {d.tags?.length > 0 && (
+                            <div className="aox-drawer__tags">
+                                <div className="aox-drawer__lbl">Tag IDs</div>
+                                {d.tags.map((t) => (
+                                    <span key={t.id} className={`aox-tag ${t.arrival_no_daydiff ? 'is-fast' : ''}`} title={t.arrival_snapshot_date ? `Arrived ${prettyDate(String(t.arrival_snapshot_date).slice(0,10))}${t.arrival_no_daydiff ? ' · same-day (no day-diff)' : ` · ${fullN(t.arrival_age_ho)}d HO`}` : 'Arrival not detected yet'}>
+                                        {t.tag_id}
+                                        {t.arrival_snapshot_date ? <IconCheckCircle size={11} /> : <IconClock size={11} />}
+                                    </span>
+                                ))}
+                            </div>
+                        )}
+
+                        {/* ── action bar ── */}
+                        <div className="aox-drawer__actions">
+                            {canSend && form !== 'send' && <button className="aox-btn aox-btn--primary" onClick={() => setForm('send')} disabled={busy}>{stage === 'pending_send' ? 'Send to vendor' : 'Re-send to vendor'}</button>}
+                            {canHo && form !== 'ho' && <button className="aox-btn aox-btn--primary" onClick={() => setForm('ho')} disabled={busy}>Received at HO (+ Tag ID)</button>}
+                            {canShowroom && <button className="aox-btn aox-btn--primary" onClick={() => act(() => advanceOrdersApi.toShowroom({ key, remark: null }), 'Sent to showroom.')} disabled={busy}>Send to showroom</button>}
+                            {canBranch && <button className="aox-btn aox-btn--primary" onClick={() => act(() => advanceOrdersApi.branchReceive({ key }), 'Receiving confirmed.')} disabled={busy}>Confirm showroom receiving</button>}
+                            {canDeliver && <button className="aox-btn aox-btn--primary" onClick={() => act(() => advanceOrdersApi.deliver({ key }), 'Marked delivered.')} disabled={busy}>Mark delivered</button>}
+                            {canCancel && form !== 'cancel' && <button className="aox-btn aox-btn--ghost" onClick={() => setForm('cancel')} disabled={busy}>Cancel</button>}
+                        </div>
+
+                        {/* send-to-vendor form */}
+                        {form === 'send' && (
+                            <div className="aox-form">
+                                <label>Vendor
+                                    <select value={vendorId} onChange={(e) => setVendorId(e.target.value)}>
+                                        <option value="">Select vendor…</option>
+                                        {(vendorsQ.data || []).map((v) => <option key={v.id} value={v.id}>{v.vendor_name}</option>)}
+                                    </select>
+                                </label>
+                                <label>Photos (up to 5)
+                                    <input type="file" accept="image/*" multiple onChange={onPickFiles} />
+                                    {files.length > 0 && <small>{files.length} selected</small>}
+                                </label>
+                                <label>Remark
+                                    <textarea rows={2} value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="Notes for the vendor…" />
+                                </label>
+                                <div className="aox-form__btns">
+                                    <button className="aox-btn aox-btn--ghost" onClick={reset} disabled={busy}>Cancel</button>
+                                    <button className="aox-btn aox-btn--primary" disabled={busy || !vendorId}
+                                        onClick={() => act(() => advanceOrdersApi.sendToVendor({ key, vendorId, remark, files }), 'Sent to vendor.')}>
+                                        {busy ? 'Sending…' : 'Send'}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* HO-receive form */}
+                        {form === 'ho' && (
+                            <div className="aox-form">
+                                <label>Tag ID(s) — comma or newline separated
+                                    <textarea rows={2} value={tags} onChange={(e) => setTags(e.target.value)} placeholder="e.g. 12345, 12346" />
+                                </label>
+                                <label>Remark
+                                    <textarea rows={2} value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="Receiving notes…" />
+                                </label>
+                                <div className="aox-form__btns">
+                                    <button className="aox-btn aox-btn--ghost" onClick={reset} disabled={busy}>Cancel</button>
+                                    <button className="aox-btn aox-btn--primary" disabled={busy || !tags.trim()}
+                                        onClick={() => act(() => advanceOrdersApi.hoReceive({ key, tagIds: tags, remark }), 'HO receiving recorded.')}>
+                                        {busy ? 'Saving…' : 'Confirm received'}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* cancel form */}
+                        {form === 'cancel' && (
+                            <div className="aox-form">
+                                <label>Cancellation reason
+                                    <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why is this being cancelled?" />
+                                </label>
+                                <div className="aox-form__btns">
+                                    <button className="aox-btn aox-btn--ghost" onClick={reset} disabled={busy}>Back</button>
+                                    <button className="aox-btn aox-btn--danger" disabled={busy || reason.trim().length < 3}
+                                        onClick={() => act(() => advanceOrdersApi.cancelFulfilment({ key, reason }), 'Order cancelled.')}>
+                                        {busy ? 'Cancelling…' : 'Confirm cancel'}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* timeline */}
+                        <div className="aox-drawer__lbl">Timeline</div>
+                        {(!d.timeline || d.timeline.length === 0) ? (
+                            <div className="aox-drawer__empty">Not sent to a vendor yet. Use “Send to vendor” to start tracking.</div>
+                        ) : (
+                            <ol className="aox-timeline">
+                                {d.timeline.map((s) => (
+                                    <li key={s.id}>
+                                        <span className="aox-timeline__dot" aria-hidden />
+                                        <div>
+                                            <div className="aox-timeline__stage">{STAGE_META[s.to_stage]?.label || s.to_stage}</div>
+                                            <div className="aox-timeline__meta">
+                                                {s.actor_name || 'system'}{s.actor_role ? ` · ${s.actor_role}` : ''} · {relTime(s.created_at)}
+                                            </div>
+                                            {s.reason && <div className="aox-timeline__reason">“{s.reason}”</div>}
+                                        </div>
+                                    </li>
+                                ))}
+                            </ol>
+                        )}
+                    </div>
+                )}
+            </aside>
+        </div>
+    );
+};
+
+export default AdvanceOrderDrawer;

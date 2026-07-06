@@ -12,9 +12,10 @@ import { ensureSchema } from './advanceOrdersStorage.service.js';
 
 const empDigits = (u) => { const m = String(u?.emp_code ?? '').match(/\d+/); return m ? String(Number(m[0])) : null; };
 
-/** Parameterised RBAC fragment starting at $startIdx. Returns ' AND …' or ''. */
+/** Parameterised RBAC fragment starting at $startIdx. Returns ' AND …' or ''.
+ *  admin + inventory = all branches (central procurement drives fulfilment). */
 const scopeFragment = (user, startIdx) => {
-    if (!user || ['super_admin', 'admin'].includes(user.role)) return { sql: '', params: [], nextIdx: startIdx };
+    if (!user || ['super_admin', 'admin', 'inventory'].includes(user.role)) return { sql: '', params: [], nextIdx: startIdx };
     const ids = Array.isArray(user.branch_ids) ? user.branch_ids.map(Number).filter(Boolean) : [];
     if (!ids.length) return { sql: ' AND 1=0', params: [], nextIdx: startIdx };   // no branch → see nothing
     let sql = ` AND _branch_id = ANY($${startIdx}::int[])`;
@@ -75,9 +76,18 @@ export const listOrders = async ({ user, status = 'open', branch = null, month =
     const order = SORTS[sortBy] || SORTS.date_desc;
     const offset = (Math.max(1, page) - 1) * perPage;
     const rowsRes = await pool.query(
-        `SELECT branch_code, order_id, order_no, cnno, order_date, customer_name, mobile, product,
+        `SELECT branch_code, order_id, fy_year, order_no, cnno, order_date, customer_name, mobile, product,
                 goldrate, rate_freeze, total_order_wt, balance_amount,
-                rso_name, emp_code, rso_key, status, first_seen_at, last_seen_at, closed_at, close_source
+                rso_name, emp_code, rso_key, status, first_seen_at, last_seen_at, closed_at, close_source,
+                (SELECT f.stage FROM orders.advance_fulfilment f
+                   WHERE f.branch_code = orders.advance_orders.branch_code
+                     AND f.order_id   = orders.advance_orders.order_id
+                   ORDER BY f.fy_year DESC LIMIT 1)                                     AS stage,
+                (SELECT v.vendor_name FROM orders.advance_fulfilment f
+                   LEFT JOIN vendors.accounts v ON v.id = f.vendor_id
+                   WHERE f.branch_code = orders.advance_orders.branch_code
+                     AND f.order_id   = orders.advance_orders.order_id
+                   ORDER BY f.fy_year DESC LIMIT 1)                                     AS vendor_name
            ${base} ORDER BY ${order} LIMIT $${nextIdx} OFFSET $${nextIdx + 1}`,
         [...params, perPage, offset]);
 

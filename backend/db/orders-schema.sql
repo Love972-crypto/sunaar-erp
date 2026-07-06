@@ -99,3 +99,113 @@ CREATE TABLE IF NOT EXISTS orders.system_flags (
 
 COMMENT ON TABLE orders.advance_orders IS
     'Advance orders (SP_ADVPROORDERSTATUSREPORTS_AllBranchsInHo), snapshot + lifecycle. Open orders upserted each sync; dropped-off orders closed with a branch-presence guard.';
+
+-- ─── Financial-year tag (April–March) ──────────────────────────────────
+--  Order NUMBERS repeat every FY (2026-27 #1, 2027-28 #1 …). The snapshot PK
+--  stays (branch_code, order_id) — empirically FY-unique among currently-open
+--  orders — but fulfilment records (which persist across years) key on
+--  (fy_year, branch_code, order_id). fy_year is a plain nullable column here
+--  (derived from order_date); the reconcile sets it going forward and this
+--  one-time backfill fills existing rows. Keeping the PK unchanged means a
+--  running old backend is never broken by this migration.
+ALTER TABLE orders.advance_orders ADD COLUMN IF NOT EXISTS fy_year INTEGER;
+UPDATE orders.advance_orders
+   SET fy_year = CASE WHEN EXTRACT(MONTH FROM order_date) >= 4
+                      THEN EXTRACT(YEAR FROM order_date)::int
+                      ELSE EXTRACT(YEAR FROM order_date)::int - 1 END
+ WHERE fy_year IS NULL AND order_date IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_adv_fy ON orders.advance_orders (fy_year);
+
+/* ═══════════════════════════════════════════════════════════════════════
+   FULFILMENT TRACKING — mutable workflow layered on the read-only snapshot.
+   One fulfilment row per actioned order, keyed FY-safe. Never mutates the
+   snapshot. State machine mirrors vendors.orders (see fulfilment.service.js).
+   ═══════════════════════════════════════════════════════════════════════ */
+
+-- ─── master: one lifecycle row per (fy_year, branch_code, order_id) ─────
+CREATE TABLE IF NOT EXISTS orders.advance_fulfilment (
+    id              BIGSERIAL PRIMARY KEY,
+    fy_year         INTEGER     NOT NULL,
+    branch_code     TEXT        NOT NULL,           -- booking branch (raw SP Branch)
+    order_id        INTEGER     NOT NULL,           -- raw SP ORDERID
+    order_no        TEXT,                            -- raw SP ORDERNO (display)
+    cnno            TEXT,                            -- CN number (display)
+    stage           TEXT        NOT NULL DEFAULT 'sent_to_vendor'
+        CHECK (stage IN ('sent_to_vendor','confirmed_by_vendor','rejected_by_vendor',
+                         'dispatched','received_at_ho','sent_to_showroom',
+                         'received_at_showroom','delivered','cancelled')),
+    vendor_id       INTEGER     REFERENCES vendors.accounts(id) ON DELETE RESTRICT,
+    dest_branch_id  INTEGER     REFERENCES core.branches(id),   -- showroom to receive
+    inventory_remark TEXT,
+    vendor_remark   TEXT,
+    -- per-stage timestamps
+    sent_at             TIMESTAMPTZ,
+    confirmed_at        TIMESTAMPTZ,
+    rejected_at         TIMESTAMPTZ,
+    dispatched_at       TIMESTAMPTZ,
+    ho_received_at      TIMESTAMPTZ,
+    showroom_sent_at    TIMESTAMPTZ,
+    showroom_received_at TIMESTAMPTZ,
+    delivered_at        TIMESTAMPTZ,
+    cancelled_at        TIMESTAMPTZ,
+    -- who created (sent to vendor)
+    created_by_type TEXT,                            -- 'admin' | 'employee'
+    created_by_id   INTEGER,
+    created_by_name TEXT,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (fy_year, branch_code, order_id)          -- one fulfilment per order
+);
+CREATE INDEX IF NOT EXISTS idx_ful_stage   ON orders.advance_fulfilment (stage);
+CREATE INDEX IF NOT EXISTS idx_ful_vendor  ON orders.advance_fulfilment (vendor_id);
+CREATE INDEX IF NOT EXISTS idx_ful_dest    ON orders.advance_fulfilment (dest_branch_id);
+CREATE INDEX IF NOT EXISTS idx_ful_bcode   ON orders.advance_fulfilment (branch_code);
+
+-- ─── ≤5 order photos (BYTEA, like vendors.product_photos) ──────────────
+CREATE TABLE IF NOT EXISTS orders.fulfilment_photos (
+    id              BIGSERIAL PRIMARY KEY,
+    fulfilment_id   BIGINT      NOT NULL REFERENCES orders.advance_fulfilment(id) ON DELETE CASCADE,
+    file_data       BYTEA       NOT NULL,
+    mime_type       TEXT,
+    file_size_bytes INTEGER,
+    sort_order      INTEGER     NOT NULL DEFAULT 0,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ful_photo_ful ON orders.fulfilment_photos (fulfilment_id);
+
+-- ─── Tag IDs assigned at HO receiving + showroom-arrival detection ──────
+CREATE TABLE IF NOT EXISTS orders.fulfilment_tags (
+    id                  BIGSERIAL PRIMARY KEY,
+    fulfilment_id       BIGINT   NOT NULL REFERENCES orders.advance_fulfilment(id) ON DELETE CASCADE,
+    tag_id              TEXT     NOT NULL,
+    entered_by_type     TEXT,
+    entered_by_id       INTEGER,
+    entered_by_name     TEXT,
+    entered_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    arrival_snapshot_date DATE,                      -- from stock_snapshots join
+    arrival_age_ho      INTEGER,                      -- AGE_HO at first branch appearance
+    arrival_no_daydiff  BOOLEAN,                      -- AGE_HO = 0 (same-day, no day-difference)
+    bm_confirmed_at     TIMESTAMPTZ,                  -- Branch Manager manual confirm
+    UNIQUE (fulfilment_id, tag_id)
+);
+CREATE INDEX IF NOT EXISTS idx_ful_tag_tag ON orders.fulfilment_tags (tag_id);
+
+-- ─── audit trail / timeline (mirror vendors.product_status_history) ────
+CREATE TABLE IF NOT EXISTS orders.fulfilment_history (
+    id              BIGSERIAL PRIMARY KEY,
+    fulfilment_id   BIGINT      NOT NULL REFERENCES orders.advance_fulfilment(id) ON DELETE CASCADE,
+    event_type      TEXT,                            -- 'stage_change' | 'note' | 'tag_added' | ...
+    from_stage      TEXT,
+    to_stage        TEXT,
+    actor_type      TEXT,                            -- 'admin'|'employee'|'vendor'|'system'
+    actor_id        INTEGER,
+    actor_name      TEXT,
+    actor_role      TEXT,
+    reason          TEXT,
+    metadata_json   JSONB,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ful_hist_ful ON orders.fulfilment_history (fulfilment_id, created_at);
+
+COMMENT ON TABLE orders.advance_fulfilment IS
+    'Fulfilment lifecycle per advance order (FY-safe key). sent_to_vendor→confirmed→dispatched→received_at_ho→sent_to_showroom→received_at_showroom→delivered. Never mutates orders.advance_orders.';

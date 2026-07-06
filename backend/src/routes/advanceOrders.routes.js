@@ -1,21 +1,47 @@
 /* Advance-orders routes.
-   Read (list/summary) = all staff roles, RBAC-scoped inside the query layer.
+   Read (list/summary/by-month/fulfilment detail) = all staff (incl. inventory),
+   RBAC-scoped inside the query layer.
+   Fulfilment transitions: inventory/admin drive send/HO-receive/to-showroom/
+   deliver/cancel; the destination branch manager confirms receiving.
    Pipeline status + on-demand sync = admin-only. */
 
 import { Router } from 'express';
+import multer from 'multer';
 import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
 import * as ctrl from '../controllers/advanceOrders.controller.js';
+import * as ful from '../controllers/fulfilment.controller.js';
 
 const router = Router();
 router.use(requireAuth);
 
-const allowRead  = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
+const allowRead  = requireRole('super_admin', 'admin', 'inventory', 'branch_manager', 'manager', 'user');
+const allowInv   = requireRole('super_admin', 'admin', 'inventory');
+const allowBM    = requireRole('super_admin', 'admin', 'inventory', 'branch_manager', 'manager');
 const allowAdmin = requireRole('super_admin', 'admin');
 
+/* ≤5 order photos, 8 MB each (nginx client_max_body_size raised to 50m). */
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 5 } });
+
+/* ── snapshot reads ── */
 router.get ('/',         allowRead,  ctrl.list);
 router.get ('/summary',  allowRead,  ctrl.summary);
 router.get ('/by-month', allowRead,  ctrl.byMonth);
-router.get ('/status',  allowAdmin, ctrl.status);
-router.post('/sync',    allowAdmin, ctrl.syncNow);
+router.get ('/status',   allowAdmin, ctrl.status);
+router.post('/sync',     allowAdmin, ctrl.syncNow);
+
+/* ── fulfilment reads ── */
+router.get ('/fulfilment',          allowRead, ful.detail);
+router.get ('/fulfilment/vendors',  allowInv,  ful.vendors);
+router.get ('/fulfilment/photo/:id', allowRead, ful.photo);
+
+/* ── fulfilment transitions (inventory/HO) ── */
+router.post('/fulfilment/send',        allowInv, upload.array('photos', 5), ful.send);
+router.post('/fulfilment/ho-receive',  allowInv, ful.hoReceive);
+router.post('/fulfilment/to-showroom', allowInv, ful.toShowroom);
+router.post('/fulfilment/deliver',     allowInv, ful.deliver);
+router.post('/fulfilment/cancel',      allowInv, ful.cancel);
+
+/* ── fulfilment transition (branch manager) ── */
+router.post('/fulfilment/branch-receive', allowBM, ful.branchReceive);
 
 export default router;

@@ -102,6 +102,14 @@ const parseDate = (s) => {
 
 const isSummary = (s) => !!s && /^\s*(total|grand\s*total)\b/i.test(s);
 
+/** Indian financial year (April–March) that a YYYY-MM-DD order date falls in. */
+const fyOf = (ymd) => {
+    if (!ymd) return null;
+    const [y, m] = String(ymd).split('-').map(Number);
+    if (!y || !m) return null;
+    return m >= 4 ? y : y - 1;
+};
+
 /** SP row → normalized object. null if missing critical key / summary row. */
 const normaliseRow = (row) => {
     const branch_raw = toText(pickKey(row, ['Branch', 'BRANCH', 'STORE_CODE', 'CODE']));
@@ -118,6 +126,7 @@ const normaliseRow = (row) => {
         order_no:       toText(pickKey(row, ['ORDERNO', 'ORDER_NO'])),
         cnno:           toText(pickKey(row, ['Cnno', 'CNNO', 'CN_NO'])),
         order_date:     parseDate(pickKey(row, ['ORDERDATE', 'ORDER_DATE'])),
+        fy_year:        fyOf(parseDate(pickKey(row, ['ORDERDATE', 'ORDER_DATE']))),
         customer_name:  toText(pickKey(row, ['CustomerName', 'CUSTOMERNAME', 'CUSTOMER_NAME'])),
         mobile:         toText(pickKey(row, ['MOBILE', 'MOB', 'MOBILENO'])),
         cuid:           toInt(pickKey(row, ['CUID', 'CU_ID', 'CUSTOMERID'])),
@@ -136,7 +145,7 @@ const normaliseRow = (row) => {
 
 /* Columns written on every upsert (identity cols first, then mutable). */
 const UPSERT_COLS = [
-    'branch_code','order_id','_branch_id','order_no','cnno','order_date','customer_name',
+    'branch_code','order_id','_branch_id','order_no','cnno','order_date','fy_year','customer_name',
     'mobile','cuid','product','goldrate','rate_freeze','total_order_wt','balance_amount',
     'rso_name_raw','rso_name','emp_code','rso_key','raw_row',
 ];

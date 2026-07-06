@@ -1,0 +1,96 @@
+/* Fulfilment controllers — thin wrappers over fulfilment.service.js.
+   The composite order key (fy_year, branch_code, order_id) arrives in the
+   query (GET) or body (POST); photos arrive as multipart on /send. */
+
+import * as svc from '../services/fulfilment.service.js';
+
+const keyFrom = (src = {}) => ({
+    fy_year:     src.fy_year != null && src.fy_year !== '' ? Number(src.fy_year) : null,
+    branch_code: String(src.branch_code || '').toUpperCase().trim(),
+    order_id:    Number(src.order_id),
+});
+const validKey = (k) => k.branch_code && Number.isFinite(k.order_id);
+
+const onErr = (res, err, where) => {
+    const status = err.status && err.status < 500 ? err.status : 500;
+    if (status >= 500) console.error(`[fulfilment] ${where} failed:`, err.message);
+    res.status(status).json({ message: status < 500 ? err.message : 'Something went wrong.' });
+};
+
+export const detail = async (req, res) => {
+    try {
+        const key = keyFrom(req.query);
+        if (!validKey(key)) return res.status(400).json({ message: 'branch_code and order_id are required.' });
+        res.json(await svc.getFulfilment({ user: req.user, key }));
+    } catch (e) { onErr(res, e, 'detail'); }
+};
+
+export const vendors = async (_req, res) => {
+    try { res.json(await svc.listActiveVendors()); } catch (e) { onErr(res, e, 'vendors'); }
+};
+
+export const photo = async (req, res) => {
+    try {
+        const p = await svc.getPhoto(Number(req.params.id));
+        if (!p) return res.status(404).end();
+        res.set('Content-Type', p.mime_type || 'application/octet-stream');
+        res.set('Cache-Control', 'private, max-age=86400');
+        res.send(p.file_data);
+    } catch (e) { onErr(res, e, 'photo'); }
+};
+
+export const send = async (req, res) => {
+    try {
+        const key = keyFrom(req.body);
+        if (!validKey(key)) return res.status(400).json({ message: 'branch_code and order_id are required.' });
+        const photos = (req.files || []).map((f) => ({ buffer: f.buffer, mimetype: f.mimetype, size: f.size }));
+        res.json(await svc.sendToVendor({
+            actor: req.user, key,
+            vendorId: Number(req.body.vendorId) || null,
+            remark: (req.body.remark || '').trim() || null,
+            photos,
+        }));
+    } catch (e) { onErr(res, e, 'send'); }
+};
+
+export const hoReceive = async (req, res) => {
+    try {
+        const key = keyFrom(req.body);
+        if (!validKey(key)) return res.status(400).json({ message: 'branch_code and order_id are required.' });
+        const raw = req.body.tagIds;
+        const tagIds = Array.isArray(raw) ? raw : String(raw || '').split(/[\n,;]+/);
+        res.json(await svc.hoReceive({ actor: req.user, key, tagIds, remark: (req.body.remark || '').trim() || null }));
+    } catch (e) { onErr(res, e, 'ho-receive'); }
+};
+
+export const toShowroom = async (req, res) => {
+    try {
+        const key = keyFrom(req.body);
+        if (!validKey(key)) return res.status(400).json({ message: 'branch_code and order_id are required.' });
+        res.json(await svc.sendToShowroom({ actor: req.user, key, remark: (req.body.remark || '').trim() || null }));
+    } catch (e) { onErr(res, e, 'to-showroom'); }
+};
+
+export const branchReceive = async (req, res) => {
+    try {
+        const key = keyFrom(req.body);
+        if (!validKey(key)) return res.status(400).json({ message: 'branch_code and order_id are required.' });
+        res.json(await svc.branchReceive({ actor: req.user, key }));
+    } catch (e) { onErr(res, e, 'branch-receive'); }
+};
+
+export const deliver = async (req, res) => {
+    try {
+        const key = keyFrom(req.body);
+        if (!validKey(key)) return res.status(400).json({ message: 'branch_code and order_id are required.' });
+        res.json(await svc.markDelivered({ actor: req.user, key }));
+    } catch (e) { onErr(res, e, 'deliver'); }
+};
+
+export const cancel = async (req, res) => {
+    try {
+        const key = keyFrom(req.body);
+        if (!validKey(key)) return res.status(400).json({ message: 'branch_code and order_id are required.' });
+        res.json(await svc.cancel({ actor: req.user, key, reason: req.body.reason }));
+    } catch (e) { onErr(res, e, 'cancel'); }
+};

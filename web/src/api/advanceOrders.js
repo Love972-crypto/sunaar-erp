@@ -29,4 +29,35 @@ export const advanceOrdersApi = {
 
     /** Admin-only: pull latest snapshot from MSSQL on demand. */
     syncNow: () => api.post('/advance-orders/sync').then((r) => r.data),
+
+    /* ── Fulfilment (order tracking) ── key = { fy_year, branch_code, order_id } ── */
+    fulfilment: (key) =>
+        api.get(`/advance-orders/fulfilment${buildQS(key)}`).then((r) => r.data),
+    fulfilmentVendors: () =>
+        api.get('/advance-orders/fulfilment/vendors').then((r) => r.data),
+    /** Fetch a photo as an object URL (Bearer header via axios). */
+    fulfilmentPhotoUrl: async (id) => {
+        const r = await api.get(`/advance-orders/fulfilment/photo/${id}`, { responseType: 'blob' });
+        return URL.createObjectURL(r.data);
+    },
+    sendToVendor: ({ key, vendorId, remark, files = [] }) => {
+        const fd = new FormData();
+        fd.append('fy_year', key.fy_year ?? '');
+        fd.append('branch_code', key.branch_code);
+        fd.append('order_id', key.order_id);
+        fd.append('vendorId', vendorId);
+        if (remark) fd.append('remark', remark);
+        files.forEach((f) => fd.append('photos', f));
+        return api.post('/advance-orders/fulfilment/send', fd, { timeout: 60_000 }).then((r) => r.data);
+    },
+    hoReceive: ({ key, tagIds, remark }) =>
+        api.post('/advance-orders/fulfilment/ho-receive', { ...key, tagIds, remark }).then((r) => r.data),
+    toShowroom: ({ key, remark }) =>
+        api.post('/advance-orders/fulfilment/to-showroom', { ...key, remark }).then((r) => r.data),
+    branchReceive: ({ key }) =>
+        api.post('/advance-orders/fulfilment/branch-receive', { ...key }).then((r) => r.data),
+    deliver: ({ key }) =>
+        api.post('/advance-orders/fulfilment/deliver', { ...key }).then((r) => r.data),
+    cancelFulfilment: ({ key, reason }) =>
+        api.post('/advance-orders/fulfilment/cancel', { ...key, reason }).then((r) => r.data),
 };

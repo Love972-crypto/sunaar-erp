@@ -26,6 +26,7 @@ import {
 import {
     IconBag, IconRupee, IconStore, IconClock, IconRefresh, IconPhone, IconCalendar,
 } from '../../components/ui/Icons.jsx';
+import { AdvanceOrderDrawer, StagePill } from './AdvanceOrderDrawer.jsx';
 
 import '../../styles/sales-overview.css';
 import '../../styles/advance-orders.css';
@@ -59,11 +60,18 @@ const daysSince = (ymd) => {
 const ageTone = (days) => (days == null ? '' : days >= 365 ? 'aox-age--hot' : days >= 180 ? 'aox-age--warn' : '');
 
 /* ─── Row ────────────────────────────────────────────────────────────── */
-const OrderRow = ({ r, showStatus }) => {
+const OrderRow = ({ r, onOpen }) => {
     const age = daysSince(r.order_date);
     const tel = String(r.mobile || '').replace(/[^\d+]/g, '');
     return (
-        <div className="sov-tr aox-tr" role="row">
+        <div
+            className="sov-tr aox-tr aox-tr--click"
+            role="row"
+            tabIndex={0}
+            onClick={() => onOpen(r)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onOpen(r); } }}
+            title="Open order tracking"
+        >
             <span className="aox-branch" role="cell">{r.branch_code}</span>
 
             <span className="aox-order" role="cell">
@@ -79,7 +87,7 @@ const OrderRow = ({ r, showStatus }) => {
             <span className="aox-cust" role="cell">
                 <strong title={r.customer_name}>{r.customer_name || '—'}</strong>
                 {r.mobile
-                    ? <a className="aox-mob" href={`tel:${tel}`} title={`Call ${r.customer_name || ''}`}>
+                    ? <a className="aox-mob" href={`tel:${tel}`} onClick={(e) => e.stopPropagation()} title={`Call ${r.customer_name || ''}`}>
                         <IconPhone size={11} /> {r.mobile}
                       </a>
                     : null}
@@ -96,18 +104,14 @@ const OrderRow = ({ r, showStatus }) => {
                 {compactRs(r.balance_amount)}
             </span>
 
+            <span className="aox-stagecell" role="cell">
+                <StagePill stage={r.stage || 'pending_send'} />
+            </span>
+
             <span className="aox-rso hide-sm" role="cell">
                 <strong title={r.rso_name_raw || r.rso_name}>{r.rso_name || '—'}</strong>
                 {r.emp_code ? <span className="aox-emp">#{r.emp_code}</span> : null}
             </span>
-
-            {showStatus && (
-                <span className="aox-st" role="cell">
-                    <span className={`aox-pill aox-pill--${r.status}`}>
-                        {r.status === 'open' ? 'Open' : 'Closed'}
-                    </span>
-                </span>
-            )}
         </div>
     );
 };
@@ -131,6 +135,7 @@ export const AdvanceOrdersList = () => {
     const [sortBy, setSortBy]   = useState('date_desc');
     const [page, setPage]       = useState(1);
     const [syncing, setSyncing] = useState(false);
+    const [drawerOrder, setDrawerOrder] = useState(null);   // row whose tracking drawer is open
 
     /* Debounce search. */
     useEffect(() => {
@@ -375,7 +380,7 @@ export const AdvanceOrdersList = () => {
                                 No advance orders match these filters. Try a different status or clear the search.
                             </div>
                         ) : (
-                            <div className={`aox-table ${status === 'all' ? 'aox-table--wide' : ''} ${busy ? 'is-busy' : ''}`} role="table" aria-label="Advance orders">
+                            <div className={`aox-table ${busy ? 'is-busy' : ''}`} role="table" aria-label="Advance orders">
                                 <div className="sov-tr aox-tr aox-tr--head" role="row">
                                     <span role="columnheader">Branch</span>
                                     <span role="columnheader">Order</span>
@@ -384,11 +389,11 @@ export const AdvanceOrdersList = () => {
                                     <span role="columnheader" className="hide-md">Product</span>
                                     <span role="columnheader" className="hide-md num">Weight</span>
                                     <span role="columnheader" className="num">Balance</span>
+                                    <span role="columnheader">Stage</span>
                                     <span role="columnheader" className="hide-sm">RSO</span>
-                                    {status === 'all' && <span role="columnheader">Status</span>}
                                 </div>
                                 {rows.map((r) => (
-                                    <OrderRow key={`${r.branch_code}-${r.order_id}`} r={r} showStatus={status === 'all'} />
+                                    <OrderRow key={`${r.branch_code}-${r.order_id}`} r={r} onOpen={setDrawerOrder} />
                                 ))}
                             </div>
                         )}
@@ -400,6 +405,15 @@ export const AdvanceOrdersList = () => {
                         )}
                     </Section>
                 </>
+            )}
+
+            {drawerOrder && (
+                <AdvanceOrderDrawer
+                    order={drawerOrder}
+                    user={user}
+                    onClose={() => setDrawerOrder(null)}
+                    onChanged={() => { summaryQ.refetch(); listQ.refetch(); }}
+                />
             )}
         </div>
     );
