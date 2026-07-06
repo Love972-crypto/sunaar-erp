@@ -45,6 +45,7 @@ import { startCollectionsHealingCron } from './src/cron/collectionsHealing.js';
 import { startKittyCron }        from './src/cron/kittyDaily.js';
 import { startKittyHealingCron } from './src/cron/kittyHealing.js';
 import { startAdvanceOrdersCron } from './src/cron/advanceOrdersDaily.js';
+import { startFulfilmentRemindersCron } from './src/cron/fulfilmentReminders.js';
 import { pool as pgPool }        from './src/config/db.js';
 // DISABLED 2026-05-26: drafts now persist until vendor acts (new approval workflow).
 // import { startVendorDraftCleanupCron } from './src/cron/vendorDraftCleanup.js';
@@ -351,6 +352,8 @@ const startBackgroundJobs = async () => {
     // Advance orders (SP_ADVPROORDERSTATUSREPORTS_AllBranchsInHo) — full open-order
     // snapshot reconcile (midnight 00:15 + every 20 min), feeds the Advance Orders page.
     if (process.env.DISABLE_ORDERS_CRON !== '1') startAdvanceOrdersCron();
+    // Daily vendor reminder digest (09:30 IST) for orders pending confirm/dispatch.
+    if (process.env.DISABLE_FULFILMENT_CRON !== '1') startFulfilmentRemindersCron();
     // DISABLED 2026-05-26: drafts now persist until vendor acts (new approval workflow).
     // The cleanup logic still lives in src/cron/vendorDraftCleanup.js in case we
     // need to re-enable later — just uncomment the import and the line below.

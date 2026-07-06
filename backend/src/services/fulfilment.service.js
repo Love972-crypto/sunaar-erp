@@ -20,6 +20,10 @@
 import { pool } from '../config/db.js';
 import { broadcastEvent } from '../realtime/eventBus.js';
 import { ensureSchema } from './advanceOrdersStorage.service.js';
+import { sendVendorOrderEmail } from './email.service.js';
+
+/* Fire-and-forget vendor email — never blocks/breaks the transaction. */
+const emailVendor = (args) => { sendVendorOrderEmail(args).catch((e) => console.warn('[fulfilment] vendor email failed:', e.message)); };
 
 export const STAGE_DISPLAY = {
     pending_send:         'Pending send',
@@ -118,7 +122,7 @@ export const sendToVendor = async ({ actor, key, vendorId, remark, photos = [] }
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
-        const v = await client.query(`SELECT id, vendor_name, is_active FROM vendors.accounts WHERE id = $1 FOR SHARE`, [vendorId]);
+        const v = await client.query(`SELECT id, vendor_name, email, is_active FROM vendors.accounts WHERE id = $1 FOR SHARE`, [vendorId]);
         if (!v.rows[0]) throw fail(404, 'Vendor not found.');
         if (v.rows[0].is_active === false) throw fail(409, 'That vendor is inactive.');
 
@@ -162,6 +166,8 @@ export const sendToVendor = async ({ actor, key, vendorId, remark, photos = [] }
         await insertHistory(client, { fulfilmentId: ful.id, fromStage: existing?.stage || 'pending_send', toStage: 'sent_to_vendor', actor, reason: remark || null, metadata: { vendor_id: vendorId, photos: photos.length } });
         await client.query('COMMIT');
         safeBroadcast([`vendor:${vendorId}`, 'staff:orders'], { type: 'fulfilment.sent_to_vendor', payload: eventPayload(order, ful) });
+        emailVendor({ to: v.rows[0].email, kind: 'assigned', vendorName: v.rows[0].vendor_name,
+            orderNo: order.order_no || order.order_id, product: order.product, weightG: order.total_order_wt, remark: remark || null });
         return getFulfilment({ user: actor, key });
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
@@ -183,7 +189,7 @@ export const reassignVendor = async ({ actor, key, newVendorId, reason }) => {
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
-        const nv = await client.query(`SELECT id, vendor_name, is_active FROM vendors.accounts WHERE id = $1 FOR SHARE`, [newVendorId]);
+        const nv = await client.query(`SELECT id, vendor_name, email, is_active FROM vendors.accounts WHERE id = $1 FOR SHARE`, [newVendorId]);
         if (!nv.rows[0]) throw fail(404, 'New vendor not found.');
         if (nv.rows[0].is_active === false) throw fail(409, 'That vendor is inactive.');
 
@@ -215,6 +221,8 @@ export const reassignVendor = async ({ actor, key, newVendorId, reason }) => {
         // old vendor: it disappears from their list · new vendor: it appears
         safeBroadcast([`vendor:${ful.vendor_id}`, `vendor:${newVendorId}`, 'staff:orders'],
             { type: 'fulfilment.reassigned', payload: eventPayload(order, fresh) });
+        emailVendor({ to: nv.rows[0].email, kind: 'reassigned', vendorName: nv.rows[0].vendor_name,
+            orderNo: order.order_no || order.order_id, product: order.product, weightG: order.total_order_wt, remark: trimmed });
         return getFulfilment({ user: actor, key });
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
