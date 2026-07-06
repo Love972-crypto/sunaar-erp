@@ -60,4 +60,16 @@ export const advanceOrdersApi = {
         api.post('/advance-orders/fulfilment/deliver', { ...key }).then((r) => r.data),
     cancelFulfilment: ({ key, reason }) =>
         api.post('/advance-orders/fulfilment/cancel', { ...key, reason }).then((r) => r.data),
+
+    /* ── vendor-facing ── */
+    vendorList: (status = 'active') =>
+        api.get(`/advance-orders/fulfilment/vendor/list${buildQS({ status })}`).then((r) => r.data),
+    vendorCounts: () =>
+        api.get('/advance-orders/fulfilment/vendor/counts').then((r) => r.data),
+    vendorConfirm: ({ key }) =>
+        api.post('/advance-orders/fulfilment/vendor/confirm', { ...key }).then((r) => r.data),
+    vendorReject: ({ key, reason }) =>
+        api.post('/advance-orders/fulfilment/vendor/reject', { ...key, reason }).then((r) => r.data),
+    vendorDispatch: ({ key, remark }) =>
+        api.post('/advance-orders/fulfilment/vendor/dispatch', { ...key, remark }).then((r) => r.data),
 };

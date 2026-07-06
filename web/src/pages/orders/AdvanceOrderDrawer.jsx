@@ -36,6 +36,7 @@ export const StagePill = ({ stage }) => {
 
 const isInv = (u) => ['super_admin', 'admin', 'inventory'].includes(u?.role);
 const isBM  = (u) => ['super_admin', 'admin', 'inventory', 'branch_manager', 'manager'].includes(u?.role);
+const isVendor = (u) => u?.role === 'vendor';
 
 const relTime = (iso) => {
     if (!iso) return '';
@@ -105,6 +106,9 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
     const canBranch  = isBM(user)  && stage === 'sent_to_showroom';
     const canDeliver = isInv(user) && stage === 'received_at_showroom';
     const canCancel  = isInv(user) && !['delivered', 'cancelled'].includes(stage);
+    /* vendor actions */
+    const canConfirm  = isVendor(user) && stage === 'sent_to_vendor';
+    const canDispatch = isVendor(user) && stage === 'confirmed_by_vendor';
 
     return (
         <div className="aox-drawer-overlay" onClick={onClose}>
@@ -163,6 +167,9 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                             {canShowroom && <button className="aox-btn aox-btn--primary" onClick={() => act(() => advanceOrdersApi.toShowroom({ key, remark: null }), 'Sent to showroom.')} disabled={busy}>Send to showroom</button>}
                             {canBranch && <button className="aox-btn aox-btn--primary" onClick={() => act(() => advanceOrdersApi.branchReceive({ key }), 'Receiving confirmed.')} disabled={busy}>Confirm showroom receiving</button>}
                             {canDeliver && <button className="aox-btn aox-btn--primary" onClick={() => act(() => advanceOrdersApi.deliver({ key }), 'Marked delivered.')} disabled={busy}>Mark delivered</button>}
+                            {canConfirm && <button className="aox-btn aox-btn--primary" onClick={() => act(() => advanceOrdersApi.vendorConfirm({ key }), 'Order confirmed.')} disabled={busy}>Confirm order</button>}
+                            {canConfirm && form !== 'reject' && <button className="aox-btn aox-btn--ghost" onClick={() => setForm('reject')} disabled={busy}>Reject</button>}
+                            {canDispatch && form !== 'dispatch' && <button className="aox-btn aox-btn--primary" onClick={() => setForm('dispatch')} disabled={busy}>Mark dispatched</button>}
                             {canCancel && form !== 'cancel' && <button className="aox-btn aox-btn--ghost" onClick={() => setForm('cancel')} disabled={busy}>Cancel</button>}
                         </div>
 
@@ -222,6 +229,38 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                                     <button className="aox-btn aox-btn--danger" disabled={busy || reason.trim().length < 3}
                                         onClick={() => act(() => advanceOrdersApi.cancelFulfilment({ key, reason }), 'Order cancelled.')}>
                                         {busy ? 'Cancelling…' : 'Confirm cancel'}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* vendor reject form */}
+                        {form === 'reject' && (
+                            <div className="aox-form">
+                                <label>Rejection reason
+                                    <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why can't you take this order?" />
+                                </label>
+                                <div className="aox-form__btns">
+                                    <button className="aox-btn aox-btn--ghost" onClick={reset} disabled={busy}>Back</button>
+                                    <button className="aox-btn aox-btn--danger" disabled={busy || reason.trim().length < 3}
+                                        onClick={() => act(() => advanceOrdersApi.vendorReject({ key, reason }), 'Order rejected.')}>
+                                        {busy ? 'Rejecting…' : 'Confirm reject'}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* vendor dispatch form */}
+                        {form === 'dispatch' && (
+                            <div className="aox-form">
+                                <label>Dispatch note (optional)
+                                    <textarea rows={2} value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="Courier / tracking / notes…" />
+                                </label>
+                                <div className="aox-form__btns">
+                                    <button className="aox-btn aox-btn--ghost" onClick={reset} disabled={busy}>Cancel</button>
+                                    <button className="aox-btn aox-btn--primary" disabled={busy}
+                                        onClick={() => act(() => advanceOrdersApi.vendorDispatch({ key, remark }), 'Marked dispatched.')}>
+                                        {busy ? 'Saving…' : 'Confirm dispatch'}
                                     </button>
                                 </div>
                             </div>

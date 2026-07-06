@@ -158,6 +158,27 @@
 .aox-stage--emerald { background: #d1fae5; color: #047857; }
 .aox .aox-stagecell { min-width: 0; }
 
+/* ═══ Vendor advance-order cards ═══ */
+.aox .vadv-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.aox .vadv-card {
+    display: flex; flex-direction: column; gap: 6px; text-align: left; cursor: pointer;
+    padding: 12px 14px; border: 1px solid #e4e7f0; border-radius: 12px; background: #fff;
+    font-family: inherit; transition: box-shadow 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+.aox .vadv-card:hover { border-color: rgba(99, 102, 241, 0.4); box-shadow: 0 4px 14px rgba(16, 20, 38, 0.08); }
+.aox .vadv-card:active { transform: translateY(1px); }
+.aox .vadv-card__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.aox .vadv-card__order { font-size: 13px; font-weight: 700; color: #4f46e5; font-variant-numeric: tabular-nums; }
+.aox .vadv-card__cust { font-size: 14px; font-weight: 600; color: #101426; }
+.aox .vadv-card__meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: #7a8398; }
+.aox .vadv-card__remark { font-size: 12px; font-style: italic; color: #3c4357; border-left: 2px solid #e4e7f0; padding-left: 8px; }
+
+@media (prefers-color-scheme: dark) {
+    .aox .vadv-card { background: #14161f; border-color: #2a2f3e; }
+    .aox .vadv-card__cust { color: #e8eaf3; }
+    .aox .vadv-card__remark { color: #aab2c8; border-color: #2a2f3e; }
+}
+
 /* ═══ Fulfilment drawer ═══ */
 .aox .aox-drawer-overlay {
     position: fixed; inset: 0; z-index: 60; background: rgba(16, 20, 38, 0.42);

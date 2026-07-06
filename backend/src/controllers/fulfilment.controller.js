@@ -94,3 +94,33 @@ export const cancel = async (req, res) => {
         res.json(await svc.cancel({ actor: req.user, key, reason: req.body.reason }));
     } catch (e) { onErr(res, e, 'cancel'); }
 };
+
+/* ── vendor-facing ── */
+export const vendorList = async (req, res) => {
+    try { res.json(await svc.listVendorFulfilments({ user: req.user, status: (req.query.status || 'active') })); }
+    catch (e) { onErr(res, e, 'vendor-list'); }
+};
+export const vendorCounts = async (req, res) => {
+    try { res.json(await svc.vendorPendingCounts({ user: req.user })); } catch (e) { onErr(res, e, 'vendor-counts'); }
+};
+export const vendorConfirm = async (req, res) => {
+    try {
+        const key = keyFrom(req.body);
+        if (!validKey(key)) return res.status(400).json({ message: 'branch_code and order_id are required.' });
+        res.json(await svc.vendorConfirm({ actor: req.user, key }));
+    } catch (e) { onErr(res, e, 'vendor-confirm'); }
+};
+export const vendorReject = async (req, res) => {
+    try {
+        const key = keyFrom(req.body);
+        if (!validKey(key)) return res.status(400).json({ message: 'branch_code and order_id are required.' });
+        res.json(await svc.vendorReject({ actor: req.user, key, reason: req.body.reason }));
+    } catch (e) { onErr(res, e, 'vendor-reject'); }
+};
+export const vendorDispatch = async (req, res) => {
+    try {
+        const key = keyFrom(req.body);
+        if (!validKey(key)) return res.status(400).json({ message: 'branch_code and order_id are required.' });
+        res.json(await svc.vendorDispatch({ actor: req.user, key, remark: (req.body.remark || '').trim() || null }));
+    } catch (e) { onErr(res, e, 'vendor-dispatch'); }
+};

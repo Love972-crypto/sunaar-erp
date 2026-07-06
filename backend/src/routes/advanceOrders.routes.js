@@ -15,8 +15,10 @@ const router = Router();
 router.use(requireAuth);
 
 const allowRead  = requireRole('super_admin', 'admin', 'inventory', 'branch_manager', 'manager', 'user');
+const allowReadV = requireRole('super_admin', 'admin', 'inventory', 'branch_manager', 'manager', 'user', 'vendor'); // + vendor (own order enforced in service)
 const allowInv   = requireRole('super_admin', 'admin', 'inventory');
 const allowBM    = requireRole('super_admin', 'admin', 'inventory', 'branch_manager', 'manager');
+const allowVendor = requireRole('vendor');
 const allowAdmin = requireRole('super_admin', 'admin');
 
 /* ≤5 order photos, 8 MB each (nginx client_max_body_size raised to 50m). */
@@ -30,9 +32,11 @@ router.get ('/status',   allowAdmin, ctrl.status);
 router.post('/sync',     allowAdmin, ctrl.syncNow);
 
 /* ── fulfilment reads ── */
-router.get ('/fulfilment',          allowRead, ful.detail);
-router.get ('/fulfilment/vendors',  allowInv,  ful.vendors);
-router.get ('/fulfilment/photo/:id', allowRead, ful.photo);
+router.get ('/fulfilment/vendors',      allowInv,    ful.vendors);
+router.get ('/fulfilment/vendor/list',  allowVendor, ful.vendorList);
+router.get ('/fulfilment/vendor/counts', allowVendor, ful.vendorCounts);
+router.get ('/fulfilment/photo/:id',    allowReadV,  ful.photo);
+router.get ('/fulfilment',              allowReadV,  ful.detail);
 
 /* ── fulfilment transitions (inventory/HO) ── */
 router.post('/fulfilment/send',        allowInv, upload.array('photos', 5), ful.send);
@@ -43,5 +47,10 @@ router.post('/fulfilment/cancel',      allowInv, ful.cancel);
 
 /* ── fulfilment transition (branch manager) ── */
 router.post('/fulfilment/branch-receive', allowBM, ful.branchReceive);
+
+/* ── fulfilment transitions (vendor, own order enforced in service) ── */
+router.post('/fulfilment/vendor/confirm',  allowVendor, ful.vendorConfirm);
+router.post('/fulfilment/vendor/reject',   allowVendor, ful.vendorReject);
+router.post('/fulfilment/vendor/dispatch', allowVendor, ful.vendorDispatch);
 
 export default router;

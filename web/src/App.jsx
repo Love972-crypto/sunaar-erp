@@ -61,6 +61,7 @@ const VendorApprovalQueue    = lazy(() => import('./pages/vendors/VendorApproval
 const VendorOrdersList       = lazy(() => import('./pages/vendors/VendorOrdersList.jsx'));
 const VendorOrderDetail      = lazy(() => import('./pages/vendors/VendorOrderDetail.jsx'));
 const VendorOrdersDashboard  = lazy(() => import('./pages/vendors/VendorOrdersDashboard.jsx'));
+const VendorAdvanceOrders    = lazy(() => import('./pages/vendors/VendorAdvanceOrders.jsx'));
 
 import { AppShell }       from './components/AppShell.jsx';
 import { ProtectedRoute } from './components/ProtectedRoute.jsx';
@@ -313,6 +314,9 @@ export default function App() {
                 }/>
                 <Route path="/vendor/orders"              element={
                     <ProtectedRoute roles={VENDOR_ONLY}><VendorOrdersList /></ProtectedRoute>
+                }/>
+                <Route path="/vendor/advance-orders"      element={
+                    <ProtectedRoute roles={VENDOR_ONLY}><VendorAdvanceOrders /></ProtectedRoute>
                 }/>
                 <Route path="/vendor/orders/:id"          element={
                     <ProtectedRoute roles={VENDOR_ONLY}><VendorOrderDetail /></ProtectedRoute>

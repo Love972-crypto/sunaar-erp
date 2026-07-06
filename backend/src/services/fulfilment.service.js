@@ -357,3 +357,36 @@ export const getPhoto = async (photoId) => {
     const r = await pool.query(`SELECT file_data, mime_type FROM orders.fulfilment_photos WHERE id=$1`, [photoId]);
     return r.rows[0] || null;
 };
+
+/** A vendor's own fulfilments (assigned to them). status: active|history|all. */
+export const listVendorFulfilments = async ({ user, status = 'active' }) => {
+    await ensureSchema();
+    if (user?.role !== 'vendor') throw fail(403, 'Vendor only.');
+    const stageFilter =
+        status === 'active'  ? `AND f.stage IN ('sent_to_vendor','confirmed_by_vendor')` :
+        status === 'history' ? `AND f.stage NOT IN ('sent_to_vendor','confirmed_by_vendor')` : '';
+    const r = await pool.query(
+        `SELECT f.id, f.fy_year, f.branch_code, f.order_id, f.stage, f.order_no, f.cnno,
+                f.sent_at, f.confirmed_at, f.dispatched_at, f.inventory_remark,
+                o.customer_name, o.product, o.balance_amount, o.order_date, o.total_order_wt,
+                b.name AS dest_branch_name,
+                (SELECT COUNT(*)::int FROM orders.fulfilment_photos p WHERE p.fulfilment_id = f.id) AS photo_count
+           FROM orders.advance_fulfilment f
+           LEFT JOIN orders.advance_orders o ON o.branch_code = f.branch_code AND o.order_id = f.order_id
+           LEFT JOIN branches b ON b.id = f.dest_branch_id
+          WHERE f.vendor_id = $1 ${stageFilter}
+          ORDER BY (f.stage='sent_to_vendor') DESC, (f.stage='confirmed_by_vendor') DESC, f.sent_at DESC NULLS LAST`,
+        [Number(user.sub)]);
+    return r.rows;
+};
+
+/** Vendor badge/popup counts: orders awaiting confirm + awaiting dispatch. */
+export const vendorPendingCounts = async ({ user }) => {
+    await ensureSchema();
+    if (user?.role !== 'vendor') throw fail(403, 'Vendor only.');
+    const r = await pool.query(
+        `SELECT COUNT(*) FILTER (WHERE stage='sent_to_vendor')::int      AS to_confirm,
+                COUNT(*) FILTER (WHERE stage='confirmed_by_vendor')::int AS to_dispatch
+           FROM orders.advance_fulfilment WHERE vendor_id = $1`, [Number(user.sub)]);
+    return r.rows[0];
+};

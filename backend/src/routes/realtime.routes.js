@@ -41,7 +41,8 @@ const CATALOG_ROLES  = new Set(['manager', 'branch_manager']);
    separate set because the overlap with APPROVAL_ROLES isn't 1:1 —
    branch managers and managers care about orders even though they
    don't approve products. */
-const ORDER_ROLES    = new Set(['super_admin', 'admin', 'manager', 'branch_manager']);
+// inventory drives advance-order fulfilment now, so it subscribes to staff:orders too.
+const ORDER_ROLES    = new Set(['super_admin', 'admin', 'inventory', 'manager', 'branch_manager']);
 
 const channelsForUser = (user) => {
     if (!user) return ['all'];

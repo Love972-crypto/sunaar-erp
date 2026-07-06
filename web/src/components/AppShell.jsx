@@ -11,6 +11,7 @@ import {
 import { IconLogout, IconMenu } from './ui/Icons.jsx';
 import { LiveEventsProvider } from '../realtime/LiveEventsProvider.jsx';
 import { GlobalEventNotifier } from '../realtime/GlobalEventNotifier.jsx';
+import { VendorAdvanceReminder } from '../realtime/VendorAdvanceReminder.jsx';
 import { PendingApprovalProvider } from '../context/PendingApprovalProvider.jsx';
 
 const DESKTOP_BP = 1024;
@@ -124,6 +125,7 @@ export const AppShell = () => (
         <LiveEventsProvider>
             <PendingApprovalProvider>
                 <GlobalEventNotifier />
+                <VendorAdvanceReminder />
                 <ShellLayout />
             </PendingApprovalProvider>
         </LiveEventsProvider>

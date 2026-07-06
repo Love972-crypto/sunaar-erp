@@ -19,6 +19,7 @@ import {
     usePendingVendorOrdersCount,
     useStaffPendingOrdersCount,
 } from '../context/PendingApprovalProvider.jsx';
+import { useVendorAdvanceCount } from '../hooks/useVendorAdvanceCount.js';
 
 const NAV = [
     {
@@ -233,6 +234,12 @@ const VENDOR_NAV = [
         label: 'Orders Received',
         icon: IconCart,
     },
+    {
+        type: 'item',
+        to: '/vendor/advance-orders',
+        label: 'Advance Orders',
+        icon: IconBag,
+    },
 ];
 
 const INVENTORY_NAV = [
@@ -377,6 +384,7 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
     const { counts: myCounts }           = useMyProductCounts();
     const { count: vendorOrdersPending } = usePendingVendorOrdersCount();
     const { count: staffOrdersPending }  = useStaffPendingOrdersCount();
+    const { total: vendorAdvancePending } = useVendorAdvanceCount();
 
     /* Build the route → badge overlay map. Vendor sidebar gets a
      * "needs your attention" count on My Products (drafts + rejections)
@@ -401,6 +409,13 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
                     srLabel: `${vendorOrdersPending} order${vendorOrdersPending === 1 ? '' : 's'} awaiting your action`,
                 };
             }
+            if (vendorAdvancePending > 0) {
+                m['/vendor/advance-orders'] = {
+                    count:   vendorAdvancePending,
+                    tone:    'warn',
+                    srLabel: `${vendorAdvancePending} advance order${vendorAdvancePending === 1 ? '' : 's'} need action`,
+                };
+            }
         } else {
             if (pendingApproval > 0) {
                 m['/vendors/approval-queue'] = {
@@ -421,7 +436,7 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
     }, [
         user?.role,
         myCounts?.draft, myCounts?.rejected,
-        pendingApproval, vendorOrdersPending, staffOrdersPending,
+        pendingApproval, vendorOrdersPending, staffOrdersPending, vendorAdvancePending,
     ]);
 
     const activeNav = useMemo(
