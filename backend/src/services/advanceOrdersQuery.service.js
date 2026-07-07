@@ -71,7 +71,13 @@ const buildWhere = (user, { status, branch, month, q }, { withStatus = true } = 
     if (q) {
         parts.push(`(UPPER(customer_name) LIKE UPPER($${idx}) OR mobile LIKE $${idx}
                     OR UPPER(product) LIKE UPPER($${idx}) OR order_no LIKE $${idx}
-                    OR cnno LIKE $${idx} OR UPPER(COALESCE(rso_name,'')) LIKE UPPER($${idx}))`);
+                    OR cnno LIKE $${idx} OR UPPER(COALESCE(rso_name,'')) LIKE UPPER($${idx})
+                    OR EXISTS (SELECT 1 FROM orders.advance_order_detail d
+                                WHERE d.branch_code = orders.advance_orders.branch_code
+                                  AND d.order_no    = orders.advance_orders.order_no
+                                  AND (UPPER(COALESCE(d.src_vendor_name,'')) LIKE UPPER($${idx})
+                                       OR COALESCE(d.tag_id_no,'')    LIKE $${idx}
+                                       OR UPPER(COALESCE(d.product_name,'')) LIKE UPPER($${idx}))))`);
         params.push(`%${q}%`); idx++;
     }
     let whereSql = parts.length ? `WHERE ${parts.join(' AND ')}` : 'WHERE TRUE';
@@ -79,6 +85,31 @@ const buildWhere = (user, { status, branch, month, q }, { withStatus = true } = 
     whereSql += scope.sql;
     params.push(...scope.params);
     return { whereSql, params, nextIdx: scope.nextIdx };
+};
+
+/* Attach the richer-SP decoration (photo id + order-book vendor + size/making/
+   delivery) to a page of snapshot rows. Joined in JS on (branch_code, order_no)
+   to avoid ambiguity with the shared unqualified WHERE builder. `photo_id` is
+   the detail-row id when a stored photo exists (served via /order-photo/:id). */
+const DETAIL_COLS = ['image_status','src_vendor_name','src_vendor_tag','product_name','weight_range','size','making_per','tag_id_no','delivery_date','qty'];
+const attachDetail = async (rows) => {
+    if (!rows.length) return rows;
+    const bcs = rows.map((r) => r.branch_code);
+    const nos = rows.map((r) => String(r.order_no ?? ''));
+    const { rows: dets } = await pool.query(
+        `SELECT branch_code, order_no, image_status, src_vendor_name, src_vendor_tag, product_name,
+                weight_range, size, making_per, tag_id_no, delivery_date, qty,
+                CASE WHEN photo_data IS NOT NULL THEN id ELSE NULL END AS photo_id
+           FROM orders.advance_order_detail
+          WHERE (branch_code, order_no) IN (SELECT * FROM unnest($1::text[], $2::text[]))`,
+        [bcs, nos]);
+    const map = new Map(dets.map((d) => [`${d.branch_code}|${d.order_no}`, d]));
+    for (const r of rows) {
+        const d = map.get(`${r.branch_code}|${String(r.order_no ?? '')}`);
+        r.photo_id = d?.photo_id ?? null;
+        for (const c of DETAIL_COLS) r[c] = d ? d[c] : null;
+    }
+    return rows;
 };
 
 /** Paginated + filtered order list. */
@@ -109,7 +140,7 @@ export const listOrders = async ({ user, status = 'open', branch = null, month =
         [...params, perPage, offset]);
 
     const pages = Math.max(1, Math.ceil(total / perPage));
-    return { total, page, perPage, pages, rows: rowsRes.rows };
+    return { total, page, perPage, pages, rows: await attachDetail(rowsRes.rows) };
 };
 
 /** Scoped KPI summary (both open + closed) + per-branch open breakdown. Ignores status filter. */
@@ -182,7 +213,7 @@ export const exportOrdersXlsx = async ({ user, status = 'all', branch = null, mo
            LEFT JOIN branches b         ON b.id = f.dest_branch_id
           ORDER BY ord.order_date DESC, ord.branch_code, ord.order_id`,
         params);
-    const rows = ordRes.rows;
+    const rows = await attachDetail(ordRes.rows);
 
     const fulIds = rows.map((r) => r.ful_id).filter(Boolean);
     let activity = [];
@@ -205,7 +236,8 @@ export const exportOrdersXlsx = async ({ user, status = 'all', branch = null, mo
         'Weight (g)', 'Gold Rate', 'Rate Frozen', 'Balance', 'RSO', 'RSO Emp', 'Snapshot Status', 'Stage',
         'Vendor', 'Showroom', 'Tag IDs', 'Inventory Remark', 'Vendor Remark',
         'Sent At', 'Confirmed At', 'Rejected At', 'Dispatched At', 'HO Received At',
-        'Showroom Sent At', 'Showroom Received At', 'Delivered At', 'Cancelled At'];
+        'Showroom Sent At', 'Showroom Received At', 'Delivered At', 'Cancelled At',
+        'Wt Range', 'Size', 'Making %', 'Delivery Date', 'Qty', 'Order-book Vendor', 'Order-book Tag'];
     const oAoa = [oHead];
     for (const r of rows) {
         oAoa.push([
@@ -217,6 +249,8 @@ export const exportOrdersXlsx = async ({ user, status = 'all', branch = null, mo
             r.tag_ids || '', r.inventory_remark || '', r.vendor_remark || '',
             fmtTs(r.sent_at), fmtTs(r.confirmed_at), fmtTs(r.rejected_at), fmtTs(r.dispatched_at), fmtTs(r.ho_received_at),
             fmtTs(r.showroom_sent_at), fmtTs(r.showroom_received_at), fmtTs(r.delivered_at), fmtTs(r.cancelled_at),
+            r.weight_range || '', r.size || '', r.making_per != null ? Number(r.making_per) : '',
+            fmtDate(r.delivery_date), r.qty != null ? Number(r.qty) : '', r.src_vendor_name || '', r.src_vendor_tag || '',
         ]);
     }
     const wsO = XLSX.utils.aoa_to_sheet(oAoa);

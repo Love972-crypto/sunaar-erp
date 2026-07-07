@@ -61,7 +61,7 @@ const daysSince = (ymd) => {
 const ageTone = (days) => (days == null ? '' : days >= 365 ? 'aox-age--hot' : days >= 180 ? 'aox-age--warn' : '');
 
 /* ─── Row ────────────────────────────────────────────────────────────── */
-const OrderRow = ({ r, onOpen }) => {
+const OrderRow = ({ r, onOpen, thumbUrl }) => {
     const age = daysSince(r.order_date);
     const tel = String(r.mobile || '').replace(/[^\d+]/g, '');
     return (
@@ -73,11 +73,18 @@ const OrderRow = ({ r, onOpen }) => {
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onOpen(r); } }}
             title="Open order tracking"
         >
+            <span className="aox-thumb" role="cell" aria-hidden>
+                {thumbUrl
+                    ? <img src={thumbUrl} alt="" loading="lazy" />
+                    : <span className={`aox-thumb__ph ${r.image_status === 'Image Available' ? 'is-loading' : ''}`} title={r.image_status || 'No image'} />}
+            </span>
+
             <span className="aox-branch" role="cell">{r.branch_code}</span>
 
             <span className="aox-order" role="cell">
                 <strong>#{r.order_no || r.order_id}</strong>
                 {r.cnno ? <small>CN {r.cnno}</small> : null}
+                {r.delivery_date ? <small className="aox-deliver" title="Promised delivery">▸ {prettyDate(String(r.delivery_date).slice(0, 10))}</small> : null}
             </span>
 
             <span className="aox-date hide-sm" role="cell">
@@ -171,6 +178,29 @@ export const AdvanceOrdersList = () => {
     const data = listQ.data;
     const rows = data?.rows || [];
     const busy = listQ.isFetching || summaryQ.isFetching;
+
+    /* Reference-photo thumbnails for the current page — fetch each as an auth'd
+       blob URL (Bearer via axios), keyed by detail photo_id. Re-fetch only when
+       the set of photo ids on the page changes. Mirrors the drawer gallery. */
+    const [thumbs, setThumbs] = useState({});   // photo_id → objectURL
+    const photoIdsKey = useMemo(
+        () => rows.map((r) => r.photo_id).filter(Boolean).join(','),
+        [rows],
+    );
+    useEffect(() => {
+        const ids = photoIdsKey ? photoIdsKey.split(',').map(Number) : [];
+        if (!ids.length) { setThumbs({}); return undefined; }
+        let live = true; const made = [];
+        Promise.all(ids.map((id) => advanceOrdersApi.orderPhotoUrl(id).then((url) => [id, url]).catch(() => null)))
+            .then((pairs) => {
+                if (!live) { pairs.forEach((p) => p && URL.revokeObjectURL(p[1])); return; }
+                const map = {};
+                pairs.forEach((p) => { if (p) { map[p[0]] = p[1]; made.push(p[1]); } });
+                setThumbs(map);
+            });
+        return () => { live = false; made.forEach((u) => URL.revokeObjectURL(u)); };
+    }, [photoIdsKey]);
+
     const branches = s.branches || [];
     const oldestAge = daysSince(s.oldest_open_date);
 
@@ -409,6 +439,7 @@ export const AdvanceOrdersList = () => {
                         ) : (
                             <div className={`aox-table ${busy ? 'is-busy' : ''}`} role="table" aria-label="Advance orders">
                                 <div className="sov-tr aox-tr aox-tr--head" role="row">
+                                    <span role="columnheader" className="aox-thumb-h" aria-label="Photo" />
                                     <span role="columnheader">Branch</span>
                                     <span role="columnheader">Order</span>
                                     <span role="columnheader" className="hide-sm">Order date</span>
@@ -420,7 +451,7 @@ export const AdvanceOrdersList = () => {
                                     <span role="columnheader" className="hide-sm">RSO</span>
                                 </div>
                                 {rows.map((r) => (
-                                    <OrderRow key={`${r.branch_code}-${r.order_id}`} r={r} onOpen={setDrawerOrder} />
+                                    <OrderRow key={`${r.branch_code}-${r.order_id}`} r={r} onOpen={setDrawerOrder} thumbUrl={thumbs[r.photo_id]} />
                                 ))}
                             </div>
                         )}

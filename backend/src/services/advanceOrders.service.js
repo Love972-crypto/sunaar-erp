@@ -10,6 +10,7 @@
 
 import { getPool, resetPool } from '../config/mssql.js';
 import { reconcileSnapshot, ensureSchema } from './advanceOrdersStorage.service.js';
+import { syncDetail } from './advanceOrdersDetail.service.js';
 
 const SP_NAME = 'SP_ADVPROORDERSTATUSREPORTS_AllBranchsInHo';
 
@@ -40,5 +41,16 @@ export const syncSnapshot = async ({ source = 'manual' } = {}) => {
     console.log(`[adv-sync] ${spRows.length} SP rows in ${Date.now() - t0}ms`);
     const result = await reconcileSnapshot(spRows, { source });
     console.log(`[adv-sync] opened=${result.opened} updated=${result.updated} closed=${result.closed} branches=${result.branchesSeen.join(',')}`);
+
+    /* Decorate with the richer SP (photo + vendor + size/making/delivery).
+       Non-fatal: a detail hiccup must never fail the customer/balance snapshot,
+       which is the source of truth for the page. */
+    try {
+        const det = await syncDetail({ source });
+        result.detail = det;
+    } catch (err) {
+        console.error(`[adv-sync] detail enrichment failed (non-fatal): ${err.message}`);
+        result.detail = { error: err.message };
+    }
     return result;
 };

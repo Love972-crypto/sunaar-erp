@@ -39,6 +39,12 @@ export const advanceOrdersApi = {
     /** Admin-only: pull latest snapshot from MSSQL on demand. */
     syncNow: () => api.post('/advance-orders/sync').then((r) => r.data),
 
+    /** Reference photo (from the richer SP) as an object URL (Bearer via axios). */
+    orderPhotoUrl: async (id) => {
+        const r = await api.get(`/advance-orders/order-photo/${id}`, { responseType: 'blob' });
+        return URL.createObjectURL(r.data);
+    },
+
     /* ── Fulfilment (order tracking) ── key = { fy_year, branch_code, order_id } ── */
     fulfilment: (key) =>
         api.get(`/advance-orders/fulfilment${buildQS(key)}`).then((r) => r.data),

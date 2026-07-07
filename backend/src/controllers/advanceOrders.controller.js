@@ -4,6 +4,7 @@
 import * as q from '../services/advanceOrdersQuery.service.js';
 import { listSyncLog, listBranchSnapshot } from '../services/advanceOrdersStorage.service.js';
 import { syncSnapshot } from '../services/advanceOrders.service.js';
+import { getDetailPhoto } from '../services/advanceOrdersDetail.service.js';
 
 const isAdmin = (req) => ['super_admin', 'admin'].includes(req.user?.role);
 const MAX_PER_PAGE = (req) => (isAdmin(req) ? 5000 : 500);
@@ -62,6 +63,20 @@ export const exportXlsx = async (req, res) => {
     } catch (err) {
         console.error('[adv-orders] export failed:', err.message);
         res.status(500).json({ message: 'Export failed.' });
+    }
+};
+
+/** Serve one order's reference photo (from the richer SP), streamed by detail id. */
+export const orderPhoto = async (req, res) => {
+    try {
+        const p = await getDetailPhoto(Number(req.params.id));
+        if (!p || !p.photo_data) return res.status(404).end();
+        res.set('Content-Type', p.photo_mime || 'image/webp');
+        res.set('Cache-Control', 'private, max-age=86400');
+        res.send(p.photo_data);
+    } catch (err) {
+        console.error('[adv-orders] order-photo failed:', err.message);
+        res.status(500).end();
     }
 };
 

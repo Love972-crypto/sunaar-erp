@@ -209,3 +209,51 @@ CREATE INDEX IF NOT EXISTS idx_ful_hist_ful ON orders.fulfilment_history (fulfil
 
 COMMENT ON TABLE orders.advance_fulfilment IS
     'Fulfilment lifecycle per advance order (FY-safe key). sent_to_vendor→confirmed→dispatched→received_at_ho→sent_to_showroom→received_at_showroom→delivered. Never mutates orders.advance_orders.';
+
+/* ═══════════════════════════════════════════════════════════════════════
+   ENRICHMENT — product / vendor / PHOTO detail from the richer open-order SP
+   SP_PROORDERSTATUSREPORTS_AllBranchInHO.
+
+   That SP carries what the snapshot SP does NOT: the ordered item's photo,
+   the (order-book) vendor + vendor tag, weight-range, size, making %, tag id,
+   delivery date and qty. But it OMITS customer name / mobile / CN / balance
+   and has NO reliable ORDERID (only ORDERNO) — so it can never DRIVE the
+   snapshot; it only DECORATES it. One row per currently-open
+   (branch_code, order_no), joined to orders.advance_orders on
+   (branch_code, order_no). The photo is stored as an optimized WebP in BYTEA
+   (like vendors.product_photos) and re-encoded only when the source image
+   changes (photo_src_hash guard) so the 20-min cron doesn't churn the blobs.
+   ═══════════════════════════════════════════════════════════════════════ */
+CREATE TABLE IF NOT EXISTS orders.advance_order_detail (
+    id              BIGSERIAL   PRIMARY KEY,
+    branch_code     TEXT        NOT NULL,           -- normalised SP "Branch"
+    order_no        TEXT        NOT NULL,           -- SP ORDERNO (join key with advance_orders)
+    _branch_id      INTEGER,                        -- resolved branches.id
+    order_date      DATE,                           -- SP ORDERDATE (FY-disambiguation)
+    customer_id     INTEGER,                        -- SP Customerid (cross-check only)
+    src_vendor_name TEXT,                           -- SP VENDERNAME (order-book / suggested vendor)
+    src_vendor_tag  TEXT,                           -- SP VENDERTAGNO
+    product_name    TEXT,                           -- SP PRODUCTNAME
+    weight_range    TEXT,                           -- SP WeightRange
+    size            TEXT,                           -- SP SIZE
+    making_per      NUMERIC(12,3),                  -- SP MAKINGPER
+    tag_id_no       TEXT,                           -- SP TAGIDNO
+    delivery_date   DATE,                           -- SP DELIVERYDATE
+    qty             INTEGER,                        -- SP QTY
+    goldrate        NUMERIC(18,2),                  -- SP GOLDRATE
+    rate_freeze     BOOLEAN,                        -- SP GOLDRATEFROGEN yes/no
+    image_status    TEXT,                           -- SP IMAGESTATUS
+    photo_data      BYTEA,                          -- optimized WebP (NULL if no image)
+    photo_mime      TEXT,
+    photo_size      INTEGER,
+    photo_src_hash  TEXT,                           -- sha of source JPEG → skip re-encode
+    raw_row         JSONB,                          -- full SP row minus IMAGE bytes
+    synced_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (branch_code, order_no)
+);
+CREATE INDEX IF NOT EXISTS idx_aod_branch ON orders.advance_order_detail (_branch_id);
+CREATE INDEX IF NOT EXISTS idx_aod_bcode  ON orders.advance_order_detail (branch_code);
+CREATE INDEX IF NOT EXISTS idx_aod_bno    ON orders.advance_order_detail (branch_code, order_no);
+
+COMMENT ON TABLE orders.advance_order_detail IS
+    'Decoration for orders.advance_orders from SP_PROORDERSTATUSREPORTS_AllBranchInHO — product photo + order-book vendor + size/making/delivery, keyed (branch_code, order_no). Never drives the snapshot.';

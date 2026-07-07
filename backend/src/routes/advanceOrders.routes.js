@@ -29,6 +29,7 @@ router.get ('/',         allowRead,  ctrl.list);
 router.get ('/summary',  allowRead,  ctrl.summary);
 router.get ('/by-month', allowRead,  ctrl.byMonth);
 router.get ('/export',   allowRead,  ctrl.exportXlsx);
+router.get ('/order-photo/:id', allowReadV, ctrl.orderPhoto);   // reference photo from richer SP
 router.get ('/status',   allowAdmin, ctrl.status);
 router.post('/sync',     allowAdmin, ctrl.syncNow);
 
