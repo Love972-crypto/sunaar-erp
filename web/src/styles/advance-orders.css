@@ -78,12 +78,12 @@
 .aox .aox-vt:hover { color: var(--aox-accent); }
 .aox .aox-vt.is-on { background: var(--color-surface); color: var(--aox-accent); box-shadow: var(--elevation-1); }
 
-/* download / refresh icon buttons — give them a real fill + border so they
+/* download / refresh icon buttons — clear gray fill + defined border so they
    read as buttons on the white toolbar (were faint white-on-white). */
 .aox .sov-iconbtn {
-    background: var(--color-surface-inset);
+    background: var(--color-canvas-strong);
     border: 1px solid var(--color-border-strong);
-    color: var(--aox-soft);
+    color: var(--color-text-soft);
 }
 .aox .sov-iconbtn:hover {
     background: var(--aox-tint); border-color: var(--color-border-interactive); color: var(--aox-accent);
@@ -373,8 +373,8 @@
 .aox .aox-btn:disabled { opacity: 0.55; cursor: default; box-shadow: none; }
 .aox .aox-btn--primary { background: var(--aox-grad); color: #fff; box-shadow: var(--aox-glow); }
 .aox .aox-btn--primary:hover:not(:disabled) { filter: brightness(1.08); }
-.aox .aox-btn--ghost { background: var(--color-surface-inset); color: var(--aox-soft); }
-.aox .aox-btn--ghost:hover:not(:disabled) { background: var(--color-canvas-strong); }
+.aox .aox-btn--ghost { background: var(--color-canvas-strong); color: var(--aox-ink); border-color: var(--color-border-strong); }
+.aox .aox-btn--ghost:hover:not(:disabled) { background: var(--color-border-strong); }
 .aox .aox-btn--danger { background: var(--color-danger); color: #fff; }
 .aox .aox-btn--danger:hover:not(:disabled) { filter: brightness(1.06); }
 
