@@ -25,6 +25,7 @@ import {
 } from '../../components/shared/index.js';
 import {
     IconBag, IconRupee, IconStore, IconClock, IconRefresh, IconPhone, IconCalendar, IconDownload,
+    IconGem, IconList, IconGrid,
 } from '../../components/ui/Icons.jsx';
 import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
 import { AdvanceOrderDrawer, StagePill } from './AdvanceOrderDrawer.jsx';
@@ -76,7 +77,9 @@ const OrderRow = ({ r, onOpen, thumbUrl }) => {
             <span className="aox-thumb" role="cell" aria-hidden>
                 {thumbUrl
                     ? <img src={thumbUrl} alt="" loading="lazy" />
-                    : <span className={`aox-thumb__ph ${r.image_status === 'Image Available' ? 'is-loading' : ''}`} title={r.image_status || 'No image'} />}
+                    : r.image_status === 'Image Available'
+                        ? <span className="aox-thumb__ph is-loading" />
+                        : <span className="aox-thumb__ph aox-thumb__ph--none" title="No image"><IconGem size={15} /></span>}
             </span>
 
             <span className="aox-branch" role="cell">{r.branch_code}</span>
@@ -124,6 +127,52 @@ const OrderRow = ({ r, onOpen, thumbUrl }) => {
     );
 };
 
+/* ─── Card (grid view) ────────────────────────────────────────────────── */
+const OrderCard = ({ r, onOpen, thumbUrl }) => {
+    const age = daysSince(r.order_date);
+    const tel = String(r.mobile || '').replace(/[^\d+]/g, '');
+    const hasImg = r.image_status === 'Image Available';
+    return (
+        <div
+            className="aox-card"
+            role="button"
+            tabIndex={0}
+            onClick={() => onOpen(r)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onOpen(r); } }}
+            title="Open order tracking"
+        >
+            <div className="aox-card__photo">
+                {thumbUrl
+                    ? <img src={thumbUrl} alt="" loading="lazy" />
+                    : <span className={`aox-card__ph ${thumbUrl == null && hasImg ? 'is-loading' : ''}`}>{!hasImg && <IconGem size={30} />}</span>}
+                <span className="aox-card__branch">{r.branch_code}</span>
+                <span className="aox-card__stage"><StagePill stage={r.stage || 'pending_send'} /></span>
+            </div>
+            <div className="aox-card__body">
+                <div className="aox-card__row1">
+                    <span className="aox-card__ord">#{r.order_no || r.order_id}{r.cnno ? <small> · CN {r.cnno}</small> : null}</span>
+                    <span className="aox-card__bal" title={fullRs(r.balance_amount)}>{compactRs(r.balance_amount)}</span>
+                </div>
+                <div className="aox-card__cust" title={r.customer_name}>{r.customer_name || '—'}</div>
+                {r.mobile
+                    ? <a className="aox-mob" href={`tel:${tel}`} onClick={(e) => e.stopPropagation()}><IconPhone size={11} /> {r.mobile}</a>
+                    : null}
+                <div className="aox-card__prod" title={r.product || r.product_name}>{r.product || r.product_name || '—'}</div>
+                <div className="aox-card__meta">
+                    <span>{r.total_order_wt != null ? `${fullN(r.total_order_wt)} g` : '—'}</span>
+                    {r.delivery_date ? <span className="aox-card__deliver" title="Promised delivery">▸ {prettyDate(String(r.delivery_date).slice(0, 10))}</span> : null}
+                    {age != null && <span className={`aox-age ${ageTone(age)}`}>{fullN(age)}d</span>}
+                </div>
+                <div className="aox-card__foot">
+                    <span className="aox-card__rso" title={r.rso_name_raw || r.rso_name}>
+                        {r.rso_name || '—'}{r.emp_code ? <em>#{r.emp_code}</em> : null}
+                    </span>
+                </div>
+            </div>
+        </div>
+    );
+};
+
 /* ─── Page ───────────────────────────────────────────────────────────── */
 export const AdvanceOrdersList = () => {
     usePageHeaderSet({
@@ -141,6 +190,9 @@ export const AdvanceOrdersList = () => {
     const [q, setQ]             = useState('');
     const [dQ, setDQ]           = useState('');
     const [sortBy, setSortBy]   = useState('date_desc');
+    const [view, setView]       = useState(() => {
+        try { return localStorage.getItem('sunaar.aox.view') === 'grid' ? 'grid' : 'list'; } catch { return 'list'; }
+    });
     const [page, setPage]       = useState(1);
     const [syncing, setSyncing] = useState(false);
     const [downloading, setDownloading] = useState(false);
@@ -154,6 +206,9 @@ export const AdvanceOrdersList = () => {
 
     /* Any filter change → back to page 1. */
     useEffect(() => { setPage(1); }, [status, branch, month, dQ, sortBy]);
+
+    /* Remember the chosen view. */
+    useEffect(() => { try { localStorage.setItem('sunaar.aox.view', view); } catch { /* ignore */ } }, [view]);
 
     const summaryQ = useApiQuery(
         ['adv-orders', 'summary', { branch, month, q: dQ }],
@@ -310,6 +365,26 @@ export const AdvanceOrdersList = () => {
                 </div>
 
                 <div className="sov-toolbar__end">
+                    <div className="aox-viewtoggle" role="group" aria-label="View mode">
+                        <button
+                            type="button"
+                            className={`aox-vt ${view === 'list' ? 'is-on' : ''}`}
+                            onClick={() => setView('list')}
+                            aria-pressed={view === 'list'}
+                            title="List view"
+                        >
+                            <IconList size={15} />
+                        </button>
+                        <button
+                            type="button"
+                            className={`aox-vt ${view === 'grid' ? 'is-on' : ''}`}
+                            onClick={() => setView('grid')}
+                            aria-pressed={view === 'grid'}
+                            title="Grid view (photo cards)"
+                        >
+                            <IconGrid size={15} />
+                        </button>
+                    </div>
                     <div className="aox-ss aox-ss--sort" title="Sort orders">
                         <SearchableSelect
                             value={sortBy}
@@ -435,6 +510,12 @@ export const AdvanceOrdersList = () => {
                         {rows.length === 0 ? (
                             <div className="sov-empty">
                                 No advance orders match these filters. Try a different status or clear the search.
+                            </div>
+                        ) : view === 'grid' ? (
+                            <div className={`aox-grid ${busy ? 'is-busy' : ''}`}>
+                                {rows.map((r) => (
+                                    <OrderCard key={`${r.branch_code}-${r.order_id}`} r={r} onOpen={setDrawerOrder} thumbUrl={thumbs[r.photo_id]} />
+                                ))}
                             </div>
                         ) : (
                             <div className={`aox-table ${busy ? 'is-busy' : ''}`} role="table" aria-label="Advance orders">

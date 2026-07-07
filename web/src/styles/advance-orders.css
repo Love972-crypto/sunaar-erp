@@ -69,12 +69,19 @@
 
 /* reference-photo thumbnail (leftmost, always visible) */
 .aox .aox-thumb {
-    width: 40px; height: 40px; border-radius: 7px; overflow: hidden;
-    background: #f1f2f7; border: 1px solid #e7e9f1;
+    width: 42px; height: 42px; border-radius: 9px; overflow: hidden;
+    background: #f4f5fa; border: 1px solid #e5e8f1;
     display: inline-flex; align-items: center; justify-content: center; align-self: center;
+    box-shadow: 0 1px 2px rgba(16, 20, 38, 0.05);
+    transition: border-color 0.12s ease;
 }
+.aox .aox-tr--click:hover .aox-thumb { border-color: #c7cbf0; }
 .aox .aox-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.aox .aox-thumb__ph { width: 100%; height: 100%; background: #eef0f6; }
+.aox .aox-thumb__ph {
+    width: 100%; height: 100%; display: inline-flex; align-items: center; justify-content: center;
+    color: #b8bed0; background: #eef0f6;
+}
+.aox .aox-thumb__ph--none { background: linear-gradient(135deg, #f1f3fa, #e7eaf4); }
 .aox .aox-thumb__ph.is-loading {
     background: linear-gradient(90deg, #eef0f6, #f6f7fb, #eef0f6);
     background-size: 200% 100%; animation: aoxShimmer 1.1s linear infinite;
@@ -82,6 +89,54 @@
 @keyframes aoxShimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 .aox .aox-thumb-h { padding: 0; }
 .aox .aox-deliver { font-size: 10.5px; color: #b45309; font-variant-numeric: tabular-nums; }
+
+/* ── view toggle (list ⇄ grid) ── */
+.aox .aox-viewtoggle { display: inline-flex; gap: 2px; padding: 2px; background: #eef0f6; border-radius: 9px; }
+.aox .aox-vt {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 30px; height: 28px; border: 0; background: transparent; border-radius: 7px;
+    color: #6b7385; cursor: pointer; transition: background 0.12s ease, color 0.12s ease;
+}
+.aox .aox-vt:hover { color: #4f46e5; }
+.aox .aox-vt.is-on { background: #fff; color: #4f46e5; box-shadow: 0 1px 2px rgba(16, 20, 38, 0.08); }
+
+/* ── card / grid view ── */
+.aox .aox-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(216px, 1fr));
+    gap: 14px; padding-top: 4px;
+}
+.aox .aox-grid.is-busy { opacity: 0.6; pointer-events: none; transition: opacity 0.15s ease; }
+.aox .aox-card {
+    display: flex; flex-direction: column; background: #fff;
+    border: 1px solid #e6e8f1; border-radius: 14px; overflow: hidden; cursor: pointer;
+    transition: box-shadow 0.15s ease, transform 0.15s ease, border-color 0.15s ease;
+}
+.aox .aox-card:hover { border-color: #c7cbf0; box-shadow: 0 8px 24px rgba(16, 20, 38, 0.10); transform: translateY(-2px); }
+.aox .aox-card:focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }
+.aox .aox-card__photo { position: relative; aspect-ratio: 4 / 3; background: linear-gradient(135deg, #f1f3fa, #e7eaf4); overflow: hidden; }
+.aox .aox-card__photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.aox .aox-card__ph { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; color: #c3c8da; }
+.aox .aox-card__ph.is-loading { background: linear-gradient(90deg, #eef0f6, #f6f7fb, #eef0f6); background-size: 200% 100%; animation: aoxShimmer 1.1s linear infinite; }
+.aox .aox-card__branch {
+    position: absolute; top: 8px; left: 8px; padding: 2px 9px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.92); backdrop-filter: blur(6px);
+    font-size: 11px; font-weight: 700; letter-spacing: 0.03em; color: #4f46e5;
+    box-shadow: 0 1px 3px rgba(16, 20, 38, 0.12);
+}
+.aox .aox-card__stage { position: absolute; bottom: 8px; right: 8px; }
+.aox .aox-card__body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.aox .aox-card__row1 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.aox .aox-card__ord { font-size: 12.5px; font-weight: 700; color: #101426; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aox .aox-card__ord small { font-weight: 500; color: #8a93a8; font-size: 10.5px; }
+.aox .aox-card__bal { font-size: 14px; font-weight: 800; color: #101426; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.aox .aox-card__cust { font-size: 13.5px; font-weight: 600; color: #1c2434; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aox .aox-card .aox-mob { margin-top: 0; }
+.aox .aox-card__prod { font-size: 12px; color: #5a6273; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aox .aox-card__meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px; color: #6b7385; font-variant-numeric: tabular-nums; margin-top: 1px; }
+.aox .aox-card__deliver { color: #b45309; }
+.aox .aox-card__foot { display: flex; align-items: center; justify-content: space-between; margin-top: 5px; padding-top: 7px; border-top: 1px solid #eef0f5; }
+.aox .aox-card__rso { font-size: 11.5px; color: #3c4357; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.aox .aox-card__rso em { font-style: normal; margin-left: 4px; padding: 0 5px; border-radius: 4px; background: rgba(99, 102, 241, 0.1); color: #4f46e5; font-size: 10px; font-weight: 600; }
 
 /* ── cells ── */
 .aox .aox-branch {
@@ -167,8 +222,23 @@
     .aox .aox-mrow__lab, .aox .aox-mrow__n { color: #e8eaf3; }
     .aox .aox-mrow__bal { color: #aab2c8; }
     .aox .aox-thumb { background: #232838; border-color: #313749; }
-    .aox .aox-thumb__ph { background: #232838; }
+    .aox .aox-thumb__ph { background: #232838; color: #5b6377; }
+    .aox .aox-thumb__ph--none { background: linear-gradient(135deg, #232838, #1e222c); }
     .aox .aox-deliver { color: #fbbf77; }
+
+    .aox .aox-viewtoggle { background: #1c2130; }
+    .aox .aox-vt { color: #aab2c8; }
+    .aox .aox-vt.is-on { background: #2a3040; color: #c7cbf0; box-shadow: none; }
+
+    .aox .aox-card { background: #171b26; border-color: #2a3040; }
+    .aox .aox-card:hover { border-color: #3a4256; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); }
+    .aox .aox-card__photo, .aox .aox-card__ph { background: linear-gradient(135deg, #20242f, #1a1e28); }
+    .aox .aox-card__ph { color: #5b6377; }
+    .aox .aox-card__branch { background: rgba(28, 33, 48, 0.9); color: #c7cbf0; }
+    .aox .aox-card__ord, .aox .aox-card__bal { color: #e8eaf3; }
+    .aox .aox-card__cust { color: #e0e3ee; }
+    .aox .aox-card__prod, .aox .aox-card__meta, .aox .aox-card__rso { color: #aab2c8; }
+    .aox .aox-card__foot { border-top-color: #252b3a; }
 }
 
 /* ═══ Stage pill (list column + drawer) ═══ */
