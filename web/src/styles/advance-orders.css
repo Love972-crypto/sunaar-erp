@@ -2,10 +2,11 @@
    Advance Orders (.aox) — layers on top of sales-overview.css (.sov-*).
 
    2026-07-07 PREMIUM PASS (cohesive): rebuilt on design tokens — theme.css
-   elevation ladder (--elevation-*), radii (--radius-*), fluid type (--fs-*),
-   motion (--ease-*/--duration-*) and glass — so depth + rhythm match the
-   app's best pages (Dashboard / Sales Overview / Vendor Turn) and dark mode
-   follows the app's [data-theme] toggle (was wrongly on prefers-color-scheme).
+   elevation ladder, radii, fluid type, motion (ease + duration) and glass —
+   so depth + rhythm match the app's best pages (Dashboard, Sales Overview,
+   Vendor Turn) and dark mode follows the app's data-theme toggle (was wrongly
+   on prefers-color-scheme). NOTE: never write a bare star-slash inside a CSS
+   comment — it closes the comment early and breaks the rules after it.
    The one brand accent (Anvatrix indigo→violet #4f46e5→#7c3aed) drives active
    chips, gradient buttons, month bars, icon tiles + their colored glow. The
    detail drawer now wears the shared .drawer signature (4-stop brand hairline).
@@ -55,7 +56,10 @@
 
 .aox .aox-syncbtn {
     border: 1px solid transparent; border-radius: var(--radius-lg); padding: 7px 14px;
-    background: var(--aox-grad); color: #fff; box-shadow: var(--aox-glow);
+    /* literal gradient (not a custom prop) so this primary button can NEVER
+       render as white-text-on-transparent if a var fails to resolve. */
+    background: linear-gradient(135deg, #4f46e5, #7c3aed); color: #fff;
+    box-shadow: 0 6px 16px -6px rgba(99, 102, 241, 0.55);
     font-family: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer;
     white-space: nowrap; transition: filter var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
 }
@@ -241,7 +245,7 @@
 }
 .aox .aox-mrow__lab svg { color: var(--aox-muted); flex: none; }
 .aox .aox-mrow__bar { height: 8px; border-radius: var(--radius-pill); background: var(--accent-soft); overflow: hidden; }
-.aox .aox-mrow__fill { display: block; height: 100%; border-radius: var(--radius-pill); background: var(--aox-grad); transition: width var(--duration-slow) var(--ease-emphasized); }
+.aox .aox-mrow__fill { display: block; height: 100%; border-radius: var(--radius-pill); background: linear-gradient(90deg, #6366f1, #7c3aed); transition: width var(--duration-slow) var(--ease-emphasized); }
 .aox .aox-mrow__n { font-size: var(--fs-sm); font-weight: 700; color: var(--aox-ink); text-align: right; font-variant-numeric: tabular-nums; }
 .aox .aox-mrow__bal { font-size: var(--fs-xs); color: var(--aox-soft); text-align: right; font-variant-numeric: tabular-nums; }
 
@@ -371,7 +375,7 @@
     transition: filter var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard), background var(--duration-fast) var(--ease-standard);
 }
 .aox .aox-btn:disabled { opacity: 0.55; cursor: default; box-shadow: none; }
-.aox .aox-btn--primary { background: var(--aox-grad); color: #fff; box-shadow: var(--aox-glow); }
+.aox .aox-btn--primary { background: linear-gradient(135deg, #4f46e5, #7c3aed); color: #fff; box-shadow: 0 6px 16px -6px rgba(99, 102, 241, 0.55); }
 .aox .aox-btn--primary:hover:not(:disabled) { filter: brightness(1.08); }
 .aox .aox-btn--ghost { background: var(--color-canvas-strong); color: var(--aox-ink); border-color: var(--color-border-strong); }
 .aox .aox-btn--ghost:hover:not(:disabled) { background: var(--color-border-strong); }
