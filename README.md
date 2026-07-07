@@ -260,4 +260,9 @@ Mobile APK: scp "d:\Apps\Sunaar The Jeweller ERP\web\android\app\build\outputs\a
 
 Most Imp: cd /opt/sunaar-erp && git pull && cd web && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
 
+
+
+cd /opt/sunaar-erp && git pull && cd web && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
+
+
 `
