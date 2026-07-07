@@ -48,22 +48,21 @@
 .aox .aox-tr--click { cursor: pointer; }
 .aox .aox-tr--click:hover:not(.aox-tr--head) { background: rgba(99, 102, 241, 0.06); }
 
-/* 10 columns default: PHOTO·branch·order·date·customer·product·weight·balance·STAGE·rso */
+/* 8 columns default: PHOTO·branch·order·date·product·vendor·weight·rso */
 .aox .aox-table .aox-tr {
     grid-template-columns:
-        44px 54px minmax(80px, 0.7fr) minmax(112px, 1fr) minmax(140px, 1.6fr)
-        minmax(100px, 1fr) minmax(80px, 0.7fr) minmax(88px, 0.9fr) 122px minmax(108px, 1.1fr);
+        44px 54px minmax(88px, 0.9fr) minmax(104px, 1fr) minmax(130px, 1.5fr)
+        minmax(120px, 1.3fr) minmax(84px, 0.8fr) minmax(104px, 1.1fr);
 }
-@media (max-width: 1100px) {   /* hide-md (product, weight) drop → 8 cols */
+@media (max-width: 1100px) {   /* hide-md (vendor, weight) drop → 6 cols */
     .aox .aox-table .aox-tr {
         grid-template-columns:
-            44px 54px minmax(80px, 0.7fr) minmax(108px, 1fr) minmax(140px, 1.6fr)
-            minmax(88px, 0.9fr) 118px minmax(104px, 1.1fr);
+            44px 54px minmax(88px, 0.9fr) minmax(104px, 1fr) minmax(140px, 1.6fr) minmax(104px, 1.1fr);
     }
 }
-@media (max-width: 760px) {    /* hide-sm (date, rso) drop → 6 cols */
+@media (max-width: 760px) {    /* hide-sm (date, rso) drop → 4 cols */
     .aox .aox-table .aox-tr {
-        grid-template-columns: 40px 46px minmax(74px, 0.8fr) minmax(120px, 1.7fr) minmax(80px, 1fr) 104px;
+        grid-template-columns: 40px 46px minmax(84px, 0.9fr) minmax(130px, 1.7fr);
     }
 }
 
@@ -137,6 +136,22 @@
 .aox .aox-card__foot { display: flex; align-items: center; justify-content: space-between; margin-top: 5px; padding-top: 7px; border-top: 1px solid #eef0f5; }
 .aox .aox-card__rso { font-size: 11.5px; color: #3c4357; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .aox .aox-card__rso em { font-style: normal; margin-left: 4px; padding: 0 5px; border-radius: 4px; background: rgba(99, 102, 241, 0.1); color: #4f46e5; font-size: 10px; font-weight: 600; }
+.aox .aox-card__wt { font-size: 12.5px; font-weight: 700; color: #101426; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.aox .aox-card__closed { position: absolute; top: 8px; right: 8px; padding: 2px 8px; border-radius: 999px; background: rgba(75, 85, 99, 0.92); color: #fff; font-size: 10px; font-weight: 700; letter-spacing: 0.03em; }
+
+/* ── simple detail drawer (.aoxd) ── */
+.aox .aoxd-closed { color: #b45309; font-weight: 600; }
+.aox .aoxd-photo { margin: 0; }
+.aox .aoxd-photo__btn { display: block; width: 100%; padding: 0; border: 1px solid #e4e7f0; border-radius: 12px; overflow: hidden; background: #fff; cursor: zoom-in; line-height: 0; }
+.aox .aoxd-photo__btn img { width: 100%; max-height: 320px; object-fit: contain; display: block; background: #fff; }
+.aox .aoxd-photo__ph {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+    height: 176px; border-radius: 12px; background: linear-gradient(135deg, #f1f3fa, #e7eaf4); color: #aab2c8; font-size: 12px;
+}
+.aox .aoxd-specs { display: grid; grid-template-columns: 1fr 1fr; gap: 9px 14px; }
+.aox .aoxd-spec { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.aox .aoxd-spec__k { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: #8a93a8; }
+.aox .aoxd-spec__v { font-size: 13px; font-weight: 600; color: #1c2434; word-break: break-word; }
 
 /* ── cells ── */
 .aox .aox-branch {
@@ -159,10 +174,12 @@
 }
 .aox .aox-mob:hover { text-decoration: underline; }
 
-.aox .aox-prod {
-    font-size: 12.5px; color: #3c4357;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
+.aox .aox-prod { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
+.aox .aox-prod strong { font-size: 12.5px; font-weight: 600; color: #1c2434; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aox .aox-prod small { font-size: 10.5px; color: #7a8398; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aox .aox-vend { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
+.aox .aox-vend strong { font-size: 12px; font-weight: 600; color: #3c4357; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aox .aox-vend small { font-size: 10px; color: #8a93a8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .aox .aox-wt { display: flex; flex-direction: column; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .aox .aox-freeze { font-size: 10px; color: #059669; }
 
@@ -239,6 +256,15 @@
     .aox .aox-card__cust { color: #e0e3ee; }
     .aox .aox-card__prod, .aox .aox-card__meta, .aox .aox-card__rso { color: #aab2c8; }
     .aox .aox-card__foot { border-top-color: #252b3a; }
+    .aox .aox-card__wt { color: #e8eaf3; }
+    .aox .aox-vend strong { color: #cfd4e2; }
+    .aox .aox-prod strong { color: #e8eaf3; }
+
+    .aox .aoxd-photo__btn { background: #14161f; border-color: #2a2f3e; }
+    .aox .aoxd-photo__btn img { background: #0f1017; }
+    .aox .aoxd-photo__ph { background: linear-gradient(135deg, #20242f, #1a1e28); color: #5b6377; }
+    .aox .aoxd-spec__k { color: #7a8398; }
+    .aox .aoxd-spec__v { color: #e0e3ee; }
 }
 
 /* ═══ Stage pill (list column + drawer) ═══ */

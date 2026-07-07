@@ -1,22 +1,24 @@
 /* ───────────────────────────────────────────────────────────────────────
-   Advance-order DETAIL enrichment — MSSQL SP_PROORDERSTATUSREPORTS_AllBranchInHO
+   Advance-order board sync — MSSQL SP_PROORDERSTATUSREPORTS_AllBranchInHO
    → orders.advance_order_detail.
 
-   This SP is the richer open-order report: it carries the item PHOTO, the
-   order-book vendor + vendor tag, weight-range, size, making %, tag id,
-   delivery date and qty. It OMITS customer/mobile/CN/balance and has NO
-   reliable ORDERID (only ORDERNO) — so it can only DECORATE the snapshot that
-   SP_ADVPROORDERSTATUSREPORTS drives, never replace it.
+   2026-07-07: owner wants the Advance Orders board driven by ONLY this SP
+   (nothing from the old SP_ADVPROORDERSTATUSREPORTS). This SP carries the
+   item PHOTO + order-book vendor + product/size/making/weight/delivery/qty +
+   RSO, but NOT customer name / mobile / CN / balance, and has NO reliable
+   ORDERID (only ORDERNO). So the board keys on (branch_code, order_no) and
+   simply doesn't show what the SP doesn't return.
 
-   syncDetail():
-     1. Run the SP (transient-retry, like advanceOrders.service.js).
-     2. Normalise each row keyed on (branch_code, order_no).
+   syncBoard():
+     1. Run the SP (transient-retry).
+     2. Normalise each row keyed on (branch_code, order_no); parse RSO.
      3. Photo: sha the source JPEG; re-encode to WebP ONLY when new/changed
         (photo_src_hash guard) so the 20-min cron doesn't rewrite every blob.
-     4. Upsert by (branch_code, order_no); guarded-prune detail rows for
-        branches PRESENT in this sync whose order dropped off (keeps detail
-        aligned with the live open set). A 0-row snapshot is treated as
-        anomalous — nothing is pruned.
+     4. Upsert open (status='open', last_seen refreshed; a reopened order
+        clears closed_at). Guarded close: any still-open order whose BRANCH
+        was present in this sync but whose (branch, order_no) dropped off →
+        'closed' (delivered/cancelled). A fully-absent branch keeps its opens
+        (server/HO down). A 0-row snapshot is anomalous → nothing closed.
 
    `public` stays empty. Idempotent.
    ─────────────────────────────────────────────────────────────────── */
@@ -25,6 +27,7 @@ import crypto from 'node:crypto';
 import { getPool, resetPool } from '../config/mssql.js';
 import { pool } from '../config/db.js';
 import { optimizeImageToWebp } from '../utils/imagePipeline.js';
+import { parseRso } from '../utils/rso.js';
 
 const SP_NAME = 'SP_PROORDERSTATUSREPORTS_AllBranchInHO';
 
@@ -70,6 +73,7 @@ const parseDate = (s) => {
     const d = new Date(str);
     return Number.isNaN(d.getTime()) ? null : ymdFromDate(d);
 };
+const fyOf = (ymd) => { if (!ymd) return null; const [y, m] = String(ymd).split('-').map(Number); if (!y || !m) return null; return m >= 4 ? y : y - 1; };
 
 /* ─── branch resolution cache (UPPER code → branches.id), 5-min TTL ─── */
 let branchByCode = new Map();
@@ -101,13 +105,16 @@ const normalise = (row) => {
     const order_no   = toText(row.ORDERNO ?? row.ORDER_NO);
     if (!branch_raw || !order_no || isSummary(branch_raw)) return null;
     const imgBuf = imageBuffer(row.IMAGE);
-    // raw_row without the heavy image bytes
+    const order_date = parseDate(row.ORDERDATE ?? row.ORDER_DATE);
+    const rso_name_raw = toText(row.RSONAME ?? row.RSO_NAME ?? row.RSO);
+    const { name, emp_code } = parseRso(rso_name_raw || '');
     const raw = {}; for (const [k, v] of Object.entries(row)) { if (k === 'IMAGE') continue; raw[k] = (typeof v === 'string') ? v.trim() : v; }
     return {
         branch_code:     normaliseBranchCode(branch_raw),
         order_no,
         _branch_id:      resolveBranchId(branch_raw),
-        order_date:      parseDate(row.ORDERDATE ?? row.ORDER_DATE),
+        order_date,
+        fy_year:         fyOf(order_date),
         customer_id:     toInt(row.Customerid ?? row.CUSTOMERID ?? row.ID),
         src_vendor_name: toText(row.VENDERNAME ?? row.VENDORNAME),
         src_vendor_tag:  toText(row.VENDERTAGNO ?? row.VENDORTAGNO),
@@ -120,6 +127,11 @@ const normalise = (row) => {
         qty:             toInt(row.QTY),
         goldrate:        toNum(row.GOLDRATE ?? row.Goldrate),
         rate_freeze:     toBool(row.GOLDRATEFROGEN ?? row.RATEFREEZE),
+        total_order_wt:  toNum(row.TOTALORDERWT ?? row.TOTAL_ORDER_WT),
+        rso_name_raw,
+        rso_name:        name,
+        emp_code:        emp_code == null ? null : String(emp_code),
+        rso_key:         emp_code == null ? null : `E:${emp_code}`,
         image_status:    toText(row.IMAGESTATUS),
         raw_row:         raw,
         imgBuf,
@@ -128,11 +140,14 @@ const normalise = (row) => {
 };
 
 const NONPHOTO_COLS = [
-    'branch_code','order_no','_branch_id','order_date','customer_id','src_vendor_name','src_vendor_tag',
-    'product_name','weight_range','size','making_per','tag_id_no','delivery_date','qty','goldrate',
-    'rate_freeze','image_status','raw_row',
+    'branch_code','order_no','_branch_id','order_date','fy_year','customer_id','src_vendor_name','src_vendor_tag',
+    'product_name','weight_range','size','making_per','tag_id_no','delivery_date','qty','goldrate','rate_freeze',
+    'total_order_wt','rso_name_raw','rso_name','emp_code','rso_key','image_status','raw_row',
 ];
 const ALL_COLS = [...NONPHOTO_COLS, 'photo_data','photo_mime','photo_size','photo_src_hash'];
+
+/* On conflict: refresh mutable cols + reopen (status='open', clear closed_*). */
+const REOPEN_SET = ["status = 'open'", 'last_seen_at = NOW()', 'closed_at = NULL', 'close_source = NULL', 'synced_at = NOW()'];
 
 const valueFor = (r, c) => {
     if (c === 'raw_row') return JSON.stringify(r.raw_row ?? {});
@@ -144,50 +159,50 @@ const placeholders = (nRows, nCols, start = 1) => {
     return groups.join(',');
 };
 
-/** Fetch the full detail snapshot and reconcile it into Postgres. */
-export const syncDetail = async ({ source = 'manual' } = {}) => {
+/** Fetch the full board snapshot and reconcile it into Postgres (upsert open +
+ *  guarded close). Returns {opened, updated, closed, encoded, branchesSeen}. */
+export const syncBoard = async ({ source = 'manual' } = {}) => {
     const t0 = Date.now();
     const spRows = await runSP();
     await loadBranches();
 
-    // Normalise + de-dup on (branch_code, order_no) — keep last occurrence.
     const byKey = new Map();
     for (const raw of spRows) { const n = normalise(raw); if (n) byKey.set(`${n.branch_code}|${n.order_no}`, n); }
     const rows = [...byKey.values()];
     const branchesSeen = [...new Set(rows.map((r) => r.branch_code))].sort();
 
     if (!rows.length) {
-        // Anomalous empty snapshot — never prune, never touch. Self-heals next run.
-        console.log(`[adv-detail] 0 SP rows in ${Date.now() - t0}ms — skipped (no prune)`);
-        return { spRows: spRows.length, upserted: 0, encoded: 0, pruned: 0, branchesSeen, skippedEmpty: true };
+        console.log(`[adv-board] 0 SP rows in ${Date.now() - t0}ms — skipped (no close)`);
+        return { spRows: spRows.length, opened: 0, updated: 0, closed: 0, encoded: 0, branchesSeen, skippedEmpty: true };
     }
 
-    // Which images actually changed vs what we already stored? (skip re-encode)
+    // Skip re-encoding images that haven't changed.
     const existing = await pool.query(
-        `SELECT branch_code, order_no, photo_src_hash FROM orders.advance_order_detail
-          WHERE branch_code = ANY($1::text[])`, [branchesSeen]);
+        `SELECT branch_code, order_no, photo_src_hash FROM orders.advance_order_detail WHERE branch_code = ANY($1::text[])`,
+        [branchesSeen]);
     const prevHash = new Map(existing.rows.map((r) => [`${r.branch_code}|${r.order_no}`, r.photo_src_hash]));
 
-    // Encode only new/changed images (bounded concurrency isn't needed — ≤80 small imgs).
     let encoded = 0;
     await Promise.all(rows.map(async (r) => {
         const key = `${r.branch_code}|${r.order_no}`;
-        r._encode = !!r.imgBuf && r.src_hash !== prevHash.get(key);   // changed or brand-new image
+        r._encode = !!r.imgBuf && r.src_hash !== prevHash.get(key);
         if (!r._encode) return;
         try {
             const { buffer, mime, sizeBytes } = await optimizeImageToWebp(r.imgBuf, { maxEdge: 720, quality: 78 });
             r.photo_data = buffer; r.photo_mime = mime; r.photo_size = sizeBytes; r.photo_src_hash = r.src_hash;
             encoded++;
         } catch (err) {
-            console.warn(`  · adv-detail photo encode failed (${key}): ${err.message}`);
-            r._encode = false;   // fall back to non-photo update; keep any existing photo
+            console.warn(`  · adv-board photo encode failed (${key}): ${err.message}`);
+            r._encode = false;
         }
     }));
 
     const client = await pool.connect();
-    let upserted = 0, pruned = 0;
+    let opened = 0, updated = 0, closed = 0;
     try {
         await client.query('BEGIN');
+
+        const bump = (res) => { for (const row of res.rows) { if (row.inserted) opened++; else updated++; } };
 
         // A) rows with a fresh/changed image → full upsert (overwrite photo too).
         const encodeRows = rows.filter((r) => r._encode);
@@ -196,40 +211,41 @@ export const syncDetail = async ({ source = 'manual' } = {}) => {
             for (const r of encodeRows) for (const c of ALL_COLS) params.push(valueFor(r, c));
             const setNon = NONPHOTO_COLS.filter((c) => c !== 'branch_code' && c !== 'order_no').map((c) => `${c} = EXCLUDED.${c}`);
             const setPhoto = ['photo_data = EXCLUDED.photo_data','photo_mime = EXCLUDED.photo_mime','photo_size = EXCLUDED.photo_size','photo_src_hash = EXCLUDED.photo_src_hash'];
-            await client.query(
+            const res = await client.query(
                 `INSERT INTO orders.advance_order_detail (${ALL_COLS.join(',')})
                  VALUES ${placeholders(encodeRows.length, ALL_COLS.length)}
-                 ON CONFLICT (branch_code, order_no) DO UPDATE SET ${[...setNon, ...setPhoto, 'synced_at = NOW()'].join(', ')}`,
-                params);
-            upserted += encodeRows.length;
+                 ON CONFLICT (branch_code, order_no) DO UPDATE SET ${[...setNon, ...setPhoto, ...REOPEN_SET].join(', ')}
+                 RETURNING (xmax = 0) AS inserted`, params);
+            bump(res);
         }
 
-        // B) rows whose image is unchanged (or absent) → upsert non-photo cols only,
-        //    leaving any stored photo intact.
+        // B) unchanged/absent image → upsert non-photo cols only (keep stored photo).
         const keepRows = rows.filter((r) => !r._encode);
         if (keepRows.length) {
             const params = [];
             for (const r of keepRows) for (const c of NONPHOTO_COLS) params.push(valueFor(r, c));
             const setNon = NONPHOTO_COLS.filter((c) => c !== 'branch_code' && c !== 'order_no').map((c) => `${c} = EXCLUDED.${c}`);
-            await client.query(
+            const res = await client.query(
                 `INSERT INTO orders.advance_order_detail (${NONPHOTO_COLS.join(',')})
                  VALUES ${placeholders(keepRows.length, NONPHOTO_COLS.length)}
-                 ON CONFLICT (branch_code, order_no) DO UPDATE SET ${[...setNon, 'synced_at = NOW()'].join(', ')}`,
-                params);
-            upserted += keepRows.length;
+                 ON CONFLICT (branch_code, order_no) DO UPDATE SET ${[...setNon, ...REOPEN_SET].join(', ')}
+                 RETURNING (xmax = 0) AS inserted`, params);
+            bump(res);
         }
 
-        // C) guarded prune — within branches present in this sync, drop detail rows
-        //    whose order dropped off the live set.
+        // C) guarded close — within branches present in this sync, close orders
+        //    that dropped off the live set (delivered / cancelled upstream).
         const seenBc = rows.map((r) => r.branch_code);
         const seenNo = rows.map((r) => r.order_no);
-        const pruneRes = await client.query(
-            `DELETE FROM orders.advance_order_detail d
-              WHERE d.branch_code = ANY($1::text[])
+        const closeRes = await client.query(
+            `UPDATE orders.advance_order_detail d
+                SET status = 'closed', closed_at = NOW(), close_source = 'dropped-off', synced_at = NOW()
+              WHERE d.status = 'open'
+                AND d.branch_code = ANY($1::text[])
                 AND NOT EXISTS (SELECT 1 FROM unnest($2::text[], $3::text[]) AS t(bc, no)
                                  WHERE t.bc = d.branch_code AND t.no = d.order_no)`,
             [branchesSeen, seenBc, seenNo]);
-        pruned = pruneRes.rowCount;
+        closed = closeRes.rowCount;
 
         await client.query('COMMIT');
     } catch (err) {
@@ -239,8 +255,8 @@ export const syncDetail = async ({ source = 'manual' } = {}) => {
         client.release();
     }
 
-    console.log(`[adv-detail] ${spRows.length} SP rows · upserted=${upserted} encoded=${encoded} pruned=${pruned} branches=${branchesSeen.join(',')} in ${Date.now() - t0}ms`);
-    return { spRows: spRows.length, upserted, encoded, pruned, branchesSeen };
+    console.log(`[adv-board] ${spRows.length} SP rows · opened=${opened} updated=${updated} closed=${closed} encoded=${encoded} branches=${branchesSeen.join(',')} in ${Date.now() - t0}ms`);
+    return { spRows: spRows.length, opened, updated, closed, encoded, branchesSeen };
 };
 
 /** Serve one order's reference photo (BYTEA) by detail id. */

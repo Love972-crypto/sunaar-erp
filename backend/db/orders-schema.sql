@@ -242,18 +242,45 @@ CREATE TABLE IF NOT EXISTS orders.advance_order_detail (
     qty             INTEGER,                        -- SP QTY
     goldrate        NUMERIC(18,2),                  -- SP GOLDRATE
     rate_freeze     BOOLEAN,                        -- SP GOLDRATEFROGEN yes/no
+    total_order_wt  NUMERIC(18,3),                  -- SP TOTALORDERWT
+    rso_name_raw    TEXT,                           -- SP RSONAME "MONIKA MEHTA-164"
+    rso_name        TEXT,                           -- parsed name
+    emp_code        TEXT,                           -- parsed emp code
+    rso_key         TEXT,                           -- 'E:<code>' stable identity
+    fy_year         INTEGER,                        -- FY from order_date (April–March)
     image_status    TEXT,                           -- SP IMAGESTATUS
     photo_data      BYTEA,                          -- optimized WebP (NULL if no image)
     photo_mime      TEXT,
     photo_size      INTEGER,
     photo_src_hash  TEXT,                           -- sha of source JPEG → skip re-encode
     raw_row         JSONB,                          -- full SP row minus IMAGE bytes
+    status          TEXT        NOT NULL DEFAULT 'open',   -- open | closed
+    first_seen_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_seen_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    closed_at       TIMESTAMPTZ,
+    close_source    TEXT,                           -- 'dropped-off' | 'stale-absent'
     synced_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (branch_code, order_no)
 );
-CREATE INDEX IF NOT EXISTS idx_aod_branch ON orders.advance_order_detail (_branch_id);
-CREATE INDEX IF NOT EXISTS idx_aod_bcode  ON orders.advance_order_detail (branch_code);
-CREATE INDEX IF NOT EXISTS idx_aod_bno    ON orders.advance_order_detail (branch_code, order_no);
+-- Columns added after the table's first release (idempotent for the existing row set).
+ALTER TABLE orders.advance_order_detail ADD COLUMN IF NOT EXISTS total_order_wt NUMERIC(18,3);
+ALTER TABLE orders.advance_order_detail ADD COLUMN IF NOT EXISTS rso_name_raw   TEXT;
+ALTER TABLE orders.advance_order_detail ADD COLUMN IF NOT EXISTS rso_name       TEXT;
+ALTER TABLE orders.advance_order_detail ADD COLUMN IF NOT EXISTS emp_code       TEXT;
+ALTER TABLE orders.advance_order_detail ADD COLUMN IF NOT EXISTS rso_key        TEXT;
+ALTER TABLE orders.advance_order_detail ADD COLUMN IF NOT EXISTS fy_year        INTEGER;
+ALTER TABLE orders.advance_order_detail ADD COLUMN IF NOT EXISTS status         TEXT NOT NULL DEFAULT 'open';
+ALTER TABLE orders.advance_order_detail ADD COLUMN IF NOT EXISTS first_seen_at  TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE orders.advance_order_detail ADD COLUMN IF NOT EXISTS last_seen_at   TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE orders.advance_order_detail ADD COLUMN IF NOT EXISTS closed_at      TIMESTAMPTZ;
+ALTER TABLE orders.advance_order_detail ADD COLUMN IF NOT EXISTS close_source   TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_aod_branch  ON orders.advance_order_detail (_branch_id);
+CREATE INDEX IF NOT EXISTS idx_aod_bcode   ON orders.advance_order_detail (branch_code);
+CREATE INDEX IF NOT EXISTS idx_aod_bno     ON orders.advance_order_detail (branch_code, order_no);
+CREATE INDEX IF NOT EXISTS idx_aod_status  ON orders.advance_order_detail (status);
+CREATE INDEX IF NOT EXISTS idx_aod_rsokey  ON orders.advance_order_detail (rso_key);
+CREATE INDEX IF NOT EXISTS idx_aod_orderdt ON orders.advance_order_detail (order_date);
 
 COMMENT ON TABLE orders.advance_order_detail IS
-    'Decoration for orders.advance_orders from SP_PROORDERSTATUSREPORTS_AllBranchInHO — product photo + order-book vendor + size/making/delivery, keyed (branch_code, order_no). Never drives the snapshot.';
+    'PRIMARY source for the Advance Orders board (2026-07-07: owner wants ONLY SP_PROORDERSTATUSREPORTS_AllBranchInHO). Product photo + vendor + size/making/delivery + RSO/weight, keyed (branch_code, order_no). Snapshot + open/closed lifecycle (guarded close). No customer name/mobile/CN/balance (the SP does not return them). Supersedes the old-SP-driven orders.advance_orders (now dormant).';
