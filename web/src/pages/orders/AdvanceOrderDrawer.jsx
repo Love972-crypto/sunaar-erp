@@ -164,20 +164,20 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                             )}
                             {!vendorView && order.mobile && <a className="aox-mob" href={`tel:${String(order.mobile).replace(/[^\d+]/g, '')}`}><IconPhone size={12} /> {order.mobile}</a>}
                         </div>
-                        <div className="aox-drawer__meta">
-                            <span>Product: <b>{order.product || order.product_name || '—'}</b></span>
-                            <span>Booked: <b>{order.order_date ? prettyDate(String(order.order_date).slice(0, 10)) : '—'}</b></span>
-                            {order.delivery_date && <span>Deliver by: <b>{prettyDate(String(order.delivery_date).slice(0, 10))}</b></span>}
-                            {order.size && <span>Size: <b>{order.size}</b></span>}
-                            {order.weight_range && <span>Wt range: <b>{order.weight_range}</b></span>}
-                            {order.making_per != null && order.making_per !== '' && <span>Making: <b>{order.making_per}%</b></span>}
-                            {order.qty != null && order.qty !== '' && <span>Qty: <b>{fullN(order.qty)}</b></span>}
-                            {order.tag_id_no && <span>Tag: <b>{order.tag_id_no}</b></span>}
-                            {!vendorView && <span>RSO: <b>{order.rso_name || '—'}</b>{order.emp_code ? ` (#${order.emp_code})` : ''}</span>}
-                            {!vendorView && order.src_vendor_name && <span>Order-book vendor: <b>{order.src_vendor_name}</b>{order.src_vendor_tag ? ` · ${order.src_vendor_tag}` : ''}</span>}
-                            {d.fulfilment?.vendor_name && <span>Assigned vendor: <b>{d.fulfilment.vendor_name}</b></span>}
-                            {!vendorView && d.fulfilment?.dest_branch_name && <span>Showroom: <b>{d.fulfilment.dest_branch_name}</b></span>}
-                        </div>
+                        <dl className="aox-spec">
+                            <div><dt>Product</dt><dd title={order.product || order.product_name}>{order.product || order.product_name || '—'}</dd></div>
+                            <div><dt>Booked</dt><dd>{order.order_date ? prettyDate(String(order.order_date).slice(0, 10)) : '—'}</dd></div>
+                            {order.delivery_date && <div><dt>Deliver by</dt><dd className="aox-spec__due">{prettyDate(String(order.delivery_date).slice(0, 10))}</dd></div>}
+                            {order.size && <div><dt>Size</dt><dd>{order.size}</dd></div>}
+                            {order.weight_range && <div><dt>Weight range</dt><dd>{order.weight_range}</dd></div>}
+                            {order.making_per != null && order.making_per !== '' && <div><dt>Making</dt><dd>{order.making_per}%</dd></div>}
+                            {order.qty != null && order.qty !== '' && <div><dt>Qty</dt><dd>{fullN(order.qty)}</dd></div>}
+                            {order.tag_id_no && <div><dt>Tag</dt><dd>{order.tag_id_no}</dd></div>}
+                            {!vendorView && <div><dt>RSO</dt><dd title={order.rso_name}>{order.rso_name || '—'}{order.emp_code ? ` · #${order.emp_code}` : ''}</dd></div>}
+                            {!vendorView && order.src_vendor_name && <div className="aox-spec--wide"><dt>Order-book vendor</dt><dd title={order.src_vendor_name}>{order.src_vendor_name}{order.src_vendor_tag ? ` · ${order.src_vendor_tag}` : ''}</dd></div>}
+                            {d.fulfilment?.vendor_name && <div className="aox-spec--wide"><dt>Assigned vendor</dt><dd>{d.fulfilment.vendor_name}</dd></div>}
+                            {!vendorView && d.fulfilment?.dest_branch_name && <div><dt>Showroom</dt><dd>{d.fulfilment.dest_branch_name}</dd></div>}
+                        </dl>
 
                         {/* order-book reference photo (from the richer SP) — click to zoom */}
                         {refUrl && (

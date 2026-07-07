@@ -25,7 +25,7 @@ import {
 } from '../../components/shared/index.js';
 import {
     IconBag, IconScale, IconStore, IconClock, IconRefresh, IconCalendar, IconDownload,
-    IconGem, IconList, IconGrid,
+    IconGem,
 } from '../../components/ui/Icons.jsx';
 import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
 import { AdvanceOrderDrawer, StagePill } from './AdvanceOrderDrawer.jsx';
@@ -69,57 +69,6 @@ const Thumb = ({ r, thumbUrl, className = 'aox-thumb' }) => (
             ? <span className={`${className}__ph is-loading`} />
             : <span className={`${className}__ph ${className}__ph--none`} title="No image"><IconGem size={className === 'aox-thumb' ? 15 : 30} /></span>
 );
-
-/* ─── Row (list view) ─── */
-const OrderRow = ({ r, onOpen, thumbUrl }) => {
-    const age = daysSince(r.order_date);
-    return (
-        <div
-            className="sov-tr aox-tr aox-tr--click"
-            role="row" tabIndex={0}
-            onClick={() => onOpen(r)}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onOpen(r); } }}
-            title="Open order detail"
-        >
-            <span className="aox-thumb" role="cell" aria-hidden><Thumb r={r} thumbUrl={thumbUrl} /></span>
-
-            <span className="aox-branch" role="cell">{r.branch_code}</span>
-
-            <span className="aox-order" role="cell">
-                <strong>#{r.order_no}</strong>
-                {r.delivery_date ? <small className="aox-deliver" title="Promised delivery">▸ {prettyDate(String(r.delivery_date).slice(0, 10))}</small> : null}
-                <StagePill stage={r.stage || 'pending_send'} />
-            </span>
-
-            <span className="aox-date hide-sm" role="cell">
-                {r.order_date ? prettyDate(String(r.order_date).slice(0, 10)) : '—'}
-                {age != null && <small className={`aox-age ${ageTone(age)}`}>{fullN(age)}d pending</small>}
-            </span>
-
-            <span className="aox-prod" role="cell">
-                <strong title={r.product_name}>{r.product_name || '—'}</strong>
-                {(r.size || r.making_per != null) && (
-                    <small>{[r.size, r.making_per != null && r.making_per !== '' ? `mk ${r.making_per}` : null].filter(Boolean).join(' · ')}</small>
-                )}
-            </span>
-
-            <span className="aox-vend hide-md" role="cell">
-                <strong title={r.src_vendor_name}>{r.src_vendor_name || '—'}</strong>
-                {r.src_vendor_tag ? <small title={r.src_vendor_tag}>{r.src_vendor_tag}</small> : null}
-            </span>
-
-            <span className="aox-wt hide-md num" role="cell">
-                {g(r.total_order_wt)}
-                {r.rate_freeze ? <small className="aox-freeze" title="Gold rate frozen">rate froze</small> : null}
-            </span>
-
-            <span className="aox-rso hide-sm" role="cell">
-                <strong title={r.rso_name_raw || r.rso_name}>{r.rso_name || '—'}</strong>
-                {r.emp_code ? <span className="aox-emp">#{r.emp_code}</span> : null}
-            </span>
-        </div>
-    );
-};
 
 /* ─── Card (grid view) ─── */
 const OrderCard = ({ r, onOpen, thumbUrl }) => {
@@ -179,9 +128,6 @@ export const AdvanceOrdersList = () => {
     const [q, setQ]             = useState('');
     const [dQ, setDQ]           = useState('');
     const [sortBy, setSortBy]   = useState('date_desc');
-    const [view, setView]       = useState(() => {
-        try { return localStorage.getItem('sunaar.aox.view') === 'list' ? 'list' : 'grid'; } catch { return 'grid'; }
-    });
     const [page, setPage]       = useState(1);
     const [syncing, setSyncing] = useState(false);
     const [downloading, setDownloading] = useState(false);
@@ -193,7 +139,6 @@ export const AdvanceOrdersList = () => {
     }, [q]);
 
     useEffect(() => { setPage(1); }, [status, branch, month, dQ, sortBy]);
-    useEffect(() => { try { localStorage.setItem('sunaar.aox.view', view); } catch { /* ignore */ } }, [view]);
 
     const summaryQ = useApiQuery(
         ['adv-orders', 'summary', { branch, month, q: dQ }],
@@ -324,10 +269,6 @@ export const AdvanceOrdersList = () => {
                 </div>
 
                 <div className="sov-toolbar__end">
-                    <div className="aox-viewtoggle" role="group" aria-label="View mode">
-                        <button type="button" className={`aox-vt ${view === 'list' ? 'is-on' : ''}`} onClick={() => setView('list')} aria-pressed={view === 'list'} title="List view"><IconList size={15} /></button>
-                        <button type="button" className={`aox-vt ${view === 'grid' ? 'is-on' : ''}`} onClick={() => setView('grid')} aria-pressed={view === 'grid'} title="Grid view (photo cards)"><IconGrid size={15} /></button>
-                    </div>
                     <div className="aox-ss aox-ss--sort" title="Sort orders">
                         <SearchableSelect
                             value={sortBy} onChange={setSortBy} allowClear={false}
@@ -416,26 +357,10 @@ export const AdvanceOrdersList = () => {
                     >
                         {rows.length === 0 ? (
                             <div className="sov-empty">No advance orders match these filters. Try a different status or clear the search.</div>
-                        ) : view === 'grid' ? (
+                        ) : (
                             <div className={`aox-grid ${busy ? 'is-busy' : ''}`}>
                                 {rows.map((r) => (
                                     <OrderCard key={`${r.branch_code}-${r.order_no}`} r={r} onOpen={setDrawerOrder} thumbUrl={thumbs[r.photo_id]} />
-                                ))}
-                            </div>
-                        ) : (
-                            <div className={`aox-table ${busy ? 'is-busy' : ''}`} role="table" aria-label="Advance orders">
-                                <div className="sov-tr aox-tr aox-tr--head" role="row">
-                                    <span role="columnheader" className="aox-thumb-h" aria-label="Photo" />
-                                    <span role="columnheader">Branch</span>
-                                    <span role="columnheader">Order</span>
-                                    <span role="columnheader" className="hide-sm">Order date</span>
-                                    <span role="columnheader">Product</span>
-                                    <span role="columnheader" className="hide-md">Vendor</span>
-                                    <span role="columnheader" className="hide-md num">Weight</span>
-                                    <span role="columnheader" className="hide-sm">RSO</span>
-                                </div>
-                                {rows.map((r) => (
-                                    <OrderRow key={`${r.branch_code}-${r.order_no}`} r={r} onOpen={setDrawerOrder} thumbUrl={thumbs[r.photo_id]} />
                                 ))}
                             </div>
                         )}

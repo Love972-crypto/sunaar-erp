@@ -331,6 +331,17 @@
 .aox .aox-drawer__bal { font-size: 13px; font-weight: 700; color: #101426; }
 .aox .aox-drawer__meta { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: #3c4357; }
 .aox .aox-drawer__meta b { color: #101426; }
+
+/* spec grid — clean 2-column detail sheet */
+.aox .aox-spec {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 1px; margin: 0;
+    background: #e9ecf4; border: 1px solid #e9ecf4; border-radius: 12px; overflow: hidden;
+}
+.aox .aox-spec > div { background: #fff; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.aox .aox-spec--wide { grid-column: 1 / -1; }
+.aox .aox-spec dt { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: #8a93a8; font-weight: 600; }
+.aox .aox-spec dd { margin: 0; font-size: 13.5px; font-weight: 600; color: #101426; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aox .aox-spec dd.aox-spec__due { color: #b45309; }
 .aox .aox-drawer__lbl { font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: #7a8398; margin-top: 2px; }
 
 .aox .aox-drawer__photos { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -388,6 +399,9 @@
     .aox .aox-drawer__head { background: #14161f; border-color: #2a2f3e; }
     .aox .aox-drawer__title, .aox .aox-drawer__bal, .aox .aox-drawer__meta b, .aox .aox-timeline__stage { color: #e8eaf3; }
     .aox .aox-drawer__meta, .aox .aox-timeline__reason { color: #aab2c8; }
+    .aox .aox-spec { background: #232734; border-color: #232734; }
+    .aox .aox-spec > div { background: #14161f; }
+    .aox .aox-spec dd { color: #e8eaf3; }
     .aox .aox-form { background: #1b1e29; border-color: #2a2f3e; }
     .aox .aox-form select, .aox .aox-form textarea { background: #14161f; border-color: #2a2f3e; color: #e8eaf3; }
     .aox .aox-btn--ghost { background: #242835; color: #cdd3e3; }
