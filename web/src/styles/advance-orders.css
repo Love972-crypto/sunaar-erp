@@ -333,13 +333,19 @@
 .aox .aox-drawer__meta { display: flex; flex-direction: column; gap: 5px; font-size: var(--fs-xs); color: var(--aox-soft); }
 .aox .aox-drawer__meta b { color: var(--aox-ink); font-weight: 600; }
 
-/* spec sheet — hairline-gap 2-col detail grid (the 1px gaps show the border colour) */
+/* spec sheet — 2-col detail grid. Dividers are drawn INSIDE each cell (inset
+   top+left hairline) rather than via a gap over a coloured background, so a
+   trailing EMPTY slot (odd number of specs) blends into the white surface
+   instead of showing a grey box. */
 .aox .aox-spec {
-    display: grid; grid-template-columns: 1fr 1fr; gap: 1px; margin: 0;
-    background: var(--aox-hairline); border: 1px solid var(--aox-hairline);
+    display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin: 0;
+    background: var(--color-surface); border: 1px solid var(--aox-hairline);
     border-radius: var(--radius-xl); overflow: hidden;
 }
-.aox .aox-spec > div { background: var(--color-surface); padding: 9px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.aox .aox-spec > div {
+    background: var(--color-surface); padding: 9px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0;
+    box-shadow: inset 1px 1px 0 0 var(--aox-hairline);
+}
 .aox .aox-spec--wide { grid-column: 1 / -1; }
 .aox .aox-spec dt { font-size: var(--fs-3xs); text-transform: uppercase; letter-spacing: 0.08em; color: var(--aox-muted); font-weight: 600; }
 .aox .aox-spec dd { margin: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--aox-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
