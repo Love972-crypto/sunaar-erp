@@ -170,7 +170,7 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                             {order.delivery_date && <div><dt>Deliver by</dt><dd className="aox-spec__due">{prettyDate(String(order.delivery_date).slice(0, 10))}</dd></div>}
                             {order.size && <div><dt>Size</dt><dd>{order.size}</dd></div>}
                             {order.weight_range && <div><dt>Weight range</dt><dd>{order.weight_range}</dd></div>}
-                            {order.making_per != null && order.making_per !== '' && <div><dt>Making</dt><dd>{order.making_per}%</dd></div>}
+                            {!vendorView && order.making_per != null && order.making_per !== '' && <div><dt>Making</dt><dd>{order.making_per}%</dd></div>}
                             {order.qty != null && order.qty !== '' && <div><dt>Qty</dt><dd>{fullN(order.qty)}</dd></div>}
                             {order.tag_id_no && <div><dt>Tag</dt><dd>{order.tag_id_no}</dd></div>}
                             {!vendorView && <div><dt>RSO</dt><dd title={order.rso_name}>{order.rso_name || '—'}{order.emp_code ? ` · #${order.emp_code}` : ''}</dd></div>}
