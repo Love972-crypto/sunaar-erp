@@ -38,14 +38,16 @@
 }
 .aox .sov-chip.is-on .aox-chipcount { background: rgba(255, 255, 255, 0.24); color: #fff; }
 
-/* Search grows to fill; every toolbar control stays a single 36px row item. */
-.aox .aox-search { flex: 1 1 220px; min-width: 180px; display: flex; }
+/* Search fills leftover space but shrinks hard (min 120) so the sort +
+   download/refresh/sync group (.sov-toolbar__end, margin-left:auto) stays on
+   the SAME row at desktop widths instead of wrapping to a second line. */
+.aox .aox-search { flex: 1 1 140px; min-width: 120px; display: flex; }
 .aox .aox-search > .app-searchbar { width: 100%; }
-.aox .aox-month { min-width: 150px; }
+.aox .aox-month { min-width: 138px; }
 .aox .aox-monthclear { white-space: nowrap; }
 
-.aox .aox-ss { min-width: 150px; }
-.aox .aox-ss--sort { min-width: 190px; }
+.aox .aox-ss { min-width: 130px; }
+.aox .aox-ss--sort { min-width: 172px; }
 .aox .aox-ss .ss-trigger { min-height: 36px; }
 
 .aox > .sov-toolbar { margin-bottom: 16px; }
@@ -60,19 +62,32 @@
 .aox .aox-syncbtn:hover:not(:disabled) { filter: brightness(1.08); }
 .aox .aox-syncbtn:disabled { opacity: 0.6; cursor: default; box-shadow: none; }
 
-/* ── view toggle (list ⇄ grid) ── */
+/* ── view toggle (list ⇄ grid) — defined track + border so it's clearly a
+   segmented control on the white toolbar (was near-invisible white-on-white) ── */
 .aox .aox-viewtoggle {
-    display: inline-flex; gap: 2px; padding: 2px;
-    background: var(--color-surface-inset); border-radius: var(--radius-lg);
+    display: inline-flex; gap: 2px; padding: 3px;
+    background: var(--color-surface-inset); border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
 }
 .aox .aox-vt {
     display: inline-flex; align-items: center; justify-content: center;
     width: 30px; height: 28px; border: 0; background: transparent; border-radius: var(--radius-sm);
-    color: var(--aox-muted); cursor: pointer;
+    color: var(--aox-soft); cursor: pointer;
     transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
 }
 .aox .aox-vt:hover { color: var(--aox-accent); }
 .aox .aox-vt.is-on { background: var(--color-surface); color: var(--aox-accent); box-shadow: var(--elevation-1); }
+
+/* download / refresh icon buttons — give them a real fill + border so they
+   read as buttons on the white toolbar (were faint white-on-white). */
+.aox .sov-iconbtn {
+    background: var(--color-surface-inset);
+    border: 1px solid var(--color-border-strong);
+    color: var(--aox-soft);
+}
+.aox .sov-iconbtn:hover {
+    background: var(--aox-tint); border-color: var(--color-border-interactive); color: var(--aox-accent);
+}
 
 /* ── table ── */
 .aox .aox-table { display: flex; flex-direction: column; }
