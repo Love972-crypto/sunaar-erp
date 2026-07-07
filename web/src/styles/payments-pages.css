@@ -438,6 +438,30 @@
 .pmx-rawtable th.num, .pmx-rawtable td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .pmx-rawtable td.num.strong { font-weight: 600; color: #101426; }
 
+/* Product-order photo thumbnails (Product Order Status report) — tap to zoom */
+.pmx-rawtable td.img { padding: 4px 10px; }
+.pmx-thumbbtn {
+    padding: 0;
+    border: 1px solid rgba(18, 28, 60, 0.12);
+    border-radius: 8px;
+    background: #fff;
+    cursor: zoom-in;
+    line-height: 0;
+    display: inline-block;
+    overflow: hidden;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.pmx-thumbbtn:hover {
+    border-color: rgba(99, 102, 241, 0.5);
+    box-shadow: 0 2px 8px rgba(99, 102, 241, 0.18);
+}
+.pmx-thumb {
+    width: 44px;
+    height: 44px;
+    object-fit: cover;
+    display: block;
+}
+
 /* footer strip under tables: count · pager · rows select */
 .pmx-tablefoot {
     display: flex;

@@ -19,9 +19,10 @@ import { reportsApi, runReport } from '../api/reports.js';
 import { usePageHeaderSet } from '../context/PageHeaderContext.jsx';
 import { BrandLoader, AppButton, Pager, SectionCard as Section } from '../components/shared/index.js';
 import {
-    IconBox, IconCard, IconCoins, IconFile, IconPlay, IconRefresh, IconReports,
+    IconBox, IconCard, IconCart, IconCoins, IconFile, IconPlay, IconRefresh, IconReports,
     IconRotate, IconStop, IconTags, IconUserCheck, IconUsers,
 } from '../components/ui/Icons.jsx';
+import { PhotoLightbox } from '../components/ui/PhotoLightbox.jsx';
 import { cleanUiText, getApiErrorMessage } from '../utils/errorText.js';
 import { fullN, prettyDate } from '../utils/numberFormat.js';
 import '../styles/payments-pages.css';
@@ -32,6 +33,7 @@ const PAGE_SIZE = 20;
 /* Existing icons only (reuse mandate) — one identity per report. */
 const REPORT_ICONS = {
     'stock-all-branches':           IconBox,
+    'product-order-status-ho':      IconCart,
     'payment-wise-collection':      IconCard,
     'rso-daily-performance':        IconUsers,
     'tag-wise-sale-details-ho':     IconTags,
@@ -106,6 +108,7 @@ export const Reports = () => {
     const [error, setError]         = useState(null);
     const [page, setPage]           = useState(1);
     const [perPage, setPerPage]     = useState(PAGE_SIZE);
+    const [zoomSrc, setZoomSrc]     = useState(null);   // product photo lightbox src
 
     const abortRef = useRef(null);
     const timerRef = useRef(null);
@@ -411,11 +414,24 @@ export const Reports = () => {
                                     <tbody>
                                         {pagedRows.map((row, i) => (
                                             <tr key={i}>
-                                                {result.columns.map((c) => (
-                                                    <td key={c} className={numericCols[c] ? 'num' : ''}>
-                                                        {fmtCellValue(row[c])}
-                                                    </td>
-                                                ))}
+                                                {result.columns.map((c) => {
+                                                    const val = row[c];
+                                                    const isImg = typeof val === 'string' && val.startsWith('data:image');
+                                                    return (
+                                                        <td key={c} className={isImg ? 'img' : (numericCols[c] ? 'num' : '')}>
+                                                            {isImg ? (
+                                                                <button
+                                                                    type="button"
+                                                                    className="pmx-thumbbtn"
+                                                                    onClick={() => setZoomSrc(val)}
+                                                                    title="Click to enlarge"
+                                                                >
+                                                                    <img className="pmx-thumb" src={val} alt="Product" loading="lazy" />
+                                                                </button>
+                                                            ) : fmtCellValue(val)}
+                                                        </td>
+                                                    );
+                                                })}
                                             </tr>
                                         ))}
                                     </tbody>
@@ -440,6 +456,15 @@ export const Reports = () => {
                     )}
                 </Section>
             )}
+
+            {/* Product photo zoom — reused PhotoLightbox (single-image mode) */}
+            <PhotoLightbox
+                open={!!zoomSrc}
+                src={zoomSrc}
+                onClose={() => setZoomSrc(null)}
+                alt="Product photo"
+                caption="Product photo"
+            />
             </>
             )}
         </div>

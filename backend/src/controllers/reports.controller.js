@@ -75,6 +75,12 @@ export const stockAllBranches = handle(async (req) => {
     return svc.stockAllBranches({ bypassCache });
 });
 
+// ─── 1b) /product-order-status-ho  (GET, no body) ─────────────────────
+export const productOrderStatusHo = handle(async (req) => {
+    const bypassCache = req.query.fresh === '1';
+    return svc.productOrderStatusHo({ bypassCache });
+});
+
 // ─── 2) /payment-wise-collection  (POST { fromDate, toDate }) ─────────
 export const paymentWiseCollection = handle(async (req) => {
     const fromDate = dateParam(req.body.fromDate);
@@ -149,6 +155,15 @@ export const catalog = (req, res) => {
                 desc:   'Consolidated stock across every branch. No date input — current snapshot.',
                 method: 'GET',
                 path:   '/api/reports/stock-all-branches',
+                needsDates: false,
+                cached: true,
+            },
+            {
+                key:    'product-order-status-ho',
+                name:   'Product Order Status — All Branches (HO)',
+                desc:   'Open product orders across every branch with item photo, vendor, weight, size, making % and delivery date. No date input — current snapshot.',
+                method: 'GET',
+                path:   '/api/reports/product-order-status-ho',
                 needsDates: false,
                 cached: true,
             },

@@ -12,6 +12,9 @@ export const reportsApi = {
     stockAllBranches:      (fresh, signal) =>
         api.get(`/reports/stock-all-branches${fresh ? '?fresh=1' : ''}`, cfg(signal)).then(r => r.data),
 
+    productOrderStatusHo:  (fresh, signal) =>
+        api.get(`/reports/product-order-status-ho${fresh ? '?fresh=1' : ''}`, cfg(signal)).then(r => r.data),
+
     paymentWiseCollection:     (body, signal) => api.post('/reports/payment-wise-collection',      body, cfg(signal)).then(r => r.data),
     rsoDailyPerformance:       (body, signal) => api.post('/reports/rso-daily-performance',        body, cfg(signal)).then(r => r.data),
     tagWiseSaleDetailsHo:      (body, signal) => api.post('/reports/tag-wise-sale-details-ho',     body, cfg(signal)).then(r => r.data),
@@ -23,6 +26,7 @@ export const reportsApi = {
 export const runReport = (key, { fromDate, toDate, fresh, prematuredInstNo, signal } = {}) => {
     switch (key) {
         case 'stock-all-branches':           return reportsApi.stockAllBranches(fresh, signal);
+        case 'product-order-status-ho':      return reportsApi.productOrderStatusHo(fresh, signal);
         case 'payment-wise-collection':      return reportsApi.paymentWiseCollection({ fromDate, toDate }, signal);
         case 'rso-daily-performance':        return reportsApi.rsoDailyPerformance({ fromDate, toDate }, signal);
         case 'tag-wise-sale-details-ho':     return reportsApi.tagWiseSaleDetailsHo({ fromDate, toDate }, signal);

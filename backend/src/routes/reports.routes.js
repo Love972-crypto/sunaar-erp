@@ -15,6 +15,7 @@ router.get('/catalog', ctrl.catalog);
 const allowReports = requireRole('super_admin');
 
 router.get ('/stock-all-branches',          allowReports, ctrl.stockAllBranches);
+router.get ('/product-order-status-ho',     allowReports, ctrl.productOrderStatusHo);
 router.post('/payment-wise-collection',     allowReports, ctrl.paymentWiseCollection);
 router.post('/rso-daily-performance',       allowReports, ctrl.rsoDailyPerformance);
 router.post('/tag-wise-sale-details-ho',    allowReports, ctrl.tagWiseSaleDetailsHo);

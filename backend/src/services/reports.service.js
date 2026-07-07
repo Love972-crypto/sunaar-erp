@@ -13,10 +13,14 @@
 import { getPool, resetPool, sql } from '../config/mssql.js';
 import { pool as pgPool } from '../config/db.js';
 import { saveStockSnapshot } from './stockStorage.service.js';
+import { optimizeImageToWebp } from '../utils/imagePipeline.js';
 
 // ─── Helpers ──────────────────────────────────────────────────────────
 const STOCK_CACHE_MS = Number(process.env.REPORT_STOCK_CACHE_MS || 300_000);
 let stockCache = null;        // { fetchedAt, result }
+
+const PROORDER_CACHE_MS = Number(process.env.REPORT_PROORDER_CACHE_MS || 300_000);
+let proOrderCache = null;     // { fetchedAt, result } — product-order status snapshot
 
 /* Upstream has flipped this object between the normal name and a dotted
    "SP._..." name. Keep both so reports survive a DBA recreate/rename. */
@@ -168,6 +172,57 @@ export const stockAllBranches = async ({
     }
 
     return { ...result, _cached: false };
+};
+
+// ─── 1b) SP_PROORDERSTATUSREPORTS_AllBranchInHO ───────────────────────
+/* Product-order status across every branch (HO) — the open/pending
+ * product-order snapshot that carries the ordered item's PHOTO. No date
+ * arg (current snapshot, same "just run it" model as the stock report).
+ *
+ * The SP returns each order line with a full-size JPEG in the IMAGE
+ * column (BYTEA). Shipping 80+ raw JPEGs (~2 MB) to the browser and
+ * rendering them in a generic table is wasteful, so we shrink each to a
+ * ~160px WebP thumbnail and inline it as a data: URL. Rows without a
+ * photo get IMAGE=null (IMAGESTATUS already says "No Image"). String
+ * cells are trimmed — the SP right-pads RSONAME/SIZE with spaces.
+ *
+ * Cached in-memory for PROORDER_CACHE_MS so repeat views (and the
+ * thumbnailing cost) are paid at most once per window. We deliberately
+ * cache only the shaped rows + duration, never the raw JPEG buffers. */
+const trimCell = (v) => (typeof v === 'string' ? v.trim() : v);
+
+const proOrderThumb = async (buf) => {
+    if (!Buffer.isBuffer(buf) || !buf.length) return null;
+    try {
+        const { buffer } = await optimizeImageToWebp(buf, { maxEdge: 160, quality: 70 });
+        return `data:image/webp;base64,${buffer.toString('base64')}`;
+    } catch (err) {
+        console.warn('  · proorder thumb failed:', err.message);
+        return null;
+    }
+};
+
+export const productOrderStatusHo = async ({ bypassCache = false } = {}) => {
+    if (!bypassCache && proOrderCache && Date.now() - proOrderCache.fetchedAt < PROORDER_CACHE_MS) {
+        return { ...proOrderCache.result, _cached: true,
+                 _cacheAgeMs: Date.now() - proOrderCache.fetchedAt };
+    }
+    const result = await exec('SP_PROORDERSTATUSREPORTS_AllBranchInHO', {});
+    const src = result.recordset || [];
+    const rows = await Promise.all(src.map(async (r) => {
+        const out = {};
+        for (const [k, v] of Object.entries(r)) {
+            if (k === 'IMAGE') continue;        // rebuilt below as a thumbnail
+            out[k] = trimCell(v);
+        }
+        out.IMAGE = await proOrderThumb(r.IMAGE);
+        return out;
+    }));
+    /* Keep ONLY the shaped rows + duration in the cache — dropping the raw
+       recordset(s) so the big JPEG buffers are freed after thumbnailing. */
+    const shaped = { recordset: rows, _ms: result._ms ?? null };
+    proOrderCache = { fetchedAt: Date.now(), result: shaped };
+    return { ...shaped, _cached: false };
 };
 
 // ─── 2) sp_PaymentWiseCollection  @FromDate, @ToDate ──────────────────
