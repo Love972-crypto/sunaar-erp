@@ -83,7 +83,16 @@ const LIST_COLS = `branch_code, order_no, order_date, delivery_date, fy_year, cu
     product_name, weight_range, size, making_per, tag_id_no, src_vendor_name, src_vendor_tag,
     qty, goldrate, rate_freeze, total_order_wt, rso_name, rso_name_raw, emp_code, rso_key,
     image_status, status, closed_at,
-    (CASE WHEN photo_data IS NOT NULL THEN id ELSE NULL END) AS photo_id`;
+    (CASE WHEN photo_data IS NOT NULL THEN id ELSE NULL END) AS photo_id,
+    (SELECT f.stage FROM orders.advance_fulfilment f
+       WHERE f.branch_code = orders.advance_order_detail.branch_code
+         AND f.order_id::text = orders.advance_order_detail.order_no
+       ORDER BY f.fy_year DESC LIMIT 1)                                    AS stage,
+    (SELECT v.vendor_name FROM orders.advance_fulfilment f
+       LEFT JOIN vendors.accounts v ON v.id = f.vendor_id
+       WHERE f.branch_code = orders.advance_order_detail.branch_code
+         AND f.order_id::text = orders.advance_order_detail.order_no
+       ORDER BY f.fy_year DESC LIMIT 1)                                    AS assigned_vendor`;
 
 /** Paginated + filtered order list. */
 export const listOrders = async ({ user, status = 'open', branch = null, month = null, q = '', page = 1, perPage = 25, sortBy = 'date_desc' } = {}) => {

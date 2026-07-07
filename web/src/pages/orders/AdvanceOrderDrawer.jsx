@@ -52,7 +52,13 @@ const relTime = (iso) => {
 
 export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
     const vendorView = isVendor(user);   // vendors don't see amount / RSO / showroom / tags
-    const key = useMemo(() => ({ fy_year: order.fy_year, branch_code: order.branch_code, order_id: order.order_id }), [order]);
+    /* Board key: the new-SP board (advance_order_detail) has no ORDERID — the
+       fulfilment layer keys on numeric(order_no). Fall back to order_no. */
+    const key = useMemo(() => ({
+        fy_year: order.fy_year,
+        branch_code: order.branch_code,
+        order_id: order.order_id ?? Number(order.order_no),
+    }), [order]);
     const detailQ = useApiQuery(
         ['adv-orders', 'fulfilment', key],
         () => advanceOrdersApi.fulfilment(key),
@@ -143,7 +149,7 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                             {order.branch_code} · Order #{order.order_no || order.order_id}
                             {order.fy_year ? <small> · FY {String(order.fy_year).slice(2)}-{String(order.fy_year + 1).slice(2)}</small> : null}
                         </div>
-                        <div className="aox-drawer__sub">{order.customer_name}{order.cnno ? ` · CN ${order.cnno}` : ''}</div>
+                        <div className="aox-drawer__sub">{order.product_name || order.product || '—'}</div>
                     </div>
                     <button type="button" className="aox-drawer__x" onClick={onClose} aria-label="Close"><IconX size={18} /></button>
                 </header>
@@ -153,7 +159,7 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                         {/* summary */}
                         <div className="aox-drawer__summary">
                             <StagePill stage={stage} />
-                            {!vendorView && (
+                            {!vendorView && order.balance_amount != null && (
                                 <span className="aox-drawer__bal" title={fullRs(order.balance_amount)}>{compactRs(order.balance_amount)} pending</span>
                             )}
                             {!vendorView && order.mobile && <a className="aox-mob" href={`tel:${String(order.mobile).replace(/[^\d+]/g, '')}`}><IconPhone size={12} /> {order.mobile}</a>}

@@ -63,15 +63,21 @@ const resolveBranchId = async (client, branchCode) => {
     return r.rows[0]?.id ?? null;
 };
 
-/* The snapshot row backing a key (customer/rso/balance + display fields). */
-const loadOrder = async (client, { fy_year, branch_code, order_id }) => {
+/* The board row backing a key. 2026-07-07: board is orders.advance_order_detail
+   (new SP), keyed (branch_code, order_no). The fulfilment layer keeps its
+   integer order_id key = numeric(order_no), so here we look up by order_no =
+   order_id::text. No customer/CN/balance (the SP doesn't return them). */
+const loadOrder = async (client, { branch_code, order_id }) => {
     const r = await client.query(
-        `SELECT branch_code, order_id, fy_year, order_no, cnno, order_date, customer_name, mobile,
-                product, total_order_wt, balance_amount, rso_name, emp_code, rso_key, _branch_id, status
-           FROM orders.advance_orders
-          WHERE branch_code = $1 AND order_id = $2 AND ($3::int IS NULL OR fy_year = $3 OR fy_year IS NULL)
+        `SELECT branch_code, order_no, fy_year, order_date, delivery_date, product_name AS product,
+                total_order_wt, goldrate, rate_freeze, size, making_per, weight_range, qty, tag_id_no,
+                src_vendor_name, src_vendor_tag, rso_name, emp_code, rso_key, _branch_id, status, image_status,
+                (CASE WHEN photo_data IS NOT NULL THEN id ELSE NULL END) AS photo_id,
+                NULL::text AS customer_name, NULL::text AS mobile, NULL::text AS cnno, NULL::numeric AS balance_amount
+           FROM orders.advance_order_detail
+          WHERE branch_code = $1 AND order_no = $2::text
           LIMIT 1`,
-        [branch_code, order_id, fy_year ?? null]);
+        [branch_code, String(order_id)]);
     return r.rows[0] || null;
 };
 
@@ -421,9 +427,13 @@ const refreshTagArrival = async (fulfilmentId, destBranchId) => {
 export const getFulfilment = async ({ user, key }) => {
     await ensureSchema();
     const oRes = await pool.query(
-        `SELECT branch_code, order_id, fy_year, order_no, cnno, order_date, customer_name, mobile, product,
-                goldrate, rate_freeze, total_order_wt, balance_amount, rso_name, emp_code, rso_key, _branch_id, status
-           FROM orders.advance_orders WHERE branch_code=$1 AND order_id=$2 LIMIT 1`, [key.branch_code, key.order_id]);
+        `SELECT branch_code, order_no, fy_year, order_date, delivery_date, product_name AS product,
+                goldrate, rate_freeze, total_order_wt, size, making_per, weight_range, qty, tag_id_no,
+                src_vendor_name, src_vendor_tag, rso_name, emp_code, rso_key, _branch_id, status, image_status,
+                (CASE WHEN photo_data IS NOT NULL THEN id ELSE NULL END) AS photo_id,
+                NULL::text AS customer_name, NULL::text AS mobile, NULL::text AS cnno, NULL::numeric AS balance_amount
+           FROM orders.advance_order_detail WHERE branch_code=$1 AND order_no=$2::text LIMIT 1`,
+        [key.branch_code, String(key.order_id)]);
     const ord = oRes.rows[0] || null;
 
     const fRes = await pool.query(
@@ -476,11 +486,11 @@ export const listVendorFulfilments = async ({ user, status = 'active' }) => {
     const r = await pool.query(
         `SELECT f.id, f.fy_year, f.branch_code, f.order_id, f.stage, f.order_no, f.cnno,
                 f.sent_at, f.confirmed_at, f.dispatched_at, f.inventory_remark,
-                o.customer_name, o.product, o.balance_amount, o.order_date, o.total_order_wt,
+                o.product_name AS product, o.order_date, o.total_order_wt, o.size, o.delivery_date,
                 b.name AS dest_branch_name,
                 (SELECT COUNT(*)::int FROM orders.fulfilment_photos p WHERE p.fulfilment_id = f.id) AS photo_count
            FROM orders.advance_fulfilment f
-           LEFT JOIN orders.advance_orders o ON o.branch_code = f.branch_code AND o.order_id = f.order_id
+           LEFT JOIN orders.advance_order_detail o ON o.branch_code = f.branch_code AND o.order_no = f.order_no
            LEFT JOIN branches b ON b.id = f.dest_branch_id
           WHERE f.vendor_id = $1 ${stageFilter}
           ORDER BY (f.stage='sent_to_vendor') DESC, (f.stage='confirmed_by_vendor') DESC, f.sent_at DESC NULLS LAST`,

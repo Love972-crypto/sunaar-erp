@@ -28,7 +28,7 @@ import {
     IconGem, IconList, IconGrid,
 } from '../../components/ui/Icons.jsx';
 import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
-import { AdvanceOrderDetailDrawer } from './AdvanceOrderDetailDrawer.jsx';
+import { AdvanceOrderDrawer, StagePill } from './AdvanceOrderDrawer.jsx';
 
 import '../../styles/sales-overview.css';
 import '../../styles/advance-orders.css';
@@ -88,6 +88,7 @@ const OrderRow = ({ r, onOpen, thumbUrl }) => {
             <span className="aox-order" role="cell">
                 <strong>#{r.order_no}</strong>
                 {r.delivery_date ? <small className="aox-deliver" title="Promised delivery">▸ {prettyDate(String(r.delivery_date).slice(0, 10))}</small> : null}
+                <StagePill stage={r.stage || 'pending_send'} />
             </span>
 
             <span className="aox-date hide-sm" role="cell">
@@ -134,7 +135,9 @@ const OrderCard = ({ r, onOpen, thumbUrl }) => {
             <div className="aox-card__photo">
                 <Thumb r={r} thumbUrl={thumbUrl} className="aox-card" />
                 <span className="aox-card__branch">{r.branch_code}</span>
-                {r.status === 'closed' && <span className="aox-card__closed">Closed</span>}
+                {r.status === 'closed'
+                    ? <span className="aox-card__closed">Closed</span>
+                    : <span className="aox-card__stage"><StagePill stage={r.stage || 'pending_send'} /></span>}
             </div>
             <div className="aox-card__body">
                 <div className="aox-card__row1">
@@ -177,7 +180,7 @@ export const AdvanceOrdersList = () => {
     const [dQ, setDQ]           = useState('');
     const [sortBy, setSortBy]   = useState('date_desc');
     const [view, setView]       = useState(() => {
-        try { return localStorage.getItem('sunaar.aox.view') === 'grid' ? 'grid' : 'list'; } catch { return 'list'; }
+        try { return localStorage.getItem('sunaar.aox.view') === 'list' ? 'list' : 'grid'; } catch { return 'grid'; }
     });
     const [page, setPage]       = useState(1);
     const [syncing, setSyncing] = useState(false);
@@ -447,7 +450,12 @@ export const AdvanceOrdersList = () => {
             )}
 
             {drawerOrder && (
-                <AdvanceOrderDetailDrawer order={drawerOrder} onClose={() => setDrawerOrder(null)} />
+                <AdvanceOrderDrawer
+                    order={drawerOrder}
+                    user={user}
+                    onClose={() => setDrawerOrder(null)}
+                    onChanged={() => { summaryQ.refetch(); listQ.refetch(); }}
+                />
             )}
         </div>
     );
