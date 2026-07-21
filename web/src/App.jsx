@@ -9,7 +9,10 @@ import Login from './pages/Login.jsx';
 const ForgotPassword  = lazy(() => import('./pages/ForgotPassword.jsx'));
 const Dashboard       = lazy(() => import('./pages/Dashboard.jsx'));
 const Reports         = lazy(() => import('./pages/Reports.jsx'));
-const TrainingVideos  = lazy(() => import('./pages/TrainingVideos.jsx'));
+const TrainingLibrary = lazy(() => import('./pages/training/TrainingLibrary.jsx'));
+const TrainingViewer  = lazy(() => import('./pages/training/TrainingViewer.jsx'));
+const TrainingManage  = lazy(() => import('./pages/training/TrainingManage.jsx'));
+const TrainingReports = lazy(() => import('./pages/training/TrainingReports.jsx'));
 const Unauthorized    = lazy(() => import('./pages/Unauthorized.jsx'));
 
 const StockDashboard       = lazy(() => import('./pages/stock/StockDashboard.jsx'));
@@ -19,6 +22,7 @@ const StockCategoryNorms   = lazy(() => import('./pages/stock/StockCategoryNorms
 const DailyLedgerDashboard = lazy(() => import('./pages/stock/DailyLedgerDashboard.jsx'));
 
 const SalesDashboard       = lazy(() => import('./pages/sales/SalesDashboard.jsx'));
+const WhatIsSold           = lazy(() => import('./pages/sales/WhatIsSold.jsx'));
 const SalesCategory        = lazy(() => import('./pages/sales/SalesCategory.jsx'));
 const PaymentMethodPage    = lazy(() => import('./pages/payments/PaymentMethodPage.jsx'));
 const SalesAudit           = lazy(() => import('./pages/sales/SalesAudit.jsx'));
@@ -80,6 +84,7 @@ const CELEBRATION_VIEW_ROLES = CORE_STAFF_ROLES; // all staff — RSO sees own c
 const VENDOR_MANAGE_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];          // not branch_manager / manager
 const VENDOR_ORDER_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];           // not branch_manager / manager
 const VENDOR_APPROVAL_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];
+const WHAT_IS_SOLD_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];
 const VENDOR_ONLY  = ['vendor'];
 
 export default function App() {
@@ -104,9 +109,18 @@ export default function App() {
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><Dashboard /></ProtectedRoute>
                 } />
 
-                {/* Training Videos — short how-to guides, watchable in-app by all staff. */}
-                <Route path="/training"         element={
-                    <ProtectedRoute roles={CORE_STAFF_ROLES}><TrainingVideos /></ProtectedRoute>
+                {/* Training & Resources — all internal staff can learn; admins manage/report. */}
+                <Route path="/training/manage" element={
+                    <ProtectedRoute roles={PRIV_ROLES}><TrainingManage /></ProtectedRoute>
+                } />
+                <Route path="/training/reports" element={
+                    <ProtectedRoute roles={PRIV_ROLES}><TrainingReports /></ProtectedRoute>
+                } />
+                <Route path="/training/:resourceId" element={
+                    <ProtectedRoute roles={STAFF_ROLES}><TrainingViewer /></ProtectedRoute>
+                } />
+                <Route path="/training" element={
+                    <ProtectedRoute roles={STAFF_ROLES}><TrainingLibrary /></ProtectedRoute>
                 } />
 
                 {/* Stock — everyone authenticated; data is filtered by user.branch_ids
@@ -154,6 +168,9 @@ export default function App() {
                 <Route path="/sales/vendor-turn-2" element={<Navigate to="/sales/vendor-turn" replace />} />
                 <Route path="/advance-orders" element={
                     <ProtectedRoute roles={STAFF_ROLES}><AdvanceOrdersList /></ProtectedRoute>
+                }/>
+                <Route path="/sales/what-is-sold" element={
+                    <ProtectedRoute roles={WHAT_IS_SOLD_ROLES}><WhatIsSold /></ProtectedRoute>
                 }/>
                 {/* Achievement + Incentive live UNDER Sales now (owner: Targets group
                    is set-only). Both branch/own-scoped server-side. Must come

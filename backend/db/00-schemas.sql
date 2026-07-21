@@ -10,6 +10,7 @@
                   stock_norm_products, stock_norm_slabs,
                   stock_norm_values, stock_norm_mfg_values,
                   stock_cat_norm_values, stock_norm_migrations
+     training   → content_items, engagement_sessions
 
    This file:
      1. Creates the schemas (idempotent).
@@ -36,6 +37,7 @@ CREATE SCHEMA IF NOT EXISTS targets;
 CREATE SCHEMA IF NOT EXISTS collections;
 CREATE SCHEMA IF NOT EXISTS kitty;
 CREATE SCHEMA IF NOT EXISTS orders;
+CREATE SCHEMA IF NOT EXISTS training;
 /* Owner-named domains (2026-06-13): Google review exports + the showroom
    customer-reference (referral) register. Tables live in
    google-reviews-schema.sql / customer-reference-schema.sql. */

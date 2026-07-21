@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
 import * as ctrl from '../controllers/sales.controller.js';
+import * as whatIsSold from '../controllers/whatIsSold.controller.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -18,6 +19,15 @@ router.post('/heal-queue/run-now', allowAdmin, ctrl.runHealNow);
 /* Analytics endpoints — all authenticated roles; data is branch-scoped
  * server-side for non-admins. */
 const allowRead = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
+const allowReplenishment = requireRole('super_admin', 'admin', 'inventory');
+
+/* Central replenishment queue — deliberately unscoped across showrooms. */
+router.get ('/what-is-sold/export.xlsx',     allowReplenishment, whatIsSold.exportXlsx);
+router.get ('/what-is-sold/actions/history', allowReplenishment, whatIsSold.history);
+router.post('/what-is-sold/vendor-mapping',  allowReplenishment, whatIsSold.setVendorMapping);
+router.post('/what-is-sold/send-to-vendor',  allowReplenishment, whatIsSold.sendToVendor);
+router.post('/what-is-sold/actions',         allowReplenishment, whatIsSold.applyActions);
+router.get ('/what-is-sold',                 allowReplenishment, whatIsSold.list);
 
 router.get('/insights',         allowRead, ctrl.getOverviewInsights);
 router.get('/insights/:cat',    allowRead, ctrl.getCategoryInsights);

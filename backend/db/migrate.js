@@ -10,6 +10,7 @@ const run = async () => {
     const files = [
         '00-schemas.sql',           // create schemas + move public tables into them
         'schema.sql',
+        'training-schema.sql',      // Training & Resources catalogue + engagement sessions
         'sales-schema.sql',
         'payments-schema.sql',
         'payments-views.sql',

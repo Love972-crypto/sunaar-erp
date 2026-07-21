@@ -63,7 +63,7 @@ export const VendorOrdersList = () => {
         title: isVendor ? 'Orders Received' : 'Vendor Orders',
         tag: isVendor
             ? 'Orders sent to you by showroom managers. Confirm or reject — they wait on your action.'
-            : 'Carts and confirmed orders across vendors. Send drafts when ready, complete when fulfilled.',
+            : 'Catalog drafts and What Is Sold replacement orders across vendors, with confirmation through completion.',
     });
 
     const [q, setQ]             = useState('');
@@ -356,7 +356,7 @@ export const VendorOrdersList = () => {
                             ? 'Try a shorter search or clear one of the filters.'
                             : (isVendor
                                 ? 'Orders sent to you by showroom managers will appear here.'
-                                : 'Add approved products to a cart from the Vendor Catalog to create your first order.')}
+                                : 'Send eligible sold pieces from What Is Sold, or add approved products from the Vendor Catalog.')}
                     </div>
                 )}
 
@@ -392,6 +392,11 @@ export const VendorOrdersList = () => {
                                 </span>
                                 <span role="cell" className="vnx-entity">
                                     <span className="vnx-code">{row.order_no}</span>
+                                    {row.order_type === 'replacement' && (
+                                        <span className="vnx-pill vnx-pill--indigo" title="Created from the What Is Sold replacement queue">
+                                            Replacement
+                                        </span>
+                                    )}
                                     {!isVendor && row.vendor_name && (
                                         <span className="vnx-entity__name" title={row.vendor_name}>
                                             {row.vendor_name}

@@ -1,7 +1,7 @@
-import { useId, useState } from 'react';
+import { forwardRef, useId, useState } from 'react';
 import { IconEye, IconEyeOff } from '../ui/Icons.jsx';
 
-export const AppInput = ({
+export const AppInput = forwardRef(({
     id,
     label,
     value,
@@ -16,7 +16,7 @@ export const AppInput = ({
     disabled = false,
     required = false,
     ...rest
-}) => {
+}, forwardedRef) => {
     const generatedId = useId();
     const inputId = id || generatedId;
     const hintId = hint ? `${inputId}-hint` : undefined;
@@ -41,6 +41,7 @@ export const AppInput = ({
             <div className="app-input-shell">
                 {prefix && <span className="app-input__affix app-input__affix--start" aria-hidden>{prefix}</span>}
                 <input
+                    ref={forwardedRef}
                     id={inputId}
                     className={['app-input', prefix ? 'has-prefix' : '', (suffix || isPassword) ? 'has-suffix' : '', inputClassName].filter(Boolean).join(' ')}
                     type={resolvedType}
@@ -67,9 +68,11 @@ export const AppInput = ({
                 ) : null}
             </div>
             {hint && !error && <p id={hintId} className="app-field__hint">{hint}</p>}
-            {error && <p id={errorId} className="app-field__error">{error}</p>}
+            {error && <p id={errorId} className="app-field__error" role="alert">{error}</p>}
         </div>
     );
-};
+});
+
+AppInput.displayName = 'AppInput';
 
 export default AppInput;

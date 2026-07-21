@@ -13,6 +13,9 @@ import { useQuery, useQueries } from '@tanstack/react-query';
  *  • `data` is null until the first success, then the last successful value —
  *    it is NOT null-flashed during a background refetch, so `!data` "no
  *    invented zeros" gates stay correct.
+ *  • `backgroundError` reports a failed revalidation while cached data remains
+ *    visible, allowing pages that need an explicit stale-data warning to show
+ *    one without turning the whole region into an error state.
  *
  * @param {Array}    key      React Query key, e.g. ['sales','pulse',{from,to}]
  * @param {Function} fetcher  () => Promise<data>
@@ -23,10 +26,11 @@ export const useApiQuery = (key, fetcher, options = {}) => {
     return {
         data:       r.data ?? null,
         loading:    r.isPending,
-        /* Surface error ONLY on a load failure (no data yet). A failed
-           BACKGROUND refetch keeps cached data on screen silently — this is
-           what stops toast-spam during the 60s polling on a flaky network. */
+        /* Keep the primary error for load failures only. A background failure
+           preserves cached data and is exposed separately, so consumers may
+           show a quiet stale-data notice without replacing the loaded region. */
         error:      (r.error && r.data == null) ? (r.error.message || 'Request failed') : null,
+        backgroundError: (r.error && r.data != null) ? (r.error.message || 'Request failed') : null,
         isFetching: r.isFetching,
         refetch:    r.refetch,
     };

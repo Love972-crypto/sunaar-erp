@@ -27,6 +27,7 @@ import { managerOrdersRouter, vendorOrdersRouter }     from './src/routes/vendor
 import realtimeRoutes from './src/routes/realtime.routes.js';
 import masterRoutes   from './src/routes/master.routes.js';
 import photoRoutes    from './src/routes/photo.routes.js';
+import trainingRoutes from './src/routes/training.routes.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { UPLOAD_ROOT, normalizeUploadPath } from './src/utils/imagePipeline.js';
@@ -46,6 +47,7 @@ import { startKittyCron }        from './src/cron/kittyDaily.js';
 import { startKittyHealingCron } from './src/cron/kittyHealing.js';
 import { startAdvanceOrdersCron } from './src/cron/advanceOrdersDaily.js';
 import { startFulfilmentRemindersCron } from './src/cron/fulfilmentReminders.js';
+import { startTrainingSessionCleanupCron } from './src/cron/trainingSessionCleanup.js';
 import { pool as pgPool }        from './src/config/db.js';
 // DISABLED 2026-05-26: drafts now persist until vendor acts (new approval workflow).
 // import { startVendorDraftCleanupCron } from './src/cron/vendorDraftCleanup.js';
@@ -88,9 +90,14 @@ app.use(cors({
         return cb(null, false);
     },
     credentials: true,
+    exposedHeaders: ['Accept-Ranges', 'Content-Length', 'Content-Range'],
 }));
 app.use(express.json({ limit: '1mb' }));
-app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
+app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev', {
+    // The native video player carries a short-lived bearer ticket in this
+    // path. Never persist it in application access logs.
+    skip: (req) => String(req.originalUrl || req.url || '').startsWith('/api/training/media/'),
+}));
 
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'Sunaar ERP API' }));
 
@@ -151,6 +158,7 @@ app.use('/api/targets', targetsRoutes);
 app.use('/api/collections', collectionsRoutes);
 app.use('/api/kitty',       kittyRoutes);
 app.use('/api/advance-orders', advanceOrdersRoutes);
+app.use('/api/training',       trainingRoutes);
 /* More-specific paths must be mounted BEFORE the catch-all /api/vendors
    router — Express resolves in mount order. Otherwise `/api/vendors/products`
    would be swallowed by the `/api/vendors/:id` GET route in vendorRoutes. */
@@ -354,6 +362,8 @@ const startBackgroundJobs = async () => {
     if (process.env.DISABLE_ORDERS_CRON !== '1') startAdvanceOrdersCron();
     // Daily vendor reminder digest (09:30 IST) for orders pending confirm/dispatch.
     if (process.env.DISABLE_FULFILMENT_CRON !== '1') startFulfilmentRemindersCron();
+    // Close abandoned training sessions at their last heartbeat after 60 seconds.
+    startTrainingSessionCleanupCron();
     // DISABLED 2026-05-26: drafts now persist until vendor acts (new approval workflow).
     // The cleanup logic still lives in src/cron/vendorDraftCleanup.js in case we
     // need to re-enable later — just uncomment the import and the line below.

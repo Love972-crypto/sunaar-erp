@@ -9,12 +9,13 @@ import './section-card.css';
  * Props: id (aria), title, sub (small uppercase note), right (actions
  * node, e.g. <Pager/> / search), defaultOpen, children.
  */
-export const SectionCard = ({ id, title, sub, right, defaultOpen = true, children }) => {
+export const SectionCard = ({ id, title, sub, right, defaultOpen = true, toggleRef, children }) => {
     const [open, setOpen] = useState(defaultOpen);
     return (
         <section className={`sov-card ${open ? '' : 'is-closed'}`} aria-label={title}>
             <header className="sov-card__head">
                 <button
+                    ref={toggleRef}
                     type="button"
                     className="sov-card__toggle"
                     onClick={() => setOpen((o) => !o)}

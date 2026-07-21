@@ -9,6 +9,7 @@ export const ResponsiveGrid = ({
     tablet = 2,
     desktop = 3,
     className = '',
+    ...rest
 }) => (
     <div className={[
         'app-responsive-grid',
@@ -16,7 +17,7 @@ export const ResponsiveGrid = ({
         columnClass('app-responsive-grid--tablet', tablet),
         columnClass('app-responsive-grid--desktop', desktop),
         className,
-    ].filter(Boolean).join(' ')}>
+    ].filter(Boolean).join(' ')} {...rest}>
         {children}
     </div>
 );

@@ -293,3 +293,92 @@ CREATE TABLE IF NOT EXISTS sales.rso_change_reviews (
 CREATE INDEX IF NOT EXISTS idx_rso_change_reviews_sale ON sales.rso_change_reviews (sale_date);
 COMMENT ON TABLE sales.rso_change_reviews IS
     'Manual review log: admin marks a (sale_date, invno, tagid) as reviewed/OK.';
+
+/* ─── What Is Sold: next-day replenishment action history ────────────
+   The source sales table is refreshed with DELETE + INSERT, therefore
+   this workflow deliberately keeps a soft source key and an immutable
+   snapshot instead of a foreign key to sales.transactions.
+
+   Each transition is appended. Exactly one row per source occurrence is
+   marked current; changing status first retires that row and then inserts
+   the next version in the same transaction. */
+CREATE TABLE IF NOT EXISTS sales.replenishment_action_log (
+    id                    BIGSERIAL    PRIMARY KEY,
+    batch_id              UUID         NOT NULL,
+
+    source_sale_date      DATE         NOT NULL,
+    source_branch_id      INTEGER,
+    source_branch_code    TEXT         NOT NULL,
+    source_invoice_no     TEXT         NOT NULL,
+    source_tag_id         TEXT         NOT NULL,
+    normalized_tag_id     TEXT         NOT NULL,
+
+    category              TEXT         NOT NULL
+                                      CHECK (category IN ('diamond-jewellery', 'pjws')),
+    product_name          TEXT,
+    showroom_name         TEXT,
+    vendor_name           TEXT,
+    vendor_tag_id         TEXT,
+    gross_weight          NUMERIC(14,3),
+    net_weight            NUMERIC(14,3),
+    diamond_carat         NUMERIC(14,3),
+    age                   INTEGER,
+    age_in_ho             INTEGER,
+
+    action_status         TEXT         NOT NULL
+                                      CHECK (action_status IN ('pending', 'ordered', 'skipped')),
+    order_reference       TEXT,
+    skip_reason           TEXT,
+    note                  TEXT,
+
+    -- Portal order linkage is a soft snapshot.  The vendor/order schemas are
+    -- deployed independently, so this audit table intentionally has no hard
+    -- cross-schema foreign keys.
+    portal_vendor_id      INTEGER,
+    portal_vendor_name    TEXT,
+    vendor_order_id       INTEGER,
+    vendor_order_no       TEXT,
+    portal_sent_at        TIMESTAMPTZ,
+    vendor_instructions   TEXT,
+
+    actor_account_type    TEXT,
+    actor_id              TEXT,
+    actor_name            TEXT,
+    actor_role            TEXT         NOT NULL,
+    acted_at              TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    is_current            BOOLEAN      NOT NULL DEFAULT TRUE,
+
+    CHECK (
+        action_status <> 'skipped'
+        OR NULLIF(BTRIM(skip_reason), '') IS NOT NULL
+    )
+);
+
+/* Existing installations already have the replenishment table.  Keep every
+   addition idempotent because sales-schema.sql runs once per backend boot. */
+ALTER TABLE sales.replenishment_action_log
+    ADD COLUMN IF NOT EXISTS source_branch_id   INTEGER,
+    ADD COLUMN IF NOT EXISTS product_name       TEXT,
+    ADD COLUMN IF NOT EXISTS portal_vendor_id   INTEGER,
+    ADD COLUMN IF NOT EXISTS portal_vendor_name TEXT,
+    ADD COLUMN IF NOT EXISTS vendor_order_id    INTEGER,
+    ADD COLUMN IF NOT EXISTS vendor_order_no    TEXT,
+    ADD COLUMN IF NOT EXISTS portal_sent_at     TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS vendor_instructions TEXT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_replenishment_action_current_key
+    ON sales.replenishment_action_log
+       (source_sale_date, source_branch_code, source_invoice_no, normalized_tag_id)
+    WHERE is_current;
+CREATE INDEX IF NOT EXISTS idx_replenishment_action_current_status
+    ON sales.replenishment_action_log (action_status, source_sale_date DESC)
+    WHERE is_current;
+CREATE INDEX IF NOT EXISTS idx_replenishment_action_tag_history
+    ON sales.replenishment_action_log
+       (normalized_tag_id, source_sale_date DESC, acted_at DESC);
+CREATE INDEX IF NOT EXISTS idx_replenishment_action_vendor_order
+    ON sales.replenishment_action_log (vendor_order_id)
+    WHERE vendor_order_id IS NOT NULL;
+
+COMMENT ON TABLE sales.replenishment_action_log IS
+    'Append-only Pending/Ordered/Skipped history for eligible sold tags. Source columns are immutable snapshots because sales.transactions is re-synced by replacement.';

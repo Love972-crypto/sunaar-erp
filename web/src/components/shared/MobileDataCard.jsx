@@ -3,12 +3,30 @@ export const MobileDataCard = ({
     meta,
     fields = [],
     actions,
+    selected = false,
+    selectable = false,
+    selectionDisabled = false,
+    onSelect,
+    selectionLabel = 'Select record',
     className = '',
 }) => (
-    <article className={['mobile-data-card', className].filter(Boolean).join(' ')}>
+    <article className={['mobile-data-card', selected ? 'is-selected' : '', className].filter(Boolean).join(' ')}>
         <header className="mobile-data-card__head">
-            <div className="mobile-data-card__title">{title}</div>
-            {meta && <div className="mobile-data-card__meta">{meta}</div>}
+            {selectable && (
+                <label className="mobile-data-card__select">
+                    <input
+                        type="checkbox"
+                        checked={selected}
+                        disabled={selectionDisabled}
+                        onChange={(event) => onSelect?.(event.target.checked)}
+                    />
+                    <span className="sr-only">{selectionLabel}</span>
+                </label>
+            )}
+            <div className="mobile-data-card__identity">
+                <div className="mobile-data-card__title">{title}</div>
+                {meta && <div className="mobile-data-card__meta">{meta}</div>}
+            </div>
         </header>
         {fields.length > 0 && (
             <dl className="mobile-data-card__list">

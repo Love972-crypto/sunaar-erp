@@ -56,6 +56,25 @@ const fmtDateTime = (iso) => {
     return d.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
 };
 
+const itemQuantity = (value) => {
+    const quantity = Number(value);
+    return Number.isInteger(quantity) && quantity > 0 ? quantity : 1;
+};
+
+const finiteMetric = (value) => {
+    if (value === null || value === undefined || value === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+};
+
+const formatMetric = (value, unit) => {
+    const number = finiteMetric(value);
+    return number === null ? '—' : `${number.toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    })} ${unit}`;
+};
+
 /* Tiny inline timeline (last 5). Re-uses the existing
    .order-timeline CSS already shipped with VendorOrderDetail. */
 const MiniTimeline = ({ events }) => {
@@ -193,7 +212,11 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
     const canReject   = order && isVendor  && order.status === 'sent_to_vendor';
     const hasActions  = canSend || canCancel || canComplete || canConfirm || canReject;
 
-    const totalPcs = (order?.items || []).reduce((s, it) => s + (Number(it.quantity) || 1), 0);
+    const totalPcs = (order?.items || []).reduce((sum, item) => sum + itemQuantity(item.quantity), 0);
+    const vendorInstructions = order?.order_type === 'replacement'
+        ? order.vendor_instructions || order.manager_remarks
+        : order?.manager_remarks;
+    const vendorReplyLabel = order?.status === 'rejected_by_vendor' ? 'Vendor rejection' : 'Vendor reply';
 
     const footer = (
         <div className="opd-foot">
@@ -290,8 +313,13 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                         {/* ── Status banner ─────────────────────────────── */}
                         <div className="opd-banner">
                             <span className="opd-banner__eyebrow">Status</span>
-                            <span className={`pill ${STATUS_TONE[order.status] || 'pill-muted'} opd-banner__pill`}>
-                                {order.status_display}
+                            <span className="opd-banner__pills">
+                                {order.order_type === 'replacement' && (
+                                    <span className="pill pill-mid opd-banner__pill">Replacement Order</span>
+                                )}
+                                <span className={`pill ${STATUS_TONE[order.status] || 'pill-muted'} opd-banner__pill`}>
+                                    {order.status_display}
+                                </span>
                             </span>
                         </div>
 
@@ -350,35 +378,36 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                                                 {it.snapshot_name || '—'}
                                             </div>
                                             <div className="opd-item__meta">
-                                                <span>{it.snapshot_vendor_tag_id || '—'}</span>
-                                                {it.snapshot_net_weight != null && (
-                                                    <>
-                                                        <span>·</span>
-                                                        <span>{Number(it.snapshot_net_weight).toFixed(2)} g</span>
-                                                    </>
+                                                <span>Vendor Product Code: {it.snapshot_vendor_tag_id || '—'}</span>
+                                                <span>Net {formatMetric(it.snapshot_net_weight, 'g')}</span>
+                                                <span>Gross {formatMetric(it.snapshot_gross_weight, 'g')}</span>
+                                                {finiteMetric(it.snapshot_diamond_carat) !== null && (
+                                                    <span>Diamond {formatMetric(it.snapshot_diamond_carat, 'ct')}</span>
                                                 )}
                                             </div>
                                         </div>
-                                        <span className="pill pill-deep opd-item__qty">× {it.quantity || 1}</span>
+                                        <span className="pill pill-deep opd-item__qty">× {itemQuantity(it.quantity)}</span>
                                     </li>
                                 ))}
                             </ul>
                         </section>
 
                         {/* ── Remarks ────────────────────────────────────── */}
-                        {(order.manager_remarks || order.vendor_remarks) && (
+                        {(vendorInstructions || order.vendor_remarks) && (
                             <section className="opd-section">
-                                <h4 className="opd-section__title">Remarks</h4>
+                                <h4 className="opd-section__title">Instructions &amp; Replies</h4>
                                 <div className="opd-section__body">
-                                    {order.manager_remarks && (
+                                    {vendorInstructions && (
                                         <div className="opd-remark">
-                                            <span className="opd-remark__from">Manager</span>
-                                            <p>{order.manager_remarks}</p>
+                                            <span className="opd-remark__from">
+                                                {order.order_type === 'replacement' ? 'Vendor Instructions' : 'From Sunaar'}
+                                            </span>
+                                            <p>{vendorInstructions}</p>
                                         </div>
                                     )}
                                     {order.vendor_remarks && (
                                         <div className="opd-remark">
-                                            <span className="opd-remark__from">Vendor</span>
+                                            <span className="opd-remark__from">{vendorReplyLabel}</span>
                                             <p>{order.vendor_remarks}</p>
                                         </div>
                                     )}
@@ -457,6 +486,10 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                 .opd-banner__eyebrow {
                     font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
                     color: var(--text-muted); font-weight: 600;
+                }
+                .opd-banner__pills {
+                    display: flex; align-items: center; justify-content: flex-end;
+                    gap: var(--space-1); flex-wrap: wrap;
                 }
                 .opd-banner__pill { font-size: 12px; padding: 4px 10px; }
 

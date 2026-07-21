@@ -1,4 +1,6 @@
-export const AppButton = ({
+import { forwardRef } from 'react';
+
+export const AppButton = forwardRef(({
     variant = 'primary',
     size = 'md',
     loading = false,
@@ -10,7 +12,7 @@ export const AppButton = ({
     className = '',
     children,
     ...rest
-}) => {
+}, forwardedRef) => {
     const classes = [
         'app-button',
         `app-button--${variant}`,
@@ -22,6 +24,7 @@ export const AppButton = ({
 
     return (
         <button
+            ref={forwardedRef}
             type={type}
             className={classes}
             disabled={disabled || loading}
@@ -34,6 +37,8 @@ export const AppButton = ({
             {!loading && iconRight && <span className="app-button__icon" aria-hidden>{iconRight}</span>}
         </button>
     );
-};
+});
+
+AppButton.displayName = 'AppButton';
 
 export default AppButton;

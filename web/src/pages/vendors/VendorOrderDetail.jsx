@@ -37,7 +37,27 @@ const STATUS_TONE = {
 
 const CAT_SLUG_ALIAS = { diamond: 'diamond-jewellery', antique: 'pjws' };
 const catLabel = (v) => v === 'gold-plain' ? 'Gold Plain'
-    : v === 'diamond' ? 'Diamond' : v === 'antique' ? 'PJWS Jewellery' : v;
+    : ['diamond', 'diamond-jewellery'].includes(v) ? 'Diamond Jewellery'
+        : ['antique', 'pjws'].includes(v) ? 'PJWS Jewellery' : v;
+
+const itemQuantity = (value) => {
+    const quantity = Number(value);
+    return Number.isInteger(quantity) && quantity > 0 ? quantity : 1;
+};
+
+const finiteMetric = (value) => {
+    if (value === null || value === undefined || value === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+};
+
+const formatMetric = (value, unit) => {
+    const number = finiteMetric(value);
+    return number === null ? '—' : `${number.toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    })} ${unit}`;
+};
 
 export const VendorOrderDetail = () => {
     const { user } = useAuth();
@@ -152,7 +172,11 @@ export const VendorOrderDetail = () => {
     const canConfirm  = isVendor  && order.status === 'sent_to_vendor';
     const canReject   = isVendor  && order.status === 'sent_to_vendor';
 
-    const totalPcs = (order.items || []).reduce((s, it) => s + (it.quantity || 1), 0);
+    const totalPcs = (order.items || []).reduce((sum, item) => sum + itemQuantity(item.quantity), 0);
+    const vendorInstructions = order.order_type === 'replacement'
+        ? order.vendor_instructions || order.manager_remarks
+        : order.manager_remarks;
+    const vendorReplyLabel = order.status === 'rejected_by_vendor' ? 'Vendor rejection' : 'Vendor reply';
 
     return (
         <div className="page vnx">
@@ -170,6 +194,9 @@ export const VendorOrderDetail = () => {
                         <span className={`vnx-pill vnx-pill--${STATUS_TONE[order.status] || 'slate'}`}>
                             {order.status_display}
                         </span>
+                        {order.order_type === 'replacement' && (
+                            <span className="vnx-pill vnx-pill--indigo">Replacement Order</span>
+                        )}
                     </div>
                     <div className="order-detail-header__actions">
                         {canSend     && <AppButton variant="primary" size="sm" icon={<IconCheck size={13} />} onClick={() => openAction('send')}>Send to vendor</AppButton>}
@@ -203,23 +230,26 @@ export const VendorOrderDetail = () => {
                                                 <div className="order-item-card__title" title={item.snapshot_name}>
                                                     {item.snapshot_name}
                                                 </div>
-                                                <span className="vnx-code">× {item.quantity || 1}</span>
+                                                <span className="vnx-code">× {itemQuantity(item.quantity)}</span>
                                             </div>
                                             <div className="order-item-card__meta">
-                                                <span className="vnx-code vnx-code--soft">{item.snapshot_vendor_tag_id}</span>
+                                                <span className="vnx-code vnx-code--soft" title="Vendor Product Code">
+                                                    Vendor Product Code: {item.snapshot_vendor_tag_id || '—'}
+                                                </span>
                                                 <span className={`vnx-cat vnx-cat--${CAT_SLUG_ALIAS[item.snapshot_master_category] || item.snapshot_master_category}`}>
                                                     {catLabel(item.snapshot_master_category)}
                                                 </span>
                                             </div>
                                             <div className="order-item-card__weights">
-                                                <span>Net <strong>{Number(item.snapshot_net_weight).toFixed(2)} g</strong></span>
-                                                {item.quantity > 1 && (
+                                                <span>Net <strong>{formatMetric(item.snapshot_net_weight, 'g')}</strong></span>
+                                                <span>Gross <strong>{formatMetric(item.snapshot_gross_weight, 'g')}</strong></span>
+                                                {itemQuantity(item.quantity) > 1 && finiteMetric(item.snapshot_net_weight) !== null && (
                                                     <span className="vnx-muted">
-                                                        total {(Number(item.snapshot_net_weight) * item.quantity).toFixed(2)} g
+                                                        net total {formatMetric(finiteMetric(item.snapshot_net_weight) * itemQuantity(item.quantity), 'g')}
                                                     </span>
                                                 )}
-                                                {item.snapshot_diamond_carat && (
-                                                    <span><strong>{Number(item.snapshot_diamond_carat).toFixed(2)} ct</strong></span>
+                                                {finiteMetric(item.snapshot_diamond_carat) !== null && (
+                                                    <span>Diamond <strong>{formatMetric(item.snapshot_diamond_carat, 'ct')}</strong></span>
                                                 )}
                                             </div>
                                         </div>
@@ -267,18 +297,20 @@ export const VendorOrderDetail = () => {
                             </dl>
                         </div>
 
-                        {(order.manager_remarks || order.vendor_remarks) && (
+                        {(vendorInstructions || order.vendor_remarks) && (
                             <div className="order-side-card">
-                                <div className="order-side-card__eyebrow">Remarks</div>
-                                {order.manager_remarks && (
+                                <div className="order-side-card__eyebrow">Instructions &amp; Replies</div>
+                                {vendorInstructions && (
                                     <div className="order-side-remark">
-                                        <div className="order-side-card__meta">Manager</div>
-                                        <p>{order.manager_remarks}</p>
+                                        <div className="order-side-card__meta">
+                                            {order.order_type === 'replacement' ? 'Vendor Instructions' : 'From Sunaar'}
+                                        </div>
+                                        <p>{vendorInstructions}</p>
                                     </div>
                                 )}
                                 {order.vendor_remarks && (
                                     <div className="order-side-remark">
-                                        <div className="order-side-card__meta">Vendor</div>
+                                        <div className="order-side-card__meta">{vendorReplyLabel}</div>
                                         <p>{order.vendor_remarks}</p>
                                     </div>
                                 )}

@@ -1,6 +1,6 @@
-import { useId } from 'react';
+import { forwardRef, useId } from 'react';
 
-export const AppTextarea = ({
+export const AppTextarea = forwardRef(({
     id,
     label,
     value,
@@ -13,7 +13,7 @@ export const AppTextarea = ({
     required = false,
     rows = 3,
     ...rest
-}) => {
+}, forwardedRef) => {
     const generatedId = useId();
     const inputId = id || generatedId;
     const hintId = hint ? `${inputId}-hint` : undefined;
@@ -40,6 +40,7 @@ export const AppTextarea = ({
             )}
             <div className="app-input-shell app-textarea-shell">
                 <textarea
+                    ref={forwardedRef}
                     id={inputId}
                     className={['app-input', 'app-textarea', textareaClassName].filter(Boolean).join(' ')}
                     value={value}
@@ -56,6 +57,8 @@ export const AppTextarea = ({
             {error && <p id={errorId} className="app-field__error" role="alert">{error}</p>}
         </div>
     );
-};
+});
+
+AppTextarea.displayName = 'AppTextarea';
 
 export default AppTextarea;

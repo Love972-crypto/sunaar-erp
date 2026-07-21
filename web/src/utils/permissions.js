@@ -23,6 +23,10 @@ export const canExportStock = (user) =>
 export const seesAllBranches = (user) =>
     !!user && [ROLES.SUPER_ADMIN, ROLES.ADMIN].includes(user.role);
 
+/** Can publish/archive training resources and view organisation-wide engagement reports. */
+export const canManageTraining = (user) =>
+    !!user && [ROLES.SUPER_ADMIN, ROLES.ADMIN].includes(user.role);
+
 /** Filter a branches[] list down to what THIS user is allowed to see.
  *  - super_admin / admin → returns the full list
  *  - others → only branches whose id is in user.branch_ids (array)

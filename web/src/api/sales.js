@@ -152,4 +152,31 @@ export const salesApi = {
         api.post('/sales/rso-audit/review', body).then(r => r.data),
     rsoAuditUnmarkReviewed: (body) =>
         api.delete('/sales/rso-audit/review', { data: body }).then(r => r.data),
+
+    /* What Is Sold — next-day Diamond / PJWS replenishment queue. */
+    whatIsSold: ({ from, to, category, branch, vendor, status, q, page, perPage, sortBy } = {}) =>
+        api.get(`/sales/what-is-sold${buildQS({
+                    from, to, category, branch, vendor, status, q, page, perPage, sortBy,
+                })}`,
+                { timeout: 90_000 }).then((r) => r.data),
+
+    whatIsSoldAction: (body) =>
+        api.post('/sales/what-is-sold/actions', body).then((r) => r.data),
+
+    whatIsSoldVendorMapping: (body) =>
+        api.post('/sales/what-is-sold/vendor-mapping', body).then((r) => r.data),
+
+    whatIsSoldSendToVendor: (body) =>
+        api.post('/sales/what-is-sold/send-to-vendor', body, { timeout: 120_000 }).then((r) => r.data),
+
+    whatIsSoldHistory: ({ saleDate, branchCode, invoiceNo, tagId } = {}) =>
+        api.get(`/sales/what-is-sold/actions/history${buildQS({
+                    saleDate, branchCode, invoiceNo, tagId,
+                })}`).then((r) => r.data),
+
+    whatIsSoldExportXlsx: ({ from, to, category, branch, vendor, status, q, sortBy } = {}) =>
+        api.get(`/sales/what-is-sold/export.xlsx${buildQS({
+                    from, to, category, branch, vendor, status, q, sortBy,
+                })}`,
+                { responseType: 'blob', timeout: 120_000 }).then((r) => r.data),
 };

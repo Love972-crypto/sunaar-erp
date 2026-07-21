@@ -31,7 +31,7 @@ const NAV = [
     {
         type: 'item',
         to: '/training',
-        label: 'Training Videos',
+        label: 'Training & Resources',
         icon: IconPlay,
     },
     {
@@ -112,6 +112,8 @@ const NAV = [
         children: [
             { type: 'item', to: '/sales/dashboard',   label: 'Sales Dashboard',  icon: IconChartBars },
             { type: 'item', to: '/advance-orders',    label: 'Advance Orders',   icon: IconBag },
+            { type: 'item', to: '/sales/what-is-sold', label: 'What Is Sold',    icon: IconReceipt,
+              rolesOnly: ['super_admin', 'admin', 'inventory'] },
             { type: 'item', to: '/sales/achievement', label: 'Achievement',      icon: IconTarget },
             { type: 'item', to: '/sales/incentive',   label: 'Incentive (₹)',    icon: IconRupee },
             { type: 'item', to: '/sales/gold-plain',  label: 'Gold Plain Sales', icon: IconRing    },
@@ -244,6 +246,12 @@ const VENDOR_NAV = [
 
 const INVENTORY_NAV = [
     {
+        type: 'item',
+        to: '/training',
+        label: 'Training & Resources',
+        icon: IconPlay,
+    },
+    {
         type: 'group',
         label: 'Stock',
         icon: IconBox,
@@ -302,6 +310,12 @@ const INVENTORY_NAV = [
         to: '/advance-orders',
         label: 'Advance Orders',
         icon: IconBag,
+    },
+    {
+        type: 'item',
+        to: '/sales/what-is-sold',
+        label: 'What Is Sold',
+        icon: IconReceipt,
     },
     {
         type: 'group',

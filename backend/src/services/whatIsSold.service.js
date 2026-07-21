@@ -1,0 +1,1957 @@
+/*
+ * What Is Sold — next-day replenishment queue.
+ *
+ * The source sales feed is mutable (closed dates are refreshed by replacing
+ * rows), so eligibility is always recomputed from sales.transactions while
+ * workflow transitions are retained as immutable snapshots in
+ * sales.replenishment_action_log.
+ */
+
+import crypto from 'node:crypto';
+import * as XLSX from 'xlsx';
+import { pool } from '../config/db.js';
+import { ensureSchema } from './salesStorage.service.js';
+import {
+    createAndSendReplacementOrderTx,
+    notifyReplacementOrderSent,
+} from './vendorOrder.service.js';
+
+export const ELIGIBILITY_RULES = Object.freeze({
+    'diamond-jewellery': Object.freeze({ minAge: 0, maxAge: 90, minAgeInHo: 0, maxAgeInHo: 90 }),
+    pjws: Object.freeze({ minAge: 0, maxAge: 120, minAgeInHo: 0, maxAgeInHo: 120, includesAntique: true }),
+});
+
+const CATEGORY_LABELS = Object.freeze({
+    'diamond-jewellery': 'Diamond Jewellery',
+    pjws: 'PJWS Jewellery',
+});
+const PORTAL_ORDER_STATUS_LABELS = Object.freeze({
+    draft_cart: 'Draft',
+    sent_to_vendor: 'Sent to Vendor',
+    confirmed_by_vendor: 'Confirmed by Vendor',
+    rejected_by_vendor: 'Rejected by Vendor',
+    cancelled_by_manager: 'Cancelled',
+    completed: 'Completed',
+});
+
+const QUEUE_STATUS_SET = new Set([
+    'ready', 'blocked', 'sent', 'confirmed', 'rejected', 'cancelled',
+    'completed', 'manual_ordered', 'skipped',
+]);
+const STATUS_SET = new Set([
+    'open', 'pending', 'ordered', 'skipped', 'attention', 'all', ...QUEUE_STATUS_SET,
+]);
+const ACTION_SET = new Set(['pending', 'skipped']);
+const SOURCE_VENDOR_SYSTEM = 'sales.transactions';
+const SORT_SQL = Object.freeze({
+    vendor:          'UPPER(COALESCE(vendor_name, \'\')) ASC, UPPER(branch_code) ASC, UPPER(tag_id) ASC',
+    showroom:        'UPPER(COALESCE(showroom_name, branch_code)) ASC, UPPER(COALESCE(vendor_name, \'\')) ASC, UPPER(tag_id) ASC',
+    branch:          'UPPER(COALESCE(showroom_name, branch_code)) ASC, UPPER(COALESCE(vendor_name, \'\')) ASC, UPPER(tag_id) ASC',
+    sale_date_desc:  'source_sale_date DESC, UPPER(COALESCE(vendor_name, \'\')) ASC, UPPER(tag_id) ASC',
+    date_desc:       'source_sale_date DESC, UPPER(COALESCE(vendor_name, \'\')) ASC, UPPER(tag_id) ASC',
+    sale_date_asc:   'source_sale_date ASC, UPPER(COALESCE(vendor_name, \'\')) ASC, UPPER(tag_id) ASC',
+    date_asc:        'source_sale_date ASC, UPPER(COALESCE(vendor_name, \'\')) ASC, UPPER(tag_id) ASC',
+    age_desc:        'age DESC NULLS LAST, age_in_ho DESC NULLS LAST, source_sale_date DESC',
+    age_asc:         'age ASC NULLS LAST, age_in_ho ASC NULLS LAST, source_sale_date DESC',
+    ho_age_desc:     'age_in_ho DESC NULLS LAST, age DESC NULLS LAST, source_sale_date DESC',
+    age_in_ho_desc:  'age_in_ho DESC NULLS LAST, age DESC NULLS LAST, source_sale_date DESC',
+    ho_age_asc:      'age_in_ho ASC NULLS LAST, age ASC NULLS LAST, source_sale_date DESC',
+    age_in_ho_asc:   'age_in_ho ASC NULLS LAST, age ASC NULLS LAST, source_sale_date DESC',
+});
+
+const errorWith = (status, message, code, extra = {}) => {
+    const err = new Error(message);
+    err.status = status;
+    if (code) err.code = code;
+    Object.assign(err, extra);
+    return err;
+};
+
+const ymdPattern = /^\d{4}-\d{2}-\d{2}$/;
+
+export const isRealYmd = (value) => {
+    const text = String(value || '');
+    if (!ymdPattern.test(text)) return false;
+    const [year, month, day] = text.split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCFullYear() === year
+        && date.getUTCMonth() + 1 === month
+        && date.getUTCDate() === day;
+};
+
+const addDaysYmd = (value, days) => {
+    const [year, month, day] = String(value).split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day) + days * 86_400_000);
+    return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+};
+
+export const todayIst = (now = new Date()) => new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+}).format(now);
+
+export const yesterdayIst = (now = new Date()) => addDaysYmd(todayIst(now), -1);
+
+const cleanOptional = (value, maxLength, field) => {
+    if (value === null || value === undefined) return null;
+    const text = String(value).trim();
+    if (!text) return null;
+    if (text.length > maxLength) {
+        throw errorWith(400, `${field} is too long.`, 'INVALID_INPUT');
+    }
+    return text;
+};
+
+export const isEligiblePiece = ({ category, age, ageInHo }) => {
+    const rule = ELIGIBILITY_RULES[category];
+    if (age === null || age === undefined || age === ''
+        || ageInHo === null || ageInHo === undefined || ageInHo === '') return false;
+    const normalizedAge = Number(age);
+    const normalizedHoAge = Number(ageInHo);
+    return Boolean(rule)
+        && Number.isInteger(normalizedAge)
+        && Number.isInteger(normalizedHoAge)
+        && normalizedAge >= rule.minAge
+        && normalizedHoAge >= rule.minAgeInHo
+        && normalizedAge <= rule.maxAge
+        && normalizedHoAge <= rule.maxAgeInHo;
+};
+
+export const normalizeWhatIsSoldFilters = (raw = {}, now = new Date()) => {
+    const latestClosedDate = yesterdayIst(now);
+    const from = String(raw.from ?? raw.fromDate ?? latestClosedDate).trim();
+    const to = String(raw.to ?? raw.toDate ?? latestClosedDate).trim();
+    if (!isRealYmd(from) || !isRealYmd(to)) {
+        throw errorWith(400, 'from and to must be real dates in YYYY-MM-DD format.', 'INVALID_DATE_RANGE');
+    }
+    if (from > to) {
+        throw errorWith(400, 'from cannot be after to.', 'INVALID_DATE_RANGE');
+    }
+    if (to > latestClosedDate) {
+        throw errorWith(400, `to cannot be later than ${latestClosedDate}.`, 'OPEN_DATE_NOT_ALLOWED');
+    }
+
+    const categoryRaw = String(raw.category || 'all').trim().toLowerCase();
+    const category = categoryRaw === 'all' || categoryRaw === '' ? null : categoryRaw;
+    if (category && !Object.hasOwn(ELIGIBILITY_RULES, category)) {
+        throw errorWith(400, 'category must be diamond-jewellery, pjws, or all.', 'INVALID_FILTER');
+    }
+
+    const requestedStatus = String(raw.status || 'open').trim().toLowerCase();
+    const status = requestedStatus === 'pending' ? 'open' : requestedStatus;
+    if (!STATUS_SET.has(status)) {
+        throw errorWith(400, 'status must be open, a queue state, ordered, skipped, attention, or all.', 'INVALID_FILTER');
+    }
+
+    const sortByRaw = String(raw.sortBy || 'vendor').trim().toLowerCase();
+    const sortBy = Object.hasOwn(SORT_SQL, sortByRaw) ? sortByRaw : 'vendor';
+    const page = Math.max(1, Number.parseInt(raw.page, 10) || 1);
+    const perPage = Math.min(500, Math.max(1, Number.parseInt(raw.perPage, 10) || 50));
+
+    return {
+        from,
+        to,
+        category,
+        branch: cleanOptional(raw.branch ?? raw.showroom, 80, 'branch')?.toUpperCase() || null,
+        vendor: cleanOptional(raw.vendor, 240, 'vendor'),
+        status,
+        q: cleanOptional(raw.q, 200, 'q') || '',
+        sortBy,
+        page,
+        perPage,
+        latestClosedDate,
+    };
+};
+
+const ELIGIBLE_CTES = `
+WITH tag_day AS MATERIALIZED (
+    SELECT UPPER(BTRIM(t.tagid)) AS normalized_tag_id,
+           t.sale_date,
+           SUM(COALESCE(t.qty, 0))::int AS net_qty
+      FROM sales.transactions t
+     WHERE t.tagid IS NOT NULL
+       AND BTRIM(t.tagid) <> ''
+     GROUP BY UPPER(BTRIM(t.tagid)), t.sale_date
+),
+latest_day AS (
+    SELECT DISTINCT ON (normalized_tag_id)
+           normalized_tag_id, sale_date, net_qty
+      FROM tag_day
+     WHERE net_qty <> 0
+     ORDER BY normalized_tag_id, sale_date DESC
+),
+ranked_current_sales AS (
+    SELECT t.*,
+           ld.normalized_tag_id,
+           ROW_NUMBER() OVER (
+               PARTITION BY ld.normalized_tag_id
+               ORDER BY t.synced_at DESC,
+                        UPPER(BTRIM(t.code)) ASC,
+                        BTRIM(t.invno) ASC,
+                        BTRIM(t.tagid) ASC
+           ) AS source_rank
+      FROM latest_day ld
+      JOIN sales.transactions t
+        ON t.sale_date = ld.sale_date
+       AND UPPER(BTRIM(t.tagid)) = ld.normalized_tag_id
+     WHERE ld.net_qty > 0
+       AND t.qty > 0
+),
+current_sales AS (
+    SELECT *
+      FROM ranked_current_sales
+     WHERE source_rank = 1
+),
+eligible AS (
+    SELECT s.sale_date AS source_sale_date,
+           CASE
+               WHEN a.action_status IN ('ordered', 'skipped') THEN COALESCE(a.source_branch_id, s._branch_id)
+               ELSE s._branch_id
+           END AS branch_id,
+           UPPER(BTRIM(s.code)) AS branch_code,
+           CASE
+               WHEN a.action_status IN ('ordered', 'skipped')
+                   THEN COALESCE(NULLIF(BTRIM(a.showroom_name), ''), NULLIF(BTRIM(b.name), ''), NULLIF(BTRIM(b.location), ''), UPPER(BTRIM(s.code)))
+               ELSE COALESCE(NULLIF(BTRIM(b.name), ''), NULLIF(BTRIM(b.location), ''), UPPER(BTRIM(s.code)))
+           END AS showroom_name,
+           s._main_category AS category,
+           CASE
+               WHEN a.action_status IN ('ordered', 'skipped') THEN COALESCE(NULLIF(BTRIM(a.product_name), ''), NULLIF(BTRIM(s.cat), ''))
+               ELSE NULLIF(BTRIM(s.cat), '')
+           END AS product_name,
+           CASE
+               WHEN a.action_status IN ('ordered', 'skipped') THEN COALESCE(NULLIF(BTRIM(a.vendor_name), ''), NULLIF(BTRIM(s.vendorname), ''))
+               ELSE NULLIF(BTRIM(s.vendorname), '')
+           END AS vendor_name,
+           BTRIM(s.invno) AS invoice_no,
+           BTRIM(s.tagid) AS tag_id,
+           CASE
+               WHEN a.action_status IN ('ordered', 'skipped') THEN COALESCE(NULLIF(BTRIM(a.vendor_tag_id), ''), NULLIF(BTRIM(s.vendortagno), ''))
+               ELSE NULLIF(BTRIM(s.vendortagno), '')
+           END AS vendor_tag_id,
+           CASE WHEN a.action_status IN ('ordered', 'skipped') THEN COALESCE(a.net_weight, s.nw) ELSE s.nw END AS net_weight,
+           CASE WHEN a.action_status IN ('ordered', 'skipped') THEN COALESCE(a.gross_weight, s.gw) ELSE s.gw END AS gross_weight,
+           CASE WHEN a.action_status IN ('ordered', 'skipped') THEN COALESCE(a.diamond_carat, s.dmdwt) ELSE s.dmdwt END AS diamond_carat,
+           CASE WHEN a.action_status IN ('ordered', 'skipped') THEN COALESCE(a.age, s.age) ELSE s.age END AS age,
+           CASE WHEN a.action_status IN ('ordered', 'skipped') THEN COALESCE(a.age_in_ho, s.age_in_ho) ELSE s.age_in_ho END AS age_in_ho,
+           s.normalized_tag_id,
+           COALESCE(a.action_status, 'pending') AS workflow_status,
+           FALSE AS attention,
+           NULL::text AS attention_reason,
+           a.order_reference,
+           a.skip_reason,
+           a.note,
+           a.actor_name,
+           a.actor_role,
+           a.acted_at,
+           a.batch_id,
+           a.portal_vendor_id AS portal_vendor_id_snapshot,
+           a.portal_vendor_name AS portal_vendor_name_snapshot,
+           a.vendor_order_id,
+           a.vendor_order_no AS vendor_order_no_snapshot,
+           a.portal_sent_at AS portal_sent_at_snapshot,
+           a.vendor_instructions AS vendor_instructions_snapshot,
+           TRUE AS current_eligible
+      FROM current_sales s
+      LEFT JOIN core.branches b ON b.id = s._branch_id
+      LEFT JOIN sales.replenishment_action_log a
+        ON a.source_sale_date = s.sale_date
+       AND a.source_branch_code = UPPER(BTRIM(s.code))
+       AND a.source_invoice_no = BTRIM(s.invno)
+       AND a.normalized_tag_id = s.normalized_tag_id
+       AND a.is_current
+     WHERE s.sale_date BETWEEN $1::date AND $2::date
+       AND (
+            (s._main_category = 'diamond-jewellery'
+             AND s.age BETWEEN 0 AND 90
+             AND s.age_in_ho BETWEEN 0 AND 90)
+         OR (s._main_category = 'pjws'
+             AND s.age BETWEEN 0 AND 120
+             AND s.age_in_ho BETWEEN 0 AND 120)
+       )
+)
+`;
+
+const RESOLVED_WORK_ITEM_CTES = `${ELIGIBLE_CTES},
+closed_snapshots AS (
+    SELECT a.source_sale_date,
+           COALESCE(a.source_branch_id, b.id) AS branch_id,
+           a.source_branch_code AS branch_code,
+           COALESCE(NULLIF(BTRIM(a.showroom_name), ''), NULLIF(BTRIM(b.name), ''), NULLIF(BTRIM(b.location), ''), a.source_branch_code) AS showroom_name,
+           a.category,
+           a.product_name,
+           a.vendor_name,
+           a.source_invoice_no AS invoice_no,
+           a.source_tag_id AS tag_id,
+           a.vendor_tag_id,
+           a.net_weight,
+           a.gross_weight,
+           a.diamond_carat,
+           a.age,
+           a.age_in_ho,
+           a.normalized_tag_id,
+           a.action_status AS workflow_status,
+           (a.action_status = 'ordered' AND EXISTS (
+               SELECT 1
+                 FROM tag_day td
+                WHERE td.normalized_tag_id = a.normalized_tag_id
+                  AND (
+                       (td.sale_date = a.source_sale_date AND td.net_qty <= 0)
+                    OR (td.sale_date > a.source_sale_date AND td.net_qty < 0)
+                  )
+           )) AS attention,
+           CASE
+               WHEN a.action_status = 'ordered' AND EXISTS (
+                   SELECT 1
+                     FROM tag_day td
+                    WHERE td.normalized_tag_id = a.normalized_tag_id
+                      AND (
+                           (td.sale_date = a.source_sale_date AND td.net_qty <= 0)
+                        OR (td.sale_date > a.source_sale_date AND td.net_qty < 0)
+                      )
+               ) THEN 'Returned after order'
+               ELSE NULL
+           END AS attention_reason,
+           a.order_reference,
+           a.skip_reason,
+           a.note,
+           a.actor_name,
+           a.actor_role,
+           a.acted_at,
+           a.batch_id,
+           a.portal_vendor_id AS portal_vendor_id_snapshot,
+           a.portal_vendor_name AS portal_vendor_name_snapshot,
+           a.vendor_order_id,
+           a.vendor_order_no AS vendor_order_no_snapshot,
+           a.portal_sent_at AS portal_sent_at_snapshot,
+           a.vendor_instructions AS vendor_instructions_snapshot,
+           FALSE AS current_eligible
+      FROM sales.replenishment_action_log a
+      LEFT JOIN core.branches b ON UPPER(BTRIM(b.code)) = a.source_branch_code
+     WHERE a.is_current
+       AND a.action_status IN ('ordered', 'skipped')
+       AND a.source_sale_date BETWEEN $1::date AND $2::date
+       AND NOT EXISTS (
+           SELECT 1
+             FROM eligible e
+            WHERE e.source_sale_date = a.source_sale_date
+              AND e.branch_code = a.source_branch_code
+              AND e.invoice_no = a.source_invoice_no
+              AND e.normalized_tag_id = a.normalized_tag_id
+       )
+),
+raw_work_items AS (
+    SELECT * FROM eligible
+    UNION ALL
+    SELECT * FROM closed_snapshots
+),
+portal_resolved AS (
+    SELECT w.*,
+           CASE
+               WHEN w.workflow_status IN ('ordered', 'skipped')
+                    AND w.portal_vendor_id_snapshot IS NOT NULL
+                   THEN w.portal_vendor_id_snapshot
+               WHEN vm.id IS NOT NULL AND vm.is_active AND mapped_account.is_active
+                   THEN mapped_account.id
+               ELSE NULL
+           END AS portal_vendor_id,
+           CASE
+               WHEN w.workflow_status IN ('ordered', 'skipped')
+                    AND NULLIF(BTRIM(w.portal_vendor_name_snapshot), '') IS NOT NULL
+                   THEN BTRIM(w.portal_vendor_name_snapshot)
+               WHEN vm.id IS NOT NULL AND vm.is_active AND mapped_account.is_active
+                   THEN mapped_account.vendor_name
+               ELSE NULL
+           END AS portal_vendor_name,
+           CASE
+               WHEN w.workflow_status IN ('ordered', 'skipped')
+                    AND w.portal_vendor_id_snapshot IS NOT NULL THEN 'order_snapshot'
+               WHEN vm.id IS NOT NULL AND vm.is_active AND mapped_account.is_active THEN 'explicit'
+               ELSE NULL
+           END AS mapping_source,
+           CASE
+               WHEN NOT (vm.id IS NOT NULL AND vm.is_active AND mapped_account.is_active)
+                    AND exact_account.active_match_count = 1
+                   THEN exact_account.active_vendor_id
+               ELSE NULL
+           END AS suggested_portal_vendor_id,
+           CASE
+               WHEN NOT (vm.id IS NOT NULL AND vm.is_active AND mapped_account.is_active)
+                    AND exact_account.active_match_count = 1
+                   THEN exact_account.active_vendor_name
+               ELSE NULL
+           END AS suggested_portal_vendor_name,
+           vm.id AS source_mapping_id,
+           vm.is_active AS source_mapping_active,
+           mapped_account.is_active AS mapped_account_active,
+           COALESCE(exact_account.account_match_count, 0) AS exact_account_match_count,
+           COALESCE(exact_account.active_match_count, 0) AS exact_active_match_count,
+           COALESCE(portal_order.order_no, w.vendor_order_no_snapshot) AS vendor_order_no,
+           portal_order.status AS portal_order_status,
+           COALESCE(portal_order.vendor_instructions, w.vendor_instructions_snapshot, portal_order.manager_remarks) AS vendor_instructions,
+           portal_order.vendor_remarks,
+           COALESCE(w.portal_sent_at_snapshot, portal_order.sent_at) AS portal_sent_at,
+           portal_order.confirmed_at AS portal_confirmed_at,
+           portal_order.rejected_at AS portal_rejected_at,
+           portal_order.cancelled_at AS portal_cancelled_at,
+           portal_order.completed_at AS portal_completed_at
+      FROM raw_work_items w
+      LEFT JOIN vendors.source_vendor_mappings vm
+        ON vm.source_system = '${SOURCE_VENDOR_SYSTEM}'
+       AND vm.normalized_vendor_name = UPPER(BTRIM(COALESCE(w.vendor_name, '')))
+      LEFT JOIN vendors.accounts mapped_account ON mapped_account.id = vm.vendor_id
+      LEFT JOIN LATERAL (
+          SELECT COUNT(*)::int AS account_match_count,
+                 COUNT(*) FILTER (WHERE va.is_active)::int AS active_match_count,
+                 MIN(va.id) FILTER (WHERE va.is_active) AS active_vendor_id,
+                 MIN(va.vendor_name) FILTER (WHERE va.is_active) AS active_vendor_name
+            FROM vendors.accounts va
+           WHERE UPPER(BTRIM(va.vendor_name)) = UPPER(BTRIM(COALESCE(w.vendor_name, '')))
+      ) exact_account ON TRUE
+      LEFT JOIN vendors.orders portal_order ON portal_order.id = w.vendor_order_id
+),
+readiness_items AS (
+    SELECT p.*,
+           CASE
+               WHEN p.workflow_status <> 'pending' OR NOT p.current_eligible THEN NULL
+               WHEN NULLIF(BTRIM(COALESCE(p.vendor_name, '')), '') IS NULL THEN 'MISSING_VENDOR_NAME'
+               WHEN p.source_mapping_id IS NOT NULL AND NOT COALESCE(p.source_mapping_active, FALSE) THEN 'VENDOR_MAPPING_INACTIVE'
+               WHEN p.source_mapping_id IS NOT NULL AND NOT COALESCE(p.mapped_account_active, FALSE) THEN 'VENDOR_ACCOUNT_INACTIVE'
+               WHEN p.source_mapping_id IS NULL AND p.exact_active_match_count = 0 AND p.exact_account_match_count > 0 THEN 'VENDOR_ACCOUNT_INACTIVE'
+               WHEN p.source_mapping_id IS NULL AND p.exact_active_match_count > 1 THEN 'VENDOR_MAPPING_AMBIGUOUS'
+               WHEN p.source_mapping_id IS NULL THEN 'VENDOR_NOT_MAPPED'
+               WHEN p.portal_vendor_id IS NULL THEN 'VENDOR_NOT_MAPPED'
+               WHEN NULLIF(BTRIM(COALESCE(p.vendor_tag_id, '')), '') IS NULL THEN 'MISSING_VENDOR_PRODUCT_CODE'
+               WHEN CHAR_LENGTH(BTRIM(p.vendor_tag_id)) > 80 THEN 'INVALID_VENDOR_PRODUCT_CODE'
+               WHEN p.branch_id IS NULL THEN 'MISSING_BRANCH_MAPPING'
+               WHEN NULLIF(BTRIM(COALESCE(p.product_name, '')), '') IS NULL THEN 'MISSING_PRODUCT_NAME'
+               WHEN CHAR_LENGTH(BTRIM(p.product_name)) > 180 THEN 'INVALID_PRODUCT_NAME'
+               WHEN p.diamond_carat IS NOT NULL AND p.diamond_carat < 0 THEN 'INVALID_DIAMOND_SPEC'
+               WHEN p.category = 'diamond-jewellery' AND (p.diamond_carat IS NULL OR p.diamond_carat <= 0) THEN 'INVALID_DIAMOND_SPEC'
+               WHEN p.net_weight IS NULL OR p.gross_weight IS NULL
+                    OR p.net_weight <= 0 OR p.gross_weight <= 0
+                    OR p.net_weight > p.gross_weight THEN 'INVALID_PRODUCT_SPEC'
+               ELSE NULL
+           END AS block_reason_code,
+           CASE
+               WHEN p.workflow_status <> 'pending' OR NOT p.current_eligible THEN NULL
+               WHEN NULLIF(BTRIM(COALESCE(p.vendor_name, '')), '') IS NULL THEN 'Sales data has no vendor name.'
+               WHEN p.source_mapping_id IS NOT NULL AND NOT COALESCE(p.source_mapping_active, FALSE) THEN 'The source vendor mapping is inactive.'
+               WHEN p.source_mapping_id IS NOT NULL AND NOT COALESCE(p.mapped_account_active, FALSE) THEN 'The mapped vendor portal account is inactive.'
+               WHEN p.source_mapping_id IS NULL AND p.exact_active_match_count = 0 AND p.exact_account_match_count > 0 THEN 'The matching vendor portal account is inactive.'
+               WHEN p.source_mapping_id IS NULL AND p.exact_active_match_count > 1 THEN 'Multiple active portal accounts have this name; select an explicit mapping.'
+               WHEN p.source_mapping_id IS NULL AND p.exact_active_match_count = 1 THEN 'Confirm and save the suggested portal vendor mapping before sending.'
+               WHEN p.source_mapping_id IS NULL THEN 'Map this sales vendor to an active portal account.'
+               WHEN p.portal_vendor_id IS NULL THEN 'Map this sales vendor to an active portal account.'
+               WHEN NULLIF(BTRIM(COALESCE(p.vendor_tag_id, '')), '') IS NULL THEN 'Vendor Product Code is missing.'
+               WHEN CHAR_LENGTH(BTRIM(p.vendor_tag_id)) > 80 THEN 'Vendor Product Code exceeds the portal limit of 80 characters.'
+               WHEN p.branch_id IS NULL THEN 'The selling showroom is not mapped to a branch.'
+               WHEN NULLIF(BTRIM(COALESCE(p.product_name, '')), '') IS NULL THEN 'Product name is missing.'
+               WHEN CHAR_LENGTH(BTRIM(p.product_name)) > 180 THEN 'Product name exceeds the portal limit of 180 characters.'
+               WHEN p.diamond_carat IS NOT NULL AND p.diamond_carat < 0 THEN 'Diamond carat cannot be negative.'
+               WHEN p.category = 'diamond-jewellery' AND (p.diamond_carat IS NULL OR p.diamond_carat <= 0) THEN 'Diamond carat is missing or invalid.'
+               WHEN p.net_weight IS NULL OR p.gross_weight IS NULL
+                    OR p.net_weight <= 0 OR p.gross_weight <= 0
+                    OR p.net_weight > p.gross_weight THEN 'Net or gross weight is missing or invalid, or net exceeds gross.'
+               ELSE NULL
+           END AS block_reason
+      FROM portal_resolved p
+),
+work_items AS (
+    SELECT r.*,
+           CASE
+               WHEN r.workflow_status = 'skipped' THEN 'skipped'
+               WHEN r.workflow_status = 'ordered' AND r.vendor_order_id IS NULL THEN 'manual_ordered'
+               WHEN r.workflow_status = 'ordered' AND r.portal_order_status = 'sent_to_vendor' THEN 'sent'
+               WHEN r.workflow_status = 'ordered' AND r.portal_order_status = 'confirmed_by_vendor' THEN 'confirmed'
+               WHEN r.workflow_status = 'ordered' AND r.portal_order_status = 'rejected_by_vendor' THEN 'rejected'
+               WHEN r.workflow_status = 'ordered' AND r.portal_order_status = 'cancelled_by_manager' THEN 'cancelled'
+               WHEN r.workflow_status = 'ordered' AND r.portal_order_status = 'completed' THEN 'completed'
+               WHEN r.workflow_status = 'ordered' THEN 'blocked'
+               WHEN r.block_reason_code IS NOT NULL THEN 'blocked'
+               ELSE 'ready'
+           END AS queue_status,
+           (r.workflow_status = 'pending' AND r.current_eligible AND r.block_reason_code IS NULL) AS ready_to_send,
+           (r.attention OR (r.workflow_status = 'ordered' AND r.portal_order_status = 'rejected_by_vendor')) AS needs_attention,
+           CASE
+               WHEN r.workflow_status = 'ordered' AND r.portal_order_status = 'rejected_by_vendor'
+                   THEN 'Vendor rejected order'
+               ELSE r.attention_reason
+           END AS resolved_attention_reason
+      FROM readiness_items r
+),
+base_filtered AS (
+    SELECT w.*
+      FROM work_items w
+     WHERE ($3::text IS NULL OR w.category = $3::text)
+       AND ($4::text IS NULL OR w.branch_code = UPPER($4::text))
+       AND ($5::text IS NULL OR UPPER(COALESCE(w.vendor_name, '')) = UPPER($5::text))
+       AND (
+            NULLIF($6::text, '') IS NULL
+         OR w.tag_id ILIKE ('%' || $6::text || '%')
+         OR COALESCE(w.vendor_tag_id, '') ILIKE ('%' || $6::text || '%')
+         OR w.invoice_no ILIKE ('%' || $6::text || '%')
+         OR COALESCE(w.product_name, '') ILIKE ('%' || $6::text || '%')
+         OR COALESCE(w.vendor_name, '') ILIKE ('%' || $6::text || '%')
+         OR COALESCE(w.portal_vendor_name, '') ILIKE ('%' || $6::text || '%')
+         OR COALESCE(w.vendor_order_no, '') ILIKE ('%' || $6::text || '%')
+        )
+),
+status_filtered AS (
+    SELECT *
+      FROM base_filtered
+      WHERE $7::text = 'all'
+         OR ($7::text = 'attention' AND needs_attention)
+         OR ($7::text = 'open' AND queue_status IN ('ready', 'blocked') AND workflow_status = 'pending')
+         OR ($7::text = 'ordered' AND workflow_status = 'ordered')
+         OR ($7::text = 'skipped' AND queue_status = 'skipped')
+         OR ($7::text = queue_status)
+)`;
+
+const WORK_ITEM_CTES = RESOLVED_WORK_ITEM_CTES;
+
+const filtersToParams = (filters) => [
+    filters.from,
+    filters.to,
+    filters.category,
+    filters.branch,
+    filters.vendor,
+    filters.q,
+    filters.status,
+];
+
+const rowSelect = `
+    source_sale_date::text AS source_sale_date,
+    branch_id,
+    branch_code,
+    showroom_name,
+    category,
+    product_name,
+    vendor_name,
+    invoice_no,
+    tag_id,
+    vendor_tag_id,
+    net_weight,
+    gross_weight,
+    diamond_carat,
+    age,
+    age_in_ho,
+    workflow_status,
+    needs_attention AS attention,
+    resolved_attention_reason AS attention_reason,
+    order_reference,
+    skip_reason,
+    note,
+    actor_name,
+    actor_role,
+    acted_at,
+    batch_id,
+    current_eligible,
+    portal_vendor_id,
+    portal_vendor_name,
+    mapping_source,
+    suggested_portal_vendor_id,
+    suggested_portal_vendor_name,
+    vendor_order_id,
+    vendor_order_no,
+    portal_order_status,
+    vendor_instructions,
+    vendor_remarks,
+    portal_sent_at,
+    portal_confirmed_at,
+    portal_rejected_at,
+    portal_cancelled_at,
+    portal_completed_at,
+    queue_status,
+    ready_to_send,
+    block_reason_code,
+    block_reason`;
+
+export const buildWhatIsSoldRowsQuery = (filters, { paginate = true } = {}) => {
+    const orderSql = SORT_SQL[filters.sortBy] || SORT_SQL.vendor;
+    const params = filtersToParams(filters);
+    let text = `${WORK_ITEM_CTES}
+        SELECT ${rowSelect}
+          FROM status_filtered
+         ORDER BY ${orderSql}`;
+    if (paginate) {
+        text += ' LIMIT $8::int OFFSET $9::int';
+        params.push(filters.perPage, (filters.page - 1) * filters.perPage);
+    }
+    return { text, params };
+};
+
+const METADATA_QUERY = `${WORK_ITEM_CTES}
+SELECT
+    (SELECT COUNT(*)::int FROM base_filtered WHERE current_eligible) AS eligible_count,
+    (SELECT COUNT(*)::int FROM base_filtered WHERE current_eligible AND workflow_status = 'pending') AS pending_count,
+    (SELECT COUNT(*)::int FROM base_filtered WHERE workflow_status = 'ordered') AS ordered_count,
+    (SELECT COUNT(*)::int FROM base_filtered WHERE workflow_status = 'skipped') AS skipped_count,
+    (SELECT COUNT(*)::int FROM base_filtered WHERE needs_attention) AS attention_count,
+    (SELECT COUNT(*)::int FROM base_filtered WHERE queue_status = 'ready') AS ready_count,
+    (SELECT COUNT(*)::int FROM base_filtered WHERE queue_status = 'blocked') AS blocked_count,
+    (SELECT COUNT(*)::int FROM base_filtered WHERE queue_status = 'sent') AS sent_count,
+    (SELECT COUNT(*)::int FROM base_filtered WHERE queue_status = 'confirmed') AS confirmed_count,
+    (SELECT COUNT(*)::int FROM base_filtered WHERE queue_status = 'rejected') AS rejected_count,
+    (SELECT COUNT(*)::int FROM base_filtered WHERE queue_status = 'cancelled') AS cancelled_count,
+    (SELECT COUNT(*)::int FROM base_filtered WHERE queue_status = 'completed') AS completed_count,
+    (SELECT COUNT(*)::int FROM base_filtered WHERE queue_status = 'manual_ordered') AS manual_ordered_count,
+    (SELECT COUNT(*)::int FROM status_filtered) AS filtered_count,
+    (
+        SELECT COUNT(*)::int
+          FROM current_sales q
+          LEFT JOIN core.branches qb ON qb.id = q._branch_id
+         WHERE q.sale_date BETWEEN $1::date AND $2::date
+           AND q._main_category IN ('diamond-jewellery', 'pjws')
+           AND (q.age IS NULL OR q.age_in_ho IS NULL OR q.age < 0 OR q.age_in_ho < 0)
+           AND ($3::text IS NULL OR q._main_category = $3::text)
+           AND ($4::text IS NULL OR UPPER(BTRIM(q.code)) = UPPER($4::text))
+           AND ($5::text IS NULL OR UPPER(COALESCE(q.vendorname, '')) = UPPER($5::text))
+           AND (
+                NULLIF($6::text, '') IS NULL
+             OR q.tagid ILIKE ('%' || $6::text || '%')
+             OR COALESCE(q.vendortagno, '') ILIKE ('%' || $6::text || '%')
+             OR q.invno ILIKE ('%' || $6::text || '%')
+             OR COALESCE(q.cat, '') ILIKE ('%' || $6::text || '%')
+             OR COALESCE(q.vendorname, '') ILIKE ('%' || $6::text || '%')
+           )
+    ) AS invalid_age_count,
+    COALESCE((
+        SELECT jsonb_agg(showroom ORDER BY showroom->>'name')
+          FROM (
+              SELECT DISTINCT jsonb_build_object('code', branch_code, 'name', showroom_name) AS showroom
+                FROM work_items
+               WHERE ($3::text IS NULL OR category = $3::text)
+          ) showroom_rows
+    ), '[]'::jsonb) AS showrooms,
+    COALESCE((
+        SELECT jsonb_agg(vendor_name ORDER BY vendor_name)
+          FROM (
+              SELECT DISTINCT vendor_name
+                FROM work_items
+               WHERE vendor_name IS NOT NULL
+                 AND BTRIM(vendor_name) <> ''
+                 AND ($3::text IS NULL OR category = $3::text)
+          ) vendor_rows
+    ), '[]'::jsonb) AS vendors,
+    COALESCE((
+        SELECT jsonb_agg(
+                   jsonb_build_object('id', vendor_account.id, 'name', vendor_account.vendor_name)
+                   ORDER BY vendor_account.vendor_name, vendor_account.id
+               )
+          FROM vendors.accounts vendor_account
+         WHERE vendor_account.is_active
+    ), '[]'::jsonb) AS portal_vendors`;
+
+export const buildWhatIsSoldMetadataQuery = (filters) => ({
+    text: METADATA_QUERY,
+    params: filtersToParams(filters),
+});
+
+const numericOrNull = (value) => {
+    if (value === null || value === undefined || value === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+};
+
+export const deriveQueueStatus = ({ workflowStatus, portalOrderId, portalOrderStatus, blocked = false }) => {
+    if (workflowStatus === 'skipped') return 'skipped';
+    if (workflowStatus === 'ordered' && !portalOrderId) return 'manual_ordered';
+    if (workflowStatus === 'ordered') {
+        return ({
+            sent_to_vendor: 'sent',
+            confirmed_by_vendor: 'confirmed',
+            rejected_by_vendor: 'rejected',
+            cancelled_by_manager: 'cancelled',
+            completed: 'completed',
+        })[portalOrderStatus] || 'blocked';
+    }
+    return blocked ? 'blocked' : 'ready';
+};
+
+export const isPortalOrderReopenable = (portalOrderStatus) => (
+    portalOrderStatus === 'rejected_by_vendor' || portalOrderStatus === 'cancelled_by_manager'
+);
+
+export const mapWhatIsSoldRow = (row) => ({
+    sourceKey: {
+        saleDate: row.source_sale_date,
+        branchCode: row.branch_code,
+        invoiceNo: row.invoice_no,
+        tagId: row.tag_id,
+    },
+    saleDate: row.source_sale_date,
+    branchId: numericOrNull(row.branch_id),
+    branchCode: row.branch_code,
+    showroomName: row.showroom_name || row.branch_code,
+    category: row.category,
+    categoryLabel: CATEGORY_LABELS[row.category] || row.category,
+    productName: row.product_name || '',
+    vendorName: row.vendor_name || '',
+    invoiceNo: row.invoice_no,
+    tagId: row.tag_id,
+    vendorTagId: row.vendor_tag_id || '',
+    vendorProductCode: row.vendor_tag_id || '',
+    netWeight: numericOrNull(row.net_weight),
+    grossWeight: numericOrNull(row.gross_weight),
+    diamondCarat: numericOrNull(row.diamond_carat),
+    age: numericOrNull(row.age),
+    ageInHo: numericOrNull(row.age_in_ho),
+    status: row.workflow_status,
+    queueStatus: row.queue_status || deriveQueueStatus({
+        workflowStatus: row.workflow_status,
+        portalOrderId: row.vendor_order_id,
+        portalOrderStatus: row.portal_order_status,
+        blocked: Boolean(row.block_reason_code),
+    }),
+    readyToSend: Boolean(row.ready_to_send),
+    blockReasonCode: row.block_reason_code || null,
+    blockReason: row.block_reason || null,
+    currentEligible: Boolean(row.current_eligible),
+    attention: Boolean(row.attention),
+    attentionReason: row.attention_reason || null,
+    orderReference: row.order_reference || null,
+    reason: row.skip_reason || null,
+    note: row.note || null,
+    actorName: row.actor_name || null,
+    actorRole: row.actor_role || null,
+    actedAt: row.acted_at || null,
+    batchId: row.batch_id || null,
+    portalVendorId: numericOrNull(row.portal_vendor_id),
+    portalVendorName: row.portal_vendor_name || '',
+    mappingSource: row.mapping_source || null,
+    suggestedPortalVendorId: numericOrNull(row.suggested_portal_vendor_id),
+    suggestedPortalVendorName: row.suggested_portal_vendor_name || '',
+    portalOrderId: numericOrNull(row.vendor_order_id),
+    portalOrderNo: row.vendor_order_no || null,
+    portalOrderStatus: row.portal_order_status || null,
+    portalOrderStatusLabel: PORTAL_ORDER_STATUS_LABELS[row.portal_order_status] || null,
+    vendorInstructions: row.vendor_instructions || null,
+    vendorRemarks: row.vendor_remarks || null,
+    portalSentAt: row.portal_sent_at || null,
+    portalConfirmedAt: row.portal_confirmed_at || null,
+    portalRejectedAt: row.portal_rejected_at || null,
+    portalCancelledAt: row.portal_cancelled_at || null,
+    portalCompletedAt: row.portal_completed_at || null,
+});
+
+const monthRequirements = (from, to) => {
+    const requirements = [];
+    const [fromYear, fromMonth] = from.split('-').map(Number);
+    const [toYear, toMonth] = to.split('-').map(Number);
+    let year = fromYear;
+    let month = fromMonth;
+    while (year < toYear || (year === toYear && month <= toMonth)) {
+        const monthKey = `${year}-${String(month).padStart(2, '0')}`;
+        const nextMonth = month === 12
+            ? `${year + 1}-01-01`
+            : `${year}-${String(month + 1).padStart(2, '0')}-01`;
+        const lastDay = addDaysYmd(nextMonth, -1);
+        requirements.push({
+            monthKey,
+            requiredThrough: lastDay < to ? lastDay : to,
+        });
+        month += 1;
+        if (month > 12) {
+            month = 1;
+            year += 1;
+        }
+    }
+    return requirements;
+};
+
+export const getSyncFreshness = async (from, to, executor = pool, now = new Date()) => {
+    const latestClosedDate = yesterdayIst(now);
+    const requirements = monthRequirements(from, to);
+    const monthKeys = requirements.map((item) => item.monthKey);
+    const { rows } = await executor.query(`
+        SELECT month_key,
+               target_date::text AS target_date,
+               sync_kind,
+               source,
+               started_at,
+               finished_at
+          FROM sales.sync_log
+         WHERE month_key = ANY($1::text[])
+           AND status = 'success'
+           AND COALESCE(sync_kind, 'month') = 'month'
+         ORDER BY COALESCE(finished_at, started_at) DESC
+    `, [monthKeys]);
+
+    let lastSuccessfulSyncAt = null;
+    const missingMonths = [];
+    for (const requirement of requirements) {
+        const accepted = rows.find((row) => {
+            if (row.month_key !== requirement.monthKey) return false;
+            if (requirement.requiredThrough === latestClosedDate) {
+                return row.target_date === latestClosedDate
+                    && ['midnight-cron', 'midnight-cron-retry'].includes(row.source);
+            }
+            return row.target_date === null || row.target_date >= requirement.requiredThrough;
+        });
+        if (!accepted) {
+            missingMonths.push(requirement);
+            continue;
+        }
+        const stamp = accepted.finished_at || accepted.started_at;
+        if (stamp && (!lastSuccessfulSyncAt || new Date(stamp) > new Date(lastSuccessfulSyncAt))) {
+            lastSuccessfulSyncAt = stamp;
+        }
+    }
+
+    return {
+        ready: missingMonths.length === 0,
+        generatedAt: now.toISOString(),
+        latestClosedDate,
+        selectedThrough: to,
+        lastSuccessfulSyncAt,
+        missingMonths,
+    };
+};
+
+const getMetadata = async (filters, executor = pool) => {
+    const query = buildWhatIsSoldMetadataQuery(filters);
+    const { rows } = await executor.query(query.text, query.params);
+    const row = rows[0] || {};
+    return {
+        summary: {
+            eligible: Number(row.eligible_count) || 0,
+            pending: Number(row.pending_count) || 0,
+            ordered: Number(row.ordered_count) || 0,
+            skipped: Number(row.skipped_count) || 0,
+            attention: Number(row.attention_count) || 0,
+            ready: Number(row.ready_count) || 0,
+            blocked: Number(row.blocked_count) || 0,
+            sent: Number(row.sent_count) || 0,
+            confirmed: Number(row.confirmed_count) || 0,
+            rejected: Number(row.rejected_count) || 0,
+            cancelled: Number(row.cancelled_count) || 0,
+            completed: Number(row.completed_count) || 0,
+            manualOrdered: Number(row.manual_ordered_count) || 0,
+        },
+        total: Number(row.filtered_count) || 0,
+        dataQuality: { invalidAgeCount: Number(row.invalid_age_count) || 0 },
+        facets: {
+            showrooms: Array.isArray(row.showrooms) ? row.showrooms : [],
+            vendors: Array.isArray(row.vendors) ? row.vendors : [],
+            portalVendors: Array.isArray(row.portal_vendors) ? row.portal_vendors : [],
+        },
+    };
+};
+
+const getRows = async (filters, { paginate = true, executor = pool } = {}) => {
+    const query = buildWhatIsSoldRowsQuery(filters, { paginate });
+    const { rows } = await executor.query(query.text, query.params);
+    return rows.map(mapWhatIsSoldRow);
+};
+
+const publicRules = () => ({
+    diamondJewellery: { ...ELIGIBILITY_RULES['diamond-jewellery'] },
+    pjws: { ...ELIGIBILITY_RULES.pjws },
+});
+
+export const listWhatIsSold = async (rawFilters = {}) => {
+    await ensureSchema();
+    const filters = normalizeWhatIsSoldFilters(rawFilters);
+    const [metadata, rows, freshness] = await Promise.all([
+        getMetadata(filters),
+        getRows(filters),
+        getSyncFreshness(filters.from, filters.to),
+    ]);
+    return {
+        rules: publicRules(),
+        summary: metadata.summary,
+        freshness,
+        dataQuality: metadata.dataQuality,
+        facets: metadata.facets,
+        rows,
+        pagination: {
+            page: filters.page,
+            perPage: filters.perPage,
+            total: metadata.total,
+            pages: Math.max(1, Math.ceil(metadata.total / filters.perPage)),
+        },
+    };
+};
+
+const normalizeSourceItem = (raw) => {
+    const saleDate = String(raw?.saleDate ?? raw?.sourceSaleDate ?? '').trim();
+    const branchCode = String(raw?.branchCode ?? raw?.sourceBranchCode ?? '').trim().toUpperCase();
+    const invoiceNo = String(raw?.invoiceNo ?? raw?.sourceInvoiceNo ?? '').trim();
+    const tagId = String(raw?.tagId ?? raw?.sourceTagId ?? '').trim();
+    if (!isRealYmd(saleDate) || !branchCode || !invoiceNo || !tagId) {
+        throw errorWith(400, 'Each item requires a real saleDate plus branchCode, invoiceNo, and tagId.', 'INVALID_ITEMS');
+    }
+    return {
+        saleDate,
+        branchCode,
+        invoiceNo,
+        tagId,
+        normalizedTagId: tagId.toUpperCase(),
+    };
+};
+
+const keyOf = (item) => [item.saleDate, item.branchCode, item.invoiceNo, item.normalizedTagId].join('\u001f');
+
+const publicKey = (item) => ({
+    saleDate: item.saleDate,
+    branchCode: item.branchCode,
+    invoiceNo: item.invoiceNo,
+    tagId: item.tagId,
+});
+
+const normalizeRequestedItems = (body, now, { requireExpectedPortalVendor = false } = {}) => {
+    if (!Array.isArray(body.items) || body.items.length === 0) {
+        throw errorWith(400, 'Select at least one item.', 'INVALID_ITEMS');
+    }
+    if (body.items.length > 500) {
+        throw errorWith(400, 'A maximum of 500 items can be updated at once.', 'TOO_MANY_ITEMS');
+    }
+
+    const unique = new Map();
+    for (const raw of body.items) {
+        const item = normalizeSourceItem(raw);
+        if (requireExpectedPortalVendor) {
+            const expectedPortalVendorId = Number(raw?.expectedPortalVendorId);
+            if (!Number.isInteger(expectedPortalVendorId) || expectedPortalVendorId <= 0) {
+                throw errorWith(
+                    400,
+                    'Each send item requires a positive expectedPortalVendorId from the current Ready row.',
+                    'INVALID_EXPECTED_PORTAL_VENDOR',
+                );
+            }
+            item.expectedPortalVendorId = expectedPortalVendorId;
+        }
+        const existing = unique.get(keyOf(item));
+        if (
+            requireExpectedPortalVendor
+            && existing
+            && existing.expectedPortalVendorId !== item.expectedPortalVendorId
+        ) {
+            throw errorWith(
+                400,
+                'Duplicate send items cannot contain different expected portal vendors.',
+                'INVALID_EXPECTED_PORTAL_VENDOR',
+            );
+        }
+        unique.set(keyOf(item), item);
+    }
+    const items = [...unique.values()].sort((left, right) => keyOf(left).localeCompare(keyOf(right)));
+    const latestClosedDate = yesterdayIst(now);
+    if (items.some((item) => item.saleDate > latestClosedDate)) {
+        throw errorWith(400, 'Open-date sales cannot be actioned.', 'OPEN_DATE_NOT_ALLOWED');
+    }
+    return items;
+};
+
+export const normalizeActionRequest = (body = {}, now = new Date()) => {
+    const action = String(body.action || '').trim().toLowerCase();
+    if (action === 'ordered') {
+        throw errorWith(
+            409,
+            'Manual Ordered is disabled. Use Send to Vendor so a real portal order is created.',
+            'PORTAL_SEND_REQUIRED',
+        );
+    }
+    if (!ACTION_SET.has(action)) {
+        throw errorWith(400, 'action must be skipped or pending.', 'INVALID_ACTION');
+    }
+    const items = normalizeRequestedItems(body, now);
+
+    const reason = action === 'skipped'
+        ? cleanOptional(body.reason ?? body.skipReason, 1000, 'reason')
+        : null;
+    if (action === 'skipped' && !reason) {
+        throw errorWith(400, 'A reason is required when an item is skipped.', 'SKIP_REASON_REQUIRED');
+    }
+
+    return {
+        action,
+        items,
+        orderReference: null,
+        reason,
+        note: cleanOptional(body.note, 2000, 'note'),
+    };
+};
+
+export const normalizeSendToVendorRequest = (body = {}, now = new Date()) => {
+    const vendorInstructions = cleanOptional(
+        body.vendorInstructions ?? body.vendorRemarks,
+        2000,
+        'vendorInstructions',
+    );
+    if (!vendorInstructions) {
+        throw errorWith(400, 'Vendor instructions are required before sending an order.', 'VENDOR_INSTRUCTIONS_REQUIRED');
+    }
+    return {
+        items: normalizeRequestedItems(body, now, { requireExpectedPortalVendor: true }),
+        vendorInstructions,
+        internalNote: cleanOptional(body.internalNote ?? body.note, 2000, 'internalNote'),
+    };
+};
+
+export const normalizeVendorMappingRequest = (body = {}) => {
+    const sourceVendorName = cleanOptional(body.sourceVendorName, 240, 'sourceVendorName');
+    const vendorAccountId = Number(body.vendorAccountId);
+    if (!sourceVendorName) {
+        throw errorWith(400, 'sourceVendorName is required.', 'SOURCE_VENDOR_REQUIRED');
+    }
+    if (!Number.isInteger(vendorAccountId) || vendorAccountId <= 0) {
+        throw errorWith(400, 'vendorAccountId must be a positive integer.', 'INVALID_VENDOR_ACCOUNT');
+    }
+    return { sourceVendorName, vendorAccountId };
+};
+
+const valuesSql = (rowCount, columnCount, startAt = 1) => {
+    let parameter = startAt;
+    return Array.from({ length: rowCount }, () => {
+        const cells = Array.from({ length: columnCount }, () => `$${parameter++}`);
+        return `(${cells.join(', ')})`;
+    }).join(', ');
+};
+
+const sourceKeyParams = (items) => items.flatMap((item) => [
+    item.saleDate,
+    item.branchCode,
+    item.invoiceNo,
+    item.normalizedTagId,
+]);
+
+const normalizedSourceVendor = (value) => String(value || '').trim().toUpperCase();
+
+const lockSalesTransactionsForDecision = (client) => (
+    client.query('LOCK TABLE sales.transactions IN SHARE MODE')
+);
+
+const lockSourceVendorNames = async (client, vendorNames) => {
+    const normalizedNames = [...new Set(vendorNames.map(normalizedSourceVendor).filter(Boolean))].sort();
+    if (!normalizedNames.length) return;
+    const valueList = valuesSql(normalizedNames.length, 1);
+    await client.query(`
+        WITH source_vendors(normalized_vendor_name) AS (
+            VALUES ${valueList}
+        )
+        SELECT pg_advisory_xact_lock(
+                   hashtextextended('what-is-sold:vendor:' || normalized_vendor_name, 1)
+               )
+          FROM source_vendors
+         ORDER BY normalized_vendor_name
+    `, normalizedNames);
+};
+
+const lockVendorResolutionRows = async (client, vendorNames) => {
+    const normalizedNames = [...new Set(vendorNames.map(normalizedSourceVendor).filter(Boolean))].sort();
+    if (!normalizedNames.length) return;
+    await client.query(`
+        SELECT mapping.id
+          FROM vendors.source_vendor_mappings mapping
+         WHERE mapping.source_system = $1
+           AND mapping.normalized_vendor_name = ANY($2::text[])
+         ORDER BY mapping.id
+         FOR SHARE
+    `, [SOURCE_VENDOR_SYSTEM, normalizedNames]);
+    await client.query(`
+        SELECT account.id
+          FROM vendors.accounts account
+         WHERE UPPER(BTRIM(account.vendor_name)) = ANY($1::text[])
+            OR account.id IN (
+                SELECT mapping.vendor_id
+                  FROM vendors.source_vendor_mappings mapping
+                 WHERE mapping.source_system = $2
+                   AND mapping.normalized_vendor_name = ANY($1::text[])
+            )
+         ORDER BY account.id
+         FOR SHARE
+    `, [normalizedNames, SOURCE_VENDOR_SYSTEM]);
+};
+
+const lockRequestedItems = async (client, items) => {
+    const valueList = valuesSql(items.length, 4);
+    await client.query(`
+        WITH requested(source_sale_date, branch_code, invoice_no, normalized_tag_id) AS (
+            VALUES ${valueList}
+        )
+        SELECT pg_advisory_xact_lock(
+                   hashtextextended(
+                       CONCAT_WS(E'\\x1f', source_sale_date, branch_code, invoice_no, normalized_tag_id),
+                       0
+                   )
+               )
+          FROM requested
+         ORDER BY source_sale_date, branch_code, invoice_no, normalized_tag_id
+    `, sourceKeyParams(items));
+};
+
+const lockCurrentActions = async (client, items) => {
+    const valueList = valuesSql(items.length, 4);
+    await client.query(`
+        WITH requested(source_sale_date, branch_code, invoice_no, normalized_tag_id) AS (
+            VALUES ${valueList}
+        )
+        SELECT a.id
+          FROM sales.replenishment_action_log a
+          JOIN requested r
+            ON a.source_sale_date = r.source_sale_date::date
+           AND a.source_branch_code = r.branch_code
+           AND a.source_invoice_no = r.invoice_no
+           AND a.normalized_tag_id = r.normalized_tag_id
+         WHERE a.is_current
+         ORDER BY a.source_sale_date, a.source_branch_code, a.source_invoice_no, a.normalized_tag_id
+         FOR UPDATE OF a
+    `, sourceKeyParams(items));
+};
+
+const findEligibleItems = async (client, items) => {
+    const from = items[0].saleDate;
+    const to = items[items.length - 1].saleDate;
+    const valueList = valuesSql(items.length, 4, 3);
+    const params = [from, to, ...sourceKeyParams(items)];
+    const { rows } = await client.query(`${ELIGIBLE_CTES},
+requested(source_sale_date, branch_code, invoice_no, normalized_tag_id) AS (
+    VALUES ${valueList}
+)
+SELECT e.*,
+       e.source_sale_date::text AS source_sale_date_text,
+       portal_order.status AS portal_order_status
+  FROM eligible e
+  LEFT JOIN vendors.orders portal_order ON portal_order.id = e.vendor_order_id
+  JOIN requested r
+    ON e.source_sale_date = r.source_sale_date::date
+   AND e.branch_code = r.branch_code
+   AND e.invoice_no = r.invoice_no
+   AND e.normalized_tag_id = r.normalized_tag_id
+ ORDER BY e.source_sale_date, e.branch_code, e.invoice_no, e.normalized_tag_id`, params);
+    return rows;
+};
+
+const findResolvedEligibleItems = async (client, items) => {
+    const from = items[0].saleDate;
+    const to = items[items.length - 1].saleDate;
+    const valueList = valuesSql(items.length, 4, 8);
+    const params = [from, to, null, null, null, '', 'all', ...sourceKeyParams(items)];
+    const { rows } = await client.query(`${WORK_ITEM_CTES},
+requested(source_sale_date, branch_code, invoice_no, normalized_tag_id) AS (
+    VALUES ${valueList}
+)
+SELECT w.*,
+       w.source_sale_date::text AS source_sale_date_text
+  FROM work_items w
+  JOIN requested r
+    ON w.source_sale_date = r.source_sale_date::date
+   AND w.branch_code = r.branch_code
+   AND w.invoice_no = r.invoice_no
+   AND w.normalized_tag_id = r.normalized_tag_id
+ WHERE w.current_eligible
+ ORDER BY w.source_sale_date, w.branch_code, w.invoice_no, w.normalized_tag_id`, params);
+    return rows;
+};
+
+const normalizedVendor = (value) => String(value || '').trim().toUpperCase();
+
+const staleKeysFor = (requested, eligibleRows) => {
+    const found = new Set(eligibleRows.map((row) => keyOf({
+        saleDate: row.source_sale_date_text,
+        branchCode: row.branch_code,
+        invoiceNo: row.invoice_no,
+        normalizedTagId: row.normalized_tag_id,
+    })));
+    return requested.filter((item) => !found.has(keyOf(item))).map(publicKey);
+};
+
+const retireCurrentRows = async (client, items) => {
+    const valueList = valuesSql(items.length, 4);
+    await client.query(`
+        WITH requested(source_sale_date, branch_code, invoice_no, normalized_tag_id) AS (
+            VALUES ${valueList}
+        )
+        UPDATE sales.replenishment_action_log a
+           SET is_current = FALSE
+          FROM requested r
+         WHERE a.is_current
+           AND a.source_sale_date = r.source_sale_date::date
+           AND a.source_branch_code = r.branch_code
+           AND a.source_invoice_no = r.invoice_no
+           AND a.normalized_tag_id = r.normalized_tag_id
+    `, sourceKeyParams(items));
+};
+
+const replacementGroupKey = (row) => `${Number(row.portal_vendor_id)}\u001f${Number(row.branch_id)}`;
+
+const normalizePortalOrder = (order) => ({
+    id: Number(order?.id),
+    orderNo: order?.order_no || order?.orderNo || null,
+    vendorId: Number(order?.vendor_id ?? order?.vendorId),
+    vendorName: order?.vendor_name || order?.vendorName || null,
+    branchId: Number(order?.branch_id ?? order?.branchId),
+    status: order?.status || null,
+    sentAt: order?.sent_at || order?.sentAt || null,
+});
+
+const insertTransitions = async (client, rows, request, actor, batchId, ordersByGroup = new Map()) => {
+    const columns = [
+        'batch_id', 'source_sale_date', 'source_branch_id', 'source_branch_code', 'source_invoice_no',
+        'source_tag_id', 'normalized_tag_id', 'category', 'product_name', 'showroom_name',
+        'vendor_name', 'vendor_tag_id', 'gross_weight', 'net_weight',
+        'diamond_carat', 'age', 'age_in_ho', 'action_status', 'order_reference',
+        'skip_reason', 'note', 'portal_vendor_id', 'portal_vendor_name',
+        'vendor_order_id', 'vendor_order_no', 'portal_sent_at', 'vendor_instructions',
+        'actor_account_type', 'actor_id', 'actor_name',
+        'actor_role', 'is_current',
+    ];
+    const actorName = actor?.full_name || actor?.email || actor?.emp_code || actor?.role || 'Unknown user';
+    const params = [];
+    for (const row of rows) {
+        const portalOrder = ordersByGroup.get(replacementGroupKey(row)) || null;
+        const normalizedOrder = portalOrder ? normalizePortalOrder(portalOrder) : null;
+        params.push(
+            batchId,
+            row.source_sale_date_text,
+            row.branch_id || null,
+            row.branch_code,
+            row.invoice_no,
+            row.tag_id,
+            row.normalized_tag_id,
+            row.category,
+            row.product_name || null,
+            row.showroom_name,
+            row.vendor_name || null,
+            row.vendor_tag_id || null,
+            row.gross_weight,
+            row.net_weight,
+            row.diamond_carat,
+            row.age,
+            row.age_in_ho,
+            request.action,
+            normalizedOrder?.orderNo || request.orderReference || null,
+            request.reason,
+            request.note,
+            normalizedOrder?.vendorId || null,
+            normalizedOrder?.vendorName || row.portal_vendor_name || null,
+            normalizedOrder?.id || null,
+            normalizedOrder?.orderNo || null,
+            normalizedOrder?.sentAt || null,
+            request.vendorInstructions || null,
+            actor?.account_type || null,
+            actor?.sub === null || actor?.sub === undefined ? null : String(actor.sub),
+            actorName,
+            actor?.role || 'unknown',
+            true,
+        );
+    }
+    const valueList = valuesSql(rows.length, columns.length);
+    return client.query(`
+        INSERT INTO sales.replenishment_action_log (${columns.join(', ')})
+        VALUES ${valueList}
+        RETURNING acted_at
+    `, params);
+};
+
+export const applyWhatIsSoldActions = async (body, actor) => {
+    const request = normalizeActionRequest(body);
+    await ensureSchema();
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+
+        const from = request.items.reduce((value, item) => item.saleDate < value ? item.saleDate : value, request.items[0].saleDate);
+        const to = request.items.reduce((value, item) => item.saleDate > value ? item.saleDate : value, request.items[0].saleDate);
+        const freshness = await getSyncFreshness(from, to, client);
+        if (!freshness.ready) {
+            throw errorWith(409, 'The selected closed-date sales sync is not ready yet.', 'SYNC_NOT_READY', { freshness });
+        }
+
+        await lockSalesTransactionsForDecision(client);
+        await lockRequestedItems(client, request.items);
+        await lockCurrentActions(client, request.items);
+        const eligibleRows = await findEligibleItems(client, request.items);
+        const staleKeys = staleKeysFor(request.items, eligibleRows);
+        if (staleKeys.length) {
+            throw errorWith(409, 'Some selected pieces are no longer eligible. Refresh and try again.', 'STALE_ITEMS', { staleKeys });
+        }
+
+        if (eligibleRows.length > 1) {
+            const vendors = new Set(eligibleRows.map((row) => normalizedVendor(row.vendor_name)));
+            if (vendors.has('') || vendors.size !== 1) {
+                throw errorWith(400, 'Bulk actions can contain pieces from one non-empty vendor only.', 'MIXED_VENDOR_BULK');
+            }
+        }
+
+        const linkedPortalOrders = request.action === 'pending'
+            ? eligibleRows.filter((row) => (
+                row.workflow_status === 'ordered'
+                && row.vendor_order_id
+                && !isPortalOrderReopenable(row.portal_order_status)
+            ))
+            : [];
+        if (linkedPortalOrders.length) {
+            throw errorWith(
+                409,
+                'A portal-linked order cannot be reopened from this queue. Manage the real vendor order first.',
+                'PORTAL_ORDER_REOPEN_NOT_ALLOWED',
+                {
+                    items: linkedPortalOrders.map((row) => ({
+                        saleDate: row.source_sale_date_text,
+                        branchCode: row.branch_code,
+                        invoiceNo: row.invoice_no,
+                        tagId: row.tag_id,
+                        portalOrderId: row.vendor_order_id,
+                        portalOrderNo: row.vendor_order_no_snapshot || null,
+                    })),
+                },
+            );
+        }
+
+        const invalidTransitions = eligibleRows.filter((row) => {
+            if (request.action === 'pending') return !['ordered', 'skipped'].includes(row.workflow_status);
+            return row.workflow_status !== 'pending';
+        });
+        if (invalidTransitions.length) {
+            throw errorWith(409, 'One or more items changed status. Refresh and try again.', 'INVALID_TRANSITION', {
+                items: invalidTransitions.map((row) => ({
+                    saleDate: row.source_sale_date_text,
+                    branchCode: row.branch_code,
+                    invoiceNo: row.invoice_no,
+                    tagId: row.tag_id,
+                    currentStatus: row.workflow_status,
+                })),
+            });
+        }
+
+        const batchId = crypto.randomUUID();
+        await retireCurrentRows(client, request.items);
+        const inserted = await insertTransitions(client, eligibleRows, request, actor, batchId);
+        await client.query('COMMIT');
+        return {
+            batchId,
+            action: request.action,
+            updated: inserted.rowCount,
+            items: eligibleRows.map((row) => ({
+                saleDate: row.source_sale_date_text,
+                branchCode: row.branch_code,
+                invoiceNo: row.invoice_no,
+                tagId: row.tag_id,
+            })),
+        };
+    } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        if (err?.code === '23505') {
+            throw errorWith(409, 'Some selected pieces changed while the action was being saved. Refresh and try again.', 'STALE_ITEMS', {
+                staleKeys: request.items.map(publicKey),
+            });
+        }
+        throw err;
+    } finally {
+        client.release();
+    }
+};
+
+export const buildReplacementLine = (row) => {
+    const sourceOccurrence = [
+        row.source_sale_date_text || row.source_sale_date,
+        row.branch_code,
+        row.invoice_no,
+        row.normalized_tag_id || String(row.tag_id || '').trim().toUpperCase(),
+    ].join('\u001f');
+    return {
+        sourceLineKey: `WIS-${crypto.createHash('sha256').update(sourceOccurrence).digest('hex').slice(0, 32).toUpperCase()}`,
+        vendorProductCode: String(row.vendor_tag_id || '').trim(),
+        productName: String(row.product_name || '').trim(),
+        category: row.category,
+        grossWeight: numericOrNull(row.gross_weight),
+        netWeight: numericOrNull(row.net_weight),
+        diamondCarat: numericOrNull(row.diamond_carat),
+        quantity: 1,
+    };
+};
+
+export const groupReplacementRows = (rows) => {
+    const groups = new Map();
+    for (const row of rows) {
+        const key = replacementGroupKey(row);
+        const group = groups.get(key) || {
+            key,
+            vendorId: Number(row.portal_vendor_id),
+            vendorName: row.portal_vendor_name || '',
+            branchId: Number(row.branch_id),
+            rows: [],
+            lines: [],
+        };
+        group.rows.push(row);
+        group.lines.push(buildReplacementLine(row));
+        groups.set(key, group);
+    }
+    return [...groups.values()].sort((left, right) => (
+        left.vendorId - right.vendorId || left.branchId - right.branchId
+    ));
+};
+
+export const setWhatIsSoldVendorMapping = async (body, actor) => {
+    const request = normalizeVendorMappingRequest(body);
+    await ensureSchema();
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        await lockSourceVendorNames(client, [request.sourceVendorName]);
+        const accountResult = await client.query(`
+            SELECT id, vendor_name, is_active
+              FROM vendors.accounts
+             WHERE id = $1
+             FOR SHARE
+        `, [request.vendorAccountId]);
+        const account = accountResult.rows[0];
+        if (!account) {
+            throw errorWith(404, 'Vendor portal account was not found.', 'VENDOR_ACCOUNT_NOT_FOUND');
+        }
+        if (!account.is_active) {
+            throw errorWith(409, 'The selected vendor portal account is inactive.', 'VENDOR_ACCOUNT_INACTIVE');
+        }
+
+        const actorType = ['admin', 'employee'].includes(actor?.account_type) ? actor.account_type : null;
+        const actorId = Number.isInteger(Number(actor?.sub)) ? Number(actor.sub) : null;
+        const actorName = actor?.full_name || actor?.email || actor?.emp_code || actor?.role || 'Unknown user';
+        const result = await client.query(`
+            INSERT INTO vendors.source_vendor_mappings
+                (source_system, raw_vendor_name, normalized_vendor_name, vendor_id, is_active,
+                 created_by_type, created_by_id, created_by_name,
+                 updated_by_type, updated_by_id, updated_by_name)
+            VALUES ($1, $2, UPPER(BTRIM($2)), $3, TRUE, $4, $5, $6, $4, $5, $6)
+            ON CONFLICT (source_system, normalized_vendor_name)
+            DO UPDATE SET
+                raw_vendor_name = EXCLUDED.raw_vendor_name,
+                vendor_id = EXCLUDED.vendor_id,
+                is_active = TRUE,
+                updated_by_type = EXCLUDED.updated_by_type,
+                updated_by_id = EXCLUDED.updated_by_id,
+                updated_by_name = EXCLUDED.updated_by_name,
+                updated_at = NOW()
+            RETURNING id, source_system, raw_vendor_name, normalized_vendor_name,
+                      vendor_id, is_active, updated_at
+        `, [
+            SOURCE_VENDOR_SYSTEM,
+            request.sourceVendorName,
+            request.vendorAccountId,
+            actorType,
+            actorId,
+            actorName,
+        ]);
+        await client.query('COMMIT');
+        const mapping = result.rows[0];
+        return {
+            mapping: {
+                id: Number(mapping.id),
+                sourceSystem: mapping.source_system,
+                sourceVendorName: mapping.raw_vendor_name,
+                normalizedVendorName: mapping.normalized_vendor_name,
+                vendorAccountId: Number(mapping.vendor_id),
+                portalVendorName: account.vendor_name,
+                active: Boolean(mapping.is_active),
+                updatedAt: mapping.updated_at,
+            },
+        };
+    } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+    } finally {
+        client.release();
+    }
+};
+
+const defaultSendDependencies = Object.freeze({
+    ensureSchema,
+    connect: () => pool.connect(),
+    getSyncFreshness,
+    lockSalesTransactionsForDecision,
+    lockRequestedItems,
+    lockCurrentActions,
+    lockSourceVendorNames,
+    lockVendorResolutionRows,
+    findResolvedEligibleItems,
+    retireCurrentRows,
+    insertTransitions,
+    createOrder: createAndSendReplacementOrderTx,
+    notifyOrder: notifyReplacementOrderSent,
+    createBatchId: () => crypto.randomUUID(),
+});
+
+export const sendWhatIsSoldToVendors = async (body, actor, overrides = {}) => {
+    const dependencies = { ...defaultSendDependencies, ...overrides };
+    const request = normalizeSendToVendorRequest(body);
+    await dependencies.ensureSchema();
+    const client = await dependencies.connect();
+    let createdOrders = [];
+    let response;
+    try {
+        await client.query('BEGIN');
+        const from = request.items.reduce((value, item) => item.saleDate < value ? item.saleDate : value, request.items[0].saleDate);
+        const to = request.items.reduce((value, item) => item.saleDate > value ? item.saleDate : value, request.items[0].saleDate);
+        const freshness = await dependencies.getSyncFreshness(from, to, client);
+        if (!freshness.ready) {
+            throw errorWith(409, 'The selected closed-date sales sync is not ready yet.', 'SYNC_NOT_READY', { freshness });
+        }
+
+        await dependencies.lockSalesTransactionsForDecision(client);
+        await dependencies.lockRequestedItems(client, request.items);
+        await dependencies.lockCurrentActions(client, request.items);
+        let eligibleRows = await dependencies.findResolvedEligibleItems(client, request.items);
+        const staleKeys = staleKeysFor(request.items, eligibleRows);
+        if (staleKeys.length) {
+            throw errorWith(409, 'Some selected pieces are no longer eligible. Nothing was sent.', 'STALE_ITEMS', { staleKeys });
+        }
+
+        const initialVendorByKey = new Map(eligibleRows.map((row) => [
+            keyOf({
+                saleDate: row.source_sale_date_text,
+                branchCode: row.branch_code,
+                invoiceNo: row.invoice_no,
+                normalizedTagId: row.normalized_tag_id,
+            }),
+            normalizedSourceVendor(row.vendor_name),
+        ]));
+        const initialPortalVendorByKey = new Map(eligibleRows.map((row) => [
+            keyOf({
+                saleDate: row.source_sale_date_text,
+                branchCode: row.branch_code,
+                invoiceNo: row.invoice_no,
+                normalizedTagId: row.normalized_tag_id,
+            }),
+            numericOrNull(row.portal_vendor_id),
+        ]));
+        const expectedPortalVendorByKey = new Map(request.items.map((item) => [
+            keyOf(item),
+            item.expectedPortalVendorId,
+        ]));
+        const sourceVendorNames = eligibleRows.map((row) => row.vendor_name);
+        await dependencies.lockSourceVendorNames(client, sourceVendorNames);
+        await dependencies.lockVendorResolutionRows(client, sourceVendorNames);
+
+        /* Re-resolve only after both the shared vendor-name advisory locks and
+         * mapping/account row locks are held.  A concurrent explicit remap can
+         * therefore never route this request using a stale portal account. */
+        eligibleRows = await dependencies.findResolvedEligibleItems(client, request.items);
+        const refreshedStaleKeys = staleKeysFor(request.items, eligibleRows);
+        if (refreshedStaleKeys.length) {
+            throw errorWith(409, 'Some selected pieces changed while vendor mapping was being locked. Nothing was sent.', 'STALE_ITEMS', {
+                staleKeys: refreshedStaleKeys,
+            });
+        }
+        const changedVendorRows = eligibleRows.filter((row) => initialVendorByKey.get(keyOf({
+            saleDate: row.source_sale_date_text,
+            branchCode: row.branch_code,
+            invoiceNo: row.invoice_no,
+            normalizedTagId: row.normalized_tag_id,
+        })) !== normalizedSourceVendor(row.vendor_name));
+        if (changedVendorRows.length) {
+            throw errorWith(409, 'The sales vendor changed while the order was being prepared. Refresh and try again.', 'STALE_ITEMS', {
+                staleKeys: changedVendorRows.map((row) => ({
+                    saleDate: row.source_sale_date_text,
+                    branchCode: row.branch_code,
+                    invoiceNo: row.invoice_no,
+                    tagId: row.tag_id,
+                })),
+            });
+        }
+
+        const changedMappingRows = eligibleRows.filter((row) => {
+            const itemKey = keyOf({
+                saleDate: row.source_sale_date_text,
+                branchCode: row.branch_code,
+                invoiceNo: row.invoice_no,
+                normalizedTagId: row.normalized_tag_id,
+            });
+            const initialPortalVendorId = initialPortalVendorByKey.get(itemKey);
+            const lockedPortalVendorId = numericOrNull(row.portal_vendor_id);
+            const expectedPortalVendorId = expectedPortalVendorByKey.get(itemKey);
+            return lockedPortalVendorId !== expectedPortalVendorId
+                || initialPortalVendorId !== lockedPortalVendorId;
+        });
+        if (changedMappingRows.length) {
+            const items = changedMappingRows.map((row) => {
+                const itemKey = keyOf({
+                    saleDate: row.source_sale_date_text,
+                    branchCode: row.branch_code,
+                    invoiceNo: row.invoice_no,
+                    normalizedTagId: row.normalized_tag_id,
+                });
+                return {
+                    saleDate: row.source_sale_date_text,
+                    branchCode: row.branch_code,
+                    invoiceNo: row.invoice_no,
+                    tagId: row.tag_id,
+                    expectedPortalVendorId: expectedPortalVendorByKey.get(itemKey),
+                    currentPortalVendorId: numericOrNull(row.portal_vendor_id),
+                };
+            });
+            throw errorWith(
+                409,
+                'Vendor mapping changed while the order was being prepared. Refresh before sending.',
+                'VENDOR_MAPPING_CHANGED',
+                { items, details: { items } },
+            );
+        }
+
+        const changedItems = eligibleRows.filter((row) => row.workflow_status !== 'pending');
+        if (changedItems.length) {
+            throw errorWith(409, 'One or more pieces were already actioned. Nothing was sent.', 'INVALID_TRANSITION', {
+                items: changedItems.map((row) => ({
+                    ...publicKey({
+                        saleDate: row.source_sale_date_text,
+                        branchCode: row.branch_code,
+                        invoiceNo: row.invoice_no,
+                        tagId: row.tag_id,
+                    }),
+                    currentStatus: row.workflow_status,
+                    queueStatus: row.queue_status,
+                })),
+            });
+        }
+
+        const blockedItems = eligibleRows.filter((row) => !row.ready_to_send);
+        if (blockedItems.length) {
+            const items = blockedItems.map((row) => ({
+                saleDate: row.source_sale_date_text,
+                branchCode: row.branch_code,
+                invoiceNo: row.invoice_no,
+                tagId: row.tag_id,
+                blockReasonCode: row.block_reason_code || 'ORDER_BLOCKED',
+                blockReason: row.block_reason || 'This piece is not ready to send.',
+            }));
+            throw errorWith(409, 'Some selected pieces are blocked. Nothing was sent.', 'ORDER_BLOCKED', {
+                items,
+                details: { blockedItems: items },
+            });
+        }
+
+        const groups = groupReplacementRows(eligibleRows);
+        const batchId = dependencies.createBatchId();
+        const ordersByGroup = new Map();
+        for (const group of groups) {
+            const order = await dependencies.createOrder(client, {
+                vendorId: group.vendorId,
+                branchId: group.branchId,
+                lines: group.lines,
+                actor,
+                vendorInstructions: request.vendorInstructions,
+                sourceBatchId: batchId,
+            });
+            createdOrders.push(order);
+            ordersByGroup.set(group.key, order);
+        }
+
+        await dependencies.retireCurrentRows(client, request.items);
+        const inserted = await dependencies.insertTransitions(
+            client,
+            eligibleRows,
+            {
+                action: 'ordered',
+                orderReference: null,
+                reason: null,
+                note: request.internalNote,
+                vendorInstructions: request.vendorInstructions,
+            },
+            actor,
+            batchId,
+            ordersByGroup,
+        );
+        await client.query('COMMIT');
+        response = {
+            batchId,
+            action: 'sent_to_vendor',
+            updated: inserted.rowCount,
+            orders: createdOrders.map(normalizePortalOrder),
+            items: eligibleRows.map((row) => ({
+                saleDate: row.source_sale_date_text,
+                branchCode: row.branch_code,
+                invoiceNo: row.invoice_no,
+                tagId: row.tag_id,
+            })),
+        };
+    } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        if (err?.code === '23505') {
+            throw errorWith(409, 'Some selected pieces changed while the order was being saved. Nothing was sent.', 'STALE_ITEMS', {
+                staleKeys: request.items.map(publicKey),
+            });
+        }
+        throw err;
+    } finally {
+        client.release();
+    }
+
+    const notifications = await Promise.allSettled(
+        createdOrders.map((order) => Promise.resolve().then(() => dependencies.notifyOrder(order))),
+    );
+    const failedNotifications = notifications.filter((item) => (
+        item.status === 'rejected' || (item.status === 'fulfilled' && item.value === false)
+    ));
+    if (failedNotifications.length) {
+        console.warn(`[what-is-sold] ${failedNotifications.length} vendor order notification(s) failed after commit.`);
+    }
+    return { ...response, notificationFailures: failedNotifications.length };
+};
+
+export const getWhatIsSoldHistory = async (rawKey = {}) => {
+    await ensureSchema();
+    const key = normalizeSourceItem(rawKey);
+    const { rows } = await pool.query(`
+        SELECT a.id,
+               a.batch_id,
+               a.source_branch_id,
+               a.product_name,
+               a.vendor_name,
+               a.vendor_tag_id,
+               a.action_status,
+               a.order_reference,
+               a.skip_reason,
+               a.note,
+               a.portal_vendor_id,
+               a.portal_vendor_name,
+               a.vendor_order_id,
+               COALESCE(o.order_no, a.vendor_order_no) AS vendor_order_no,
+               o.status AS portal_order_status,
+               COALESCE(o.vendor_instructions, a.vendor_instructions, o.manager_remarks) AS vendor_instructions,
+               o.vendor_remarks,
+               COALESCE(a.portal_sent_at, o.sent_at) AS portal_sent_at,
+               o.confirmed_at AS portal_confirmed_at,
+               o.rejected_at AS portal_rejected_at,
+               o.cancelled_at AS portal_cancelled_at,
+               o.completed_at AS portal_completed_at,
+               a.actor_account_type,
+               a.actor_id,
+               a.actor_name,
+               a.actor_role,
+               a.acted_at,
+               a.is_current
+          FROM sales.replenishment_action_log a
+          LEFT JOIN vendors.orders o ON o.id = a.vendor_order_id
+         WHERE a.source_sale_date = $1::date
+           AND a.source_branch_code = $2
+           AND a.source_invoice_no = $3
+           AND a.normalized_tag_id = $4
+         ORDER BY a.acted_at DESC, a.id DESC
+    `, [key.saleDate, key.branchCode, key.invoiceNo, key.normalizedTagId]);
+    return {
+        sourceKey: publicKey(key),
+        history: rows.map((row) => ({
+            id: row.id,
+            batchId: row.batch_id,
+            status: row.action_status,
+            queueStatus: deriveQueueStatus({
+                workflowStatus: row.action_status,
+                portalOrderId: row.vendor_order_id,
+                portalOrderStatus: row.portal_order_status,
+            }),
+            branchId: numericOrNull(row.source_branch_id),
+            productName: row.product_name || '',
+            sourceVendorName: row.vendor_name || '',
+            vendorProductCode: row.vendor_tag_id || '',
+            orderReference: row.order_reference || null,
+            reason: row.skip_reason || null,
+            note: row.note || null,
+            portalVendorId: numericOrNull(row.portal_vendor_id),
+            portalVendorName: row.portal_vendor_name || '',
+            portalOrderId: numericOrNull(row.vendor_order_id),
+            portalOrderNo: row.vendor_order_no || null,
+            portalOrderStatus: row.portal_order_status || null,
+            portalOrderStatusLabel: PORTAL_ORDER_STATUS_LABELS[row.portal_order_status] || null,
+            vendorInstructions: row.vendor_instructions || null,
+            vendorRemarks: row.vendor_remarks || null,
+            portalSentAt: row.portal_sent_at || null,
+            portalConfirmedAt: row.portal_confirmed_at || null,
+            portalRejectedAt: row.portal_rejected_at || null,
+            portalCancelledAt: row.portal_cancelled_at || null,
+            portalCompletedAt: row.portal_completed_at || null,
+            actorAccountType: row.actor_account_type || null,
+            actorId: row.actor_id || null,
+            actorName: row.actor_name || null,
+            actorRole: row.actor_role || null,
+            actedAt: row.acted_at,
+            isCurrent: Boolean(row.is_current),
+        })),
+    };
+};
+
+const formatDateTimeIst = (value) => value
+    ? new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })
+    : '';
+
+const addAutoFilter = (sheet, rowCount, columnCount) => {
+    if (rowCount < 1 || columnCount < 1) return;
+    sheet['!autofilter'] = {
+        ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rowCount, c: columnCount - 1 } }),
+    };
+};
+
+const aggregateRows = (rows, keyFor) => {
+    const map = new Map();
+    for (const row of rows) {
+        const keyParts = keyFor(row);
+        const key = keyParts.join('\u001f');
+        const existing = map.get(key) || {
+            keyParts,
+            pieces: 0,
+            netWeight: 0,
+            grossWeight: 0,
+            diamondCarat: 0,
+        };
+        existing.pieces += 1;
+        existing.netWeight += row.netWeight || 0;
+        existing.grossWeight += row.grossWeight || 0;
+        existing.diamondCarat += row.diamondCarat || 0;
+        map.set(key, existing);
+    }
+    return [...map.values()].sort((left, right) => left.keyParts.join('|').localeCompare(right.keyParts.join('|')));
+};
+
+export const buildWhatIsSoldWorkbook = ({ filters, freshness, metadata, rows }) => {
+    const workbook = XLSX.utils.book_new();
+
+    const summaryRows = [
+        ['What Is Sold — Replenishment Report', ''],
+        ['From', filters.from],
+        ['To', filters.to],
+        ['Category', filters.category ? CATEGORY_LABELS[filters.category] : 'All'],
+        ['Showroom', filters.branch || 'All'],
+        ['Vendor', filters.vendor || 'All'],
+        ['Status', filters.status],
+        ['Search', filters.q || ''],
+        ['Generated (IST)', formatDateTimeIst(freshness.generatedAt)],
+        ['Authoritative sync', formatDateTimeIst(freshness.lastSuccessfulSyncAt)],
+        ['Diamond rule', 'Age 0–90 and Age in HO 0–90'],
+        ['PJWS rule', 'Age 0–120 and Age in HO 0–120 (Antique included)'],
+        ['Eligible', metadata.summary.eligible],
+        ['Pending', metadata.summary.pending],
+        ['Ordered', metadata.summary.ordered],
+        ['Skipped', metadata.summary.skipped],
+        ['Attention', metadata.summary.attention],
+        ['Ready to send', metadata.summary.ready || 0],
+        ['Blocked', metadata.summary.blocked || 0],
+        ['Sent to vendor', metadata.summary.sent || 0],
+        ['Confirmed by vendor', metadata.summary.confirmed || 0],
+        ['Rejected by vendor', metadata.summary.rejected || 0],
+        ['Cancelled', metadata.summary.cancelled || 0],
+        ['Completed', metadata.summary.completed || 0],
+        ['Legacy manual orders', metadata.summary.manualOrdered || 0],
+        ['Exported rows', rows.length],
+        ['Invalid age records excluded', metadata.dataQuality.invalidAgeCount],
+    ];
+    const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
+    summarySheet['!cols'] = [{ wch: 30 }, { wch: 42 }];
+    XLSX.utils.book_append_sheet(workbook, summarySheet, 'Summary');
+
+    const soldHeaders = [
+        'Sale Date', 'Showroom', 'Branch ID', 'Branch Code', 'Category', 'Product Name',
+        'Source Vendor', 'Portal Vendor ID', 'Portal Vendor Name', 'Mapping Source', 'Invoice',
+        'Tag ID', 'Vendor Product Code', 'Age', 'Age in HO', 'Net Weight', 'Gross Weight',
+        'Diamond Carat', 'Workflow Status', 'Queue Status', 'Ready to Send',
+        'Block Reason Code', 'Block Reason', 'Current Eligibility', 'Attention',
+        'Portal Order ID', 'Portal Order No', 'Portal Order Status', 'Portal Sent At',
+        'Portal Confirmed At', 'Portal Rejected At', 'Portal Cancelled At', 'Portal Completed At',
+        'Vendor Instructions', 'Vendor Remarks', 'Order Reference', 'Skip Reason', 'Internal Note',
+        'Action By', 'Actor Role', 'Action At', 'Batch ID',
+    ];
+    const soldRows = rows.map((row) => [
+        row.saleDate,
+        row.showroomName,
+        row.branchId ?? '',
+        row.branchCode,
+        row.categoryLabel,
+        row.productName,
+        row.vendorName,
+        row.portalVendorId ?? '',
+        row.portalVendorName || '',
+        row.mappingSource || '',
+        row.invoiceNo,
+        row.tagId,
+        row.vendorProductCode,
+        row.age ?? '',
+        row.ageInHo ?? '',
+        row.netWeight ?? '',
+        row.grossWeight ?? '',
+        row.diamondCarat ?? '',
+        row.status,
+        row.queueStatus,
+        row.readyToSend ? 'Yes' : 'No',
+        row.blockReasonCode || '',
+        row.blockReason || '',
+        row.currentEligible ? 'Eligible' : 'No longer eligible',
+        row.attention ? row.attentionReason || 'Yes' : 'No',
+        row.portalOrderId ?? '',
+        row.portalOrderNo || '',
+        row.portalOrderStatus || '',
+        formatDateTimeIst(row.portalSentAt),
+        formatDateTimeIst(row.portalConfirmedAt),
+        formatDateTimeIst(row.portalRejectedAt),
+        formatDateTimeIst(row.portalCancelledAt),
+        formatDateTimeIst(row.portalCompletedAt),
+        row.vendorInstructions || '',
+        row.vendorRemarks || '',
+        row.orderReference || '',
+        row.reason || '',
+        row.note || '',
+        row.actorName || '',
+        row.actorRole || '',
+        formatDateTimeIst(row.actedAt),
+        row.batchId || '',
+    ]);
+    const soldSheet = XLSX.utils.aoa_to_sheet([soldHeaders, ...soldRows]);
+    soldSheet['!cols'] = soldHeaders.map((header) => ({
+        wch: Math.min(32, Math.max(10, header.length + 2)),
+    }));
+    addAutoFilter(soldSheet, soldRows.length, soldHeaders.length);
+    XLSX.utils.book_append_sheet(workbook, soldSheet, 'Sold Pieces');
+
+    const showroomHeaders = ['Showroom', 'Branch Code', 'Category', 'Queue Status', 'Pieces', 'Net Weight', 'Gross Weight', 'Diamond Carat'];
+    const showroomRows = aggregateRows(rows, (row) => [row.showroomName, row.branchCode, row.categoryLabel, row.queueStatus])
+        .map((row) => [...row.keyParts, row.pieces, row.netWeight, row.grossWeight, row.diamondCarat]);
+    const showroomSheet = XLSX.utils.aoa_to_sheet([showroomHeaders, ...showroomRows]);
+    showroomSheet['!cols'] = [{ wch: 24 }, { wch: 14 }, { wch: 22 }, { wch: 12 }, { wch: 10 }, { wch: 14 }, { wch: 14 }, { wch: 15 }];
+    addAutoFilter(showroomSheet, showroomRows.length, showroomHeaders.length);
+    XLSX.utils.book_append_sheet(workbook, showroomSheet, 'By Showroom');
+
+    const vendorHeaders = ['Vendor', 'Category', 'Queue Status', 'Pieces', 'Net Weight', 'Gross Weight', 'Diamond Carat'];
+    const vendorRows = aggregateRows(rows, (row) => [row.portalVendorName || row.vendorName || 'Unspecified', row.categoryLabel, row.queueStatus])
+        .map((row) => [...row.keyParts, row.pieces, row.netWeight, row.grossWeight, row.diamondCarat]);
+    const vendorSheet = XLSX.utils.aoa_to_sheet([vendorHeaders, ...vendorRows]);
+    vendorSheet['!cols'] = [{ wch: 30 }, { wch: 22 }, { wch: 12 }, { wch: 10 }, { wch: 14 }, { wch: 14 }, { wch: 15 }];
+    addAutoFilter(vendorSheet, vendorRows.length, vendorHeaders.length);
+    XLSX.utils.book_append_sheet(workbook, vendorSheet, 'By Vendor');
+
+    return workbook;
+};
+
+export const exportWhatIsSoldXlsx = async (rawFilters = {}) => {
+    await ensureSchema();
+    const filters = normalizeWhatIsSoldFilters(rawFilters);
+    const client = await pool.connect();
+    let freshness;
+    let metadata;
+    let rows;
+    try {
+        /* Keep summary totals and exported detail rows on one database
+         * snapshot even if a team member records an action mid-export. */
+        await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        freshness = await getSyncFreshness(filters.from, filters.to, client);
+        if (!freshness.ready) {
+            throw errorWith(409, 'The selected closed-date sales sync is not ready yet.', 'SYNC_NOT_READY', { freshness });
+        }
+        metadata = await getMetadata(filters, client);
+        rows = await getRows(filters, { paginate: false, executor: client });
+        await client.query('COMMIT');
+    } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+    } finally {
+        client.release();
+    }
+    const workbook = buildWhatIsSoldWorkbook({ filters, freshness, metadata, rows });
+
+    const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
+    const rangeStamp = filters.from === filters.to ? filters.from : `${filters.from}_to_${filters.to}`;
+    return {
+        buffer,
+        filename: `what-is-sold-${rangeStamp}.xlsx`,
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    };
+};

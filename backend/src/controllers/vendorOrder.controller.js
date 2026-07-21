@@ -135,7 +135,7 @@ export const listMine = async (req, res) => {
         const { q = '', status = '', date_from = '', date_to = '' } = req.query;
         const { rows, total } = await svc.listOrders({
             vendorId: req.user.sub,
-            q, status, date_from, date_to, limit, offset,
+            q, status, date_from, date_to, limit, offset, vendorSafe: true,
         });
         ok(res, {
             data: rows,

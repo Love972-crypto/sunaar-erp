@@ -5,6 +5,7 @@
 --
 --   Tables:
 --     vendors.accounts             — vendor credentials + profile
+--     vendors.source_vendor_mappings — source sales name → portal account
 --     vendors.products             — products uploaded by vendor
 --     vendors.product_photos       — multiple photos per product
 --     vendors.orders               — manager's vendor-product orders
@@ -49,6 +50,40 @@ ALTER TABLE vendors.accounts
 CREATE INDEX IF NOT EXISTS idx_vendors_email_lc ON vendors.accounts (LOWER(email));
 CREATE INDEX IF NOT EXISTS idx_vendors_mobile   ON vendors.accounts (mobile);
 CREATE INDEX IF NOT EXISTS idx_vendors_active   ON vendors.accounts (is_active, created_at DESC);
+
+-- ─── SOURCE VENDOR MAPPINGS  (sales source → portal account) ───────────
+-- Sales feeds identify a vendor by free-form text while the portal routes
+-- orders by vendors.accounts.id. Keep that resolution explicit and audited;
+-- never guess a portal recipient from a fuzzy name match at order time.
+CREATE TABLE IF NOT EXISTS vendors.source_vendor_mappings (
+    id                       BIGSERIAL PRIMARY KEY,
+    source_system            VARCHAR(80) NOT NULL,
+    raw_vendor_name          TEXT        NOT NULL,
+    normalized_vendor_name   TEXT        NOT NULL,
+    vendor_id                INTEGER     NOT NULL REFERENCES vendors.accounts(id) ON DELETE RESTRICT,
+    is_active                BOOLEAN     NOT NULL DEFAULT TRUE,
+    created_by_type          VARCHAR(10) CHECK (created_by_type IN ('admin', 'employee', 'system')),
+    created_by_id            INTEGER,
+    created_by_name          TEXT,
+    updated_by_type          VARCHAR(10) CHECK (updated_by_type IN ('admin', 'employee', 'system')),
+    updated_by_id            INTEGER,
+    updated_by_name          TEXT,
+    created_at               TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at               TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT source_vendor_mappings_source_not_blank
+        CHECK (NULLIF(BTRIM(source_system), '') IS NOT NULL),
+    CONSTRAINT source_vendor_mappings_raw_name_not_blank
+        CHECK (NULLIF(BTRIM(raw_vendor_name), '') IS NOT NULL),
+    CONSTRAINT source_vendor_mappings_normalized_name_not_blank
+        CHECK (
+            NULLIF(BTRIM(normalized_vendor_name), '') IS NOT NULL
+            AND normalized_vendor_name = UPPER(BTRIM(normalized_vendor_name))
+        ),
+    CONSTRAINT source_vendor_mappings_normalized_key_unique
+        UNIQUE (source_system, normalized_vendor_name)
+);
+CREATE INDEX IF NOT EXISTS idx_source_vendor_mappings_vendor
+    ON vendors.source_vendor_mappings (vendor_id, is_active);
 
 -- ─── PRODUCTS  (vendor-uploaded jewellery items) ────────────────────────
 -- master_category uses the four canonical slugs (aligned 2026-05-26 Phase A):
@@ -172,14 +207,17 @@ CREATE INDEX IF NOT EXISTS idx_vpp_product ON vendors.product_photos (product_id
 CREATE INDEX IF NOT EXISTS idx_vpp_data_present
     ON vendors.product_photos ((file_data IS NOT NULL));
 
--- ─── ORDERS  (manager → vendor orders) ──────────────────────────────────
+-- ─── ORDERS  (catalog / sold-piece replacement → vendor) ────────────────
 CREATE TABLE IF NOT EXISTS vendors.orders (
     id                SERIAL PRIMARY KEY,
     order_no          VARCHAR(40) UNIQUE NOT NULL,
     vendor_id         INTEGER     NOT NULL REFERENCES vendors.accounts(id) ON DELETE RESTRICT,
+    order_type        VARCHAR(20) NOT NULL DEFAULT 'catalog',
+    source_batch_id   UUID,
     status            VARCHAR(30) NOT NULL DEFAULT 'draft_cart'
                       CHECK (status IN ('draft_cart','sent_to_vendor','confirmed_by_vendor',
                                         'rejected_by_vendor','cancelled_by_manager','completed')),
+    vendor_instructions TEXT,
     manager_remarks   TEXT,
     vendor_remarks    TEXT,
     created_by_type   VARCHAR(10) CHECK (created_by_type IN ('admin', 'employee')),
@@ -198,7 +236,19 @@ CREATE INDEX IF NOT EXISTS idx_vo_status_created ON vendors.orders (status, crea
 -- Branch that requested the vendor order. Existing rows may be NULL from
 -- pre-branch-scoped orders; all branch-scoped staff orders set this.
 ALTER TABLE vendors.orders
-    ADD COLUMN IF NOT EXISTS branch_id INTEGER;
+    ADD COLUMN IF NOT EXISTS branch_id INTEGER,
+    ADD COLUMN IF NOT EXISTS order_type VARCHAR(20) NOT NULL DEFAULT 'catalog',
+    ADD COLUMN IF NOT EXISTS source_batch_id UUID,
+    ADD COLUMN IF NOT EXISTS vendor_instructions TEXT;
+
+/* Early replacement rows stored the vendor-facing instruction in the
+   generic manager_remarks field. Preserve it before later lifecycle remarks
+   (for example cancellation) use that legacy field for another purpose. */
+UPDATE vendors.orders
+   SET vendor_instructions = manager_remarks
+ WHERE order_type = 'replacement'
+   AND vendor_instructions IS NULL
+   AND NULLIF(BTRIM(manager_remarks), '') IS NOT NULL;
 DO $$
 BEGIN
     IF NOT EXISTS (
@@ -211,8 +261,26 @@ BEGIN
             ADD CONSTRAINT vendors_orders_branch_id_fkey
             FOREIGN KEY (branch_id) REFERENCES core.branches(id) ON DELETE RESTRICT;
     END IF;
+    IF NOT EXISTS (
+        SELECT 1
+          FROM pg_constraint
+         WHERE conname = 'vendors_orders_order_type_check'
+           AND conrelid = 'vendors.orders'::regclass
+    ) THEN
+        ALTER TABLE vendors.orders
+            ADD CONSTRAINT vendors_orders_order_type_check
+            CHECK (order_type IN ('catalog', 'replacement'));
+    END IF;
 END $$;
 CREATE INDEX IF NOT EXISTS idx_vo_branch_created ON vendors.orders (branch_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_vo_type_created
+    ON vendors.orders (order_type, created_at DESC);
+-- One What Is Sold action batch may create one replacement order per
+-- vendor + branch group. This boundary makes retries idempotent while
+-- still permitting the same batch to span more than one branch.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_vo_replacement_source_group
+    ON vendors.orders (source_batch_id, vendor_id, COALESCE(branch_id, 0))
+    WHERE order_type = 'replacement' AND source_batch_id IS NOT NULL;
 
 UPDATE vendors.orders o
    SET branch_id = e.branch_id
@@ -229,7 +297,8 @@ UPDATE vendors.orders o
 CREATE TABLE IF NOT EXISTS vendors.order_items (
     id                         SERIAL PRIMARY KEY,
     order_id                   INTEGER       NOT NULL REFERENCES vendors.orders(id)   ON DELETE CASCADE,
-    product_id                 INTEGER       NOT NULL REFERENCES vendors.products(id) ON DELETE RESTRICT,
+    product_id                 INTEGER       REFERENCES vendors.products(id) ON DELETE RESTRICT,
+    source_line_key            TEXT,
     snapshot_name              VARCHAR(180)  NOT NULL,
     snapshot_vendor_tag_id     VARCHAR(80)   NOT NULL,
     snapshot_master_category   VARCHAR(20)   NOT NULL,
@@ -246,7 +315,9 @@ CREATE INDEX IF NOT EXISTS idx_voi_product ON vendors.order_items (product_id);
 /* Manager-specified order quantity per line item. Defaults to 1 so
    pre-quantity rows behave the same way they used to. */
 ALTER TABLE vendors.order_items
-    ADD COLUMN IF NOT EXISTS quantity INTEGER NOT NULL DEFAULT 1;
+    ALTER COLUMN product_id DROP NOT NULL,
+    ADD COLUMN IF NOT EXISTS quantity INTEGER NOT NULL DEFAULT 1,
+    ADD COLUMN IF NOT EXISTS source_line_key TEXT;
 DO $$
 BEGIN
     IF NOT EXISTS (
@@ -257,7 +328,23 @@ BEGIN
         ALTER TABLE vendors.order_items
             ADD CONSTRAINT voi_quantity_positive CHECK (quantity > 0);
     END IF;
+    IF NOT EXISTS (
+        SELECT 1
+          FROM pg_constraint
+         WHERE conname = 'voi_product_or_source_line_required'
+           AND conrelid = 'vendors.order_items'::regclass
+    ) THEN
+        ALTER TABLE vendors.order_items
+            ADD CONSTRAINT voi_product_or_source_line_required
+            CHECK (
+                product_id IS NOT NULL
+                OR NULLIF(BTRIM(source_line_key), '') IS NOT NULL
+            );
+    END IF;
 END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_voi_order_source_line
+    ON vendors.order_items (order_id, source_line_key)
+    WHERE source_line_key IS NOT NULL;
 
 -- ─── ORDER STATUS HISTORY  (full audit trail) ──────────────────────────
 -- Every status transition is recorded with actor + remarks so the order

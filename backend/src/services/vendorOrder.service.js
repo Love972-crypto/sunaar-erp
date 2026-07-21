@@ -23,8 +23,10 @@ import { broadcastEvent } from '../realtime/eventBus.js';
 const safeBroadcast = (channels, event) => {
     try {
         broadcastEvent(channels, event);
+        return true;
     } catch (err) {
         console.warn('[vendorOrder] broadcast failed:', err?.message || err);
+        return false;
     }
 };
 
@@ -64,6 +66,7 @@ const branchIdsForActor = (actor) => (
 );
 
 const isAdminActor = (actor) => ADMIN_ROLES.has(actor?.role);
+const isInventoryActor = (actor) => actor?.role === 'inventory';
 
 const resolveOrderBranchId = ({ requestedBranchId, actor }) => {
     const requested = Number(requestedBranchId);
@@ -87,6 +90,14 @@ const appendBranchScope = ({ actor, alias = 'o', params }) => {
     if (isAdminActor(actor)) return '';
 
     const allowed = branchIdsForActor(actor);
+    /* Inventory owns the central What Is Sold queue, so replacement orders
+       remain globally trackable. Legacy/catalog orders retain the actor's
+       normal branch scope. */
+    if (isInventoryActor(actor)) {
+        if (!allowed.length) return `AND ${alias}.order_type = 'replacement'`;
+        params.push(allowed);
+        return `AND (${alias}.order_type = 'replacement' OR ${alias}.branch_id = ANY($${params.length}::int[]))`;
+    }
     if (!allowed.length) return 'AND 1=0';
 
     params.push(allowed);
@@ -95,20 +106,34 @@ const appendBranchScope = ({ actor, alias = 'o', params }) => {
 
 const assertOrderBranchAccess = (order, actor) => {
     if (isAdminActor(actor)) return;
+    if (isInventoryActor(actor) && order?.order_type === 'replacement') return;
     const allowed = branchIdsForActor(actor);
     if (!allowed.includes(Number(order?.branch_id))) {
         throw fail(404, 'Order not found.');
     }
 };
 
-/** Generate a human-friendly order number: VO-YYYYMM-#### */
-const nextOrderNo = async () => {
+/**
+ * Generate a human-friendly order number: VO-YYYYMM-####.
+ *
+ * Allocation must run on the caller's transaction client. The advisory
+ * transaction lock serialises only this month's order-number allocation;
+ * using MAX instead of COUNT also avoids reusing an existing suffix when
+ * historical rows contain a gap.
+ */
+const nextOrderNo = async (client) => {
     const ym = new Date().toISOString().slice(0, 7).replace('-', '');
-    const seq = await pool.query(
-        `SELECT COUNT(*)::int AS c FROM vendors.orders WHERE order_no LIKE $1`,
+    await client.query(
+        `SELECT pg_advisory_xact_lock(hashtext('vendors.orders'), hashtext($1))`,
+        [ym],
+    );
+    const seq = await client.query(
+        `SELECT COALESCE(MAX((SUBSTRING(order_no FROM '([0-9]+)$'))::int), 0)::int AS c
+           FROM vendors.orders
+          WHERE order_no LIKE $1`,
         [`VO-${ym}-%`],
     );
-    return `VO-${ym}-${String(seq.rows[0].c + 1).padStart(4, '0')}`;
+    return `VO-${ym}-${String(Number(seq.rows[0]?.c || 0) + 1).padStart(4, '0')}`;
 };
 
 const insertHistory = async (client, { orderId, fromStatus, toStatus, actor, remarks }) => {
@@ -185,7 +210,7 @@ export const createCartForVendor = async ({ vendorId, productIds, items, branchI
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
-        const orderNo = await nextOrderNo();
+        const orderNo = await nextOrderNo(client);
         const orderInsert = await client.query(
             `INSERT INTO vendors.orders
                  (order_no, vendor_id, branch_id, status, manager_remarks,
@@ -234,6 +259,312 @@ export const createCartForVendor = async ({ vendorId, productIds, items, branchI
     } finally {
         client.release();
     }
+};
+
+const REPLACEMENT_CATEGORIES = new Set(['gold-plain', 'diamond-jewellery', 'pjws', 'others']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const requiredReplacementText = (value, field, maxLength) => {
+    const text = String(value ?? '').trim();
+    if (!text) throw fail(422, `${field} is required for every replacement line.`);
+    if (text.length > maxLength) throw fail(422, `${field} must be ${maxLength} characters or fewer.`);
+    return text;
+};
+
+const replacementWeight = (value, field) => {
+    if (value === null || value === undefined || value === '') {
+        throw fail(422, `${field} is required for every replacement line.`);
+    }
+    const number = Number(value);
+    if (!Number.isFinite(number) || number <= 0) {
+        throw fail(422, `${field} must be a positive number.`);
+    }
+    return number;
+};
+
+const optionalReplacementWeight = (value, field) => {
+    if (value === null || value === undefined || value === '') return null;
+    const number = Number(value);
+    if (!Number.isFinite(number) || number < 0) {
+        throw fail(422, `${field} must be a non-negative number when supplied.`);
+    }
+    return number;
+};
+
+const normalizeReplacementLines = (input) => {
+    if (!Array.isArray(input) || input.length === 0) {
+        throw fail(422, 'At least one replacement line is required.');
+    }
+    if (input.length > 500) throw fail(422, 'A maximum of 500 replacement lines is allowed.');
+
+    const seenKeys = new Set();
+    return input.map((raw) => {
+        const sourceLineKey = requiredReplacementText(raw?.sourceLineKey, 'sourceLineKey', 500);
+        if (seenKeys.has(sourceLineKey)) {
+            throw fail(409, `Duplicate replacement sourceLineKey: "${sourceLineKey}".`);
+        }
+        seenKeys.add(sourceLineKey);
+
+        const productName = requiredReplacementText(raw?.productName, 'productName', 180);
+        const vendorProductCode = requiredReplacementText(raw?.vendorProductCode, 'vendorProductCode', 80);
+        const category = requiredReplacementText(raw?.category, 'category', 20).toLowerCase();
+        if (!REPLACEMENT_CATEGORIES.has(category)) {
+            throw fail(422, `Unsupported replacement category: "${category}".`);
+        }
+
+        const grossWeight = replacementWeight(raw?.grossWeight, 'grossWeight');
+        const netWeight = replacementWeight(raw?.netWeight, 'netWeight');
+        if (netWeight > grossWeight) {
+            throw fail(422, `netWeight cannot exceed grossWeight for "${productName}".`);
+        }
+        const diamondCarat = optionalReplacementWeight(raw?.diamondCarat, 'diamondCarat');
+        if (category === 'diamond-jewellery' && !(diamondCarat > 0)) {
+            throw fail(422, `diamondCarat must be positive for Diamond Jewellery line "${productName}".`);
+        }
+        const quantity = Number(raw?.quantity ?? 1);
+        if (!Number.isInteger(quantity) || quantity <= 0) {
+            throw fail(422, `quantity must be a positive integer for "${productName}".`);
+        }
+
+        return {
+            sourceLineKey,
+            productName,
+            vendorProductCode,
+            category,
+            grossWeight,
+            netWeight,
+            diamondCarat,
+            quantity,
+        };
+    });
+};
+
+const replacementInstructions = (value) => {
+    const text = String(value ?? '').trim();
+    if (text.length > 4000) throw fail(422, 'vendorInstructions must be 4000 characters or fewer.');
+    return text || null;
+};
+
+const loadReplacementOrderTx = async (client, row, { notificationRequired }) => {
+    const items = await client.query(
+        `SELECT id, product_id, source_line_key, quantity,
+                snapshot_name, snapshot_vendor_tag_id, snapshot_master_category,
+                snapshot_gross_weight, snapshot_net_weight, snapshot_diamond_carat,
+                snapshot_primary_photo, added_at,
+                NULL::text AS primary_photo_url
+           FROM vendors.order_items
+          WHERE order_id = $1
+          ORDER BY id`,
+        [row.id],
+    );
+    return {
+        ...decorate(row, items.rows),
+        was_created: notificationRequired,
+        notification_required: notificationRequired,
+    };
+};
+
+const withoutSourceLineKeys = (order) => ({
+    ...order,
+    items: (order.items || []).map(({ source_line_key: _privateSourceKey, ...item }) => item),
+});
+
+/* Vendor-facing order responses must contain the order they need to fulfil,
+   never internal correlation or staff identity fields. */
+const withoutInternalOrderFields = (order) => {
+    const {
+        source_batch_id: _sourceBatchId,
+        created_by_type: _createdByType,
+        created_by_id: _createdById,
+        ...safeOrder
+    } = order;
+    return safeOrder;
+};
+
+const replacementPayloadSignature = (lines, instructions) => JSON.stringify({
+    instructions: String(instructions ?? '').trim() || null,
+    lines: [...lines]
+        .map((line) => ({
+            sourceLineKey: String(line.sourceLineKey ?? line.source_line_key ?? '').trim(),
+            productName: String(line.productName ?? line.snapshot_name ?? '').trim(),
+            vendorProductCode: String(line.vendorProductCode ?? line.snapshot_vendor_tag_id ?? '').trim(),
+            category: String(line.category ?? line.snapshot_master_category ?? '').trim().toLowerCase(),
+            grossWeight: Number(line.grossWeight ?? line.snapshot_gross_weight),
+            netWeight: Number(line.netWeight ?? line.snapshot_net_weight),
+            diamondCarat: (line.diamondCarat ?? line.snapshot_diamond_carat) == null
+                ? null
+                : Number(line.diamondCarat ?? line.snapshot_diamond_carat),
+            quantity: Number(line.quantity),
+        }))
+        .sort((left, right) => left.sourceLineKey.localeCompare(right.sourceLineKey)),
+});
+
+/**
+ * Insert and mark a What Is Sold replacement order as sent inside an
+ * existing transaction. The caller owns BEGIN / COMMIT / ROLLBACK and must
+ * call notifyReplacementOrderSent only after COMMIT succeeds.
+ *
+ * Replacement lines deliberately have product_id = NULL: they snapshot the
+ * sold piece's product/specification and vendor product code without
+ * pretending an approved portal-catalog product exists.
+ */
+export const createAndSendReplacementOrderTx = async (client, {
+    vendorId,
+    branchId,
+    lines,
+    actor,
+    vendorInstructions,
+    sourceBatchId,
+}) => {
+    if (!client?.query) throw fail(500, 'A transaction client is required.');
+
+    const resolvedVendorId = Number(vendorId);
+    if (!Number.isInteger(resolvedVendorId) || resolvedVendorId <= 0) {
+        throw fail(422, 'A valid portal vendorId is required.');
+    }
+    const resolvedBranchId = Number(branchId);
+    if (!Number.isInteger(resolvedBranchId) || resolvedBranchId <= 0) {
+        throw fail(422, 'A resolved branchId is required for a replacement order.');
+    }
+    const batchId = String(sourceBatchId ?? '').trim();
+    if (!UUID_RE.test(batchId)) throw fail(422, 'A valid sourceBatchId UUID is required.');
+
+    const normalizedLines = normalizeReplacementLines(lines);
+    const instructions = replacementInstructions(vendorInstructions);
+    const groupKey = `${batchId}:${resolvedVendorId}:${resolvedBranchId}`;
+
+    /* Serialise retries of the same source batch group so the second caller
+       observes the first row instead of losing its transaction to a unique
+       index race. The outer transaction owns the lock lifetime. */
+    await client.query(
+        `SELECT pg_advisory_xact_lock(hashtext('vendors.replacement'), hashtext($1))`,
+        [groupKey],
+    );
+
+    const existing = await client.query(
+        `SELECT o.*, v.vendor_name
+           FROM vendors.orders o
+           JOIN vendors.accounts v ON v.id = o.vendor_id
+          WHERE o.order_type = 'replacement'
+            AND o.source_batch_id = $1::uuid
+            AND o.vendor_id = $2
+            AND COALESCE(o.branch_id, 0) = $3
+          LIMIT 1
+          FOR UPDATE OF o`,
+        [batchId, resolvedVendorId, resolvedBranchId],
+    );
+    if (existing.rowCount) {
+        const replay = await loadReplacementOrderTx(client, existing.rows[0], { notificationRequired: false });
+        const expectedPayload = replacementPayloadSignature(normalizedLines, instructions);
+        const actualPayload = replacementPayloadSignature(
+            replay.items,
+            replay.vendor_instructions ?? replay.manager_remarks,
+        );
+        if (expectedPayload !== actualPayload) {
+            throw fail(409, 'sourceBatchId already belongs to a different replacement order payload.');
+        }
+        return withoutSourceLineKeys(replay);
+    }
+
+    const branch = await client.query(
+        `SELECT id
+           FROM core.branches
+          WHERE id = $1
+          FOR SHARE`,
+        [resolvedBranchId],
+    );
+    if (!branch.rowCount) throw fail(404, 'Resolved order branch not found.');
+
+    const vendor = await client.query(
+        `SELECT id, vendor_name, is_active
+           FROM vendors.accounts
+          WHERE id = $1
+          FOR SHARE`,
+        [resolvedVendorId],
+    );
+    if (!vendor.rowCount) throw fail(404, 'Portal vendor account not found.');
+    if (vendor.rows[0].is_active === false) throw fail(409, 'That portal vendor account is inactive.');
+
+    const orderNo = await nextOrderNo(client);
+    const actorType = ['admin', 'employee'].includes(actor?.account_type)
+        ? actor.account_type
+        : null;
+    const inserted = await client.query(
+        `INSERT INTO vendors.orders
+             (order_no, vendor_id, branch_id, order_type, source_batch_id,
+              status, vendor_instructions, manager_remarks,
+              created_by_type, created_by_id, sent_at)
+         VALUES ($1, $2, $3, 'replacement', $4::uuid,
+                 'sent_to_vendor', $5, $5, $6, $7, NOW())
+      RETURNING *`,
+        [
+            orderNo,
+            resolvedVendorId,
+            resolvedBranchId,
+            batchId,
+            instructions,
+            actorType,
+            actor?.sub || null,
+        ],
+    );
+    const order = { ...inserted.rows[0], vendor_name: vendor.rows[0].vendor_name };
+    const itemRows = [];
+    for (const line of normalizedLines) {
+        const item = await client.query(
+            `INSERT INTO vendors.order_items
+                 (order_id, product_id, source_line_key, quantity,
+                  snapshot_name, snapshot_vendor_tag_id, snapshot_master_category,
+                  snapshot_gross_weight, snapshot_net_weight, snapshot_diamond_carat,
+                  snapshot_primary_photo)
+             VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, NULL)
+          RETURNING id, product_id, source_line_key, quantity,
+                    snapshot_name, snapshot_vendor_tag_id, snapshot_master_category,
+                    snapshot_gross_weight, snapshot_net_weight, snapshot_diamond_carat,
+                    snapshot_primary_photo, added_at`,
+            [
+                order.id,
+                line.sourceLineKey,
+                line.quantity,
+                line.productName,
+                line.vendorProductCode,
+                line.category,
+                line.grossWeight,
+                line.netWeight,
+                line.diamondCarat,
+            ],
+        );
+        itemRows.push({ ...item.rows[0], primary_photo_url: null });
+    }
+
+    const totalPcs = normalizedLines.reduce((sum, line) => sum + line.quantity, 0);
+    await insertHistory(client, {
+        orderId: order.id,
+        fromStatus: null,
+        toStatus: 'sent_to_vendor',
+        actor,
+        remarks: instructions
+            ? `Replacement order created and sent — ${normalizedLines.length} line(s), ${totalPcs} pcs. Instructions: ${instructions}`
+            : `Replacement order created and sent — ${normalizedLines.length} line(s), ${totalPcs} pcs.`,
+    });
+
+    return withoutSourceLineKeys({
+        ...decorate(order, itemRows),
+        was_created: true,
+        notification_required: true,
+    });
+};
+
+/**
+ * Post-commit notification for createAndSendReplacementOrderTx.
+ * Calling this before the owning transaction commits is a contract error.
+ * Idempotent replays carry notification_required=false and are not rebroadcast.
+ */
+export const notifyReplacementOrderSent = (order) => {
+    if (!order?.notification_required) return false;
+    return safeBroadcast(
+        [`vendor:${order.vendor_id}`, 'staff:orders'],
+        { type: 'order.sent_to_vendor', payload: buildOrderEventPayload(order) },
+    );
 };
 
 export const sendOrderToVendor = async (id, { actor, remarks }) => {
@@ -468,6 +799,15 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
        in the response for backward compat / debugging, but the URL the
        UI consumes always points at /api/photos/:id when a photo exists. */
     for (const it of items.rows) {
+        /* Replacement orders intentionally carry no catalog product_id.
+           Their snapshot is self-contained, so there is no current product
+           photo to resolve and no reason to issue a NULL lookup. */
+        if (!it.product_id) {
+            it.primary_photo_url = it.snapshot_primary_photo
+                ? uploadUrlFor(it.snapshot_primary_photo)
+                : null;
+            continue;
+        }
         const cur = await pool.query(
             `SELECT id FROM vendors.product_photos
               WHERE product_id = $1 ORDER BY sort_order, id LIMIT 1`,
@@ -486,12 +826,13 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
         }
     }
 
-    return decorate(o.rows[0], items.rows);
+    const order = decorate(o.rows[0], items.rows);
+    return vendorId ? withoutInternalOrderFields(order) : order;
 };
 
 export const listOrders = async ({
     vendorId = null, q = '', status = '', date_from = '', date_to = '',
-    actor = null,
+    actor = null, vendorSafe = false,
     limit = 20, offset = 0,
 }) => {
     const params = [];
@@ -524,6 +865,7 @@ export const listOrders = async ({
 
     const dataSql = `
         SELECT o.id, o.order_no, o.vendor_id, v.vendor_name, v.contact_person,
+               o.order_type, o.source_batch_id,
                o.branch_id, b.code AS branch_code, b.name AS branch_name,
                o.status, o.manager_remarks, o.vendor_remarks,
                o.created_at, o.sent_at, o.confirmed_at, o.rejected_at, o.cancelled_at, o.completed_at,
@@ -563,16 +905,19 @@ export const listOrders = async ({
     ]);
 
     return {
-        rows: r.rows.map((row) => ({
-            ...row,
-            status_display: STATUS_DISPLAY[row.status] || row.status,
-            /* Cover thumb: prefer the DB-backed /api/photos/:id URL (works
-               post-migration). Only fall back to the legacy file_path URL
-               when no current photo row exists for the order's items. */
-            cover_photo_url: row.cover_photo_id
-                ? `/api/photos/${row.cover_photo_id}`
-                : (row.cover_photo_path ? uploadUrlFor(row.cover_photo_path) : null),
-        })),
+        rows: r.rows.map((row) => {
+            const order = {
+                ...row,
+                status_display: STATUS_DISPLAY[row.status] || row.status,
+                /* Cover thumb: prefer the DB-backed /api/photos/:id URL (works
+                   post-migration). Only fall back to the legacy file_path URL
+                   when no current photo row exists for the order's items. */
+                cover_photo_url: row.cover_photo_id
+                    ? `/api/photos/${row.cover_photo_id}`
+                    : (row.cover_photo_path ? uploadUrlFor(row.cover_photo_path) : null),
+            };
+            return vendorSafe ? withoutInternalOrderFields(order) : order;
+        }),
         total: c.rows[0].total,
     };
 };
