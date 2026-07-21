@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?worker&url';
 import { AppButton } from '../../components/shared/AppButton.jsx';
 import { IconArrowL, IconArrowR, IconFile } from '../../components/ui/Icons.jsx';
 import { calculateFitPageScale } from './trainingPdfLayout.js';

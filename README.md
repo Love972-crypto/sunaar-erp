@@ -265,4 +265,9 @@ Most Imp: cd /opt/sunaar-erp && git pull && cd web && npm run build && cd .. && 
 cd /opt/sunaar-erp && git pull && cd web && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
 
 
+
+
+
+cd /opt/sunaar-erp && git pull && cd web && npm ci --include=dev && npm run build && cd ../backend && npm ci --omit=dev && npm run migrate && cd .. && pm2 restart sunaar-erp-api --update-env
+
 `
