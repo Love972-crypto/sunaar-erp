@@ -662,6 +662,10 @@ textarea {
     padding: var(--page-pad-x);
 }
 
+.modal-scrim.modal-scrim--confirm {
+    z-index: var(--z-modal);
+}
+
 .modal-card {
     width: min(var(--modal-w), calc(100vw - (var(--page-pad-x) * 2)));
     max-height: min(86dvh, 48rem);

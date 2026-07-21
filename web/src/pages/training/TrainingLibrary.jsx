@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { trainingApi } from '../../api/training.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { canManageTraining } from '../../utils/permissions.js';
@@ -11,7 +11,16 @@ import { AppPagination } from '../../components/shared/AppPagination.jsx';
 import { PageContainer } from '../../components/shared/PageContainer.jsx';
 import { ResponsiveGrid } from '../../components/shared/ResponsiveGrid.jsx';
 import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
-import { IconBookOpen, IconClock, IconEdit, IconFile, IconPlay, IconReports } from '../../components/ui/Icons.jsx';
+import {
+    IconArrowR,
+    IconBookOpen,
+    IconClock,
+    IconEdit,
+    IconFile,
+    IconPlay,
+    IconReports,
+    IconSearch,
+} from '../../components/ui/Icons.jsx';
 import { formatDuration, friendlyError, normalizeResource, typeLabel } from './trainingPageUtils.js';
 import '../../styles/training-pages.css';
 
@@ -29,44 +38,57 @@ const iconForType = (type) => {
 };
 
 const GridSkeleton = () => (
-    <div className="training-card-skeleton-grid" aria-hidden="true">
-        {Array.from({ length: 6 }, (_, index) => (
+    <ResponsiveGrid
+        mobile={1}
+        tablet={2}
+        desktop={4}
+        className="training-card-skeleton-grid training-resource-grid"
+        aria-hidden="true"
+    >
+        {Array.from({ length: 12 }, (_, index) => (
             <article className="training-card-skeleton" key={index}>
                 <span className="training-skeleton-line training-skeleton-line--short" />
                 <span className="training-skeleton-line training-skeleton-line--title" />
                 <span className="training-skeleton-line" />
-                <span className="training-skeleton-line" />
             </article>
         ))}
-    </div>
+    </ResponsiveGrid>
 );
 
-const ResourceCard = ({ resource, onOpen }) => (
+const ResourceCard = ({ resource }) => (
     <article className="training-resource-card glass">
-        <div className="training-resource-card__top">
-            <span className={`training-type-mark training-type-mark--${resource.type}`} aria-hidden>
-                {iconForType(resource.type)}
-            </span>
-            <span className="training-badge">{typeLabel(resource.type)}</span>
-        </div>
-        <div className="training-resource-card__body">
-            <p className="training-resource-card__topic">{resource.topic || 'General'}</p>
-            <h2 title={resource.title}>{resource.title}</h2>
-            <p className="training-resource-card__description">
-                {resource.description || 'Open this resource to view the training material.'}
-            </p>
-        </div>
-        <div className="training-resource-card__foot">
-            <span className="training-resource-card__meta">
-                <IconClock size={14} />
-                {resource.type === 'video' && resource.durationSeconds
-                    ? formatDuration(resource.durationSeconds)
-                    : 'Active view time tracked'}
-            </span>
-            <AppButton variant="secondary" size="sm" onClick={() => onOpen(resource.id)}>
-                Open resource
-            </AppButton>
-        </div>
+        <Link
+            className="training-resource-card__link"
+            to={`/training/${resource.id}`}
+            aria-label={`Open ${resource.title}`}
+        >
+            <div className="training-resource-card__top">
+                <span className="training-resource-card__type">
+                    <span className={`training-type-mark training-type-mark--${resource.type}`} aria-hidden>
+                        {iconForType(resource.type)}
+                    </span>
+                    <span>{typeLabel(resource.type)}</span>
+                </span>
+                <span className="training-resource-card__open" aria-hidden>
+                    Open <IconArrowR size={14} />
+                </span>
+            </div>
+            <div className="training-resource-card__body">
+                <p className="training-resource-card__topic" title={resource.topic || 'General'}>
+                    {resource.topic || 'General'}
+                </p>
+                <h2 title={resource.title}>{resource.title}</h2>
+                {resource.description && (
+                    <p className="training-resource-card__description">{resource.description}</p>
+                )}
+            </div>
+            {resource.type === 'video' && resource.durationSeconds > 0 && (
+                <span className="training-resource-card__meta">
+                    <IconClock size={14} aria-hidden />
+                    {formatDuration(resource.durationSeconds)}
+                </span>
+            )}
+        </Link>
     </article>
 );
 
@@ -122,6 +144,24 @@ export default function TrainingLibrary() {
         [filters],
     );
 
+    const activeFilters = useMemo(() => [
+        filters.q.trim() ? {
+            key: 'search',
+            label: `Search: ${filters.q.trim()}`,
+            onRemove: () => setFilters((current) => ({ ...current, q: '' })),
+        } : null,
+        filters.type ? {
+            key: 'type',
+            label: `Type: ${typeLabel(filters.type)}`,
+            onRemove: () => setFilters((current) => ({ ...current, type: '' })),
+        } : null,
+        filters.topic.trim() ? {
+            key: 'topic',
+            label: `Topic: ${filters.topic.trim()}`,
+            onRemove: () => setFilters((current) => ({ ...current, topic: '' })),
+        } : null,
+    ].filter(Boolean), [filters]);
+
     const clearFilters = () => {
         setFilters({ q: '', type: '', topic: '' });
         setDebouncedSearch('');
@@ -143,25 +183,30 @@ export default function TrainingLibrary() {
         <PageContainer
             className="training-page training-library-page"
             title="Training & Resources"
-            subtitle="Open approved videos, PDFs, Google Docs and Google Slides. Viewing activity is recorded for training reports."
+            subtitle="Browse approved training videos and documents. Viewing activity is recorded."
             actions={pageActions}
         >
             <AppFilterBar
-                mobileTitle={activeFilterCount ? `Filters (${activeFilterCount})` : 'Filters'}
+                className="training-library-toolbar"
+                mobileTitle="Search & filters"
+                activeCount={activeFilterCount}
+                activeFilters={activeFilters}
                 onReset={clearFilters}
                 onApply={() => setPage(1)}
-                actions={activeFilterCount ? (
-                    <AppButton variant="text" size="sm" onClick={clearFilters}>Clear filters</AppButton>
-                ) : null}
+                keyboardShortcut="/"
+                shortcutFocusSelector=".training-library-search .app-input"
             >
                 <AppInput
-                    label="SEARCH"
+                    className="training-library-search"
+                    label="Search"
                     value={filters.q}
                     onChange={(q) => setFilters((current) => ({ ...current, q }))}
-                    placeholder="Search title or topic"
+                    placeholder="Search resources"
+                    prefix={<IconSearch size={15} />}
+                    type="search"
                 />
                 <AppDropdown
-                    label="TYPE"
+                    label="Type"
                     value={filters.type}
                     onChange={(type) => setFilters((current) => ({ ...current, type }))}
                     options={TYPE_OPTIONS}
@@ -169,61 +214,73 @@ export default function TrainingLibrary() {
                     allowClear={false}
                 />
                 <AppInput
-                    label="TOPIC"
+                    label="Topic"
                     value={filters.topic}
                     onChange={(topic) => setFilters((current) => ({ ...current, topic }))}
                     placeholder="Filter by topic"
                 />
             </AppFilterBar>
 
-            <AsyncContentRegion busy={loading} ready={!loading} skeleton={<GridSkeleton />}>
-                {error ? (
-                    <section className="training-state glass" role="alert">
-                        <IconFile size={24} aria-hidden />
-                        <h2>Could Not Load Resources</h2>
-                        <p>{error}</p>
-                        <AppButton variant="secondary" onClick={() => setReloadKey((value) => value + 1)}>
-                            Try again
-                        </AppButton>
-                    </section>
-                ) : result.data.length === 0 ? (
-                    <section className="training-state glass">
-                        <IconBookOpen size={24} aria-hidden />
-                        <h2>{activeFilterCount ? 'No Matching Resources' : 'No Resources Published Yet'}</h2>
+            <section className="training-library-catalogue" aria-labelledby="training-library-title">
+                <header className="training-catalogue__head">
+                    <div>
+                        <h2 id="training-library-title">Available Resources</h2>
                         <p>
-                            {activeFilterCount
-                                ? 'Try a shorter search or clear the current filters.'
-                                : 'Published training videos and documents will appear here.'}
+                            {error
+                                ? 'Resource count unavailable'
+                                : loading && result.data.length === 0
+                                ? 'Loading resources…'
+                                : `${result.pagination.total.toLocaleString('en-IN')} ${result.pagination.total === 1 ? 'resource' : 'resources'}`}
                         </p>
-                        {activeFilterCount ? (
-                            <AppButton variant="secondary" onClick={clearFilters}>Clear filters</AppButton>
-                        ) : isAdmin ? (
-                            <AppButton onClick={() => navigate('/training/manage')}>Manage resources</AppButton>
-                        ) : null}
-                    </section>
-                ) : (
-                    <ResponsiveGrid mobile={1} tablet={2} desktop={3} className="training-resource-grid">
-                        {result.data.map((resource) => (
-                            <ResourceCard
-                                key={resource.id}
-                                resource={resource}
-                                onOpen={(resourceId) => navigate(`/training/${resourceId}`)}
-                            />
-                        ))}
-                    </ResponsiveGrid>
-                )}
-            </AsyncContentRegion>
+                    </div>
+                </header>
 
-            {!error && result.pagination.total > 0 && (
-                <AppPagination
-                    currentPage={result.pagination.page || page}
-                    totalPages={result.pagination.pages}
-                    totalItems={result.pagination.total}
-                    pageSize={result.pagination.perPage}
-                    onPageChange={setPage}
-                    showRowsPerPage={false}
-                />
-            )}
+                <AsyncContentRegion busy={loading} ready={!loading} skeleton={<GridSkeleton />}>
+                    {error ? (
+                        <section className="training-state glass" role="alert">
+                            <IconFile size={24} aria-hidden />
+                            <h2>Could Not Load Resources</h2>
+                            <p>{error}</p>
+                            <AppButton variant="secondary" onClick={() => setReloadKey((value) => value + 1)}>
+                                Try again
+                            </AppButton>
+                        </section>
+                    ) : result.data.length === 0 ? (
+                        <section className="training-state glass">
+                            <IconBookOpen size={24} aria-hidden />
+                            <h2>{activeFilterCount ? 'No Matching Resources' : 'No Resources Published Yet'}</h2>
+                            <p>
+                                {activeFilterCount
+                                    ? 'Try a shorter search or clear the current filters.'
+                                    : 'Published training videos and documents will appear here.'}
+                            </p>
+                            {activeFilterCount ? (
+                                <AppButton variant="secondary" onClick={clearFilters}>Clear filters</AppButton>
+                            ) : isAdmin ? (
+                                <AppButton onClick={() => navigate('/training/manage')}>Manage resources</AppButton>
+                            ) : null}
+                        </section>
+                    ) : (
+                        <ResponsiveGrid mobile={1} tablet={2} desktop={4} className="training-resource-grid">
+                            {result.data.map((resource) => (
+                                <ResourceCard key={resource.id} resource={resource} />
+                            ))}
+                        </ResponsiveGrid>
+                    )}
+                </AsyncContentRegion>
+
+                {!error && result.pagination.total > 0 && result.pagination.pages > 1 && (
+                    <AppPagination
+                        className="training-library-pagination"
+                        currentPage={result.pagination.page || page}
+                        totalPages={result.pagination.pages}
+                        totalItems={result.pagination.total}
+                        pageSize={result.pagination.perPage}
+                        onPageChange={setPage}
+                        showRowsPerPage={false}
+                    />
+                )}
+            </section>
         </PageContainer>
     );
 }

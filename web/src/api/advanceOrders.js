@@ -1,92 +1,137 @@
-/* Advance Orders API — open advance-order snapshot (orders schema).
-   Mirrors the sales.js module shape. */
+/* Advance Orders API — source snapshot, vendor brief, and fulfilment tracking. */
 import { api } from './client.js';
 
 const buildQS = (params = {}) => {
-    const q = Object.entries(params)
-        .filter(([, v]) => v !== undefined && v !== null && v !== '')
-        .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    const query = Object.entries(params)
+        .filter(([, value]) => value !== undefined && value !== null && value !== '')
+        .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
         .join('&');
-    return q ? `?${q}` : '';
+    return query ? `?${query}` : '';
+};
+
+const blobUrl = async (path) => {
+    const response = await api.get(path, { responseType: 'blob' });
+    return URL.createObjectURL(response.data);
+};
+
+const appendIfPresent = (formData, key, value) => {
+    if (value !== undefined && value !== null && value !== '') formData.append(key, value);
+};
+
+const appendOrderKey = (formData, key = {}) => {
+    formData.append('fy_year', key.fy_year ?? '');
+    formData.append('branch_code', key.branch_code ?? '');
+    formData.append('order_id', key.order_id ?? '');
 };
 
 export const advanceOrdersApi = {
-    /** Paginated + filtered list. { total, page, perPage, pages, rows } */
-    list: ({ status, branch, month, q, page, perPage, sortBy } = {}) =>
-        api.get(`/advance-orders${buildQS({ status, branch, month, q, page, perPage, sortBy })}`, { timeout: 60_000 })
-            .then((r) => r.data),
+    /** Paginated command-center list. Legacy `status` remains supported. */
+    list: ({
+        queue, attention, sourceStatus, status, branch, month, q,
+        page, perPage, sortBy,
+    } = {}) => api.get(`/advance-orders${buildQS({
+        queue,
+        attention,
+        sourceStatus: sourceStatus || status,
+        status: status || sourceStatus,
+        branch,
+        month,
+        q,
+        page,
+        perPage,
+        sortBy,
+    })}`, { timeout: 60_000 }).then((response) => response.data),
 
-    /** Scoped KPI summary + per-branch open breakdown. */
-    summary: ({ branch, month, q } = {}) =>
-        api.get(`/advance-orders/summary${buildQS({ branch, month, q })}`).then((r) => r.data),
+    /** RBAC/filter-scoped queue and attention counts plus branch options. */
+    summary: ({ branch, month, q, sourceStatus, status, attention } = {}) =>
+        api.get(`/advance-orders/summary${buildQS({
+            branch,
+            month,
+            q,
+            sourceStatus: sourceStatus || status,
+            status: status || sourceStatus,
+            attention,
+        })}`).then((response) => response.data),
 
-    /** Orders bucketed by booking month (last 12). [{ month, orders, balance }] */
+    /** Orders bucketed by booking month. Retained for backward compatibility. */
     byMonth: ({ branch } = {}) =>
-        api.get(`/advance-orders/by-month${buildQS({ branch })}`).then((r) => r.data),
+        api.get(`/advance-orders/by-month${buildQS({ branch })}`).then((response) => response.data),
 
-    /** Full XLSX report (Orders + Activity) respecting current filters → Blob. */
-    exportReport: ({ status, branch, month, q } = {}) =>
-        api.get(`/advance-orders/export${buildQS({ status, branch, month, q })}`,
-            { responseType: 'blob', timeout: 120_000 }).then((r) => r.data),
+    /** Full XLSX report respecting command-center filters. */
+    exportReport: ({ queue, attention, sourceStatus, status, branch, month, q } = {}) =>
+        api.get(`/advance-orders/export${buildQS({
+            queue,
+            attention,
+            sourceStatus: sourceStatus || status,
+            status: status || sourceStatus,
+            branch,
+            month,
+            q,
+        })}`, { responseType: 'blob', timeout: 120_000 }).then((response) => response.data),
 
-    /** Admin-only: directly mark a legacy order delivered/done. */
     markDone: ({ key, note }) =>
-        api.post('/advance-orders/fulfilment/mark-done', { ...key, note }).then((r) => r.data),
+        api.post('/advance-orders/fulfilment/mark-done', { ...key, note }).then((response) => response.data),
+    status: () => api.get('/advance-orders/status').then((response) => response.data),
+    syncNow: () => api.post('/advance-orders/sync').then((response) => response.data),
 
-    /** Admin-only: pipeline health (sync log + branch snapshot). */
-    status: () => api.get('/advance-orders/status').then((r) => r.data),
+    /** Authenticated photos are returned as revocable object URLs. */
+    orderPhotoUrl: (id) => blobUrl(`/advance-orders/order-photo/${id}`),
+    fulfilmentPhotoUrl: (id) => blobUrl(`/advance-orders/fulfilment/photo/${id}`),
 
-    /** Admin-only: pull latest snapshot from MSSQL on demand. */
-    syncNow: () => api.post('/advance-orders/sync').then((r) => r.data),
-
-    /** Reference photo (from the richer SP) as an object URL (Bearer via axios). */
-    orderPhotoUrl: async (id) => {
-        const r = await api.get(`/advance-orders/order-photo/${id}`, { responseType: 'blob' });
-        return URL.createObjectURL(r.data);
-    },
-
-    /* ── Fulfilment (order tracking) ── key = { fy_year, branch_code, order_id } ── */
+    /* Fulfilment key = { fy_year, branch_code, order_id }. */
     fulfilment: (key) =>
-        api.get(`/advance-orders/fulfilment${buildQS(key)}`).then((r) => r.data),
+        api.get(`/advance-orders/fulfilment${buildQS(key)}`).then((response) => response.data),
     fulfilmentVendors: () =>
-        api.get('/advance-orders/fulfilment/vendors').then((r) => r.data),
-    /** Fetch a photo as an object URL (Bearer header via axios). */
-    fulfilmentPhotoUrl: async (id) => {
-        const r = await api.get(`/advance-orders/fulfilment/photo/${id}`, { responseType: 'blob' });
-        return URL.createObjectURL(r.data);
-    },
-    sendToVendor: ({ key, vendorId, remark, files = [] }) => {
-        const fd = new FormData();
-        fd.append('fy_year', key.fy_year ?? '');
-        fd.append('branch_code', key.branch_code);
-        fd.append('order_id', key.order_id);
-        fd.append('vendorId', vendorId);
-        if (remark) fd.append('remark', remark);
-        files.forEach((f) => fd.append('photos', f));
-        return api.post('/advance-orders/fulfilment/send', fd, { timeout: 60_000 }).then((r) => r.data);
-    },
-    reassignVendor: ({ key, newVendorId, reason }) =>
-        api.post('/advance-orders/fulfilment/reassign', { ...key, newVendorId, reason }).then((r) => r.data),
-    hoReceive: ({ key, tagIds, remark }) =>
-        api.post('/advance-orders/fulfilment/ho-receive', { ...key, tagIds, remark }).then((r) => r.data),
-    toShowroom: ({ key, remark }) =>
-        api.post('/advance-orders/fulfilment/to-showroom', { ...key, remark }).then((r) => r.data),
-    branchReceive: ({ key }) =>
-        api.post('/advance-orders/fulfilment/branch-receive', { ...key }).then((r) => r.data),
-    deliver: ({ key }) =>
-        api.post('/advance-orders/fulfilment/deliver', { ...key }).then((r) => r.data),
-    cancelFulfilment: ({ key, reason }) =>
-        api.post('/advance-orders/fulfilment/cancel', { ...key, reason }).then((r) => r.data),
+        api.get('/advance-orders/fulfilment/vendors').then((response) => response.data),
 
-    /* ── vendor-facing ── */
-    vendorList: (status = 'active') =>
-        api.get(`/advance-orders/fulfilment/vendor/list${buildQS({ status })}`).then((r) => r.data),
+    /** Shared searchable, creatable Diamond brief options. */
+    specOptions: () =>
+        api.get('/advance-orders/spec-options').then((response) => response.data),
+    createSpecOption: ({ optionType, value }) =>
+        api.post('/advance-orders/spec-options', { optionType, value }).then((response) => response.data),
+
+    /** Send/re-send a complete immutable vendor brief snapshot. */
+    sendToVendor: ({ key, ...payload }) => {
+        const formData = new FormData();
+        appendOrderKey(formData, key);
+        [
+            'vendorId', 'productName', 'category',
+            'grossWeightMin', 'grossWeightMax', 'netWeightMin', 'netWeightMax',
+            'goldCarat', 'diamondColor', 'clarity', 'goldColor',
+            'diamondCaratMin', 'diamondCaratMax', 'remark',
+        ].forEach((field) => appendIfPresent(formData, field, payload[field]));
+        (payload.files || []).forEach((file) => formData.append('photos', file));
+        return api.post('/advance-orders/fulfilment/send', formData, { timeout: 60_000 })
+            .then((response) => response.data);
+    },
+
+    resendEmail: ({ key }) =>
+        api.post('/advance-orders/fulfilment/resend-email', { ...key }).then((response) => response.data),
+    reassignVendor: ({ key, newVendorId, reason }) =>
+        api.post('/advance-orders/fulfilment/reassign', { ...key, newVendorId, reason }).then((response) => response.data),
+    hoReceive: ({ key, tagIds, remark }) =>
+        api.post('/advance-orders/fulfilment/ho-receive', { ...key, tagIds, remark }).then((response) => response.data),
+    toShowroom: ({ key, remark }) =>
+        api.post('/advance-orders/fulfilment/to-showroom', { ...key, remark }).then((response) => response.data),
+    branchReceive: ({ key }) =>
+        api.post('/advance-orders/fulfilment/branch-receive', { ...key }).then((response) => response.data),
+    deliver: ({ key }) =>
+        api.post('/advance-orders/fulfilment/deliver', { ...key }).then((response) => response.data),
+    cancelFulfilment: ({ key, reason }) =>
+        api.post('/advance-orders/fulfilment/cancel', { ...key, reason }).then((response) => response.data),
+
+    /* Vendor-facing API. String argument remains the public legacy contract. */
+    vendorList: (status = 'active') => {
+        const resolved = typeof status === 'object' ? status.status : status;
+        return api.get(`/advance-orders/fulfilment/vendor/list${buildQS({ status: resolved })}`)
+            .then((response) => response.data);
+    },
     vendorCounts: () =>
-        api.get('/advance-orders/fulfilment/vendor/counts').then((r) => r.data),
+        api.get('/advance-orders/fulfilment/vendor/counts').then((response) => response.data),
     vendorConfirm: ({ key }) =>
-        api.post('/advance-orders/fulfilment/vendor/confirm', { ...key }).then((r) => r.data),
+        api.post('/advance-orders/fulfilment/vendor/confirm', { ...key }).then((response) => response.data),
     vendorReject: ({ key, reason }) =>
-        api.post('/advance-orders/fulfilment/vendor/reject', { ...key, reason }).then((r) => r.data),
+        api.post('/advance-orders/fulfilment/vendor/reject', { ...key, reason }).then((response) => response.data),
     vendorDispatch: ({ key, remark }) =>
-        api.post('/advance-orders/fulfilment/vendor/dispatch', { ...key, remark }).then((r) => r.data),
+        api.post('/advance-orders/fulfilment/vendor/dispatch', { ...key, remark }).then((response) => response.data),
 };

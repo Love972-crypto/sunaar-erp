@@ -1,122 +1,239 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+    useCallback,
+    useEffect,
+    useId,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from 'react';
 import { IconChevD, IconSearch, IconX, IconCheck } from './Icons.jsx';
 
+const normalizeText = (value) => String(value ?? '').trim().toLocaleLowerCase();
+
+const normalizeCreatedOption = (result, fallbackLabel) => {
+    const candidate = result?.option ?? result;
+    if (candidate && typeof candidate === 'object') {
+        const value = candidate.value ?? candidate.id;
+        if (value !== undefined && value !== null && String(value).trim()) {
+            return {
+                ...candidate,
+                value,
+                label: String(candidate.label ?? candidate.value ?? fallbackLabel).trim(),
+            };
+        }
+    }
+
+    if (candidate !== undefined && candidate !== null && String(candidate).trim()) {
+        return { value: candidate, label: String(candidate).trim() };
+    }
+
+    return null;
+};
+
 /**
- * Searchable dropdown - single OR multi select.
+ * Searchable dropdown - single or multi select.
  *
- * Multi-select trigger shows "N selected" only (no pills) so the
- * trigger height never changes when items are added/removed.  The panel
- * stays open across clicks in multi mode - only closes on outside click
- * or Escape.
+ * `onCreateOption` turns a non-matching search into an async create action.
+ * It may return an option, `{ option }`, or a primitive value. The new option
+ * is cached locally and selected immediately while the parent refreshes its
+ * canonical option list.
  */
 export const SearchableSelect = ({
+    id,
     multi = false,
-    value, onChange,
+    value,
+    onChange,
     options = [],
     placeholder = 'Select...',
     disabled = false,
     allowClear = true,
+    clearable,
     searchable = true,
     error,
+    errorId,
+    required = false,
+    ariaLabel,
+    ariaLabelledBy,
+    ariaDescribedBy,
+    searchPlaceholder = 'Type to search...',
+    searchAriaLabel,
+    emptyLabel = 'No matches.',
+    loading = false,
+    loadingLabel = 'Loading options...',
+    onCreateOption,
+    createOptionLabel = (query) => `Add “${query}”`,
+    createErrorMessage = "Couldn't add this option. Try again.",
+    onOpenChange,
 }) => {
-    const [open, setOpen]           = useState(false);
-    const [q, setQ]                 = useState('');
-    const [highlight, setHighlight] = useState(0);
-    const [flipUp, setFlipUp]       = useState(false);
-    const wrapRef  = useRef(null);
-    const inputRef = useRef(null);
-    const listRef  = useRef(null);
+    const generatedId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+    const controlId = id || `ss-${generatedId}`;
+    const listboxId = `${controlId}-listbox`;
+    const resolvedErrorId = errorId || `${controlId}-error`;
 
-    const arrVal       = multi ? (Array.isArray(value) ? value : []) : null;
-    const arrValSet    = useMemo(() => new Set(arrVal || []), [arrVal]);
-    const single       = !multi ? options.find((o) => o.value === value) : null;
-    const selectedCount = multi ? selectedCountOf(options, arrValSet) : 0;
-    const singleSelected = multi
-        ? (selectedCount === 1 ? options.find((o) => arrValSet.has(o.value)) : null)
+    const [open, setOpen] = useState(false);
+    const [q, setQ] = useState('');
+    const [highlight, setHighlight] = useState(0);
+    const [flipUp, setFlipUp] = useState(false);
+    const [creating, setCreating] = useState(false);
+    const [createError, setCreateError] = useState('');
+    const [createdOptions, setCreatedOptions] = useState([]);
+
+    const wrapRef = useRef(null);
+    const triggerRef = useRef(null);
+    const inputRef = useRef(null);
+    const listRef = useRef(null);
+
+    const safeOptions = Array.isArray(options) ? options : [];
+    const mergedOptions = useMemo(() => {
+        const next = [...safeOptions];
+        createdOptions.forEach((created) => {
+            const exists = next.some((option) => (
+                option.value === created.value
+                || normalizeText(option.label) === normalizeText(created.label)
+            ));
+            if (!exists) next.push(created);
+        });
+        return next;
+    }, [safeOptions, createdOptions]);
+
+    const arrVal = multi ? (Array.isArray(value) ? value : []) : null;
+    const arrValSet = useMemo(() => new Set(arrVal || []), [arrVal]);
+    const single = !multi ? mergedOptions.find((option) => option.value === value) : null;
+    const selectedCount = multi ? selectedCountOf(mergedOptions, arrValSet) : 0;
+    const singleSelected = multi && selectedCount === 1
+        ? mergedOptions.find((option) => arrValSet.has(option.value))
         : null;
 
     const filtered = useMemo(() => {
-        if (!searchable || !q) return options;
-        const t = q.toLowerCase();
-        return options.filter((o) =>
-            (o.label || '').toLowerCase().includes(t) ||
-            (o.hint  || '').toLowerCase().includes(t) ||
-            String(o.value).toLowerCase().includes(t),
-        );
-    }, [options, q, searchable]);
+        if (!searchable || !q) return mergedOptions;
+        const term = normalizeText(q);
+        return mergedOptions.filter((option) => (
+            normalizeText(option.label).includes(term)
+            || normalizeText(option.hint).includes(term)
+            || normalizeText(option.value).includes(term)
+        ));
+    }, [mergedOptions, q, searchable]);
+
+    const trimmedQuery = q.trim();
+    const hasExactMatch = useMemo(() => {
+        if (!trimmedQuery) return false;
+        const queryKey = normalizeText(trimmedQuery);
+        return mergedOptions.some((option) => (
+            normalizeText(option.label) === queryKey
+            || normalizeText(option.value) === queryKey
+        ));
+    }, [mergedOptions, trimmedQuery]);
+    const canCreate = searchable
+        && typeof onCreateOption === 'function'
+        && Boolean(trimmedQuery)
+        && !hasExactMatch
+        && !loading;
 
     const filteredSelectedCount = multi
-        ? filtered.reduce((n, o) => n + (arrValSet.has(o.value) ? 1 : 0), 0)
+        ? filtered.reduce((count, option) => count + (arrValSet.has(option.value) ? 1 : 0), 0)
         : 0;
-    const allFilteredSelected = multi && filtered.length > 0 && filteredSelectedCount === filtered.length;
+    const allFilteredSelected = multi
+        && filtered.length > 0
+        && filteredSelectedCount === filtered.length;
     const multiCountLabel = q ? `${filtered.length} found` : `${filtered.length} available`;
     const multiActionLabel = q ? 'Select filtered' : 'Select all';
 
-    /* ─── Dev-only: detect duplicate primitive values ──────────────── */
+    const setPanelOpen = useCallback((nextOpen, { returnFocus = false } = {}) => {
+        setOpen(nextOpen);
+        onOpenChange?.(nextOpen);
+        if (!nextOpen) {
+            setQ('');
+            setCreateError('');
+            if (returnFocus) {
+                window.requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
+            }
+        }
+    }, [onOpenChange]);
+
     useEffect(() => {
-        if (process.env.NODE_ENV === 'development' && options.length > 0) {
+        if (import.meta.env.DEV && safeOptions.length > 0) {
             const seen = new Map();
-            options.forEach((opt, idx) => {
-                const val = opt.value;
-                const key = typeof val === 'object' ? null : String(val);
+            safeOptions.forEach((option, index) => {
+                const key = typeof option.value === 'object' ? null : String(option.value);
                 if (key !== null) {
                     if (seen.has(key)) {
                         console.warn(
-                            `SearchableSelect: Duplicate option value "${key}" at indices ${seen.get(key)} and ${idx}. ` +
-                            `This may cause unexpected behavior with React keys.`
+                            `SearchableSelect: Duplicate option value "${key}" at indices ${seen.get(key)} and ${index}. `
+                            + 'This may cause unexpected selection behavior.',
                         );
                     } else {
-                        seen.set(key, idx);
+                        seen.set(key, index);
                     }
                 }
             });
         }
-    }, [options]);
+    }, [safeOptions]);
 
-    /* ─── Outside-click closes the panel (only depends on `open`) ──── */
     useEffect(() => {
-        if (!open) return;
-        const onDown = (e) => {
-            if (wrapRef.current && !wrapRef.current.contains(e.target)) {
-                setOpen(false);
-                setQ('');
+        if (!open) return undefined;
+        const onDown = (event) => {
+            if (wrapRef.current && !wrapRef.current.contains(event.target)) {
+                setPanelOpen(false);
             }
         };
         document.addEventListener('mousedown', onDown);
         return () => document.removeEventListener('mousedown', onDown);
-    }, [open]);
+    }, [open, setPanelOpen]);
 
-    /* `choose` must be declared BEFORE the keyboard-nav effect below
-       references it in its deps array — otherwise TDZ throws on render. */
-    const choose = useCallback((opt) => {
+    const choose = useCallback((option) => {
         if (multi) {
             const next = new Set(arrVal);
-            if (next.has(opt.value)) next.delete(opt.value);
-            else                     next.add(opt.value);
-            onChange?.([...next]);
-            // Multi-mode: stay open, refocus the search.  Outside click closes.
+            if (next.has(option.value)) next.delete(option.value);
+            else next.add(option.value);
+            onChange?.([...next], option);
+            inputRef.current?.focus({ preventScroll: true });
         } else {
-            onChange?.(opt.value);
-            setOpen(false);
-            setQ('');
+            onChange?.(option.value, option);
+            setPanelOpen(false, { returnFocus: true });
         }
-    }, [multi, arrVal, onChange]);
+    }, [multi, arrVal, onChange, setPanelOpen]);
 
-    /* ─── Keyboard nav (Esc / Arrow / Enter) ──────────────────────── */
-    useEffect(() => {
-        if (!open) return;
-        const onKey = (e) => {
-            if (e.key === 'Escape') { setOpen(false); setQ(''); }
-            else if (e.key === 'ArrowDown') { e.preventDefault(); setHighlight((h) => Math.min(filtered.length - 1, h + 1)); }
-            else if (e.key === 'ArrowUp')   { e.preventDefault(); setHighlight((h) => Math.max(0, h - 1)); }
-            else if (e.key === 'Enter')     { e.preventDefault(); if (filtered[highlight]) choose(filtered[highlight]); }
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [open, filtered, highlight, choose]);
+    const createOption = useCallback(async () => {
+        if (!canCreate || creating) return;
+        setCreating(true);
+        setCreateError('');
+        try {
+            const result = await onCreateOption(trimmedQuery);
+            const created = normalizeCreatedOption(result, trimmedQuery);
+            if (!created) throw new Error('Create option returned no value');
+
+            setCreatedOptions((current) => [...current, created]);
+            if (multi) {
+                const next = new Set(arrVal);
+                next.add(created.value);
+                onChange?.([...next], created);
+                setQ('');
+                setHighlight(0);
+                window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+            } else {
+                onChange?.(created.value, created);
+                setPanelOpen(false, { returnFocus: true });
+            }
+        } catch {
+            setCreateError(createErrorMessage);
+        } finally {
+            setCreating(false);
+        }
+    }, [
+        canCreate,
+        creating,
+        onCreateOption,
+        trimmedQuery,
+        multi,
+        arrVal,
+        onChange,
+        setPanelOpen,
+        createErrorMessage,
+    ]);
 
     useLayoutEffect(() => {
-        if (!open || !wrapRef.current) return;
+        if (!open || !wrapRef.current) return undefined;
 
         const updatePlacement = () => {
             const rect = wrapRef.current?.getBoundingClientRect();
@@ -135,75 +252,165 @@ export const SearchableSelect = ({
         };
     }, [open]);
 
-    /* ─── Focus on open + scroll highlight into view ──────────────── */
     useEffect(() => {
-        if (open) {
-            const isMobile = typeof window !== 'undefined' && window.innerWidth <= 767;
-            if (!isMobile && searchable) setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 0);
-            const idx = !multi
-                ? filtered.findIndex((o) => o.value === value)
-                : -1;
-            setHighlight(Math.max(0, idx));
+        if (!open) return;
+        const isMobile = typeof window !== 'undefined' && window.innerWidth <= 767;
+        if (!isMobile && searchable) {
+            window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
         }
-    }, [open]); // eslint-disable-line
+        const selectedIndex = !multi
+            ? filtered.findIndex((option) => option.value === value)
+            : -1;
+        setHighlight(Math.max(0, selectedIndex));
+    }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    useEffect(() => {
+        setHighlight((current) => Math.max(0, Math.min(current, filtered.length - 1)));
+    }, [filtered.length]);
 
     useEffect(() => {
         if (!open || !listRef.current) return;
-        const el = listRef.current.querySelector(`[data-idx="${highlight}"]`);
-        el?.scrollIntoView({ block: 'nearest' });
+        const element = listRef.current.querySelector(`[data-idx="${highlight}"]`);
+        element?.scrollIntoView({ block: 'nearest' });
     }, [highlight, open]);
 
-    const clearAll = (e) => {
-        e?.stopPropagation();
-        onChange?.(multi ? [] : '');
+    const clearAll = (event) => {
+        event?.stopPropagation();
+        onChange?.(multi ? [] : '', null);
+        setCreateError('');
+        triggerRef.current?.focus({ preventScroll: true });
     };
 
-    const hasSelection = multi ? selectedCount > 0 : !!single;
+    const moveHighlight = (direction) => {
+        if (!filtered.length) return;
+        setHighlight((current) => {
+            if (direction > 0) return current >= filtered.length - 1 ? 0 : current + 1;
+            return current <= 0 ? filtered.length - 1 : current - 1;
+        });
+    };
 
-    const highlightedOptId = open && filtered[highlight] ? `ss-opt-${String(filtered[highlight].value)}` : undefined;
+    const handleTriggerKeyDown = (event) => {
+        if (disabled) return;
+        if (event.key === 'Escape' && open) {
+            event.preventDefault();
+            setPanelOpen(false, { returnFocus: true });
+            return;
+        }
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            if (!open) setPanelOpen(true);
+            else moveHighlight(event.key === 'ArrowDown' ? 1 : -1);
+            return;
+        }
+        if (!open && (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault();
+            setPanelOpen(true);
+            return;
+        }
+        if (open && (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault();
+            if (filtered[highlight]) choose(filtered[highlight]);
+            else if (canCreate) createOption();
+        }
+    };
+
+    const handlePanelKeyDown = (event) => {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            setPanelOpen(false, { returnFocus: true });
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            moveHighlight(event.key === 'ArrowDown' ? 1 : -1);
+        } else if (event.key === 'Enter' && event.target === inputRef.current) {
+            event.preventDefault();
+            if (filtered[highlight]) choose(filtered[highlight]);
+            else if (canCreate) createOption();
+        } else if (event.key === 'Tab') {
+            setPanelOpen(false);
+        }
+    };
+
+    const hasSelection = multi ? selectedCount > 0 : Boolean(single);
+    const canClear = clearable ?? allowClear;
+    const highlightedOptionId = open && filtered[highlight]
+        ? `${listboxId}-option-${highlight}`
+        : undefined;
+    const describedBy = [ariaDescribedBy, error ? resolvedErrorId : null]
+        .filter(Boolean)
+        .join(' ') || undefined;
+    const fallbackAriaLabel = `Select option${hasSelection
+        ? ` (${multi ? `${selectedCount} selected` : single?.label || 'selected'})`
+        : ''}`;
 
     return (
-        <div className={`ss ${multi ? 'is-multi' : ''} ${open ? 'is-open' : ''} ${flipUp ? 'ss-flip-up' : ''} ${disabled ? 'is-disabled' : ''} ${error ? 'is-err' : ''} ${searchable ? '' : 'ss-no-search'}`}
-             ref={wrapRef}>
-            <button type="button" className="ss-trigger"
-                    onClick={() => !disabled && setOpen((o) => !o)}
+        <div
+            className={[
+                'ss',
+                multi ? 'is-multi' : '',
+                open ? 'is-open' : '',
+                flipUp ? 'ss-flip-up' : '',
+                disabled ? 'is-disabled' : '',
+                error ? 'is-err' : '',
+                searchable ? '' : 'ss-no-search',
+                canClear && hasSelection ? 'has-clear' : '',
+            ].filter(Boolean).join(' ')}
+            ref={wrapRef}
+        >
+            <div className="ss-control">
+                <button
+                    ref={triggerRef}
+                    id={controlId}
+                    type="button"
+                    className="ss-trigger"
+                    onClick={() => !disabled && setPanelOpen(!open)}
+                    onKeyDown={handleTriggerKeyDown}
                     disabled={disabled}
                     role="combobox"
                     aria-expanded={open}
                     aria-haspopup="listbox"
-                    aria-controls="ss-listbox"
-                    aria-label={`Select option${hasSelection ? ` (${multi ? selectedCount + ' selected' : single?.label || 'selected'})` : ''}`}
-                    aria-activedescendant={highlightedOptId}>
-                {multi ? (
-                    selectedCount === 0
-                        ? <span className="ss-placeholder">{placeholder}</span>
-                        : selectedCount === 1
-                            ? <span className="ss-val">{singleSelected?.label || '1 selected'}</span>
-                            : <span className="ss-val">{selectedCount} selected</span>
-                ) : (
-                    single
-                        ? <span className="ss-val">{single.label}</span>
-                        : <span className="ss-placeholder">{placeholder}</span>
-                )}
+                    aria-controls={listboxId}
+                    aria-label={ariaLabelledBy ? undefined : (ariaLabel || fallbackAriaLabel)}
+                    aria-labelledby={ariaLabelledBy}
+                    aria-describedby={describedBy}
+                    aria-activedescendant={highlightedOptionId}
+                    aria-invalid={error ? 'true' : undefined}
+                    aria-required={required || undefined}
+                    aria-busy={loading || creating || undefined}
+                >
+                    {multi ? (
+                        selectedCount === 0
+                            ? <span className="ss-placeholder">{placeholder}</span>
+                            : selectedCount === 1
+                                ? <span className="ss-val">{singleSelected?.label || '1 selected'}</span>
+                                : <span className="ss-val">{selectedCount} selected</span>
+                    ) : (
+                        single
+                            ? <span className="ss-val">{single.label}</span>
+                            : <span className="ss-placeholder">{placeholder}</span>
+                    )}
+                    <IconChevD size={12} />
+                </button>
 
-                {allowClear && hasSelection && !disabled && (
-                    <span className="ss-clear" onClick={clearAll}
-                          role="button"
-                          title={multi ? 'Clear all' : 'Clear'}>
-                        <IconX size={12}/>
-                    </span>
+                {canClear && hasSelection && !disabled && (
+                    <button
+                        type="button"
+                        className="ss-clear"
+                        onClick={clearAll}
+                        aria-label={multi ? 'Clear all selected options' : 'Clear selected option'}
+                        title={multi ? 'Clear all' : 'Clear'}
+                    >
+                        <IconX size={12} />
+                    </button>
                 )}
-                <IconChevD size={12} />
-            </button>
+            </div>
 
             {open && (
-                /* stopPropagation: when SS is rendered inside a <label>,
-                   bubbled clicks would otherwise reach the label and the
-                   browser would re-dispatch them to the trigger button -
-                   which would toggle the panel closed. */
-                <div className="ss-panel"
-                     onClick={(e) => e.stopPropagation()}
-                     onMouseDown={(e) => e.stopPropagation()}>
+                <div
+                    className="ss-panel"
+                    onClick={(event) => event.stopPropagation()}
+                    onMouseDown={(event) => event.stopPropagation()}
+                    onKeyDown={handlePanelKeyDown}
+                >
                     {searchable && (
                         <div className="ss-search">
                             <IconSearch size={12} />
@@ -211,13 +418,31 @@ export const SearchableSelect = ({
                                 ref={inputRef}
                                 type="text"
                                 value={q}
-                                onChange={(e) => { setQ(e.target.value); setHighlight(0); }}
-                                placeholder="Type to search..."
+                                onChange={(event) => {
+                                    setQ(event.target.value);
+                                    setHighlight(0);
+                                    setCreateError('');
+                                }}
+                                placeholder={searchPlaceholder}
+                                aria-label={searchAriaLabel || (ariaLabel ? `Search ${ariaLabel}` : 'Search options')}
+                                aria-controls={listboxId}
+                                aria-activedescendant={highlightedOptionId}
+                                aria-autocomplete="list"
+                                autoComplete="off"
                             />
-                            {q && (
-                                <button type="button" className="ss-search-clear"
-                                        onClick={() => setQ('')} aria-label="Clear search">
-                                    <IconX size={12}/>
+                            {q && !creating && (
+                                <button
+                                    type="button"
+                                    className="ss-search-clear"
+                                    onClick={() => {
+                                        setQ('');
+                                        setHighlight(0);
+                                        setCreateError('');
+                                        inputRef.current?.focus({ preventScroll: true });
+                                    }}
+                                    aria-label="Clear search"
+                                >
+                                    <IconX size={12} />
                                 </button>
                             )}
                         </div>
@@ -231,67 +456,105 @@ export const SearchableSelect = ({
                             </span>
                             <div className="ss-multi-actions">
                                 {filtered.length > 0 && (
-                                    <button type="button"
-                                            className={`ss-clear-all ss-select-all ${allFilteredSelected ? 'is-complete' : ''}`}
-                                            aria-label={multiCountLabel ? `${multiActionLabel}: ${multiCountLabel}` : multiActionLabel}
-                                            aria-pressed={allFilteredSelected}
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                // Select all currently filtered options
-                                                const next = new Set(arrVal);
-                                                for (const o of filtered) next.add(o.value);
-                                                onChange?.([...next]);
-                                            }}>
-                                        <IconCheck size={11}/> <span>{multiActionLabel}</span>
+                                    <button
+                                        type="button"
+                                        className={`ss-clear-all ss-select-all ${allFilteredSelected ? 'is-complete' : ''}`}
+                                        aria-label={`${multiActionLabel}: ${multiCountLabel}`}
+                                        aria-pressed={allFilteredSelected}
+                                        onClick={(event) => {
+                                            event.stopPropagation();
+                                            const next = new Set(arrVal);
+                                            filtered.forEach((option) => next.add(option.value));
+                                            onChange?.([...next]);
+                                        }}
+                                    >
+                                        <IconCheck size={11} /> <span>{multiActionLabel}</span>
                                     </button>
                                 )}
                                 {selectedCount > 0 && (
                                     <button type="button" className="ss-clear-all ss-clear-selected" onClick={clearAll}>
-                                        <IconX size={11}/> <span>Clear</span>
+                                        <IconX size={11} /> <span>Clear</span>
                                     </button>
                                 )}
                             </div>
                         </div>
                     )}
 
-                    <ul className="ss-list" ref={listRef} role="listbox" id="ss-listbox">
-                        {filtered.length === 0 && <li className="ss-empty">No matches.</li>}
-                        {filtered.map((o, i) => {
-                            const sel = multi ? arrValSet.has(o.value) : (o.value === value);
+                    <ul
+                        className="ss-list"
+                        ref={listRef}
+                        role="listbox"
+                        id={listboxId}
+                        aria-multiselectable={multi || undefined}
+                        aria-label={ariaLabel || 'Options'}
+                    >
+                        {loading && <li className="ss-empty" role="presentation">{loadingLabel}</li>}
+                        {!loading && filtered.length === 0 && (
+                            <li className="ss-empty" role="presentation">
+                                {canCreate ? 'No existing matches.' : emptyLabel}
+                            </li>
+                        )}
+                        {!loading && filtered.map((option, index) => {
+                            const selected = multi
+                                ? arrValSet.has(option.value)
+                                : option.value === value;
                             return (
-                                <li key={`${i}-${o.value}`}
-                                    id={`ss-opt-${String(o.value)}`}
+                                <li
+                                    key={`${String(option.value)}-${index}`}
+                                    id={`${listboxId}-option-${index}`}
                                     role="option"
-                                    aria-selected={sel}
-                                    data-idx={i}
-                                    className={`ss-opt ${i === highlight ? 'is-hl' : ''} ${sel ? 'is-sel' : ''}`}
-                                    onMouseEnter={() => setHighlight(i)}
-                                    onClick={() => choose(o)}>
+                                    aria-selected={selected}
+                                    data-idx={index}
+                                    className={`ss-opt ${index === highlight ? 'is-hl' : ''} ${selected ? 'is-sel' : ''}`}
+                                    onMouseEnter={() => setHighlight(index)}
+                                    onClick={() => choose(option)}
+                                >
                                     {multi && (
-                                        <span className={`ss-tick ${sel ? 'is-on' : ''}`}>
-                                            {sel && <IconCheck size={10}/>}
+                                        <span className={`ss-tick ${selected ? 'is-on' : ''}`} aria-hidden>
+                                            {selected && <IconCheck size={10} />}
                                         </span>
                                     )}
                                     <span className="ss-opt-label">
-                                        {o.label}
-                                        {o.hint && <span className="ss-opt-hint">{o.hint}</span>}
+                                        {option.label}
+                                        {option.hint && <span className="ss-opt-hint">{option.hint}</span>}
                                     </span>
-                                    {!multi && sel && <IconCheck size={12} />}
+                                    {!multi && selected && <IconCheck size={12} />}
                                 </li>
                             );
                         })}
                     </ul>
+
+                    {(canCreate || creating || createError) && (
+                        <div className="ss-create-row" aria-live="polite">
+                            {(canCreate || creating) && (
+                                <button
+                                    type="button"
+                                    className="ss-create"
+                                    onClick={createOption}
+                                    disabled={creating}
+                                    aria-busy={creating || undefined}
+                                >
+                                    <span aria-hidden>+</span>
+                                    <span>{creating ? 'Adding...' : createOptionLabel(trimmedQuery)}</span>
+                                </button>
+                            )}
+                            {createError && <p className="ss-create-error" role="alert">{createError}</p>}
+                        </div>
+                    )}
                 </div>
             )}
-            {error && <em className="ss-error">{error}</em>}
+
+            {error && <p id={resolvedErrorId} className="ss-error" role="alert">{error}</p>}
         </div>
     );
 };
 
 const selectedCountOf = (options, set) => {
-    let n = 0;
-    for (const o of options) if (set.has(o.value)) n++;
-    return n;
+    let count = 0;
+    options.forEach((option) => {
+        if (set.has(option.value)) count += 1;
+    });
+    return count;
 };
 
 export default SearchableSelect;

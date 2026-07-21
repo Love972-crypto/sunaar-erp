@@ -1,4 +1,5 @@
 import { transporter, fromAddress, vendorTransporter, vendorFromAddress } from '../config/mailer.js';
+import sharp from 'sharp';
 
 /* Defensive scrub at send time — even if mailer.js's startup
  * sanitisation gets bypassed somehow (cached module, hot reload
@@ -136,7 +137,7 @@ export const sendSyncAlert = ({ subject, detail }) => {
 
 /* ═══════════════════════ Vendor order emails ═══════════════════════
    Sent from the SEPARATE vendor mailbox (vendorTransporter / vendorFromAddress).
-   No customer PII — product / weight / remark + a login button only. */
+   No customer PII — vendor brief, inline order photos, and a login button. */
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const appBase = () => (process.env.APP_URL || 'https://erp.anvatrix.cloud').replace(/\/+$/, '');
@@ -150,9 +151,70 @@ const KIND = {
                   intro: 'You have advance orders that still need your attention.' },
 };
 
-const vendorOrderTemplate = ({ kind, vendorName, orderNo, product, weightG, remark, items = [], toConfirm = 0, toDispatch = 0, appUrl }) => {
+const CATEGORY_LABEL = {
+    pjws: 'PJWS Jewellery',
+    gold_plain: 'Gold Plain',
+    diamond: 'Diamond',
+};
+
+const rangeText = (min, max, unit) => min == null || max == null ? null : `${min}–${max} ${unit}`;
+
+export const vendorSpecRows = ({ category, specifications } = {}) => {
+    const specs = specifications || {};
+    const rows = [];
+    if (category) rows.push(['Category', CATEGORY_LABEL[category] || category]);
+    if (category === 'pjws') {
+        rows.push(['Gross weight', rangeText(specs.grossWeightMin, specs.grossWeightMax, 'g')]);
+        rows.push(['Net weight', rangeText(specs.netWeightMin, specs.netWeightMax, 'g')]);
+    } else if (category === 'gold_plain') {
+        rows.push(['Net weight', rangeText(specs.netWeightMin, specs.netWeightMax, 'g')]);
+    } else if (category === 'diamond') {
+        rows.push(['Gold carat', specs.goldCarat]);
+        rows.push(['Diamond color', specs.diamondColor]);
+        rows.push(['Clarity', specs.clarity]);
+        rows.push(['Gold color', specs.goldColor]);
+        rows.push(['Diamond carat', rangeText(specs.diamondCaratMin, specs.diamondCaratMax, 'ct')]);
+    }
+    return rows.filter(([, value]) => value != null && value !== '');
+};
+
+const emailAttachments = async (photos = []) => {
+    const attachments = [];
+    for (let index = 0; index < photos.length; index++) {
+        const photo = photos[index];
+        if (!photo?.buffer) continue;
+        const content = await sharp(photo.buffer)
+            .rotate()
+            .resize({ width: 1200, height: 1200, fit: 'inside', withoutEnlargement: true })
+            .flatten({ background: '#ffffff' })
+            .jpeg({ quality: 78, mozjpeg: true })
+            .toBuffer();
+        const cid = `advance-order-${photo.kind || 'photo'}-${photo.id || index}@sunaar`;
+        attachments.push({
+            filename: `${photo.kind === 'reference' ? 'reference' : 'additional'}-${index + 1}.jpg`,
+            content,
+            contentType: 'image/jpeg',
+            contentDisposition: 'inline',
+            cid,
+        });
+    }
+    return attachments;
+};
+
+const vendorOrderTemplate = ({
+    kind, vendorName, orderNo, product, category, specifications, weightG, remark,
+    items = [], toConfirm = 0, toDispatch = 0, appUrl, photoCids = [],
+}) => {
     const c = KIND[kind] || KIND.assigned;
     const link = `${appUrl}/vendor/advance-orders`;
+    const specHtml = vendorSpecRows({ category, specifications })
+        .map(([label, value]) => `${esc(label)}: <strong style="color:#1a1a1f;">${esc(value)}</strong><br>`)
+        .join('');
+    const photoBlock = photoCids.length ? `
+        <p style="margin:0 0 8px;font-size:13px;color:#71717a;">Order photos</p>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px;"><tr>
+          ${photoCids.map((cid) => `<td width="${Math.floor(100 / photoCids.length)}%" style="padding:3px;vertical-align:top;"><img src="cid:${esc(cid)}" alt="Order photo" style="display:block;width:100%;height:auto;max-height:180px;object-fit:contain;border:1px solid #e8e2d3;border-radius:8px;"></td>`).join('')}
+        </tr></table>` : '';
     const detailBlock = kind === 'reminder'
         ? `
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px;">
@@ -172,6 +234,7 @@ const vendorOrderTemplate = ({ kind, vendorName, orderNo, product, weightG, rema
               <tr><td style="padding:16px 20px;font-size:14px;line-height:1.9;color:#52525b;">
                 <strong style="color:#1a1a1f;">Order #${esc(orderNo)}</strong><br>
                 Product: <strong style="color:#1a1a1f;">${esc(product) || '—'}</strong><br>
+                ${specHtml}
                 ${weightG ? `Approx. weight: <strong style="color:#1a1a1f;">${esc(weightG)} g</strong><br>` : ''}
                 ${remark ? `Note: <em>${esc(remark)}</em>` : ''}
               </td></tr>
@@ -185,6 +248,7 @@ const vendorOrderTemplate = ({ kind, vendorName, orderNo, product, weightG, rema
         <h1 style="margin:0 0 12px;font-size:21px;font-weight:600;color:#1a1a1f;line-height:1.3;">${c.heading}</h1>
         <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#52525b;">Hi ${esc(vendorName) || 'there'}, ${c.intro}</p>
         ${detailBlock}
+        ${kind === 'reminder' ? '' : photoBlock}
         <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 24px;"><tr><td align="center" style="border-radius:10px;background:linear-gradient(135deg,#4f46e5,#7c3aed);">
           <a href="${link}" style="display:inline-block;padding:12px 28px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:10px;">View / confirm order</a>
         </td></tr></table>
@@ -196,20 +260,33 @@ const vendorOrderTemplate = ({ kind, vendorName, orderNo, product, weightG, rema
 </body></html>`;
 };
 
-/** Send a vendor order email. kind ∈ 'assigned' | 'reassigned' | 'reminder'. */
-export const sendVendorOrderEmail = ({ to, kind = 'assigned', ...data }) => {
-    if (!to) return Promise.resolve();
+/** Build a vendor order email. kind is assigned, reassigned, or reminder. */
+export const buildVendorOrderEmailMessage = async ({ kind = 'assigned', ...data }) => {
     const c = KIND[kind] || KIND.assigned;
     const appUrl = appBase();
     const link = `${appUrl}/vendor/advance-orders`;
+    const attachments = kind === 'reminder' ? [] : await emailAttachments(data.photos || []);
+    const specsText = vendorSpecRows({ category: data.category, specifications: data.specifications })
+        .map(([label, value]) => `${label}: ${value}`)
+        .join('\n');
     const text = kind === 'reminder'
         ? `Hi ${data.vendorName || 'there'},\n\nYou have ${data.toConfirm || 0} order(s) to confirm and ${data.toDispatch || 0} to dispatch on Sunaar.\n\nView them: ${link}\n\n— Sunaar The Jeweller`
-        : `Hi ${data.vendorName || 'there'},\n\n${c.intro}\n\nOrder #${data.orderNo}\nProduct: ${data.product || '-'}${data.weightG ? `\nApprox. weight: ${data.weightG} g` : ''}${data.remark ? `\nNote: ${data.remark}` : ''}\n\nConfirm it here: ${link}\n\n— Sunaar The Jeweller`;
+        : `Hi ${data.vendorName || 'there'},\n\n${c.intro}\n\nOrder #${data.orderNo}\nProduct: ${data.product || '-'}${specsText ? `\n${specsText}` : ''}${data.weightG ? `\nApprox. weight: ${data.weightG} g` : ''}${data.remark ? `\nNote: ${data.remark}` : ''}\nPhotos: ${attachments.length}\n\nConfirm it here: ${link}\n\n— Sunaar The Jeweller`;
+    return {
+        subject: `Sunaar - ${c.subject}`,
+        text,
+        html: vendorOrderTemplate({ kind, appUrl, ...data, photoCids: attachments.map((item) => item.cid) }),
+        attachments,
+    };
+};
+
+/** Send a vendor order email. kind is assigned, reassigned, or reminder. */
+export const sendVendorOrderEmail = async ({ to, kind = 'assigned', ...data }) => {
+    if (!to) return undefined;
+    const message = await buildVendorOrderEmailMessage({ kind, ...data });
     return vendorTransporter.sendMail({
         from: cleanFrom(vendorFromAddress),
         to,
-        subject: `Sunaar - ${c.subject}`,
-        text,
-        html: vendorOrderTemplate({ kind, appUrl, ...data }),
+        ...message,
     });
 };

@@ -3632,6 +3632,118 @@ a:hover { color: var(--gold); }
     color: var(--danger);
 }
 
+/* SearchableSelect control actions. The clear action is a real sibling
+   button (not an interactive element nested inside the combobox button). */
+.ss-control {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+}
+
+.ss.has-clear .ss-trigger {
+    padding-inline-end: calc(var(--touch-target) + var(--space-6));
+}
+
+.ss-control .ss-clear {
+    appearance: none;
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-end: calc(var(--space-6) + var(--space-1));
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: var(--control-height-sm);
+    block-size: var(--control-height-sm);
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-control);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    transform: translateY(-50%);
+    transition:
+        color var(--duration-fast) var(--ease-emphasized),
+        background var(--duration-fast) var(--ease-emphasized);
+}
+
+.ss-control .ss-clear:hover {
+    color: var(--danger);
+    background: var(--color-danger-soft);
+}
+
+.ss-create-row {
+    flex: 0 0 auto;
+    display: grid;
+    gap: var(--space-1);
+    padding: var(--space-2);
+    border-top: var(--app-border-width) solid var(--color-border);
+    background: var(--color-surface-muted);
+}
+
+.ss-create {
+    appearance: none;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+    min-height: var(--control-h-sm);
+    padding-inline: var(--space-3);
+    border: var(--app-border-width) solid var(--color-accent-border);
+    border-radius: var(--r-control);
+    background: var(--color-accent-soft);
+    color: var(--color-text);
+    font-family: var(--font);
+    font-size: var(--fs-button);
+    font-weight: var(--fw-button);
+    text-align: start;
+    cursor: pointer;
+    transition:
+        border-color var(--duration-fast) var(--ease-emphasized),
+        background var(--duration-fast) var(--ease-emphasized);
+}
+
+.ss-create:not(:disabled):hover {
+    border-color: var(--color-accent);
+    background: var(--color-gold-100);
+}
+
+.ss-create:disabled {
+    cursor: wait;
+    color: var(--text-muted);
+}
+
+.ss-create > span:first-child {
+    flex: 0 0 auto;
+    font-size: var(--fs-card-title);
+    line-height: var(--lh-ui);
+}
+
+.ss-create > span:last-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ss-create-error {
+    margin: 0;
+    color: var(--danger);
+    font-size: var(--fs-error);
+    line-height: var(--lh-body);
+}
+
+@media (max-width: 767px) {
+    .ss-control .ss-clear,
+    .ss-create {
+        min-height: var(--touch-target);
+    }
+
+    .ss-control .ss-clear {
+        inline-size: var(--touch-target);
+        block-size: var(--touch-target);
+    }
+}
+
 /* ═══════════════════════════════════════════════════════════════════════
    BulkUploadDialog
    ════════════════════════════════════════════════════════════════════ */

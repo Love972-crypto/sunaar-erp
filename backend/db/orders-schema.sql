@@ -138,6 +138,24 @@ CREATE TABLE IF NOT EXISTS orders.advance_fulfilment (
     dest_branch_id  INTEGER     REFERENCES core.branches(id),   -- showroom to receive
     inventory_remark TEXT,
     vendor_remark   TEXT,
+    -- immutable vendor-brief snapshot (source order row remains untouched)
+    requested_category     VARCHAR(20),
+    requested_product_name VARCHAR(180),
+    gross_weight_min       NUMERIC(12,3),
+    gross_weight_max       NUMERIC(12,3),
+    net_weight_min         NUMERIC(12,3),
+    net_weight_max         NUMERIC(12,3),
+    gold_carat             VARCHAR(50),
+    diamond_color          VARCHAR(50),
+    diamond_clarity        VARCHAR(50),
+    gold_color             VARCHAR(50),
+    diamond_carat_min      NUMERIC(12,3),
+    diamond_carat_max      NUMERIC(12,3),
+    -- vendor-email delivery is independent from the committed assignment
+    notification_status       VARCHAR(20),
+    notification_attempted_at TIMESTAMPTZ,
+    notification_sent_at      TIMESTAMPTZ,
+    notification_error        TEXT,
     -- per-stage timestamps
     sent_at             TIMESTAMPTZ,
     confirmed_at        TIMESTAMPTZ,
@@ -161,6 +179,120 @@ CREATE INDEX IF NOT EXISTS idx_ful_vendor  ON orders.advance_fulfilment (vendor_
 CREATE INDEX IF NOT EXISTS idx_ful_dest    ON orders.advance_fulfilment (dest_branch_id);
 CREATE INDEX IF NOT EXISTS idx_ful_bcode   ON orders.advance_fulfilment (branch_code);
 
+-- Additive/idempotent upgrade for databases created before vendor briefs.
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS requested_category     VARCHAR(20);
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS requested_product_name VARCHAR(180);
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS gross_weight_min       NUMERIC(12,3);
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS gross_weight_max       NUMERIC(12,3);
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS net_weight_min         NUMERIC(12,3);
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS net_weight_max         NUMERIC(12,3);
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS gold_carat             VARCHAR(50);
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS diamond_color          VARCHAR(50);
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS diamond_clarity        VARCHAR(50);
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS gold_color             VARCHAR(50);
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS diamond_carat_min      NUMERIC(12,3);
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS diamond_carat_max      NUMERIC(12,3);
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS notification_status       VARCHAR(20);
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS notification_attempted_at TIMESTAMPTZ;
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS notification_sent_at      TIMESTAMPTZ;
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS notification_error        TEXT;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint c
+        JOIN pg_namespace n ON n.oid = c.connamespace
+        WHERE n.nspname = 'orders' AND c.conname = 'advance_fulfilment_brief_check'
+    ) THEN
+        ALTER TABLE orders.advance_fulfilment
+        ADD CONSTRAINT advance_fulfilment_brief_check CHECK (
+            requested_category IS NULL OR (
+                requested_category IN ('pjws','gold_plain','diamond')
+                AND requested_product_name IS NOT NULL AND BTRIM(requested_product_name) <> ''
+                AND (gross_weight_min IS NULL OR gross_weight_min > 0)
+                AND (gross_weight_max IS NULL OR gross_weight_max > 0)
+                AND (net_weight_min IS NULL OR net_weight_min > 0)
+                AND (net_weight_max IS NULL OR net_weight_max > 0)
+                AND (diamond_carat_min IS NULL OR diamond_carat_min > 0)
+                AND (diamond_carat_max IS NULL OR diamond_carat_max > 0)
+                AND (gross_weight_min IS NULL OR gross_weight_max IS NULL OR gross_weight_min <= gross_weight_max)
+                AND (net_weight_min IS NULL OR net_weight_max IS NULL OR net_weight_min <= net_weight_max)
+                AND (diamond_carat_min IS NULL OR diamond_carat_max IS NULL OR diamond_carat_min <= diamond_carat_max)
+                AND (
+                    (requested_category = 'pjws'
+                     AND gross_weight_min IS NOT NULL AND gross_weight_max IS NOT NULL
+                     AND net_weight_min IS NOT NULL AND net_weight_max IS NOT NULL
+                     AND gold_carat IS NULL AND diamond_color IS NULL AND diamond_clarity IS NULL
+                     AND gold_color IS NULL AND diamond_carat_min IS NULL AND diamond_carat_max IS NULL)
+                    OR
+                    (requested_category = 'gold_plain'
+                     AND gross_weight_min IS NULL AND gross_weight_max IS NULL
+                     AND net_weight_min IS NOT NULL AND net_weight_max IS NOT NULL
+                     AND gold_carat IS NULL AND diamond_color IS NULL AND diamond_clarity IS NULL
+                     AND gold_color IS NULL AND diamond_carat_min IS NULL AND diamond_carat_max IS NULL)
+                    OR
+                    (requested_category = 'diamond'
+                     AND gross_weight_min IS NULL AND gross_weight_max IS NULL
+                     AND net_weight_min IS NULL AND net_weight_max IS NULL
+                     AND BTRIM(COALESCE(gold_carat,'')) <> ''
+                     AND BTRIM(COALESCE(diamond_color,'')) <> ''
+                     AND BTRIM(COALESCE(diamond_clarity,'')) <> ''
+                     AND BTRIM(COALESCE(gold_color,'')) <> ''
+                     AND diamond_carat_min IS NOT NULL AND diamond_carat_max IS NOT NULL)
+                )
+            )
+        ) NOT VALID;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint c
+        JOIN pg_namespace n ON n.oid = c.connamespace
+        WHERE n.nspname = 'orders' AND c.conname = 'advance_fulfilment_notification_check'
+    ) THEN
+        ALTER TABLE orders.advance_fulfilment
+        ADD CONSTRAINT advance_fulfilment_notification_check
+        CHECK (notification_status IS NULL OR notification_status IN ('pending','sent','failed')) NOT VALID;
+    END IF;
+END $$;
+
+-- Searchable, user-extensible Diamond brief masters. Selected text is copied
+-- onto fulfilment, so historical orders never change with master maintenance.
+CREATE TABLE IF NOT EXISTS orders.advance_order_spec_options (
+    id              BIGSERIAL PRIMARY KEY,
+    option_type     VARCHAR(30) NOT NULL
+        CHECK (option_type IN ('gold_carat','diamond_color','diamond_clarity','gold_color')),
+    value           VARCHAR(50) NOT NULL CHECK (BTRIM(value) <> ''),
+    sort_order      INTEGER NOT NULL DEFAULT 0,
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    created_by_type TEXT,
+    created_by_id   INTEGER,
+    created_by_name TEXT,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_adv_spec_option_value
+    ON orders.advance_order_spec_options (option_type, LOWER(BTRIM(value)));
+CREATE INDEX IF NOT EXISTS idx_adv_spec_option_active
+    ON orders.advance_order_spec_options (option_type, is_active, sort_order);
+
+INSERT INTO orders.advance_order_spec_options (option_type, value, sort_order, created_by_type, created_by_name)
+VALUES
+    ('gold_carat','14K',10,'system','System'), ('gold_carat','18K',20,'system','System'),
+    ('gold_carat','22K',30,'system','System'),
+    ('gold_color','Yellow',10,'system','System'), ('gold_color','White',20,'system','System'),
+    ('gold_color','Rose',30,'system','System'),
+    ('diamond_color','D',10,'system','System'), ('diamond_color','E',20,'system','System'),
+    ('diamond_color','F',30,'system','System'), ('diamond_color','G',40,'system','System'),
+    ('diamond_color','H',50,'system','System'), ('diamond_color','I',60,'system','System'),
+    ('diamond_color','J',70,'system','System'), ('diamond_color','K',80,'system','System'),
+    ('diamond_color','L',90,'system','System'), ('diamond_color','M',100,'system','System'),
+    ('diamond_clarity','FL',10,'system','System'), ('diamond_clarity','IF',20,'system','System'),
+    ('diamond_clarity','VVS1',30,'system','System'), ('diamond_clarity','VVS2',40,'system','System'),
+    ('diamond_clarity','VS1',50,'system','System'), ('diamond_clarity','VS2',60,'system','System'),
+    ('diamond_clarity','SI1',70,'system','System'), ('diamond_clarity','SI2',80,'system','System'),
+    ('diamond_clarity','I1',90,'system','System'), ('diamond_clarity','I2',100,'system','System'),
+    ('diamond_clarity','I3',110,'system','System')
+ON CONFLICT DO NOTHING;
+
 -- ─── ≤5 order photos (BYTEA, like vendors.product_photos) ──────────────
 CREATE TABLE IF NOT EXISTS orders.fulfilment_photos (
     id              BIGSERIAL PRIMARY KEY,
@@ -169,9 +301,26 @@ CREATE TABLE IF NOT EXISTS orders.fulfilment_photos (
     mime_type       TEXT,
     file_size_bytes INTEGER,
     sort_order      INTEGER     NOT NULL DEFAULT 0,
+    photo_kind      VARCHAR(20) NOT NULL DEFAULT 'upload'
+        CHECK (photo_kind IN ('reference','upload')),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE orders.fulfilment_photos ADD COLUMN IF NOT EXISTS photo_kind VARCHAR(20) NOT NULL DEFAULT 'upload';
 CREATE INDEX IF NOT EXISTS idx_ful_photo_ful ON orders.fulfilment_photos (fulfilment_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ful_photo_reference
+    ON orders.fulfilment_photos (fulfilment_id) WHERE photo_kind = 'reference';
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint c
+        JOIN pg_namespace n ON n.oid = c.connamespace
+        WHERE n.nspname = 'orders' AND c.conname = 'fulfilment_photos_kind_check'
+    ) THEN
+        ALTER TABLE orders.fulfilment_photos
+        ADD CONSTRAINT fulfilment_photos_kind_check
+        CHECK (photo_kind IN ('reference','upload')) NOT VALID;
+    END IF;
+END $$;
 
 -- ─── Tag IDs assigned at HO receiving + showroom-arrival detection ──────
 CREATE TABLE IF NOT EXISTS orders.fulfilment_tags (

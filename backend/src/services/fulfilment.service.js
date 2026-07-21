@@ -21,9 +21,15 @@ import { pool } from '../config/db.js';
 import { broadcastEvent } from '../realtime/eventBus.js';
 import { ensureSchema } from './advanceOrdersStorage.service.js';
 import { sendVendorOrderEmail } from './email.service.js';
+import { optimizeImageToWebp } from '../utils/imagePipeline.js';
+import {
+    assertBriefOptionsExist,
+    briefSqlValues,
+    normalizeAdvanceOrderBrief,
+    specificationsFromRow,
+} from './advanceOrderSpecs.service.js';
 
 /* Fire-and-forget vendor email — never blocks/breaks the transaction. */
-const emailVendor = (args) => { sendVendorOrderEmail(args).catch((e) => console.warn('[fulfilment] vendor email failed:', e.message)); };
 
 export const STAGE_DISPLAY = {
     pending_send:         'Pending send',
@@ -67,12 +73,14 @@ const resolveBranchId = async (client, branchCode) => {
    (new SP), keyed (branch_code, order_no). The fulfilment layer keeps its
    integer order_id key = numeric(order_no), so here we look up by order_no =
    order_id::text. No customer/CN/balance (the SP doesn't return them). */
-const loadOrder = async (client, { branch_code, order_id }) => {
+const loadOrder = async (client, { branch_code, order_id }, { includePhoto = false } = {}) => {
     const r = await client.query(
-        `SELECT branch_code, order_no, fy_year, order_date, delivery_date, product_name AS product,
+        `SELECT id AS detail_id, branch_code, order_no, fy_year, order_date, delivery_date, product_name AS product,
                 total_order_wt, goldrate, rate_freeze, size, making_per, weight_range, qty, tag_id_no,
                 src_vendor_name, src_vendor_tag, rso_name, emp_code, rso_key, _branch_id, status, image_status,
                 (CASE WHEN photo_data IS NOT NULL THEN id ELSE NULL END) AS photo_id,
+                ${includePhoto ? 'photo_data, photo_mime, photo_size' : 'NULL::bytea AS photo_data, NULL::text AS photo_mime, NULL::int AS photo_size'},
+                first_seen_at,
                 NULL::text AS customer_name, NULL::text AS mobile, NULL::text AS cnno, NULL::numeric AS balance_amount
            FROM orders.advance_order_detail
           WHERE branch_code = $1 AND order_no = $2::text
@@ -114,71 +122,225 @@ const eventPayload = (order, ful) => ({
     vendor_id: ful.vendor_id, customer_name: order?.customer_name ?? null,
 });
 
+const notificationError = (err) => String(err?.message || 'Email delivery failed.')
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email redacted]')
+    .replace(/\b(pass(word)?|token|secret)\s*[=:]\s*\S+/gi, '$1=[redacted]')
+    .slice(0, 300);
+
+const effectiveProduct = (order, ful) => ful?.requested_product_name || order?.product || null;
+
+const decorateFulfilment = (ful, order) => {
+    if (!ful) return null;
+    return {
+        ...ful,
+        product_name: effectiveProduct(order, ful),
+        category: ful.requested_category || null,
+        specifications: specificationsFromRow(ful),
+    };
+};
+
+const optimizeUploads = async (photos) => {
+    const out = [];
+    for (const photo of photos) {
+        try {
+            const optimized = await optimizeImageToWebp(photo.buffer, { maxEdge: 1600, quality: 82 });
+            out.push(optimized);
+        } catch {
+            throw fail(422, 'One of the uploaded files is not a valid JPG, PNG or WEBP image.');
+        }
+    }
+    return out;
+};
+
+/** Email is attempted after commit; a failure is persisted without undoing assignment. */
+const deliverVendorNotification = async ({ fulfilment, order, vendor, kind, actor, remark }) => {
+    try {
+        if (!vendor?.email) throw new Error('The assigned vendor has no email address.');
+        const photoRows = await pool.query(
+            `SELECT id, file_data, mime_type, photo_kind
+               FROM orders.fulfilment_photos
+              WHERE fulfilment_id=$1
+              ORDER BY (photo_kind='reference') DESC, sort_order, id`,
+            [fulfilment.id]);
+        await sendVendorOrderEmail({
+            to: vendor.email,
+            kind,
+            vendorName: vendor.vendor_name,
+            orderNo: order?.order_no || fulfilment.order_no || fulfilment.order_id,
+            product: effectiveProduct(order, fulfilment),
+            category: fulfilment.requested_category,
+            specifications: specificationsFromRow(fulfilment),
+            weightG: order?.total_order_wt,
+            remark: remark || fulfilment.inventory_remark || null,
+            photos: photoRows.rows.map((photo) => ({
+                id: photo.id,
+                buffer: photo.file_data,
+                mimeType: photo.mime_type,
+                kind: photo.photo_kind,
+            })),
+        });
+        await pool.query(
+            `UPDATE orders.advance_fulfilment
+                SET notification_status='sent', notification_attempted_at=NOW(),
+                    notification_sent_at=NOW(), notification_error=NULL, updated_at=NOW()
+              WHERE id=$1`,
+            [fulfilment.id]).catch((dbErr) => console.warn('[fulfilment] sent email state could not be saved:', dbErr.message));
+        await insertHistory(pool, {
+            fulfilmentId: fulfilment.id,
+            fromStage: fulfilment.stage,
+            toStage: fulfilment.stage,
+            eventType: 'vendor_email_sent',
+            actor,
+            metadata: { kind, photo_count: photoRows.rows.length },
+        }).catch((dbErr) => console.warn('[fulfilment] sent email history could not be saved:', dbErr.message));
+        safeBroadcast(['staff:orders'], {
+            type: 'fulfilment.vendor_email_sent',
+            payload: eventPayload(order, { ...fulfilment, notification_status: 'sent' }),
+        });
+        return { status: 'sent', error: null };
+    } catch (err) {
+        const safeError = notificationError(err);
+        console.warn('[fulfilment] vendor email failed:', safeError);
+        await pool.query(
+            `UPDATE orders.advance_fulfilment
+                SET notification_status='failed', notification_attempted_at=NOW(),
+                    notification_error=$2, updated_at=NOW()
+              WHERE id=$1`,
+            [fulfilment.id, safeError]).catch((dbErr) => console.warn('[fulfilment] email failure state could not be saved:', dbErr.message));
+        await insertHistory(pool, {
+            fulfilmentId: fulfilment.id,
+            fromStage: fulfilment.stage,
+            toStage: fulfilment.stage,
+            eventType: 'vendor_email_failed',
+            actor,
+            reason: safeError,
+            metadata: { kind },
+        }).catch(() => {});
+        safeBroadcast(['staff:orders'], {
+            type: 'fulfilment.vendor_email_failed',
+            payload: eventPayload(order, { ...fulfilment, notification_status: 'failed' }),
+        });
+        return { status: 'failed', error: safeError };
+    }
+};
+
 /* ═══════════════════════ INVENTORY / HO transitions ═══════════════════════ */
 
 /** Create (or re-send) a fulfilment: assign vendor + ≤5 photos + remark. */
-export const sendToVendor = async ({ actor, key, vendorId, remark, photos = [] }) => {
+export const sendToVendor = async ({ actor, key, vendorId, remark, photos = [], brief: rawBrief = {} }) => {
     await ensureSchema();
     if (!isInventoryActor(actor)) throw fail(403, 'Only the inventory team can send orders to a vendor.');
     if (!vendorId) throw fail(400, 'Select a vendor.');
-    if (photos.length < 1) throw fail(400, 'Upload at least 1 photo of the order.');
-    if (photos.length > 5) throw fail(400, 'At most 5 photos.');
+    if (photos.length > 5) throw fail(400, 'At most 5 additional photos can be uploaded.');
     if (!remark || !String(remark).trim()) throw fail(400, 'A remark is required.');
+    const brief = normalizeAdvanceOrderBrief(rawBrief);
+    const optimizedPhotos = await optimizeUploads(photos);
 
     const client = await pool.connect();
+    let order;
+    let vendor;
+    let ful;
     try {
         await client.query('BEGIN');
         const v = await client.query(`SELECT id, vendor_name, email, is_active FROM vendors.accounts WHERE id = $1 FOR SHARE`, [vendorId]);
-        if (!v.rows[0]) throw fail(404, 'Vendor not found.');
-        if (v.rows[0].is_active === false) throw fail(409, 'That vendor is inactive.');
+        vendor = v.rows[0];
+        if (!vendor) throw fail(404, 'Vendor not found.');
+        if (vendor.is_active === false) throw fail(409, 'That vendor is inactive.');
 
-        const order = await loadOrder(client, key);
+        order = await loadOrder(client, key, { includePhoto: true });
         if (!order) throw fail(404, 'Advance order not found.');
+        await assertBriefOptionsExist(client, brief);
         const destBranchId = order._branch_id ?? await resolveBranchId(client, key.branch_code);
-
         const existing = await lockFulfilment(client, key);
-        let ful;
+        const briefValues = briefSqlValues(brief);
+
         if (!existing) {
             const ins = await client.query(
                 `INSERT INTO orders.advance_fulfilment
                     (fy_year, branch_code, order_id, order_no, cnno, stage, vendor_id, dest_branch_id,
-                     inventory_remark, sent_at, created_by_type, created_by_id, created_by_name)
-                 VALUES ($1,$2,$3,$4,$5,'sent_to_vendor',$6,$7,$8,NOW(),$9,$10,$11) RETURNING *`,
+                     inventory_remark, sent_at, created_by_type, created_by_id, created_by_name,
+                     requested_category, requested_product_name, gross_weight_min, gross_weight_max,
+                     net_weight_min, net_weight_max, gold_carat, diamond_color, diamond_clarity,
+                     gold_color, diamond_carat_min, diamond_carat_max, notification_status)
+                 VALUES ($1,$2,$3,$4,$5,'sent_to_vendor',$6,$7,$8,NOW(),$9,$10,$11,
+                         $12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,'pending')
+                 RETURNING *`,
                 [key.fy_year, key.branch_code, key.order_id, order.order_no, order.cnno, vendorId, destBranchId,
-                 remark || null, actorType(actor), actor?.sub ?? null, actor?.full_name ?? null]);
+                 remark, actorType(actor), actor?.sub ?? null, actor?.full_name ?? null, ...briefValues]);
             ful = ins.rows[0];
         } else if (['rejected_by_vendor', 'cancelled'].includes(existing.stage)) {
             const upd = await client.query(
                 `UPDATE orders.advance_fulfilment
-                    SET stage='sent_to_vendor', vendor_id=$2, dest_branch_id=$3, inventory_remark=COALESCE($4, inventory_remark),
+                    SET stage='sent_to_vendor', vendor_id=$2, dest_branch_id=$3, inventory_remark=$4,
+                        requested_category=$5, requested_product_name=$6,
+                        gross_weight_min=$7, gross_weight_max=$8, net_weight_min=$9, net_weight_max=$10,
+                        gold_carat=$11, diamond_color=$12, diamond_clarity=$13, gold_color=$14,
+                        diamond_carat_min=$15, diamond_carat_max=$16,
                         sent_at=NOW(), confirmed_at=NULL, rejected_at=NULL, dispatched_at=NULL, cancelled_at=NULL,
-                        vendor_remark=NULL, updated_at=NOW()
+                        vendor_remark=NULL, notification_status='pending', notification_attempted_at=NULL,
+                        notification_sent_at=NULL, notification_error=NULL, updated_at=NOW()
                   WHERE id=$1 RETURNING *`,
-                [existing.id, vendorId, destBranchId, remark || null]);
+                [existing.id, vendorId, destBranchId, remark, ...briefValues]);
             ful = upd.rows[0];
         } else {
             throw fail(409, `Order already in progress ("${STAGE_DISPLAY[existing.stage]}").`);
         }
 
-        if (photos.length) {
-            for (let i = 0; i < photos.length; i++) {
-                const p = photos[i];
-                await client.query(
-                    `INSERT INTO orders.fulfilment_photos (fulfilment_id, file_data, mime_type, file_size_bytes, sort_order)
-                     VALUES ($1,$2,$3,$4,$5)`,
-                    [ful.id, p.buffer, p.mimetype || null, p.size || (p.buffer?.length ?? null), i]);
-            }
+        const priorUploads = await client.query(
+            `SELECT COUNT(*)::int AS count,
+                    COALESCE(MAX(sort_order) FILTER (WHERE photo_kind='upload'), -1)::int AS max_sort
+               FROM orders.fulfilment_photos WHERE fulfilment_id=$1 AND photo_kind='upload'`,
+            [ful.id]);
+        const existingUploadCount = priorUploads.rows[0]?.count || 0;
+        if (existingUploadCount + optimizedPhotos.length > 5) {
+            throw fail(400, 'An order can have at most 5 additional photos in total.');
         }
-        await insertHistory(client, { fulfilmentId: ful.id, fromStage: existing?.stage || 'pending_send', toStage: 'sent_to_vendor', actor, reason: remark || null, metadata: { vendor_id: vendorId, photos: photos.length } });
+
+        // The partial unique index makes concurrent/replayed sends keep exactly
+        // one immutable source snapshot. User uploads remain separate.
+        if (order.photo_data) {
+            await client.query(
+                `INSERT INTO orders.fulfilment_photos
+                    (fulfilment_id, file_data, mime_type, file_size_bytes, sort_order, photo_kind)
+                 VALUES ($1,$2,$3,$4,-1,'reference')
+                 ON CONFLICT DO NOTHING`,
+                [ful.id, order.photo_data, order.photo_mime || 'image/webp', order.photo_size || order.photo_data.length]);
+        }
+        let sortOrder = Number(priorUploads.rows[0]?.max_sort ?? -1) + 1;
+        for (const photo of optimizedPhotos) {
+            await client.query(
+                `INSERT INTO orders.fulfilment_photos
+                    (fulfilment_id, file_data, mime_type, file_size_bytes, sort_order, photo_kind)
+                 VALUES ($1,$2,$3,$4,$5,'upload')`,
+                [ful.id, photo.buffer, photo.mime, photo.sizeBytes, sortOrder++]);
+        }
+        const totalPhotos = await client.query(
+            `SELECT COUNT(*)::int AS count FROM orders.fulfilment_photos WHERE fulfilment_id=$1`,
+            [ful.id]);
+        if (!totalPhotos.rows[0]?.count) {
+            throw fail(400, 'At least one server or uploaded order photo is required.');
+        }
+
+        await insertHistory(client, {
+            fulfilmentId: ful.id,
+            fromStage: existing?.stage || 'pending_send',
+            toStage: 'sent_to_vendor',
+            actor,
+            reason: remark,
+            metadata: { vendor_id: vendorId, uploaded_photos: optimizedPhotos.length, total_photos: totalPhotos.rows[0].count },
+        });
         await client.query('COMMIT');
-        safeBroadcast([`vendor:${vendorId}`, 'staff:orders'], { type: 'fulfilment.sent_to_vendor', payload: eventPayload(order, ful) });
-        emailVendor({ to: v.rows[0].email, kind: 'assigned', vendorName: v.rows[0].vendor_name,
-            orderNo: order.order_no || order.order_id, product: order.product, weightG: order.total_order_wt, remark: remark || null });
-        return getFulfilment({ user: actor, key });
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
         throw err;
     } finally { client.release(); }
+
+    safeBroadcast([`vendor:${vendorId}`, 'staff:orders'], {
+        type: 'fulfilment.sent_to_vendor',
+        payload: eventPayload(order, ful),
+    });
+    await deliverVendorNotification({ fulfilment: ful, order, vendor, kind: 'assigned', actor, remark });
+    return getFulfilment({ user: actor, key });
 };
 
 /**
@@ -193,11 +355,16 @@ export const reassignVendor = async ({ actor, key, newVendorId, reason }) => {
     if (!reason || String(reason).trim().length < 3) throw fail(400, 'A reason for changing the vendor is required.');
 
     const client = await pool.connect();
+    let previousVendorId;
+    let newVendor;
+    let reassignedOrder;
+    let reassignedFulfilment;
     try {
         await client.query('BEGIN');
         const nv = await client.query(`SELECT id, vendor_name, email, is_active FROM vendors.accounts WHERE id = $1 FOR SHARE`, [newVendorId]);
-        if (!nv.rows[0]) throw fail(404, 'New vendor not found.');
-        if (nv.rows[0].is_active === false) throw fail(409, 'That vendor is inactive.');
+        newVendor = nv.rows[0];
+        if (!newVendor) throw fail(404, 'New vendor not found.');
+        if (newVendor.is_active === false) throw fail(409, 'That vendor is inactive.');
 
         const ful = await lockFulfilment(client, key);
         if (!ful) throw fail(404, 'This order has not been sent to a vendor yet.');
@@ -205,35 +372,103 @@ export const reassignVendor = async ({ actor, key, newVendorId, reason }) => {
             throw fail(409, `Cannot change vendor: order is "${STAGE_DISPLAY[ful.stage]}".`);
         if (Number(ful.vendor_id) === Number(newVendorId)) throw fail(409, 'That vendor is already assigned.');
 
-        const ov = await client.query(`SELECT vendor_name FROM vendors.accounts WHERE id = $1`, [ful.vendor_id]);
+        previousVendorId = ful.vendor_id;
+        const ov = await client.query(`SELECT vendor_name FROM vendors.accounts WHERE id = $1`, [previousVendorId]);
         const oldVendorName = ov.rows[0]?.vendor_name || `#${ful.vendor_id}`;
         const order = await loadOrder(client, key);
+        if (!order) throw fail(404, 'Advance order not found.');
+        reassignedOrder = order;
         const trimmed = String(reason).trim();
 
         const upd = await client.query(
             `UPDATE orders.advance_fulfilment
                 SET vendor_id=$2, stage='sent_to_vendor', sent_at=NOW(),
-                    confirmed_at=NULL, rejected_at=NULL, dispatched_at=NULL, vendor_remark=NULL, updated_at=NOW()
+                    confirmed_at=NULL, rejected_at=NULL, dispatched_at=NULL, vendor_remark=NULL,
+                    notification_status='pending', notification_attempted_at=NULL,
+                    notification_sent_at=NULL, notification_error=NULL, updated_at=NOW()
               WHERE id=$1 RETURNING *`,
             [ful.id, newVendorId]);
         const fresh = upd.rows[0];
+        reassignedFulfilment = fresh;
 
         await insertHistory(client, {
             fulfilmentId: ful.id, fromStage: ful.stage, toStage: 'sent_to_vendor', eventType: 'vendor_reassigned', actor,
-            reason: `Vendor changed from ${oldVendorName} to ${nv.rows[0].vendor_name}: ${trimmed}`,
+            reason: `Vendor changed from ${oldVendorName} to ${newVendor.vendor_name}: ${trimmed}`,
             metadata: { old_vendor_id: ful.vendor_id, new_vendor_id: newVendorId },
         });
         await client.query('COMMIT');
-        // old vendor: it disappears from their list · new vendor: it appears
-        safeBroadcast([`vendor:${ful.vendor_id}`, `vendor:${newVendorId}`, 'staff:orders'],
-            { type: 'fulfilment.reassigned', payload: eventPayload(order, fresh) });
-        emailVendor({ to: nv.rows[0].email, kind: 'reassigned', vendorName: nv.rows[0].vendor_name,
-            orderNo: order.order_no || order.order_id, product: order.product, weightG: order.total_order_wt, remark: trimmed });
-        return getFulfilment({ user: actor, key });
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
         throw err;
     } finally { client.release(); }
+
+    // Old vendor loses the order; the new vendor receives the saved brief.
+    safeBroadcast([`vendor:${previousVendorId}`, `vendor:${newVendorId}`, 'staff:orders'],
+        { type: 'fulfilment.reassigned', payload: eventPayload(reassignedOrder, reassignedFulfilment) });
+    await deliverVendorNotification({
+        fulfilment: reassignedFulfilment,
+        order: reassignedOrder,
+        vendor: newVendor,
+        kind: 'reassigned',
+        actor,
+        remark: reassignedFulfilment.inventory_remark,
+    });
+    return getFulfilment({ user: actor, key });
+};
+
+/** Retry a failed/pending assignment email without changing lifecycle stage. */
+export const resendVendorEmail = async ({ actor, key }) => {
+    await ensureSchema();
+    if (!isInventoryActor(actor)) throw fail(403, 'Only the inventory team can retry vendor email.');
+    const client = await pool.connect();
+    let ful;
+    let order;
+    let vendor;
+    try {
+        await client.query('BEGIN');
+        ful = await lockFulfilment(client, key);
+        if (!ful) throw fail(404, 'This order has not been sent to a vendor yet.');
+        if (!ful.vendor_id) throw fail(409, 'This order has no assigned vendor.');
+        if (!['sent_to_vendor', 'confirmed_by_vendor', 'rejected_by_vendor', 'dispatched'].includes(ful.stage)) {
+            throw fail(409, `Email cannot be retried while the order is "${STAGE_DISPLAY[ful.stage]}".`);
+        }
+        order = await loadOrder(client, key);
+        if (!order) throw fail(404, 'Advance order not found.');
+        const v = await client.query(
+            `SELECT id, vendor_name, email, is_active FROM vendors.accounts WHERE id=$1 FOR SHARE`,
+            [ful.vendor_id]);
+        vendor = v.rows[0];
+        if (!vendor) throw fail(404, 'Assigned vendor not found.');
+        if (vendor.is_active === false) throw fail(409, 'The assigned vendor is inactive.');
+        const updated = await client.query(
+            `UPDATE orders.advance_fulfilment
+                SET notification_status='pending', notification_attempted_at=NULL,
+                    notification_sent_at=NULL, notification_error=NULL, updated_at=NOW()
+              WHERE id=$1 RETURNING *`,
+            [ful.id]);
+        ful = updated.rows[0];
+        await insertHistory(client, {
+            fulfilmentId: ful.id,
+            fromStage: ful.stage,
+            toStage: ful.stage,
+            eventType: 'vendor_email_retry_queued',
+            actor,
+        });
+        await client.query('COMMIT');
+    } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+    } finally { client.release(); }
+
+    await deliverVendorNotification({
+        fulfilment: ful,
+        order,
+        vendor,
+        kind: 'assigned',
+        actor,
+        remark: ful.inventory_remark,
+    });
+    return getFulfilment({ user: actor, key });
 };
 
 /** HO receiving — record Tag ID(s), stage → received_at_ho. */
@@ -431,6 +666,7 @@ export const getFulfilment = async ({ user, key }) => {
                 goldrate, rate_freeze, total_order_wt, size, making_per, weight_range, qty, tag_id_no,
                 src_vendor_name, src_vendor_tag, rso_name, emp_code, rso_key, _branch_id, status, image_status,
                 (CASE WHEN photo_data IS NOT NULL THEN id ELSE NULL END) AS photo_id,
+                first_seen_at, (first_seen_at + INTERVAL '24 hours') AS send_due_at,
                 NULL::text AS customer_name, NULL::text AS mobile, NULL::text AS cnno, NULL::numeric AS balance_amount
            FROM orders.advance_order_detail WHERE branch_code=$1 AND order_no=$2::text LIMIT 1`,
         [key.branch_code, String(key.order_id)]);
@@ -443,20 +679,48 @@ export const getFulfilment = async ({ user, key }) => {
            LEFT JOIN branches b ON b.id = f.dest_branch_id
           WHERE f.fy_year=$1 AND f.branch_code=$2 AND f.order_id=$3 LIMIT 1`,
         [key.fy_year, key.branch_code, key.order_id]);
-    const ful = fRes.rows[0] || null;
+    const fulRaw = fRes.rows[0] || null;
 
-    assertOrderAccess(user, ord, ful);
+    assertOrderAccess(user, ord, fulRaw);
+    const ful = decorateFulfilment(fulRaw, ord);
+    if (ord) {
+        ord.source_product_name = ord.product;
+        ord.product = effectiveProduct(ord, fulRaw);
+    }
 
     let photos = [], tags = [], timeline = [];
     if (ful) {
         if (ful.dest_branch_id) await refreshTagArrival(ful.id, ful.dest_branch_id).catch(() => {});
-        photos = (await pool.query(`SELECT id, mime_type, sort_order FROM orders.fulfilment_photos WHERE fulfilment_id=$1 ORDER BY sort_order`, [ful.id])).rows;
+        photos = (await pool.query(
+            `SELECT id, mime_type, sort_order, photo_kind
+               FROM orders.fulfilment_photos
+              WHERE fulfilment_id=$1
+              ORDER BY (photo_kind='reference') DESC, sort_order, id`,
+            [ful.id])).rows;
         tags   = (await pool.query(`SELECT id, tag_id, entered_at, entered_by_name, arrival_snapshot_date, arrival_age_ho, arrival_no_daydiff, bm_confirmed_at FROM orders.fulfilment_tags WHERE fulfilment_id=$1 ORDER BY entered_at`, [ful.id])).rows;
         timeline = (await pool.query(
             `SELECT id, event_type, from_stage, to_stage, actor_type, actor_name, actor_role, reason, metadata_json, created_at
                FROM orders.fulfilment_history WHERE fulfilment_id=$1 ORDER BY created_at ASC, id ASC`, [ful.id])).rows;
     }
-    return { order: ord, fulfilment: ful, stage: ful?.stage || 'pending_send', photos, tags, timeline };
+    const referencePhoto = photos.find((photo) => photo.photo_kind === 'reference');
+    const specifications = specificationsFromRow(fulRaw);
+    return {
+        order: ord,
+        fulfilment: ful,
+        stage: ful?.stage || 'pending_send',
+        product_name: effectiveProduct(ord, fulRaw),
+        source_product_name: ord?.source_product_name || null,
+        category: fulRaw?.requested_category || null,
+        specifications,
+        photos,
+        reference_photo_id: referencePhoto?.id || null,
+        photo_count: photos.length,
+        notification_status: fulRaw?.notification_status || null,
+        notification_sent_at: fulRaw?.notification_sent_at || null,
+        notification_error: fulRaw?.notification_error || null,
+        tags,
+        timeline,
+    };
 };
 
 /** Active vendors for the send-to-vendor picker. */
@@ -467,10 +731,46 @@ export const listActiveVendors = async () => {
     return r.rows;
 };
 
-/** One photo's bytes (for the /photo route). */
-export const getPhoto = async (photoId) => {
-    const r = await pool.query(`SELECT file_data, mime_type FROM orders.fulfilment_photos WHERE id=$1`, [photoId]);
-    return r.rows[0] || null;
+/** One immutable fulfilment photo, ownership-scoped before bytes are returned. */
+export const getPhoto = async ({ photoId, user }) => {
+    if (!Number.isFinite(photoId) || photoId <= 0) throw fail(400, 'Invalid photo id.');
+    const r = await pool.query(
+        `SELECT p.file_data, p.mime_type,
+                f.vendor_id, f.dest_branch_id,
+                o._branch_id, o.rso_key
+           FROM orders.fulfilment_photos p
+           JOIN orders.advance_fulfilment f ON f.id = p.fulfilment_id
+           LEFT JOIN orders.advance_order_detail o
+             ON o.branch_code = f.branch_code AND o.order_no = f.order_no
+          WHERE p.id=$1
+          LIMIT 1`,
+        [photoId]);
+    const row = r.rows[0];
+    if (!row) return null;
+    assertOrderAccess(user, { _branch_id: row._branch_id, rso_key: row.rso_key }, row);
+    return { file_data: row.file_data, mime_type: row.mime_type };
+};
+
+/** Live pre-send source photo, also scoped by staff branch/RSO or assigned vendor. */
+export const getOrderReferencePhoto = async ({ detailId, user }) => {
+    if (!Number.isFinite(detailId) || detailId <= 0) throw fail(400, 'Invalid photo id.');
+    const r = await pool.query(
+        `SELECT o.photo_data, o.photo_mime, o._branch_id, o.rso_key,
+                f.vendor_id, f.dest_branch_id
+           FROM orders.advance_order_detail o
+           LEFT JOIN LATERAL (
+                SELECT af.vendor_id, af.dest_branch_id
+                  FROM orders.advance_fulfilment af
+                 WHERE af.branch_code=o.branch_code AND af.order_no=o.order_no
+                 ORDER BY af.fy_year DESC, af.id DESC LIMIT 1
+           ) f ON TRUE
+          WHERE o.id=$1 AND o.photo_data IS NOT NULL
+          LIMIT 1`,
+        [detailId]);
+    const row = r.rows[0];
+    if (!row) return null;
+    assertOrderAccess(user, { _branch_id: row._branch_id, rso_key: row.rso_key }, row);
+    return { photo_data: row.photo_data, photo_mime: row.photo_mime };
 };
 
 /** A vendor's own fulfilments (assigned to them). status: active|history|all. */
@@ -485,17 +785,30 @@ export const listVendorFulfilments = async ({ user, status = 'active' }) => {
                                `AND f.stage IN ('sent_to_vendor','confirmed_by_vendor','rejected_by_vendor','dispatched')`;
     const r = await pool.query(
         `SELECT f.id, f.fy_year, f.branch_code, f.order_id, f.stage, f.order_no, f.cnno,
-                f.sent_at, f.confirmed_at, f.dispatched_at, f.inventory_remark,
-                o.product_name AS product, o.order_date, o.total_order_wt, o.size, o.delivery_date,
+                f.sent_at, f.confirmed_at, f.rejected_at, f.dispatched_at,
+                f.ho_received_at, f.showroom_sent_at, f.showroom_received_at,
+                f.delivered_at, f.cancelled_at, f.inventory_remark,
+                f.requested_category, f.gross_weight_min, f.gross_weight_max,
+                f.net_weight_min, f.net_weight_max, f.gold_carat, f.diamond_color,
+                f.diamond_clarity, f.gold_color, f.diamond_carat_min, f.diamond_carat_max,
+                f.notification_status, f.notification_sent_at, f.notification_error,
+                COALESCE(f.requested_product_name, o.product_name) AS product,
+                o.product_name AS source_product_name, o.order_date, o.total_order_wt, o.size, o.delivery_date,
                 b.name AS dest_branch_name,
-                (SELECT COUNT(*)::int FROM orders.fulfilment_photos p WHERE p.fulfilment_id = f.id) AS photo_count
+                (SELECT COUNT(*)::int FROM orders.fulfilment_photos p WHERE p.fulfilment_id = f.id) AS photo_count,
+                (SELECT p.id FROM orders.fulfilment_photos p
+                  WHERE p.fulfilment_id=f.id AND p.photo_kind='reference' LIMIT 1) AS reference_photo_id
            FROM orders.advance_fulfilment f
            LEFT JOIN orders.advance_order_detail o ON o.branch_code = f.branch_code AND o.order_no = f.order_no
            LEFT JOIN branches b ON b.id = f.dest_branch_id
           WHERE f.vendor_id = $1 ${stageFilter}
           ORDER BY (f.stage='sent_to_vendor') DESC, (f.stage='confirmed_by_vendor') DESC, f.sent_at DESC NULLS LAST`,
         [Number(user.sub)]);
-    return r.rows;
+    return r.rows.map((row) => ({
+        ...row,
+        category: row.requested_category || null,
+        specifications: specificationsFromRow(row),
+    }));
 };
 
 /** Vendor badge/popup counts: orders awaiting confirm + awaiting dispatch. */

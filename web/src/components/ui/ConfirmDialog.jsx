@@ -79,7 +79,7 @@ export const ConfirmDialog = ({
     const ConfirmIcon = tone === 'danger' ? IconTrash : IconCheck;
 
     return createPortal(
-        <div className="modal-scrim" onClick={() => !busy && onCancel?.()}>
+        <div className="modal-scrim modal-scrim--confirm" onClick={() => !busy && onCancel?.()}>
             <div
                 ref={dialogRef}
                 className="modal-card glass"

@@ -20,6 +20,7 @@ import {
     useStaffPendingOrdersCount,
 } from '../context/PendingApprovalProvider.jsx';
 import { useVendorAdvanceCount } from '../hooks/useVendorAdvanceCount.js';
+import { useStaffAdvanceOrderActionCount } from '../hooks/useStaffAdvanceOrderActionCount.js';
 
 const NAV = [
     {
@@ -405,6 +406,7 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
     const { count: vendorOrdersPending } = usePendingVendorOrdersCount();
     const { count: staffOrdersPending }  = useStaffPendingOrdersCount();
     const { total: vendorAdvancePending } = useVendorAdvanceCount();
+    const { count: staffAdvanceActions } = useStaffAdvanceOrderActionCount();
 
     /* Build the route → badge overlay map. Vendor sidebar gets a
      * "needs your attention" count on My Products (drafts + rejections)
@@ -437,6 +439,13 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
                 };
             }
         } else {
+            if (staffAdvanceActions > 0) {
+                m['/advance-orders'] = {
+                    count: staffAdvanceActions,
+                    tone: 'warn',
+                    srLabel: `${staffAdvanceActions} advance order${staffAdvanceActions === 1 ? '' : 's'} need attention`,
+                };
+            }
             if (pendingApproval > 0) {
                 m['/vendors/approval-queue'] = {
                     count:   pendingApproval,
@@ -456,7 +465,7 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
     }, [
         user?.role,
         myCounts?.draft, myCounts?.rejected,
-        pendingApproval, vendorOrdersPending, staffOrdersPending, vendorAdvancePending,
+        pendingApproval, vendorOrdersPending, staffOrdersPending, vendorAdvancePending, staffAdvanceActions,
     ]);
 
     const activeNav = useMemo(

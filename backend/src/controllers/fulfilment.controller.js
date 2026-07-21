@@ -31,7 +31,7 @@ export const vendors = async (_req, res) => {
 
 export const photo = async (req, res) => {
     try {
-        const p = await svc.getPhoto(Number(req.params.id));
+        const p = await svc.getPhoto({ photoId: Number(req.params.id), user: req.user });
         if (!p) return res.status(404).end();
         res.set('Content-Type', p.mime_type || 'application/octet-stream');
         res.set('Cache-Control', 'private, max-age=86400');
@@ -43,12 +43,31 @@ export const send = async (req, res) => {
     try {
         const key = keyFrom(req.body);
         if (!validKey(key)) return res.status(400).json({ message: 'branch_code and order_id are required.' });
-        const photos = (req.files || []).map((f) => ({ buffer: f.buffer, mimetype: f.mimetype, size: f.size }));
+        const photos = (req.files || []).map((f) => ({
+            buffer: f.buffer,
+            mimetype: f.mimetype,
+            size: f.size,
+            originalname: f.originalname,
+        }));
         res.json(await svc.sendToVendor({
             actor: req.user, key,
             vendorId: Number(req.body.vendorId) || null,
             remark: (req.body.remark || '').trim() || null,
             photos,
+            brief: {
+                productName: req.body.productName,
+                category: req.body.category,
+                grossWeightMin: req.body.grossWeightMin,
+                grossWeightMax: req.body.grossWeightMax,
+                netWeightMin: req.body.netWeightMin,
+                netWeightMax: req.body.netWeightMax,
+                goldCarat: req.body.goldCarat,
+                diamondColor: req.body.diamondColor,
+                clarity: req.body.clarity,
+                goldColor: req.body.goldColor,
+                diamondCaratMin: req.body.diamondCaratMin,
+                diamondCaratMax: req.body.diamondCaratMax,
+            },
         }));
     } catch (e) { onErr(res, e, 'send'); }
 };
@@ -63,6 +82,14 @@ export const reassign = async (req, res) => {
             reason: req.body.reason,
         }));
     } catch (e) { onErr(res, e, 'reassign'); }
+};
+
+export const resendEmail = async (req, res) => {
+    try {
+        const key = keyFrom(req.body);
+        if (!validKey(key)) return res.status(400).json({ message: 'branch_code and order_id are required.' });
+        res.json(await svc.resendVendorEmail({ actor: req.user, key }));
+    } catch (e) { onErr(res, e, 'resend-email'); }
 };
 
 export const hoReceive = async (req, res) => {

@@ -8,6 +8,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
+import { isAcceptedImageUpload } from '../utils/imagePipeline.js';
 import * as ctrl from '../controllers/advanceOrders.controller.js';
 import * as ful from '../controllers/fulfilment.controller.js';
 
@@ -22,11 +23,22 @@ const allowVendor = requireRole('vendor');
 const allowAdmin = requireRole('super_admin', 'admin');
 
 /* ≤5 order photos, 8 MB each (nginx client_max_body_size raised to 50m). */
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 5 } });
+const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 8 * 1024 * 1024, files: 5 },
+    fileFilter: (_req, file, cb) => {
+        if (!isAcceptedImageUpload(file)) {
+            return cb(Object.assign(new Error('Only JPG, PNG or WEBP images are allowed.'), { status: 422 }));
+        }
+        cb(null, true);
+    },
+});
 
 /* ── snapshot reads ── */
 router.get ('/',         allowRead,  ctrl.list);
 router.get ('/summary',  allowRead,  ctrl.summary);
+router.get ('/spec-options', allowRead, ctrl.specOptions);
+router.post('/spec-options', allowInv,  ctrl.addSpecOption);
 router.get ('/by-month', allowRead,  ctrl.byMonth);
 router.get ('/export',   allowRead,  ctrl.exportXlsx);
 router.get ('/order-photo/:id', allowReadV, ctrl.orderPhoto);   // reference photo from richer SP
@@ -43,6 +55,7 @@ router.get ('/fulfilment',              allowReadV,  ful.detail);
 /* ── fulfilment transitions (inventory/HO) ── */
 router.post('/fulfilment/send',        allowInv, upload.array('photos', 5), ful.send);
 router.post('/fulfilment/reassign',    allowInv, ful.reassign);
+router.post('/fulfilment/resend-email', allowInv, ful.resendEmail);
 router.post('/fulfilment/ho-receive',  allowInv, ful.hoReceive);
 router.post('/fulfilment/to-showroom', allowInv, ful.toShowroom);
 router.post('/fulfilment/deliver',     allowInv, ful.deliver);

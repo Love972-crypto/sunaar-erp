@@ -1,425 +1,713 @@
-/* ───────────────────────────────────────────────────────────────────────
-   Advance Order fulfilment drawer — order detail + timeline + stage-gated
-   action bar. Opened from an AdvanceOrdersList row.
-
-   Staff console (inventory/admin drive send → HO-receive → to-showroom →
-   deliver; the destination branch manager confirms receiving). Vendor actions
-   (confirm/dispatch) live in the vendor portal — Phase 3.
-   ─────────────────────────────────────────────────────────────────── */
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 
 import { advanceOrdersApi } from '../../api/advanceOrders.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
-import { compactRs, fullRs, fullN, prettyDate } from '../../utils/numberFormat.js';
-import { BrandLoader } from '../../components/shared/index.js';
-import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
+import { fullN, prettyDate } from '../../utils/numberFormat.js';
+import {
+    AppButton,
+    AppDropdown,
+    AppTextarea,
+    BrandLoader,
+} from '../../components/shared/index.js';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
+import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
-import { IconX, IconPhone, IconClock, IconCheckCircle } from '../../components/ui/Icons.jsx';
+import {
+    IconCheckCircle,
+    IconClock,
+    IconRefresh,
+} from '../../components/ui/Icons.jsx';
+import { AdvanceOrderSendForm } from './components/AdvanceOrderSendForm.jsx';
 
-/* stage → { label, tone } — tone drives the pill colour (see CSS). */
 export const STAGE_META = {
-    pending_send:         { label: 'Pending send',      tone: 'slate'   },
-    sent_to_vendor:       { label: 'Sent to vendor',    tone: 'indigo'  },
-    confirmed_by_vendor:  { label: 'Vendor confirmed',  tone: 'cyan'    },
-    rejected_by_vendor:   { label: 'Vendor rejected',   tone: 'rose'    },
-    dispatched:           { label: 'Dispatched',        tone: 'violet'  },
-    received_at_ho:       { label: 'Received at HO',     tone: 'amber'   },
-    sent_to_showroom:     { label: 'Sent to showroom',  tone: 'blue'    },
-    received_at_showroom: { label: 'At showroom',       tone: 'emerald' },
-    delivered:            { label: 'Delivered',         tone: 'emerald' },
-    cancelled:            { label: 'Cancelled',         tone: 'slate'   },
+    pending_send: { label: 'Pending Send', tone: 'neutral' },
+    sent_to_vendor: { label: 'Sent to Vendor', tone: 'info' },
+    confirmed_by_vendor: { label: 'Vendor Confirmed', tone: 'info' },
+    rejected_by_vendor: { label: 'Vendor Rejected', tone: 'danger' },
+    dispatched: { label: 'Dispatched', tone: 'info' },
+    received_at_ho: { label: 'Received at HO', tone: 'warning' },
+    sent_to_showroom: { label: 'Sent to Showroom', tone: 'info' },
+    received_at_showroom: { label: 'At Showroom', tone: 'success' },
+    delivered: { label: 'Delivered', tone: 'success' },
+    cancelled: { label: 'Cancelled', tone: 'neutral' },
 };
+
 export const StagePill = ({ stage }) => {
-    const m = STAGE_META[stage] || STAGE_META.pending_send;
-    return <span className={`aox-stage aox-stage--${m.tone}`}>{m.label}</span>;
+    const meta = STAGE_META[stage] || STAGE_META.pending_send;
+    return <span className="aox-stage" data-tone={meta.tone}>{meta.label}</span>;
 };
 
-const isAdmin = (u) => ['super_admin', 'admin'].includes(u?.role);
-const isInv = (u) => ['super_admin', 'admin', 'inventory'].includes(u?.role);
-const isBM  = (u) => ['super_admin', 'admin', 'inventory', 'branch_manager', 'manager'].includes(u?.role);
-const isVendor = (u) => u?.role === 'vendor';
+const INVENTORY_ROLES = ['super_admin', 'admin', 'inventory'];
+const BRANCH_MANAGER_ROLES = [...INVENTORY_ROLES, 'branch_manager', 'manager'];
+const ADMIN_ROLES = ['super_admin', 'admin'];
+const LIVE_EVENTS = [
+    'fulfilment.sent_to_vendor',
+    'fulfilment.confirmed_by_vendor',
+    'fulfilment.rejected_by_vendor',
+    'fulfilment.dispatched',
+    'fulfilment.received_at_ho',
+    'fulfilment.sent_to_showroom',
+    'fulfilment.received_at_showroom',
+    'fulfilment.delivered',
+    'fulfilment.cancelled',
+    'fulfilment.reassigned',
+    'fulfilment.email_sent',
+    'fulfilment.email_failed',
+    'fulfilment.vendor_email_sent',
+    'fulfilment.vendor_email_failed',
+    'fulfilment.notification_sent',
+    'fulfilment.notification_failed',
+];
 
-const relTime = (iso) => {
-    if (!iso) return '';
-    const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
-    if (s < 60) return 'just now';
-    if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-    if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-    return `${Math.floor(s / 86400)}d ago`;
+const CATEGORY_LABELS = {
+    pjws: 'PJWS Jewellery',
+    antique: 'PJWS Jewellery',
+    gold_plain: 'Gold Plain',
+    diamond: 'Diamond',
+};
+
+const isVendor = (user) => user?.role === 'vendor';
+const isInventory = (user) => INVENTORY_ROLES.includes(user?.role);
+const isBranchManager = (user) => BRANCH_MANAGER_ROLES.includes(user?.role);
+const orderNumber = (order) => order.order_no || order.order_id || '—';
+const categoryLabel = (value) => CATEGORY_LABELS[value] || value || 'Not specified';
+const formatWeight = (value, unit = 'g') => value !== undefined && value !== null && value !== ''
+    ? `${fullN(value)} ${unit}`
+    : '—';
+
+const relativeTime = (value) => {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const seconds = Math.max(0, Math.round((Date.now() - date.getTime()) / 1000));
+    if (seconds < 60) return 'just now';
+    if (seconds < 3_600) return `${fullN(Math.floor(seconds / 60))} min ago`;
+    if (seconds < 86_400) return `${fullN(Math.floor(seconds / 3_600))} hr ago`;
+    if (seconds < 604_800) return `${fullN(Math.floor(seconds / 86_400))} days ago`;
+    return prettyDate(String(value).slice(0, 10));
+};
+
+const specificationRows = (category, specs = {}) => {
+    const rows = [{ label: 'Category', value: categoryLabel(category || specs.category) }];
+    const resolved = category || specs.category;
+    if (resolved === 'pjws' || resolved === 'antique') {
+        rows.push(
+            { label: 'Gross Weight', value: `${formatWeight(specs.grossWeightMin)} – ${formatWeight(specs.grossWeightMax)}` },
+            { label: 'Net Weight', value: `${formatWeight(specs.netWeightMin)} – ${formatWeight(specs.netWeightMax)}` },
+        );
+    } else if (resolved === 'gold_plain') {
+        rows.push({ label: 'Net Weight', value: `${formatWeight(specs.netWeightMin)} – ${formatWeight(specs.netWeightMax)}` });
+    } else if (resolved === 'diamond') {
+        rows.push(
+            { label: 'Gold Carat', value: specs.goldCarat || '—' },
+            { label: 'Diamond Color', value: specs.diamondColor || '—' },
+            { label: 'Clarity', value: specs.clarity || '—' },
+            { label: 'Gold Color', value: specs.goldColor || '—' },
+            { label: 'Diamond Carat', value: `${formatWeight(specs.diamondCaratMin, 'ct')} – ${formatWeight(specs.diamondCaratMax, 'ct')}` },
+        );
+    }
+    return rows;
+};
+
+const actionIsDirty = ({ form, vendorId, reason, remark, tags, sendDirty }) => {
+    if (!form) return false;
+    if (form === 'send') return sendDirty;
+    return Boolean(vendorId || reason.trim() || remark.trim() || tags.trim());
 };
 
 export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
-    const vendorView = isVendor(user);   // vendors don't see amount / RSO / showroom / tags
-    /* Board key: the new-SP board (advance_order_detail) has no ORDERID — the
-       fulfilment layer keys on numeric(order_no). Fall back to order_no. */
+    const vendorView = isVendor(user);
     const key = useMemo(() => ({
         fy_year: order.fy_year,
         branch_code: order.branch_code,
         order_id: order.order_id ?? Number(order.order_no),
     }), [order]);
+
     const detailQ = useApiQuery(
         ['adv-orders', 'fulfilment', key],
         () => advanceOrdersApi.fulfilment(key),
         { staleTime: 0 },
     );
-    const d = detailQ.data;
-    const stage = d?.stage || 'pending_send';
+    const vendorsQ = useApiQuery(
+        ['adv-orders', 'fulfilment-vendors'],
+        () => advanceOrdersApi.fulfilmentVendors(),
+        { staleTime: 300_000, enabled: isInventory(user) },
+    );
+    const specOptionsQ = useApiQuery(
+        ['adv-orders', 'spec-options'],
+        () => advanceOrdersApi.specOptions(),
+        { staleTime: 300_000, enabled: isInventory(user) },
+    );
+
+    const refreshDetail = useCallback(() => detailQ.refetch(), [detailQ.refetch]);
+    useRealTimeEvents(LIVE_EVENTS, refreshDetail);
+
+    const detail = detailQ.data;
+    const fulfilment = detail?.fulfilment || null;
+    const stage = detail?.stage || order.stage || 'pending_send';
+    const productName = detail?.product_name
+        || fulfilment?.product_name
+        || detail?.order?.product
+        || order.product_name
+        || order.product
+        || 'Unnamed product';
+    const sourceProductName = detail?.source_product_name
+        || detail?.order?.source_product_name
+        || order.source_product_name
+        || order.product_name
+        || order.product;
+    const category = detail?.category || fulfilment?.category || order.category || detail?.specifications?.category;
+    const specifications = detail?.specifications || fulfilment?.specifications || order.specifications || {};
+    const notificationStatus = detail?.notification_status || fulfilment?.notification_status || order.notification_status;
+    const notificationError = detail?.notification_error || fulfilment?.notification_error || order.notification_error;
 
     const [busy, setBusy] = useState(false);
-    const [form, setForm] = useState(null);          // which action form is open
+    const [form, setForm] = useState(null);
     const [vendorId, setVendorId] = useState('');
-    const [remark, setRemark] = useState('');
-    const [files, setFiles] = useState([]);
-    const [tags, setTags] = useState('');
     const [reason, setReason] = useState('');
+    const [remark, setRemark] = useState('');
+    const [tags, setTags] = useState('');
+    const [sendDirty, setSendDirty] = useState(false);
+    const [discardIntent, setDiscardIntent] = useState(null);
+    const [lightboxIndex, setLightboxIndex] = useState(null);
 
-    const vendorsQ = useApiQuery(['adv-orders', 'ful-vendors'], () => advanceOrdersApi.fulfilmentVendors(),
-        { staleTime: 300_000, enabled: isInv(user) });
+    const dirty = actionIsDirty({ form, vendorId, reason, remark, tags, sendDirty });
 
-    /* Order photos: fetch each as an auth'd blob URL, keep them as a gallery for
-       the click-to-zoom lightbox. Re-fetch only when the set of photo ids changes. */
-    const [photoUrls, setPhotoUrls] = useState([]);   // [{ url }]
-    const [lightbox, setLightbox]   = useState(null);  // open photo index, or null
-    const photoIds = (d?.photos || []).map((p) => p.id).join(',');
-    useEffect(() => {
-        const ids = photoIds ? photoIds.split(',').map(Number) : [];
-        if (!ids.length) { setPhotoUrls([]); return undefined; }
-        let live = true; const made = [];
-        Promise.all(ids.map((id) => advanceOrdersApi.fulfilmentPhotoUrl(id).catch(() => null)))
-            .then((urls) => {
-                if (!live) { urls.forEach((u) => u && URL.revokeObjectURL(u)); return; }
-                urls.forEach((u) => u && made.push(u));
-                setPhotoUrls(urls.filter(Boolean).map((url) => ({ url, alt: 'Order photo' })));
-            });
-        return () => { live = false; made.forEach((u) => URL.revokeObjectURL(u)); };
-    }, [photoIds]);
+    const resetAction = () => {
+        setForm(null);
+        setVendorId('');
+        setReason('');
+        setRemark('');
+        setTags('');
+        setSendDirty(false);
+    };
 
-    /* Order-book REFERENCE photo (from the richer SP), fetched as an auth'd blob URL. */
-    const [refUrl, setRefUrl]   = useState(null);
-    const [refZoom, setRefZoom] = useState(false);
-    useEffect(() => {
-        if (!order.photo_id) { setRefUrl(null); return undefined; }
-        let live = true; let made = null;
-        advanceOrdersApi.orderPhotoUrl(order.photo_id)
-            .then((url) => { if (!live) { URL.revokeObjectURL(url); return; } made = url; setRefUrl(url); })
-            .catch(() => {});
-        return () => { live = false; if (made) URL.revokeObjectURL(made); };
-    }, [order.photo_id]);
+    const requestClose = () => {
+        if (lightboxIndex !== null) {
+            setLightboxIndex(null);
+            return;
+        }
+        if (dirty) setDiscardIntent('close');
+        else onClose?.();
+    };
 
-    const reset = () => { setForm(null); setVendorId(''); setRemark(''); setFiles([]); setTags(''); setReason(''); };
+    const cancelAction = () => {
+        if (dirty) setDiscardIntent('action');
+        else resetAction();
+    };
 
-    const act = async (fn, okMsg) => {
+    const runAction = async (action, successMessage) => {
         setBusy(true);
         try {
-            await fn();
-            toast.success(okMsg);
-            reset();
-            detailQ.refetch();
+            const result = await action();
+            toast.success(successMessage);
+            resetAction();
+            await detailQ.refetch();
             onChanged?.();
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Action failed.'));
-        } finally { setBusy(false); }
+            return result;
+        } catch (error) {
+            toast.error(getApiErrorMessage(error, 'Could not update this order. Try again.'));
+            return null;
+        } finally {
+            setBusy(false);
+        }
     };
 
-    const onPickFiles = (e) => {
-        const list = Array.from(e.target.files || []).slice(0, 5);
-        setFiles(list);
+    const sendVendorBrief = async (payload) => {
+        setBusy(true);
+        try {
+            const result = await advanceOrdersApi.sendToVendor({ key, ...payload });
+            const sentStatus = result?.notification_status || result?.fulfilment?.notification_status;
+            toast.success(sentStatus === 'failed'
+                ? 'Order assigned. Vendor email needs retry.'
+                : 'Order sent to vendor');
+            resetAction();
+            await detailQ.refetch();
+            onChanged?.();
+        } catch (error) {
+            toast.error(getApiErrorMessage(error, 'Could not send this order. Check the brief and try again.'));
+        } finally {
+            setBusy(false);
+        }
     };
 
-    /* which staff actions are available at this stage */
-    const canSend    = isInv(user) && ['pending_send', 'rejected_by_vendor', 'cancelled'].includes(stage);
-    const canHo      = isInv(user) && ['confirmed_by_vendor', 'dispatched'].includes(stage);
-    const canReassign = isInv(user) && ['sent_to_vendor', 'confirmed_by_vendor'].includes(stage);
-    const canShowroom = isInv(user) && stage === 'received_at_ho';
-    const canBranch  = isBM(user)  && stage === 'sent_to_showroom';
-    const canDeliver = isInv(user) && stage === 'received_at_showroom';
-    const canCancel  = isInv(user) && !['delivered', 'cancelled'].includes(stage);
-    /* vendor actions */
-    const canConfirm  = isVendor(user) && stage === 'sent_to_vendor';
-    const canDispatch = isVendor(user) && stage === 'confirmed_by_vendor';
+    const retryVendorEmail = async () => {
+        setBusy(true);
+        try {
+            const result = await advanceOrdersApi.resendEmail({ key });
+            const retryStatus = result?.notification_status || result?.fulfilment?.notification_status;
+
+            if (retryStatus === 'sent') {
+                toast.success('Vendor email sent');
+            } else {
+                toast.error('Vendor email failed again. The order remains assigned and can be retried.');
+            }
+        } catch (error) {
+            toast.error(getApiErrorMessage(error, 'Could not retry the vendor email. Try again.'));
+        } finally {
+            await Promise.resolve(detailQ.refetch()).catch(() => null);
+            onChanged?.();
+            setBusy(false);
+        }
+    };
+
+    const createSpecOption = async (optionType, value) => {
+        const result = await advanceOrdersApi.createSpecOption({ optionType, value });
+        await specOptionsQ.refetch();
+        return result?.option || result;
+    };
+
+    const [photoUrls, setPhotoUrls] = useState([]);
+    const [sourceReferenceUrl, setSourceReferenceUrl] = useState(null);
+    const photosKey = (detail?.photos || []).map((photo) => `${photo.id}:${photo.photo_kind || 'upload'}`).join('|');
+
+    useEffect(() => {
+        const photos = detail?.photos || [];
+        if (!photos.length) {
+            setPhotoUrls([]);
+            return undefined;
+        }
+        let active = true;
+        const created = [];
+        Promise.all(photos.map(async (photo) => {
+            try {
+                const url = await advanceOrdersApi.fulfilmentPhotoUrl(photo.id);
+                return { ...photo, url, alt: photo.photo_kind === 'reference' ? 'Order reference photo' : 'Added order photo' };
+            } catch {
+                return null;
+            }
+        })).then((items) => {
+            if (!active) {
+                items.forEach((item) => item?.url && URL.revokeObjectURL(item.url));
+                return;
+            }
+            const valid = items.filter(Boolean);
+            valid.forEach((item) => created.push(item.url));
+            setPhotoUrls(valid);
+        });
+        return () => {
+            active = false;
+            created.forEach((url) => URL.revokeObjectURL(url));
+        };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [photosKey]);
+
+    const sourcePhotoId = detail?.order?.photo_id || order.photo_id;
+    const hasSnapshotReference = photoUrls.some((photo) => photo.photo_kind === 'reference');
+    useEffect(() => {
+        if (!sourcePhotoId || hasSnapshotReference) {
+            setSourceReferenceUrl(null);
+            return undefined;
+        }
+        let active = true;
+        let created = null;
+        advanceOrdersApi.orderPhotoUrl(sourcePhotoId)
+            .then((url) => {
+                if (!active) {
+                    URL.revokeObjectURL(url);
+                    return;
+                }
+                created = url;
+                setSourceReferenceUrl(url);
+            })
+            .catch(() => setSourceReferenceUrl(null));
+        return () => {
+            active = false;
+            if (created) URL.revokeObjectURL(created);
+        };
+    }, [sourcePhotoId, hasSnapshotReference]);
+
+    const referencePhotoUrl = photoUrls.find((photo) => photo.photo_kind === 'reference')?.url || sourceReferenceUrl;
+    const galleryPhotos = useMemo(() => {
+        if (!sourceReferenceUrl || photoUrls.some((photo) => photo.photo_kind === 'reference')) return photoUrls;
+        return [
+            { id: 'source', photo_kind: 'reference', url: sourceReferenceUrl, alt: 'Order reference photo' },
+            ...photoUrls,
+        ];
+    }, [photoUrls, sourceReferenceUrl]);
+
+    const canSend = isInventory(user) && ['pending_send', 'rejected_by_vendor', 'cancelled'].includes(stage);
+    const canReceiveAtHo = isInventory(user) && ['confirmed_by_vendor', 'dispatched'].includes(stage);
+    const canReassign = isInventory(user) && ['sent_to_vendor', 'confirmed_by_vendor'].includes(stage);
+    const canSendToShowroom = isInventory(user) && stage === 'received_at_ho';
+    const canReceiveAtShowroom = isBranchManager(user) && stage === 'sent_to_showroom';
+    const canDeliver = isInventory(user) && stage === 'received_at_showroom';
+    const canCancel = isInventory(user) && !['delivered', 'cancelled'].includes(stage);
+    const canConfirm = vendorView && stage === 'sent_to_vendor';
+    const canDispatch = vendorView && stage === 'confirmed_by_vendor';
+    const canRetryEmail = isInventory(user) && notificationStatus === 'failed' && Boolean(fulfilment);
+
+    const localSubmit = () => {
+        if (form === 'reassign') return runAction(
+            () => advanceOrdersApi.reassignVendor({ key, newVendorId: vendorId, reason }),
+            'Vendor changed',
+        );
+        if (form === 'ho') return runAction(
+            () => advanceOrdersApi.hoReceive({ key, tagIds: tags, remark }),
+            'HO receiving recorded',
+        );
+        if (form === 'cancel') return runAction(
+            () => advanceOrdersApi.cancelFulfilment({ key, reason }),
+            'Order cancelled',
+        );
+        if (form === 'markdone') return runAction(
+            () => advanceOrdersApi.markDone({ key, note: reason }),
+            'Order marked completed',
+        );
+        if (form === 'reject') return runAction(
+            () => advanceOrdersApi.vendorReject({ key, reason }),
+            'Order rejected',
+        );
+        if (form === 'dispatch') return runAction(
+            () => advanceOrdersApi.vendorDispatch({ key, remark }),
+            'Order marked dispatched',
+        );
+        return null;
+    };
+
+    const localSubmitDisabled = (
+        (form === 'reassign' && (!vendorId || reason.trim().length < 3))
+        || (form === 'ho' && !tags.trim())
+        || (['cancel', 'reject'].includes(form) && reason.trim().length < 3)
+    );
+
+    const primaryAction = () => {
+        if (canRetryEmail) return (
+            <AppButton
+                variant="primary"
+                loading={busy}
+                icon={<IconRefresh size={14} />}
+                onClick={retryVendorEmail}
+            >
+                Retry vendor email
+            </AppButton>
+        );
+        if (canSend) return <AppButton variant="primary" onClick={() => setForm('send')}>{stage === 'pending_send' ? 'Send to vendor' : 'Re-send to vendor'}</AppButton>;
+        if (canReceiveAtHo) return <AppButton variant="primary" onClick={() => setForm('ho')}>Receive at HO</AppButton>;
+        if (canSendToShowroom) return (
+            <AppButton
+                variant="primary"
+                loading={busy}
+                onClick={() => runAction(() => advanceOrdersApi.toShowroom({ key, remark: null }), 'Order sent to showroom')}
+            >
+                Send to showroom
+            </AppButton>
+        );
+        if (canReceiveAtShowroom) return (
+            <AppButton
+                variant="primary"
+                loading={busy}
+                onClick={() => runAction(() => advanceOrdersApi.branchReceive({ key }), 'Showroom receiving confirmed')}
+            >
+                Confirm receiving
+            </AppButton>
+        );
+        if (canDeliver) return (
+            <AppButton
+                variant="primary"
+                loading={busy}
+                onClick={() => runAction(() => advanceOrdersApi.deliver({ key }), 'Order marked delivered')}
+            >
+                Mark delivered
+            </AppButton>
+        );
+        if (canConfirm) return (
+            <AppButton
+                variant="primary"
+                loading={busy}
+                onClick={() => runAction(() => advanceOrdersApi.vendorConfirm({ key }), 'Order confirmed')}
+            >
+                Confirm order
+            </AppButton>
+        );
+        if (canDispatch) return <AppButton variant="primary" onClick={() => setForm('dispatch')}>Mark dispatched</AppButton>;
+        return null;
+    };
+
+    const footer = form && form !== 'send' ? (
+        <div className="aox-drawer-footer-actions">
+            <AppButton variant="secondary" disabled={busy} onClick={cancelAction}>Back</AppButton>
+            <AppButton
+                variant={['cancel', 'reject'].includes(form) ? 'danger' : 'primary'}
+                loading={busy}
+                disabled={localSubmitDisabled}
+                onClick={localSubmit}
+            >
+                {form === 'reassign' ? 'Change vendor'
+                    : form === 'ho' ? 'Confirm received'
+                        : form === 'cancel' ? 'Cancel order'
+                            : form === 'markdone' ? 'Mark completed'
+                                : form === 'reject' ? 'Reject order'
+                                    : 'Confirm dispatch'}
+            </AppButton>
+        </div>
+    ) : !form ? primaryAction() : null;
+
+    const secondaryActions = !form && (canReassign || canCancel || canConfirm || ADMIN_ROLES.includes(user?.role)) ? (
+        <div className="aox-secondary-actions" aria-label="Other order actions">
+            {canReassign && <AppButton variant="secondary" size="sm" onClick={() => setForm('reassign')}>Change vendor</AppButton>}
+            {canConfirm && <AppButton variant="secondary" size="sm" onClick={() => setForm('reject')}>Reject order</AppButton>}
+            {canCancel && <AppButton variant="danger" size="sm" onClick={() => setForm('cancel')}>Cancel order</AppButton>}
+            {ADMIN_ROLES.includes(user?.role) && !['delivered', 'cancelled'].includes(stage) && (
+                <AppButton variant="secondary" size="sm" onClick={() => setForm('markdone')}>Mark legacy done</AppButton>
+            )}
+        </div>
+    ) : null;
+
+    const localForm = form && form !== 'send' ? (
+        <section className="aox-action-form" aria-label="Order action form">
+            {form === 'reassign' && (
+                <>
+                    <AppDropdown
+                        label="New Vendor"
+                        required
+                        value={vendorId}
+                        onChange={setVendorId}
+                        options={(vendorsQ.data || [])
+                            .filter((vendor) => String(vendor.id) !== String(fulfilment?.vendor_id))
+                            .map((vendor) => ({ value: String(vendor.id), label: vendor.vendor_name }))}
+                        placeholder="Select a different vendor"
+                        searchable
+                    />
+                    <AppTextarea
+                        label="Reason For Change"
+                        required
+                        value={reason}
+                        onChange={setReason}
+                        placeholder="Vendor delay or reassignment reason"
+                        rows={3}
+                    />
+                    <p>Specifications and photos already saved with this order will be sent to the new vendor.</p>
+                </>
+            )}
+            {form === 'ho' && (
+                <>
+                    <AppTextarea
+                        label="Tag IDs"
+                        required
+                        value={tags}
+                        onChange={setTags}
+                        placeholder="Separate multiple Tag IDs with commas or new lines"
+                        rows={3}
+                    />
+                    <AppTextarea label="Receiving Remark" value={remark} onChange={setRemark} rows={3} />
+                </>
+            )}
+            {form === 'cancel' && <AppTextarea label="Cancellation Reason" required value={reason} onChange={setReason} rows={3} />}
+            {form === 'markdone' && <AppTextarea label="Completion Note" value={reason} onChange={setReason} rows={3} />}
+            {form === 'reject' && <AppTextarea label="Rejection Reason" required value={reason} onChange={setReason} rows={3} />}
+            {form === 'dispatch' && <AppTextarea label="Dispatch Note" value={remark} onChange={setRemark} rows={3} placeholder="Courier, tracking, or dispatch details" />}
+        </section>
+    ) : null;
 
     return (
-        <div className="aox-drawer-overlay" onClick={onClose}>
-            <aside className="aox-drawer" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Order tracking">
-                <header className="aox-drawer__head">
-                    <div>
-                        <div className="aox-drawer__title">
-                            {order.branch_code} · Order #{order.order_no || order.order_id}
-                            {order.fy_year ? <small> · FY {String(order.fy_year).slice(2)}-{String(order.fy_year + 1).slice(2)}</small> : null}
-                        </div>
-                        <div className="aox-drawer__sub">{order.product_name || order.product || '—'}</div>
+        <>
+            <FormDrawer
+                open
+                title={`${order.branch_code} · Order #${orderNumber(order)}`}
+                sub={productName}
+                onClose={requestClose}
+                width="var(--drawer-w-responsive)"
+                className="aox-order-drawer"
+                footer={footer}
+            >
+                {detailQ.loading ? (
+                    <div className="aox-drawer-loading"><BrandLoader label="Loading order" /></div>
+                ) : detailQ.error ? (
+                    <div className="aox-drawer-error" role="alert">
+                        <strong>Could Not Load Order</strong>
+                        <span>{detailQ.error}</span>
+                        <AppButton variant="secondary" size="sm" onClick={() => detailQ.refetch()}>Try again</AppButton>
                     </div>
-                    <button type="button" className="aox-drawer__x" onClick={onClose} aria-label="Close"><IconX size={18} /></button>
-                </header>
-
-                {!d ? <BrandLoader label="Loading order…" /> : (
-                    <div className="aox-drawer__body">
-                        {/* summary */}
-                        <div className="aox-drawer__summary">
+                ) : (
+                    <div className="aox-drawer-content">
+                        <div className="aox-drawer-status">
                             <StagePill stage={stage} />
-                            {!vendorView && order.balance_amount != null && (
-                                <span className="aox-drawer__bal" title={fullRs(order.balance_amount)}>{compactRs(order.balance_amount)} pending</span>
+                            {!vendorView && notificationStatus && (
+                                <span className="aox-notification-state" data-status={notificationStatus}>
+                                    {notificationStatus === 'failed' ? 'Email failed'
+                                        : notificationStatus === 'sent' ? 'Email sent'
+                                            : 'Email pending'}
+                                </span>
                             )}
-                            {!vendorView && order.mobile && <a className="aox-mob" href={`tel:${String(order.mobile).replace(/[^\d+]/g, '')}`}><IconPhone size={12} /> {order.mobile}</a>}
-                        </div>
-                        <dl className="aox-spec">
-                            <div><dt>Product</dt><dd title={order.product || order.product_name}>{order.product || order.product_name || '—'}</dd></div>
-                            <div><dt>Booked</dt><dd>{order.order_date ? prettyDate(String(order.order_date).slice(0, 10)) : '—'}</dd></div>
-                            {order.delivery_date && <div><dt>Deliver by</dt><dd className="aox-spec__due">{prettyDate(String(order.delivery_date).slice(0, 10))}</dd></div>}
-                            {order.size && <div><dt>Size</dt><dd>{order.size}</dd></div>}
-                            {order.weight_range && <div><dt>Weight range</dt><dd>{order.weight_range}</dd></div>}
-                            {!vendorView && order.making_per != null && order.making_per !== '' && <div><dt>Making</dt><dd>{order.making_per}%</dd></div>}
-                            {order.qty != null && order.qty !== '' && <div><dt>Qty</dt><dd>{fullN(order.qty)}</dd></div>}
-                            {order.tag_id_no && <div><dt>Tag</dt><dd>{order.tag_id_no}</dd></div>}
-                            {!vendorView && <div><dt>RSO</dt><dd title={order.rso_name}>{order.rso_name || '—'}{order.emp_code ? ` · #${order.emp_code}` : ''}</dd></div>}
-                            {!vendorView && order.src_vendor_name && <div className="aox-spec--wide"><dt>Order-book vendor</dt><dd title={order.src_vendor_name}>{order.src_vendor_name}{order.src_vendor_tag ? ` · ${order.src_vendor_tag}` : ''}</dd></div>}
-                            {d.fulfilment?.vendor_name && <div className="aox-spec--wide"><dt>Assigned vendor</dt><dd>{d.fulfilment.vendor_name}</dd></div>}
-                            {!vendorView && d.fulfilment?.dest_branch_name && <div><dt>Showroom</dt><dd>{d.fulfilment.dest_branch_name}</dd></div>}
-                        </dl>
-
-                        {/* order-book reference photo (from the richer SP) — click to zoom */}
-                        {refUrl && (
-                            <div className="aox-drawer__refphoto">
-                                <div className="aox-drawer__lbl">Reference photo · order book</div>
-                                <button type="button" className="aox-photo aox-photo--btn aox-refphoto" onClick={() => setRefZoom(true)} title="Click to enlarge">
-                                    <img src={refUrl} alt="order-book reference" />
-                                </button>
-                            </div>
-                        )}
-
-                        {/* fulfilment photos (uploaded by inventory) — click to enlarge / zoom */}
-                        {photoUrls.length > 0 && (
-                            <div className="aox-drawer__photos">
-                                {photoUrls.map((p, i) => (
-                                    <button key={i} type="button" className="aox-photo aox-photo--btn" onClick={() => setLightbox(i)} title="Click to enlarge">
-                                        <img src={p.url} alt="order" />
-                                    </button>
-                                ))}
-                            </div>
-                        )}
-
-                        {/* tags (staff only) */}
-                        {!vendorView && d.tags?.length > 0 && (
-                            <div className="aox-drawer__tags">
-                                <div className="aox-drawer__lbl">Tag IDs</div>
-                                {d.tags.map((t) => (
-                                    <span key={t.id} className={`aox-tag ${t.arrival_no_daydiff ? 'is-fast' : ''}`} title={t.arrival_snapshot_date ? `Arrived ${prettyDate(String(t.arrival_snapshot_date).slice(0,10))}${t.arrival_no_daydiff ? ' · same-day (no day-diff)' : ` · ${fullN(t.arrival_age_ho)}d HO`}` : 'Arrival not detected yet'}>
-                                        {t.tag_id}
-                                        {t.arrival_snapshot_date ? <IconCheckCircle size={11} /> : <IconClock size={11} />}
-                                    </span>
-                                ))}
-                            </div>
-                        )}
-
-                        {/* ── action bar ── */}
-                        <div className="aox-drawer__actions">
-                            {canSend && form !== 'send' && <button className="aox-btn aox-btn--primary" onClick={() => setForm('send')} disabled={busy}>{stage === 'pending_send' ? 'Send to vendor' : 'Re-send to vendor'}</button>}
-                            {canHo && form !== 'ho' && <button className="aox-btn aox-btn--primary" onClick={() => setForm('ho')} disabled={busy}>Received at HO (+ Tag ID)</button>}
-                            {canReassign && form !== 'reassign' && <button className="aox-btn aox-btn--ghost" onClick={() => { setVendorId(''); setReason(''); setForm('reassign'); }} disabled={busy} title="Vendor is delaying — move this order to a different vendor">Change vendor</button>}
-                            {canShowroom && <button className="aox-btn aox-btn--primary" onClick={() => act(() => advanceOrdersApi.toShowroom({ key, remark: null }), 'Sent to showroom.')} disabled={busy}>Send to showroom</button>}
-                            {canBranch && <button className="aox-btn aox-btn--primary" onClick={() => act(() => advanceOrdersApi.branchReceive({ key }), 'Receiving confirmed.')} disabled={busy}>Confirm showroom receiving</button>}
-                            {canDeliver && <button className="aox-btn aox-btn--primary" onClick={() => act(() => advanceOrdersApi.deliver({ key }), 'Marked delivered.')} disabled={busy}>Mark delivered</button>}
-                            {canConfirm && <button className="aox-btn aox-btn--primary" onClick={() => act(() => advanceOrdersApi.vendorConfirm({ key }), 'Order confirmed.')} disabled={busy}>Confirm order</button>}
-                            {canConfirm && form !== 'reject' && <button className="aox-btn aox-btn--ghost" onClick={() => setForm('reject')} disabled={busy}>Reject</button>}
-                            {canDispatch && form !== 'dispatch' && <button className="aox-btn aox-btn--primary" onClick={() => setForm('dispatch')} disabled={busy}>Mark dispatched</button>}
-                            {canCancel && form !== 'cancel' && <button className="aox-btn aox-btn--ghost" onClick={() => setForm('cancel')} disabled={busy}>Cancel</button>}
-                            {isAdmin(user) && !['delivered', 'cancelled'].includes(stage) && form !== 'markdone' &&
-                                <button className="aox-btn aox-btn--ghost" onClick={() => setForm('markdone')} disabled={busy}
-                                    title="This order was already delivered before the system — close it directly">Mark done</button>}
                         </div>
 
-                        {/* send-to-vendor form */}
-                        {form === 'send' && (
-                            <div className="aox-form">
-                                <label>Vendor
-                                    <SearchableSelect
-                                        value={vendorId}
-                                        onChange={setVendorId}
-                                        placeholder="Select vendor…"
-                                        options={(vendorsQ.data || []).map((v) => ({ value: String(v.id), label: v.vendor_name }))}
-                                    />
-                                </label>
-                                <label>Photos (1–5, required)
-                                    <input type="file" accept="image/*" multiple onChange={onPickFiles} />
-                                    <small className={files.length ? 'is-ok' : 'is-req'}>
-                                        {files.length ? `${files.length} selected` : 'At least 1 photo required'}
-                                    </small>
-                                </label>
-                                <label>Remark (required)
-                                    <textarea rows={2} value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="Notes for the vendor…" />
-                                </label>
-                                <div className="aox-form__btns">
-                                    <button className="aox-btn aox-btn--ghost" onClick={reset} disabled={busy}>Cancel</button>
-                                    <button className="aox-btn aox-btn--primary"
-                                        disabled={busy || !vendorId || files.length < 1 || !remark.trim()}
-                                        title={files.length < 1 ? 'Add at least 1 photo' : !remark.trim() ? 'Add a remark' : ''}
-                                        onClick={() => act(() => advanceOrdersApi.sendToVendor({ key, vendorId, remark, files }), 'Sent to vendor.')}>
-                                        {busy ? 'Sending…' : 'Send'}
-                                    </button>
-                                </div>
+                        {!vendorView && notificationStatus === 'failed' && (
+                            <div className="aox-notification-error" role="status">
+                                <strong>Vendor email needs attention</strong>
+                                <span>{notificationError || 'The order is assigned, but the email was not delivered.'}</span>
                             </div>
                         )}
 
-                        {/* change-vendor (reassign) form */}
-                        {form === 'reassign' && (
-                            <div className="aox-form">
-                                <label>New vendor
-                                    <SearchableSelect
-                                        value={vendorId}
-                                        onChange={setVendorId}
-                                        placeholder="Select a different vendor…"
-                                        options={(vendorsQ.data || [])
-                                            .filter((v) => String(v.id) !== String(d.fulfilment?.vendor_id))
-                                            .map((v) => ({ value: String(v.id), label: v.vendor_name }))}
-                                    />
-                                </label>
-                                <label>Reason for change (required)
-                                    <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. vendor delaying / not responding" />
-                                </label>
-                                <small className="aox-form__note">The current vendor ({d.fulfilment?.vendor_name || '—'}) will lose this order.</small>
-                                <div className="aox-form__btns">
-                                    <button className="aox-btn aox-btn--ghost" onClick={reset} disabled={busy}>Back</button>
-                                    <button className="aox-btn aox-btn--primary" disabled={busy || !vendorId || reason.trim().length < 3}
-                                        onClick={() => act(() => advanceOrdersApi.reassignVendor({ key, newVendorId: vendorId, reason }), 'Vendor changed.')}>
-                                        {busy ? 'Changing…' : 'Change vendor'}
-                                    </button>
-                                </div>
-                            </div>
-                        )}
+                        {form === 'send' ? (
+                            <AdvanceOrderSendForm
+                                order={{ ...order, ...(detail?.order || {}), product_name: productName }}
+                                fulfilment={fulfilment}
+                                vendors={vendorsQ.data || []}
+                                specOptions={specOptionsQ.data || {}}
+                                photos={detail?.photos || []}
+                                referencePhotoUrl={referencePhotoUrl}
+                                hasReferencePhoto={Boolean(referencePhotoUrl || sourcePhotoId)}
+                                existingPhotoCount={detail?.photo_count || detail?.photos?.length || 0}
+                                loadingOptions={specOptionsQ.loading}
+                                optionsError={specOptionsQ.error}
+                                submitting={busy}
+                                onCreateSpecOption={createSpecOption}
+                                onSubmit={sendVendorBrief}
+                                onCancel={cancelAction}
+                                onDirtyChange={setSendDirty}
+                                submitLabel={stage === 'pending_send' ? 'Send to vendor' : 'Re-send to vendor'}
+                            />
+                        ) : (
+                            <>
+                                {localForm}
 
-                        {/* HO-receive form */}
-                        {form === 'ho' && (
-                            <div className="aox-form">
-                                <label>Tag ID(s) — comma or newline separated
-                                    <textarea rows={2} value={tags} onChange={(e) => setTags(e.target.value)} placeholder="e.g. 12345, 12346" />
-                                </label>
-                                <label>Remark
-                                    <textarea rows={2} value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="Receiving notes…" />
-                                </label>
-                                <div className="aox-form__btns">
-                                    <button className="aox-btn aox-btn--ghost" onClick={reset} disabled={busy}>Cancel</button>
-                                    <button className="aox-btn aox-btn--primary" disabled={busy || !tags.trim()}
-                                        onClick={() => act(() => advanceOrdersApi.hoReceive({ key, tagIds: tags, remark }), 'HO receiving recorded.')}>
-                                        {busy ? 'Saving…' : 'Confirm received'}
-                                    </button>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* cancel form */}
-                        {form === 'cancel' && (
-                            <div className="aox-form">
-                                <label>Cancellation reason
-                                    <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why is this being cancelled?" />
-                                </label>
-                                <div className="aox-form__btns">
-                                    <button className="aox-btn aox-btn--ghost" onClick={reset} disabled={busy}>Back</button>
-                                    <button className="aox-btn aox-btn--danger" disabled={busy || reason.trim().length < 3}
-                                        onClick={() => act(() => advanceOrdersApi.cancelFulfilment({ key, reason }), 'Order cancelled.')}>
-                                        {busy ? 'Cancelling…' : 'Confirm cancel'}
-                                    </button>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* admin direct-done form (legacy already-delivered orders) */}
-                        {form === 'markdone' && (
-                            <div className="aox-form">
-                                <label>Note (optional)
-                                    <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. already delivered before this system" />
-                                </label>
-                                <div className="aox-form__btns">
-                                    <button className="aox-btn aox-btn--ghost" onClick={reset} disabled={busy}>Back</button>
-                                    <button className="aox-btn aox-btn--primary" disabled={busy}
-                                        onClick={() => act(() => advanceOrdersApi.markDone({ key, note: reason }), 'Marked done.')}>
-                                        {busy ? 'Saving…' : 'Confirm done'}
-                                    </button>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* vendor reject form */}
-                        {form === 'reject' && (
-                            <div className="aox-form">
-                                <label>Rejection reason
-                                    <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why can't you take this order?" />
-                                </label>
-                                <div className="aox-form__btns">
-                                    <button className="aox-btn aox-btn--ghost" onClick={reset} disabled={busy}>Back</button>
-                                    <button className="aox-btn aox-btn--danger" disabled={busy || reason.trim().length < 3}
-                                        onClick={() => act(() => advanceOrdersApi.vendorReject({ key, reason }), 'Order rejected.')}>
-                                        {busy ? 'Rejecting…' : 'Confirm reject'}
-                                    </button>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* vendor dispatch form */}
-                        {form === 'dispatch' && (
-                            <div className="aox-form">
-                                <label>Dispatch note (optional)
-                                    <textarea rows={2} value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="Courier / tracking / notes…" />
-                                </label>
-                                <div className="aox-form__btns">
-                                    <button className="aox-btn aox-btn--ghost" onClick={reset} disabled={busy}>Cancel</button>
-                                    <button className="aox-btn aox-btn--primary" disabled={busy}
-                                        onClick={() => act(() => advanceOrdersApi.vendorDispatch({ key, remark }), 'Marked dispatched.')}>
-                                        {busy ? 'Saving…' : 'Confirm dispatch'}
-                                    </button>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* timeline — vendors see only their own stages (up to dispatch), no staff identities */}
-                        <div className="aox-drawer__lbl">Timeline</div>
-                        {(() => {
-                            const V = ['sent_to_vendor', 'confirmed_by_vendor', 'rejected_by_vendor', 'dispatched'];
-                            const tl = vendorView ? (d.timeline || []).filter((s) => V.includes(s.to_stage)) : (d.timeline || []);
-                            return tl.length === 0 ? (
-                                <div className="aox-drawer__empty">
-                                    {vendorView ? 'No activity yet.' : 'Not sent to a vendor yet. Use “Send to vendor” to start tracking.'}
-                                </div>
-                            ) : (
-                                <ol className="aox-timeline">
-                                    {tl.map((s) => (
-                                        <li key={s.id}>
-                                            <span className="aox-timeline__dot" aria-hidden />
-                                            <div>
-                                                <div className="aox-timeline__stage">{STAGE_META[s.to_stage]?.label || s.to_stage}</div>
-                                                <div className="aox-timeline__meta">
-                                                    {vendorView
-                                                        ? relTime(s.created_at)
-                                                        : `${s.actor_name || 'system'}${s.actor_role ? ` · ${s.actor_role}` : ''} · ${relTime(s.created_at)}`}
+                                {!form && (
+                                    <>
+                                        <section className="aox-detail-section">
+                                            <h4>Vendor Brief</h4>
+                                            <dl className="aox-detail-grid">
+                                                <div className="aox-detail-grid__wide">
+                                                    <dt>PRODUCT NAME</dt>
+                                                    <dd title={productName}>{productName}</dd>
                                                 </div>
-                                                {s.reason && <div className="aox-timeline__reason">“{s.reason}”</div>}
+                                                {sourceProductName && sourceProductName !== productName && (
+                                                    <div className="aox-detail-grid__wide">
+                                                        <dt>SOURCE PRODUCT</dt>
+                                                        <dd title={sourceProductName}>{sourceProductName}</dd>
+                                                    </div>
+                                                )}
+                                                {specificationRows(category, specifications).map((item) => (
+                                                    <div key={item.label}>
+                                                        <dt>{item.label.toUpperCase()}</dt>
+                                                        <dd>{item.value}</dd>
+                                                    </div>
+                                                ))}
+                                                <div>
+                                                    <dt>ASSIGNED VENDOR</dt>
+                                                    <dd>{fulfilment?.vendor_name || order.assigned_vendor || 'Not assigned'}</dd>
+                                                </div>
+                                                {!vendorView && (
+                                                    <div>
+                                                        <dt>SHOWROOM</dt>
+                                                        <dd>{fulfilment?.dest_branch_name || order.branch_code || '—'}</dd>
+                                                    </div>
+                                                )}
+                                                {fulfilment?.inventory_remark && (
+                                                    <div className="aox-detail-grid__wide">
+                                                        <dt>VENDOR REMARK</dt>
+                                                        <dd>{fulfilment.inventory_remark}</dd>
+                                                    </div>
+                                                )}
+                                            </dl>
+                                        </section>
+
+                                        <section className="aox-detail-section">
+                                            <div className="aox-section-heading">
+                                                <h4>Order Photos</h4>
+                                                <span>{fullN(galleryPhotos.length)} photo{galleryPhotos.length === 1 ? '' : 's'}</span>
                                             </div>
-                                        </li>
-                                    ))}
-                                </ol>
-                            );
-                        })()}
+                                            {galleryPhotos.length ? (
+                                                <div className="aox-photo-grid">
+                                                    {galleryPhotos.map((photo, index) => (
+                                                        <AppButton
+                                                            key={photo.id}
+                                                            variant="ghost"
+                                                            className="aox-photo-button"
+                                                            onClick={() => setLightboxIndex(index)}
+                                                            aria-label={`Open ${photo.photo_kind === 'reference' ? 'reference' : 'added'} photo ${index + 1}`}
+                                                        >
+                                                            <img src={photo.url} alt={photo.alt} />
+                                                            <span>{photo.photo_kind === 'reference' ? 'Reference' : `Added ${index + 1}`}</span>
+                                                        </AppButton>
+                                                    ))}
+                                                </div>
+                                            ) : (
+                                                <p className="aox-empty-inline">No order photo is available.</p>
+                                            )}
+                                        </section>
+
+                                        {!vendorView && detail?.tags?.length > 0 && (
+                                            <section className="aox-detail-section">
+                                                <h4>Tag IDs</h4>
+                                                <div className="aox-tag-list">
+                                                    {detail.tags.map((tag) => (
+                                                        <span key={tag.id} className="aox-tag">
+                                                            {tag.tag_id}
+                                                            {tag.arrival_snapshot_date ? <IconCheckCircle size={12} /> : <IconClock size={12} />}
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                            </section>
+                                        )}
+
+                                        <section className="aox-detail-section">
+                                            <div className="aox-section-heading">
+                                                <h4>Timeline</h4>
+                                                <span>{fullN(detail?.timeline?.length || 0)} updates</span>
+                                            </div>
+                                            {(() => {
+                                                const vendorStages = ['sent_to_vendor', 'confirmed_by_vendor', 'rejected_by_vendor', 'dispatched'];
+                                                const timeline = vendorView
+                                                    ? (detail?.timeline || []).filter((item) => vendorStages.includes(item.to_stage))
+                                                    : (detail?.timeline || []);
+                                                if (!timeline.length) return <p className="aox-empty-inline">Tracking starts when the order is sent to a vendor.</p>;
+                                                return (
+                                                    <ol className="aox-timeline">
+                                                        {timeline.map((item) => (
+                                                            <li key={item.id}>
+                                                                <span className="aox-timeline__marker" aria-hidden />
+                                                                <div>
+                                                                    <strong>{STAGE_META[item.to_stage]?.label || item.to_stage}</strong>
+                                                                    <span>{vendorView
+                                                                        ? relativeTime(item.created_at)
+                                                                        : `${item.actor_name || 'System'} · ${relativeTime(item.created_at)}`}</span>
+                                                                    {item.reason && <p>{item.reason}</p>}
+                                                                </div>
+                                                            </li>
+                                                        ))}
+                                                    </ol>
+                                                );
+                                            })()}
+                                        </section>
+
+                                        {secondaryActions}
+                                    </>
+                                )}
+                            </>
+                        )}
                     </div>
                 )}
+            </FormDrawer>
 
-                <PhotoLightbox
-                    open={lightbox !== null}
-                    photos={photoUrls}
-                    index={lightbox || 0}
-                    onIndexChange={setLightbox}
-                    onClose={() => setLightbox(null)}
-                    caption="Order photo"
-                />
-                <PhotoLightbox
-                    open={refZoom}
-                    src={refUrl}
-                    onClose={() => setRefZoom(false)}
-                    alt="Order-book reference"
-                    caption="Reference photo · order book"
-                />
-            </aside>
-        </div>
+            <PhotoLightbox
+                open={lightboxIndex !== null}
+                photos={galleryPhotos}
+                index={lightboxIndex || 0}
+                onIndexChange={setLightboxIndex}
+                onClose={() => setLightboxIndex(null)}
+                caption="Advance order photo"
+            />
+
+            <ConfirmDialog
+                open={Boolean(discardIntent)}
+                title="Discard changes?"
+                message={`Unsaved changes for order #${orderNumber(order)} will be lost.`}
+                confirmLabel="Discard changes"
+                cancelLabel="Keep editing"
+                tone="danger"
+                onCancel={() => setDiscardIntent(null)}
+                onConfirm={() => {
+                    const intent = discardIntent;
+                    setDiscardIntent(null);
+                    resetAction();
+                    if (intent === 'close') onClose?.();
+                }}
+            />
+        </>
     );
 };
 
