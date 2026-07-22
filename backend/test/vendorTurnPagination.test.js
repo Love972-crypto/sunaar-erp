@@ -19,7 +19,7 @@ const responseHarness = () => {
     return { res, state };
 };
 
-test('Vendor Turn scorecard fixes omitted, 10, 50, and 200 requests at 50 with stable metadata and offsets', async () => {
+test('Vendor Turn scorecard fixes omitted, 10, 50, and 200 requests at 15 with stable metadata and offsets', async () => {
     const originalQuery = pool.query;
     const calls = [];
     const range = { from: '2026-07-01', to: '2026-07-22' };
@@ -47,9 +47,9 @@ test('Vendor Turn scorecard fixes omitted, 10, 50, and 200 requests at 50 with s
 
         for (const expected of [
             { page: 1, perPage: undefined, offset: 0 },
-            { page: 2, perPage: 10, offset: 50 },
-            { page: 3, perPage: 50, offset: 100 },
-            { page: 4, perPage: 200, offset: 150 },
+            { page: 2, perPage: 10, offset: 15 },
+            { page: 3, perPage: 50, offset: 30 },
+            { page: 4, perPage: 200, offset: 45 },
         ]) {
             calls.length = 0;
             const query = { ...range, page: String(expected.page) };
@@ -75,8 +75,8 @@ test('Vendor Turn scorecard fixes omitted, 10, 50, and 200 requests at 50 with s
                 range,
                 total: 123,
                 page: expected.page,
-                perPage: 50,
-                pages: 3,
+                perPage: 15,
+                pages: 9,
                 sortBy: 'turn',
                 minPieces: 50,
                 stockSnapshotDate: '2026-07-21',
@@ -90,7 +90,7 @@ test('Vendor Turn scorecard fixes omitted, 10, 50, and 200 requests at 50 with s
             assert.ok(summaryCall);
             assert.ok(dataCall);
             assert.deepEqual(summaryCall.params, [range.from, range.to, 50]);
-            assert.deepEqual(dataCall.params, [range.from, range.to, 50, 50, expected.offset]);
+            assert.deepEqual(dataCall.params, [range.from, range.to, 50, 15, expected.offset]);
         }
     } finally {
         pool.query = originalQuery;

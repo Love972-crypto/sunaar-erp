@@ -18,7 +18,7 @@ function responseHarness() {
     };
 }
 
-test('sales product leaderboard fixes omitted, 10, 50, and 200 requests at 50 with stable metadata and offsets', async () => {
+test('sales product leaderboard fixes omitted, 10, 50, and 200 requests at 15 with stable metadata and offsets', async () => {
     const originalQuery = pool.query;
     const calls = [];
     const from = '2026-07-01';
@@ -55,9 +55,9 @@ test('sales product leaderboard fixes omitted, 10, 50, and 200 requests at 50 wi
     try {
         const cases = [
             { page: 1, perPage: undefined, offset: 0 },
-            { page: 2, perPage: 10, offset: 50 },
-            { page: 3, perPage: 50, offset: 100 },
-            { page: 4, perPage: 200, offset: 150 },
+            { page: 2, perPage: 10, offset: 15 },
+            { page: 3, perPage: 50, offset: 30 },
+            { page: 4, perPage: 200, offset: 45 },
         ];
 
         for (const current of cases) {
@@ -85,9 +85,9 @@ test('sales product leaderboard fixes omitted, 10, 50, and 200 requests at 50 wi
                 {
                     range: { from, to },
                     page: current.page,
-                    perPage: 50,
+                    perPage: 15,
                     total: 123,
-                    pages: 3,
+                    pages: 9,
                     sortBy: 'value',
                     grandValue: 2000,
                 },
@@ -111,7 +111,7 @@ test('sales product leaderboard fixes omitted, 10, 50, and 200 requests at 50 wi
 
             assert.deepEqual(countCall.params, [from, to]);
             assert.deepEqual(grandCall.params, [from, to]);
-            assert.deepEqual(dataCall.params, [from, to, 50, current.offset]);
+            assert.deepEqual(dataCall.params, [from, to, 15, current.offset]);
         }
     } finally {
         pool.query = originalQuery;

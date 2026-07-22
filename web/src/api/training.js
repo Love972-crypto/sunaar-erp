@@ -1,4 +1,5 @@
 import { api } from './client.js';
+import { PAGINATION_PAGE_SIZE } from '../constants/pagination.js';
 
 const REQUEST_TIMEOUT = 60_000;
 const EXPORT_TIMEOUT = 10 * 60_000;
@@ -26,7 +27,13 @@ const listEnvelope = (payload, fallbackKey) => {
             : [];
     const source = body.pagination || body.meta || {};
     const total = Number(source.total ?? body.total ?? data.length) || 0;
-    const perPage = Number(source.perPage ?? source.per_page ?? body.perPage ?? body.per_page ?? 20) || 20;
+    const perPage = Number(
+        source.perPage
+        ?? source.per_page
+        ?? body.perPage
+        ?? body.per_page
+        ?? PAGINATION_PAGE_SIZE,
+    ) || PAGINATION_PAGE_SIZE;
     const page = Number(source.page ?? body.page ?? 1) || 1;
     const pages = Number(source.pages ?? source.totalPages ?? source.total_pages ?? body.pages)
         || Math.max(1, Math.ceil(total / perPage));

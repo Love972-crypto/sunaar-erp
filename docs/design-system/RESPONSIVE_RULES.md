@@ -136,7 +136,7 @@ The primary user environment. Owners and managers spend hours here.
 - **Multitasking** — side panels, expandable rows, sticky filters at
   top, persistent sidebar.
 - **Visible information > clicking** — operational lists show the fixed
-  50-record page, not 5 rows with a "Load more."
+  15-record page, not 5 rows with a "Load more."
 - **Keyboard-first** — every primary flow works without mouse. See
   [UX_RULES.md Law 8](UX_RULES.md#law-8--keyboard-is-a-first-class-input).
 
@@ -151,7 +151,7 @@ The primary user environment. Owners and managers spend hours here.
 │  Reports │  [Table — dense, full width]                 │
 │          │                                              │
 │          │  ────────────────────────────────────────    │
-│          │  [Total pages: 5 | Records: 250] [|‹ ‹ Page 1 › ›|] │
+│          │  [Total pages: 17 | Records: 250] [|‹ ‹ Page 1 › ›|] │
 └──────────┴──────────────────────────────────────────────┘
 ```
 
@@ -195,7 +195,7 @@ spreadsheet-like editor with side-by-side detail).
 - The footer must fit at 360px without body-level or footer-level
   horizontal scrolling. It may use two rows when needed, while preserving
   the same reading and tab order.
-- Operational lists remain fixed at 50 records per page on mobile,
+- Operational lists remain fixed at 15 records per page on mobile,
   tablet, and desktop. Never reveal a page-size selector at a breakpoint.
 
 ---

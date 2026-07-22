@@ -268,7 +268,7 @@ export const getLedger = async (req, res) => {
         }
         branches.sort((a, b) => String(a.branch_code).localeCompare(String(b.branch_code)));
 
-        /* The branch register is fixed at 50 records per response. Keep the
+        /* The branch register is fixed at 15 records per response. Keep the
          * complete aggregate above so totals/anomalies remain scoped only by
          * date/branch/category, never by the register search or page. */
         const branchOptions = branches.map((branch) => ({

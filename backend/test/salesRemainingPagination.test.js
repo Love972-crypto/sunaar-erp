@@ -13,9 +13,9 @@ const RANGE = { from: '2025-01-01', to: '2025-01-31' };
 const MANAGER = { role: 'manager', branch_ids: [7, 8] };
 const PAGE_CASES = [
     { page: 1, perPage: undefined, offset: 0 },
-    { page: 2, perPage: 10, offset: 50 },
-    { page: 3, perPage: 50, offset: 100 },
-    { page: 4, perPage: 200, offset: 150 },
+    { page: 2, perPage: 10, offset: 15 },
+    { page: 3, perPage: 50, offset: 30 },
+    { page: 4, perPage: 200, offset: 45 },
 ];
 
 const responseHarness = () => ({
@@ -47,7 +47,7 @@ const listMetadata = (payload) => ({
     grandValue: payload.grandValue,
 });
 
-test('sales RSO list fixes omitted, 10, 50, and 200 requests at 50 while preserving filters, scope, mix, and current branch', async () => {
+test('sales RSO list fixes omitted, 10, 50, and 200 requests at 15 while preserving filters, scope, mix, and current branch', async () => {
     const originalQuery = pool.query;
     const calls = [];
 
@@ -120,9 +120,9 @@ test('sales RSO list fixes omitted, 10, 50, and 200 requests at 50 while preserv
             assert.deepEqual(listMetadata(res.payload), {
                 range: RANGE,
                 page: current.page,
-                perPage: 50,
+                perPage: 15,
                 total: 123,
-                pages: 3,
+                pages: 9,
                 sortBy: 'pieces',
                 grandValue: 2000,
             });
@@ -150,7 +150,7 @@ test('sales RSO list fixes omitted, 10, 50, and 200 requests at 50 while preserv
 
             assert.deepEqual(countCall.params, baseParams);
             assert.deepEqual(grandCall.params, baseParams);
-            assert.deepEqual(dataCall.params, [...baseParams, 50, current.offset]);
+            assert.deepEqual(dataCall.params, [...baseParams, 15, current.offset]);
             assert.deepEqual(branchCall.params, [...baseParams, ['E:123']]);
             assert.deepEqual(mixCall.params, [...baseParams, ['E:123']]);
         }
@@ -159,7 +159,7 @@ test('sales RSO list fixes omitted, 10, 50, and 200 requests at 50 while preserv
     }
 });
 
-test('sales branch list fixes omitted, 10, 50, and 200 requests at 50 while preserving category, search, sort, scope, mix, and cache normalization', async () => {
+test('sales branch list fixes omitted, 10, 50, and 200 requests at 15 while preserving category, search, sort, scope, mix, and cache normalization', async () => {
     const originalQuery = pool.query;
     const calls = [];
     clearCache();
@@ -222,9 +222,9 @@ test('sales branch list fixes omitted, 10, 50, and 200 requests at 50 while pres
             assert.deepEqual(listMetadata(res.payload), {
                 range: RANGE,
                 page: current.page,
-                perPage: 50,
+                perPage: 15,
                 total: 123,
-                pages: 3,
+                pages: 9,
                 sortBy: 'avg_ticket',
                 grandValue: 2000,
             });
@@ -243,7 +243,7 @@ test('sales branch list fixes omitted, 10, 50, and 200 requests at 50 while pres
 
             assert.deepEqual(countCall.params, baseParams);
             assert.deepEqual(grandCall.params, baseParams);
-            assert.deepEqual(dataCall.params, [...baseParams, 50, current.offset]);
+            assert.deepEqual(dataCall.params, [...baseParams, 15, current.offset]);
             assert.match(dataCall.sql, /ORDER BY avg_ticket DESC/i);
             assert.deepEqual(mixCall.params, [...baseParams, ['BR7']]);
 
@@ -254,7 +254,7 @@ test('sales branch list fixes omitted, 10, 50, and 200 requests at 50 while pres
                     ...request,
                     query: { ...request.query, perPage: '200' },
                 }, cachedRes);
-                assert.equal(cachedRes.payload.perPage, 50);
+                assert.equal(cachedRes.payload.perPage, 15);
                 assert.equal(calls.length, queryCount);
             }
         }
@@ -264,7 +264,7 @@ test('sales branch list fixes omitted, 10, 50, and 200 requests at 50 while pres
     }
 });
 
-test('sales showrooms-range fixes omitted, 10, 50, and 200 requests at 50 while preserving search, sort, scope, totals, offsets, and cache normalization', async () => {
+test('sales showrooms-range fixes omitted, 10, 50, and 200 requests at 15 while preserving search, sort, scope, totals, offsets, and cache normalization', async () => {
     const originalQuery = pool.query;
     const calls = [];
     clearCache();
@@ -316,7 +316,7 @@ test('sales showrooms-range fixes omitted, 10, 50, and 200 requests at 50 while 
             assert.deepEqual(res.payload, {
                 total: 123,
                 page: current.page,
-                perPage: 50,
+                perPage: 15,
                 rangeTotal: { value: 2000, bills: 20, pieces: 40 },
                 rows: [],
             });
@@ -329,7 +329,7 @@ test('sales showrooms-range fixes omitted, 10, 50, and 200 requests at 50 while 
 
             assert.deepEqual(searchedCall.params, [RANGE.from, RANGE.to, [7, 8], '%BR%']);
             assert.deepEqual(grandCall.params, [RANGE.from, RANGE.to, [7, 8]]);
-            assert.deepEqual(dataCall.params, [RANGE.from, RANGE.to, [7, 8], '%BR%', 50, current.offset]);
+            assert.deepEqual(dataCall.params, [RANGE.from, RANGE.to, [7, 8], '%BR%', 15, current.offset]);
             assert.match(dataCall.sql, /ORDER BY pieces DESC, value DESC/i);
 
             if (current.page === 2) {
@@ -339,7 +339,7 @@ test('sales showrooms-range fixes omitted, 10, 50, and 200 requests at 50 while 
                     ...request,
                     query: { ...request.query, perPage: '200' },
                 }, cachedRes);
-                assert.equal(cachedRes.payload.perPage, 50);
+                assert.equal(cachedRes.payload.perPage, 15);
                 assert.equal(calls.length, queryCount);
             }
         }

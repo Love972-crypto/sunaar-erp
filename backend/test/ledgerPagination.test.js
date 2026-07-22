@@ -33,7 +33,7 @@ const ledgerRows = Array.from({ length: 123 }, (_, index) => ({
     computed_at: '2026-07-22T00:35:00.000Z',
 }));
 
-test('daily-ledger pages distinct branches at fixed 50 without paging totals or anomalies', async () => {
+test('daily-ledger pages distinct branches at fixed 15 without paging totals or anomalies', async () => {
     const originalQuery = pool.query;
 
     try {
@@ -57,9 +57,9 @@ test('daily-ledger pages distinct branches at fixed 50 without paging totals or 
         };
 
         for (const expected of [
-            { page: 1, perPage: undefined, rows: 50, first: 'B001' },
-            { page: 2, perPage: 10, rows: 50, first: 'B051' },
-            { page: 3, perPage: 200, rows: 23, first: 'B101' },
+            { page: 1, perPage: undefined, rows: 15, first: 'B001' },
+            { page: 2, perPage: 10, rows: 15, first: 'B016' },
+            { page: 3, perPage: 200, rows: 15, first: 'B031' },
         ]) {
             const query = { date: '2026-07-21', page: String(expected.page) };
             if (expected.perPage !== undefined) query.perPage = String(expected.perPage);
@@ -69,9 +69,9 @@ test('daily-ledger pages distinct branches at fixed 50 without paging totals or 
 
             assert.equal(state.status, 200);
             assert.equal(state.body.page, expected.page);
-            assert.equal(state.body.perPage, 50);
+            assert.equal(state.body.perPage, 15);
             assert.equal(state.body.total, 123);
-            assert.equal(state.body.pages, 3);
+            assert.equal(state.body.pages, 9);
             assert.equal(state.body.branch_total, 123);
             assert.equal(state.body.branches.length, expected.rows);
             assert.equal(state.body.branches[0]?.branch_code, expected.first);
@@ -108,7 +108,7 @@ test('daily-ledger branch search spans the full register while totals stay globa
         await getLedger({ query: { date: '2026-07-21', q: 'B123', page: '1', perPage: '10' } }, res);
 
         assert.equal(state.status, 200);
-        assert.equal(state.body.perPage, 50);
+        assert.equal(state.body.perPage, 15);
         assert.equal(state.body.total, 1);
         assert.equal(state.body.branches.length, 1);
         assert.equal(state.body.branches[0].branch_code, 'B123');

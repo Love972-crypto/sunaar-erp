@@ -58,7 +58,7 @@ const withMockedVarianceQuery = async (result, run) => {
     }
 };
 
-test('below report remains positive-norm-only, branch-scoped, and fixed at 50 records', async () => {
+test('below report remains positive-norm-only, branch-scoped, and fixed at 15 records', async () => {
     const result = {
         coverage: {
             eligibleShowrooms: 2,
@@ -97,8 +97,8 @@ test('below report remains positive-norm-only, branch-scoped, and fixed at 50 re
         assert.match(main.sql, /AS "shortagePcs"/);
         assert.doesNotMatch(main.sql, /AS "excessPcs"/);
         assert.match(main.sql, /\$3::boolean OR b\.id = ANY\(\$4::int\[\]\)/);
-        assert.deepEqual(main.params, ['gold-plain', '2026-07-21', false, [7], '', 50, 50]);
-        assert.equal(response.perPage, 50);
+        assert.deepEqual(main.params, ['gold-plain', '2026-07-21', false, [7], '', 15, 15]);
+        assert.equal(response.perPage, 15);
         assert.equal(response.pages, 1);
         assert.equal(response.summary.shortagePcs, 3);
         assert.equal(Object.hasOwn(response.summary, 'excessPcs'), false);
@@ -134,8 +134,8 @@ test('above report uses explicit zero-capable norm rows and strict greater-than 
         assert.match(main.sql, /stock\.item_weight < ec\.max_weight/);
         assert.match(main.sql, /ec\.top_rank = 1 AND stock\.item_weight = ec\.max_weight/);
         assert.match(main.sql, /ec\.min_weight = ec\.max_weight AND stock\.item_weight = ec\.max_weight/);
-        assert.deepEqual(main.params, ['pjws', '2026-07-21', false, [9], '', 50, 100]);
-        assert.equal(response.perPage, 50);
+        assert.deepEqual(main.params, ['pjws', '2026-07-21', false, [9], '', 15, 30]);
+        assert.equal(response.perPage, 15);
         assert.equal(response.total, 0);
         assert.equal(response.pages, 0);
         assert.equal(response.summary.excessPcs, 0);
@@ -387,13 +387,13 @@ test('PostgreSQL variance query proves explicit zero, equality, RBAC, coverage, 
             q: `${prefix}_NO_MATCH`,
         });
 
-        assert.equal(below.perPage, 50);
+        assert.equal(below.perPage, 15);
         assert.equal(below.total, 1);
         assert.equal(below.rows[0].slabId, belowSlab);
         assert.equal(below.rows[0].shortagePcs, 2);
         assert.equal(emptyBelow.total, 0);
         assert.equal(emptyBelow.pages, 0);
-        assert.equal(above.perPage, 50);
+        assert.equal(above.perPage, 15);
         assert.equal(above.total, 2);
         assert.equal(above.summary.excessPcs, 2);
         assert.ok(above.rows.every((row) => row.actualPcs > row.normPcs));

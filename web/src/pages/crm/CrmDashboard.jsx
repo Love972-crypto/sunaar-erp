@@ -83,7 +83,7 @@ export default function CrmDashboard() {
         [data],
     );
 
-    /* Showroom + RSO pulse — searchable + fixed-50 client pagination. */
+    /* Showroom + RSO pulse — searchable + canonical client pagination. */
     const branchPager = useClientPager(branches, { searchKeys: ['code', 'name'] });
     const rsoPager    = useClientPager(rsos,     { searchKeys: ['rso_name', 'rso_emp_code'] });
 

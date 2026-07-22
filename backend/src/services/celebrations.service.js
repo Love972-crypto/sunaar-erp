@@ -67,7 +67,7 @@ const assertCustomerInScope = async (user, branchId, custId) => {
 };
 
 /* ─── LIST (combined birthday + anniversary, grouped per celebration day) ─ */
-export const list = async ({ user, from, to, branchId, q, page = 1, perPage = 50 } = {}) => {
+export const list = async ({ user, from, to, branchId, q, page = 1, perPage = PAGINATION_PAGE_SIZE } = {}) => {
     const lo = safeYmd(from);
     if (!lo) { const e = new Error('from date required (YYYY-MM-DD).'); e.status = 400; throw e; }
     const t  = safeYmd(to, lo);
@@ -140,7 +140,7 @@ export const list = async ({ user, from, to, branchId, q, page = 1, perPage = 50
         || { total: 0, wished: 0, celebrated: 0, pending: 0 };
 
     const safePage = Math.max(1, Number(page) || 1);
-    const cap      = Math.min(Math.max(1, Number(perPage) || 50), 5000);
+    const cap      = Math.min(Math.max(1, Number(perPage) || PAGINATION_PAGE_SIZE), 5000);
     const offset   = (safePage - 1) * cap;
     const limIdx = idx, offIdx = idx + 1;
 

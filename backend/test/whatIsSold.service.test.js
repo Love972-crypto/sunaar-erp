@@ -54,9 +54,9 @@ test('filters default to yesterday IST and Open while Pending remains an alias',
     assert.equal(filters.to, '2026-07-19');
     assert.equal(filters.status, 'open');
     assert.equal(normalizeWhatIsSoldFilters({ status: 'pending' }, fixedNow).status, 'open');
-    assert.equal(filters.perPage, 50);
-    assert.equal(normalizeWhatIsSoldFilters({ perPage: 500 }, fixedNow).perPage, 50);
-    assert.equal(normalizeWhatIsSoldFilters({ perPage: 10 }, fixedNow).perPage, 50);
+    assert.equal(filters.perPage, 15);
+    assert.equal(normalizeWhatIsSoldFilters({ perPage: 500 }, fixedNow).perPage, 15);
+    assert.equal(normalizeWhatIsSoldFilters({ perPage: 10 }, fixedNow).perPage, 15);
     assert.equal(filters.sortBy, 'vendor');
 });
 
@@ -228,7 +228,7 @@ test('queue status follows the live portal order lifecycle', () => {
 test('list query resolves explicit vendor mapping, live portal status, and open queue state', () => {
     const query = buildWhatIsSoldRowsQuery({
         from: '2026-07-19', to: '2026-07-19', category: null, branch: null,
-        vendor: null, q: '', status: 'open', sortBy: 'vendor', page: 1, perPage: 50,
+        vendor: null, q: '', status: 'open', sortBy: 'vendor', page: 1, perPage: 15,
     });
     assert.match(query.text, /vendors\.source_vendor_mappings/);
     assert.match(query.text, /LEFT JOIN vendors\.orders portal_order/);

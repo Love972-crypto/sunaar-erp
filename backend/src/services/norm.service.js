@@ -6,6 +6,7 @@
 
 import { pool } from '../config/db.js';
 import * as XLSX from 'xlsx';
+import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 
 const MAIN_CATEGORY_ALIASES = {
     'gold plain': 'gold-plain',
@@ -32,7 +33,7 @@ const normalizeMainCategory = (value = 'gold-plain') => {
 const normalizeNormType = (t) => (t === 'mfg_type' ? 'mfg_type' : 'product');
 
 const NORM_VARIANCE_CATEGORIES = new Set(['gold-plain', 'diamond', 'pjws']);
-const NORM_VARIANCE_PAGE_SIZE = 50;
+const NORM_VARIANCE_PAGE_SIZE = PAGINATION_PAGE_SIZE;
 const NORM_VARIANCE_CONFIG = Object.freeze({
     below: Object.freeze({
         eligiblePredicate: 'v.norm_pcs > 0',

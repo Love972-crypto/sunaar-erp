@@ -66,7 +66,7 @@ const installPoolStub = (calls, total = 250) => {
     };
 };
 
-test('Sales Audit summary fixes omitted, 10, 50, and 200 requests at 50 with stable offsets', async () => {
+test('Sales Audit summary fixes omitted, 10, 50, and 200 requests at 15 with stable offsets', async () => {
     const originalQuery = pool.query;
     const calls = [];
 
@@ -75,9 +75,9 @@ test('Sales Audit summary fixes omitted, 10, 50, and 200 requests at 50 with sta
 
         for (const expected of [
             { page: 1, perPage: undefined, offset: 0 },
-            { page: 2, perPage: 10, offset: 50 },
-            { page: 3, perPage: 50, offset: 100 },
-            { page: 4, perPage: 200, offset: 150 },
+            { page: 2, perPage: 10, offset: 15 },
+            { page: 3, perPage: 50, offset: 30 },
+            { page: 4, perPage: 200, offset: 45 },
         ]) {
             calls.length = 0;
             const query = { page: String(expected.page) };
@@ -91,13 +91,13 @@ test('Sales Audit summary fixes omitted, 10, 50, and 200 requests at 50 with sta
 
             assert.equal(state.status, 200);
             assert.equal(state.body.page, expected.page);
-            assert.equal(state.body.perPage, 50);
+            assert.equal(state.body.perPage, 15);
             assert.equal(state.body.total, 250);
-            assert.equal(state.body.pages, 5);
+            assert.equal(state.body.pages, 17);
 
             const dataCall = calls.find(({ sql }) => /SELECT \*\s+FROM joined/i.test(sql));
             assert.ok(dataCall);
-            assert.deepEqual(dataCall.params.slice(-2), [50, expected.offset]);
+            assert.deepEqual(dataCall.params.slice(-2), [15, expected.offset]);
         }
     } finally {
         pool.query = originalQuery;

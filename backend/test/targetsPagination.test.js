@@ -19,7 +19,7 @@ const responseHarness = () => {
     return { res, state };
 };
 
-test('RSO target register fixes omitted, 10, 50, and 200 requests at 50', async () => {
+test('RSO target register fixes omitted, 10, 50, and 200 requests at 15', async () => {
     const originalQuery = pool.query;
     const employees = Array.from({ length: 123 }, (_, index) => ({
         emp_code: String(index + 1).padStart(3, '0'),
@@ -42,10 +42,10 @@ test('RSO target register fixes omitted, 10, 50, and 200 requests at 50', async 
         };
 
         for (const expected of [
-            { page: 1, perPage: undefined, rows: 50, first: '001' },
-            { page: 2, perPage: 10, rows: 50, first: '051' },
-            { page: 3, perPage: 50, rows: 23, first: '101' },
-            { page: 4, perPage: 200, rows: 0, first: undefined },
+            { page: 1, perPage: undefined, rows: 15, first: '001' },
+            { page: 2, perPage: 10, rows: 15, first: '016' },
+            { page: 3, perPage: 50, rows: 15, first: '031' },
+            { page: 4, perPage: 200, rows: 15, first: '046' },
         ]) {
             const query = { month: '2026-07', page: String(expected.page) };
             if (expected.perPage !== undefined) query.perPage = String(expected.perPage);
@@ -59,7 +59,7 @@ test('RSO target register fixes omitted, 10, 50, and 200 requests at 50', async 
 
             assert.equal(state.status, 200);
             assert.equal(state.body.page, expected.page);
-            assert.equal(state.body.perPage, 50);
+            assert.equal(state.body.perPage, 15);
             assert.equal(state.body.total, 123);
             assert.equal(state.body.rows.length, expected.rows);
             assert.equal(state.body.rows[0]?.emp_code, expected.first);

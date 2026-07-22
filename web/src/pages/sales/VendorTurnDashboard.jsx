@@ -8,7 +8,7 @@
      - shared KpiCard row (vendors analysed, Fast/OK/Slow, stuck capital)
      - Vendor Scorecard SectionCard: sortable .sov-tr grid rows with
        verdict pill, expandable detail (metrics + aging bar + lazy
-       per-vendor category breakdown), canonical fixed-50 footer
+       per-vendor category breakdown), canonical fixed-page-size footer
      - ONE BrandLoader on first load (gated on !data); refetches dim
 
    Data contract unchanged: salesApi.vendorTurn / vendorTurnBreakdown /

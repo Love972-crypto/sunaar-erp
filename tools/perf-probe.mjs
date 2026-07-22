@@ -20,7 +20,7 @@ const EPS = [
     ['/customer-references/overview', `/customer-references/overview?from=${from}&to=${to}`],
     ['/crm/data-fill', `/crm/data-fill?from=${from}&to=${to}`],
     ['/google-reviews/overview', `/google-reviews/overview?from=${from}&to=${to}`],
-    ['/crm/celebrations', `/crm/celebrations?from=${from}&to=${to}&page=1&perPage=50`],
+    ['/crm/celebrations', `/crm/celebrations?from=${from}&to=${to}&page=1`],
 ];
 
 const ms = (n) => `${n.toFixed(0).padStart(7)} ms`;

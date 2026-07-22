@@ -462,7 +462,7 @@ export default function Celebrations() {
                         label="Celebrated" value={fmtN(kpis.celebrated)} sub="with photo proof" />
                 </div>
 
-                {/* ── Celebrations DONE report — independent fixed-50 aggregate registers ── */}
+                {/* ── Celebrations DONE report — independent paginated aggregate registers ── */}
                 <CrmBreakdown
                     id="celeb-report-showrooms"
                     title="Celebrations Done — showroom-wise"
@@ -488,7 +488,7 @@ export default function Celebrations() {
                     onRetry={repQ.refetch}
                 />
 
-                {/* ── Data issues — independent fixed-50 showroom / RSO registers ── */}
+                {/* ── Data issues — independent paginated showroom / RSO registers ── */}
                 {canManage && (
                     <>
                         <CrmBreakdown

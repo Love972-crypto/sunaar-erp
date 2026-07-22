@@ -7,7 +7,7 @@
  * server-side. unique_customer_id is "branch_id/customer_id" — the
  * /crm/customer/* splat route takes it RAW (slashes intact).
  *
- * UI contract: .sov toolbar/table + AppSearchBar + canonical fixed-50
+ * UI contract: .sov toolbar/table + AppSearchBar + canonical attached
  * pagination footer; CSV export preserved; ONE BrandLoader gated on
  * data EXISTENCE. Styles: styles/crm-pages.css.
  */
@@ -66,7 +66,7 @@ export default function CrmNonConversion() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [from, to, qDebounced, page]);
 
-    /* React Query: every (range · page · fixed-50 · search) variant caches
+    /* React Query: every (range · page · canonical page size · search) variant caches
        independently; placeholderData keeps the current page on screen while the
        next loads. The DEBOUNCED query is what's in the key. (No mutations →
        no invalidate.) */

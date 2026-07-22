@@ -10,6 +10,7 @@
 import crypto from 'node:crypto';
 import * as XLSX from 'xlsx';
 import { pool } from '../config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { ensureSchema } from './salesStorage.service.js';
 import {
     createAndSendReplacementOrderTx,
@@ -148,7 +149,7 @@ export const normalizeWhatIsSoldFilters = (raw = {}, now = new Date()) => {
     const sortByRaw = String(raw.sortBy || 'vendor').trim().toLowerCase();
     const sortBy = Object.hasOwn(SORT_SQL, sortByRaw) ? sortByRaw : 'vendor';
     const page = Math.max(1, Number.parseInt(raw.page, 10) || 1);
-    const perPage = 50;
+    const perPage = PAGINATION_PAGE_SIZE;
 
     return {
         from,

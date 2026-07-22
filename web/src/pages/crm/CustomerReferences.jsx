@@ -114,7 +114,7 @@ export default function CustomerReferences() {
     );
     const overview = overviewQ.data;
 
-    /* Paged register — page/q/branchId/fixed-50 all live in the key so each
+    /* Paged register — page/q/branchId/canonical page size all live in the key so each
        variant caches independently; the current page stays visible while the
        next loads (placeholderData). */
     const listQ = useApiQuery(

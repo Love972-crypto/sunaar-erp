@@ -120,7 +120,7 @@ const maybeRefreshLiveRange = (from, to, { maxAgeSec } = {}) => {
 };
 
 /* Flexible caps remain for raw audit detail and retired VBI compatibility
- * handlers that are intentionally outside the fixed-50 operational contract. */
+ * handlers that are intentionally outside the fixed-15 operational contract. */
 const MAX_PER_PAGE_ADMIN = 100000;
 const MAX_PER_PAGE_USER  = 1000;
 const isAdminRole = (req) =>

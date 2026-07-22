@@ -19,7 +19,7 @@ const responseHarness = () => {
     return { res, state };
 };
 
-test('sales vendor leaderboard fixes omitted, 10, 50, and 200 requests at 50 with stable metadata and offsets', async () => {
+test('sales vendor leaderboard fixes omitted, 10, 50, and 200 requests at 15 with stable metadata and offsets', async () => {
     const originalQuery = pool.query;
     const calls = [];
     const range = { from: '2026-07-01', to: '2026-07-22' };
@@ -54,9 +54,9 @@ test('sales vendor leaderboard fixes omitted, 10, 50, and 200 requests at 50 wit
 
         for (const expected of [
             { page: 1, perPage: undefined, offset: 0 },
-            { page: 2, perPage: 10, offset: 50 },
-            { page: 3, perPage: 50, offset: 100 },
-            { page: 4, perPage: 200, offset: 150 },
+            { page: 2, perPage: 10, offset: 15 },
+            { page: 3, perPage: 50, offset: 30 },
+            { page: 4, perPage: 200, offset: 45 },
         ]) {
             calls.length = 0;
             const query = { ...range, page: String(expected.page), sortBy: 'value' };
@@ -80,9 +80,9 @@ test('sales vendor leaderboard fixes omitted, 10, 50, and 200 requests at 50 wit
             }, {
                 range,
                 page: expected.page,
-                perPage: 50,
+                perPage: 15,
                 total: 123,
-                pages: 3,
+                pages: 9,
                 sortBy: 'value',
                 grandValue: 2000,
             });
@@ -108,7 +108,7 @@ test('sales vendor leaderboard fixes omitted, 10, 50, and 200 requests at 50 wit
             assert.ok(dataCall);
             assert.deepEqual(countCall.params, [range.from, range.to]);
             assert.deepEqual(grandCall.params, [range.from, range.to]);
-            assert.deepEqual(dataCall.params, [range.from, range.to, 50, expected.offset]);
+            assert.deepEqual(dataCall.params, [range.from, range.to, 15, expected.offset]);
         }
     } finally {
         pool.query = originalQuery;

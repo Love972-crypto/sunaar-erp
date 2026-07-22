@@ -19,7 +19,7 @@ const responseHarness = () => {
     return { res, state };
 };
 
-test('CRM Non-Conversion register fixes omitted, 10, 50, and 200 requests at 50 with stable metadata and offsets', async () => {
+test('CRM Non-Conversion register fixes omitted, 10, 50, and 200 requests at 15 with stable metadata and offsets', async () => {
     const originalQuery = pool.query;
     const calls = [];
     const rows = [{ unique_customer_id: '25/2215', customer_name: 'Test Customer' }];
@@ -39,9 +39,9 @@ test('CRM Non-Conversion register fixes omitted, 10, 50, and 200 requests at 50 
 
         for (const expected of [
             { page: 1, perPage: undefined, offset: 0 },
-            { page: 2, perPage: 10, offset: 50 },
-            { page: 3, perPage: 50, offset: 100 },
-            { page: 4, perPage: 200, offset: 150 },
+            { page: 2, perPage: 10, offset: 15 },
+            { page: 3, perPage: 50, offset: 30 },
+            { page: 4, perPage: 200, offset: 45 },
         ]) {
             calls.length = 0;
             const query = { ...range, page: String(expected.page) };
@@ -64,7 +64,7 @@ test('CRM Non-Conversion register fixes omitted, 10, 50, and 200 requests at 50 
                 range,
                 total: 123,
                 page: expected.page,
-                perPage: 50,
+                perPage: 15,
                 rows,
             });
 
@@ -73,7 +73,7 @@ test('CRM Non-Conversion register fixes omitted, 10, 50, and 200 requests at 50 
             assert.ok(countCall);
             assert.ok(dataCall);
             assert.deepEqual(countCall.params, [range.from, range.to]);
-            assert.deepEqual(dataCall.params, [range.from, range.to, 50, expected.offset]);
+            assert.deepEqual(dataCall.params, [range.from, range.to, 15, expected.offset]);
         }
     } finally {
         pool.query = originalQuery;

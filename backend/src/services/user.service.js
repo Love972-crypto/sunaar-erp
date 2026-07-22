@@ -9,6 +9,7 @@
 
 import bcrypt from 'bcryptjs';
 import { pool } from '../config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 
 const ADMIN_ROLES = new Set(['super_admin', 'admin']);
 const EMP_ROLES   = new Set(['branch_manager', 'manager', 'user', 'inventory']);
@@ -343,7 +344,7 @@ export const bulkInsertUsers = async (rows) => {
  *                        filtered by CREATED date in range.
  * Returns paged rows for the requested status + both tab counts (same range).
  */
-export const accountActivity = async ({ status = 'logged_in', from, to, q = '', limit = 50, offset = 0 } = {}) => {
+export const accountActivity = async ({ status = 'logged_in', from, to, q = '', limit = PAGINATION_PAGE_SIZE, offset = 0 } = {}) => {
     const ACCTS = `
         SELECT 'employee'::text AS account_type, e.id, e.full_name, e.email, e.role, e.emp_code,
                e.branch_id, e.is_active, e.last_login_at, e.created_at FROM employees e

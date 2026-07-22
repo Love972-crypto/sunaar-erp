@@ -23,7 +23,7 @@ const responseHarness = () => {
     return { res, state };
 };
 
-test('vendor operational list stays fixed at 50 and counts category filters server-side', async () => {
+test('vendor operational list stays fixed at 15 and counts category filters server-side', async () => {
     const originalQuery = pool.query;
 
     try {
@@ -51,9 +51,9 @@ test('vendor operational list stays fixed at 50 and counts category filters serv
             assert.equal(state.status, 200);
             assert.deepEqual(state.body.pagination, {
                 page: 2,
-                perPage: 50,
+                perPage: 15,
                 total: 125,
-                pages: 3,
+                pages: 9,
             });
 
             const countCall = calls.find(({ sql }) => /SELECT COUNT\(\*\)/i.test(sql));
@@ -71,8 +71,8 @@ test('vendor operational list stays fixed at 50 and counts category filters serv
                 '%Acme%',
                 true,
                 ['gold-plain', 'pjws'],
-                50,
-                50,
+                15,
+                15,
             ]);
         }
 
@@ -87,7 +87,7 @@ test('vendor operational list stays fixed at 50 and counts category filters serv
 
         await vendorSvc.listVendors();
         const directDataCall = directCalls.find(({ sql }) => /ORDER BY created_at/i.test(sql));
-        assert.deepEqual(directDataCall.params, [50, 0]);
+        assert.deepEqual(directDataCall.params, [15, 0]);
     } finally {
         pool.query = originalQuery;
     }

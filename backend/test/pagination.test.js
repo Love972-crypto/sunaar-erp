@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { operationalPagination, paged, pagination } from '../src/utils/pagination.js';
+import {
+    operationalPagination,
+    paged,
+    pagination,
+    PAGINATION_PAGE_SIZE,
+} from '../src/utils/pagination.js';
 
 test('pagination defaults to page 1 with 50 records', () => {
     assert.deepEqual(pagination(), {
@@ -45,7 +50,7 @@ test('pagination caps the requested page size at 50', () => {
     });
 });
 
-test('pagination supports an exact fixed page size for operational lists', () => {
+test('pagination supports an exact fixed page-size override', () => {
     for (const perPage of [undefined, 20, 100, 500]) {
         assert.deepEqual(
             pagination({ page: 2.9, perPage }, { fixedPerPage: 50 }),
@@ -71,9 +76,9 @@ test('operationalPagination ignores omitted, smaller, and larger page-size reque
             operationalPagination({ page: 2, ...query }),
             {
                 page: 2,
-                perPage: 50,
-                limit: 50,
-                offset: 50,
+                perPage: PAGINATION_PAGE_SIZE,
+                limit: PAGINATION_PAGE_SIZE,
+                offset: PAGINATION_PAGE_SIZE,
             },
         );
     }
@@ -82,10 +87,14 @@ test('operationalPagination ignores omitted, smaller, and larger page-size reque
 test('operationalPagination normalizes a fractional page before calculating its offset', () => {
     assert.deepEqual(operationalPagination({ page: 2.9, perPage: 5000 }), {
         page: 2,
-        perPage: 50,
-        limit: 50,
-        offset: 50,
+        perPage: PAGINATION_PAGE_SIZE,
+        limit: PAGINATION_PAGE_SIZE,
+        offset: PAGINATION_PAGE_SIZE,
     });
+});
+
+test('canonical operational pagination uses 15 records per page', () => {
+    assert.equal(PAGINATION_PAGE_SIZE, 15);
 });
 
 test('paged returns rows with complete pagination metadata', () => {

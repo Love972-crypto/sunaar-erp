@@ -144,7 +144,7 @@ The screenshot-style footer is the single pagination layout at every
 breakpoint:
 
 ```
-Total pages: 5 | Records: 250        |‹  ‹  Page 1  ›  ›|
+Total pages: 17 | Records: 250       |‹  ‹  Page 1  ›  ›|
 ```
 
 Rules:
@@ -153,7 +153,7 @@ Rules:
 - Attach the footer to the bottom edge of the table / list surface,
   immediately after its final data, loading, empty, or error region. It
   never belongs in the page header, section header, or filter toolbar.
-- Operational lists use a fixed page size of **50 records**. Do not add
+- Operational lists use a fixed page size of **15 records**. Do not add
   a rows-per-page / page-size selector.
 - Do not render individual page-number buttons, numbered strips,
   ellipsis, or a go-to-page input.

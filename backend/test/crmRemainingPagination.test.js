@@ -22,7 +22,7 @@ const responseHarness = () => {
     return { res, state };
 };
 
-test('CRM full-bill returns fixes omitted, 10, 50, and 200 requests at 50 without changing top-returner analytics', async () => {
+test('CRM full-bill returns fixes omitted, 10, 50, and 200 requests at 15 without changing top-returner analytics', async () => {
     const originalQuery = pool.query;
     const calls = [];
 
@@ -59,9 +59,9 @@ test('CRM full-bill returns fixes omitted, 10, 50, and 200 requests at 50 withou
 
         for (const expected of [
             { page: 1, perPage: undefined, offset: 0 },
-            { page: 2, perPage: 10, offset: 50 },
-            { page: 3, perPage: 50, offset: 100 },
-            { page: 4, perPage: 200, offset: 150 },
+            { page: 2, perPage: 10, offset: 15 },
+            { page: 3, perPage: 50, offset: 30 },
+            { page: 4, perPage: 200, offset: 45 },
         ]) {
             calls.length = 0;
             const query = { ...RANGE, page: String(expected.page) };
@@ -73,9 +73,9 @@ test('CRM full-bill returns fixes omitted, 10, 50, and 200 requests at 50 withou
             assert.equal(state.status, 200);
             assert.deepEqual(state.body.full_bill_pagination, {
                 page: expected.page,
-                perPage: 50,
+                perPage: 15,
                 total: 123,
-                pages: 3,
+                pages: 9,
                 largest_return: 999,
             });
             assert.equal(state.body.full_bill_returns[0]?.unique_bill_id, '25/INV-1');
@@ -84,14 +84,14 @@ test('CRM full-bill returns fixes omitted, 10, 50, and 200 requests at 50 withou
             const countCall = calls.find(({ sql }) => /MAX\(b\.sales_return_value\)/i.test(sql));
             const dataCall = calls.find(({ sql }) => /AS net_amt/i.test(sql) && /LIMIT \$\d+ OFFSET \$\d+/i.test(sql));
             assert.deepEqual(countCall.params, [RANGE.from, RANGE.to]);
-            assert.deepEqual(dataCall.params, [RANGE.from, RANGE.to, 50, expected.offset]);
+            assert.deepEqual(dataCall.params, [RANGE.from, RANGE.to, 15, expected.offset]);
         }
     } finally {
         pool.query = originalQuery;
     }
 });
 
-test('CRM Data Fill paginates showroom and RSO groups independently at fixed 50 and removes the old RSO cap', async () => {
+test('CRM Data Fill paginates showroom and RSO groups independently at fixed 15 and removes the old RSO cap', async () => {
     const originalQuery = pool.query;
     const calls = [];
 
@@ -124,10 +124,10 @@ test('CRM Data Fill paginates showroom and RSO groups independently at fixed 50 
         };
 
         for (const expected of [
-            { showroomPage: 1, rsoPage: 4, perPage: undefined, showroomOffset: 0, rsoOffset: 150 },
-            { showroomPage: 2, rsoPage: 3, perPage: 10, showroomOffset: 50, rsoOffset: 100 },
-            { showroomPage: 3, rsoPage: 2, perPage: 50, showroomOffset: 100, rsoOffset: 50 },
-            { showroomPage: 4, rsoPage: 1, perPage: 200, showroomOffset: 150, rsoOffset: 0 },
+            { showroomPage: 1, rsoPage: 4, perPage: undefined, showroomOffset: 0, rsoOffset: 45 },
+            { showroomPage: 2, rsoPage: 3, perPage: 10, showroomOffset: 15, rsoOffset: 30 },
+            { showroomPage: 3, rsoPage: 2, perPage: 50, showroomOffset: 30, rsoOffset: 15 },
+            { showroomPage: 4, rsoPage: 1, perPage: 200, showroomOffset: 45, rsoOffset: 0 },
         ]) {
             calls.length = 0;
             const query = {
@@ -146,21 +146,21 @@ test('CRM Data Fill paginates showroom and RSO groups independently at fixed 50 
             assert.equal(state.status, 200);
             assert.deepEqual(state.body.byShowroomPagination, {
                 page: expected.showroomPage,
-                perPage: 50,
+                perPage: 15,
                 total: 123,
-                pages: 3,
+                pages: 9,
             });
             assert.deepEqual(state.body.byRsoPagination, {
                 page: expected.rsoPage,
-                perPage: 50,
+                perPage: 15,
                 total: 234,
-                pages: 5,
+                pages: 16,
             });
 
             const showroomCall = calls.find(({ sql }) => /SELECT b\.id AS branch_id/i.test(sql));
             const rsoCall = calls.find(({ sql }) => /SELECT c\.rso_emp_code, MAX\(c\.rso_name\)/i.test(sql));
-            assert.deepEqual(showroomCall.params, [RANGE.from, RANGE.to, 50, expected.showroomOffset]);
-            assert.deepEqual(rsoCall.params, [RANGE.from, RANGE.to, 50, expected.rsoOffset]);
+            assert.deepEqual(showroomCall.params, [RANGE.from, RANGE.to, 15, expected.showroomOffset]);
+            assert.deepEqual(rsoCall.params, [RANGE.from, RANGE.to, 15, expected.rsoOffset]);
         }
     } finally {
         pool.query = originalQuery;

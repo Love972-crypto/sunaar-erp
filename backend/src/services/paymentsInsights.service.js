@@ -31,6 +31,7 @@
 
 import { pool } from '../config/db.js';
 import { ensureSchema as ensurePaymentsSchema } from './paymentsStorage.service.js';
+import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 
 /* ─── View configuration ─────────────────────────────────────────────── */
 
@@ -827,7 +828,7 @@ export const gepIssuedReport = async ({
 
 export const transactionsList = async ({
     user, view = 'dashboard', from, to,
-    page = 1, perPage = 50, q = '', branchCode = null,
+    page = 1, perPage = PAGINATION_PAGE_SIZE, q = '', branchCode = null,
 } = {}) => {
     await ensurePaymentsSchema();
     const v = VALID_VIEWS.includes(view) ? view : 'dashboard';

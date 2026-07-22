@@ -25,9 +25,9 @@ const responseHarness = () => {
 
 const fixedPageCases = [
     { page: 1, perPage: undefined, offset: 0 },
-    { page: 2, perPage: 10, offset: 50 },
-    { page: 3, perPage: 50, offset: 100 },
-    { page: 4, perPage: 200, offset: 150 },
+    { page: 2, perPage: 10, offset: 15 },
+    { page: 3, perPage: 50, offset: 30 },
+    { page: 4, perPage: 200, offset: 45 },
 ];
 
 before(async () => {
@@ -51,7 +51,7 @@ before(async () => {
     }
 });
 
-test('payments transactions fix omitted, 10, 50, and 200 page-size requests at 50', async () => {
+test('payments transactions fix omitted, 10, 50, and 200 page-size requests at 15', async () => {
     const originalQuery = pool.query;
     const calls = [];
     const from = '2026-07-01';
@@ -102,7 +102,7 @@ test('payments transactions fix omitted, 10, 50, and 200 page-size requests at 5
                 range: { from, to },
                 total: 123,
                 page: expected.page,
-                perPage: 50,
+                perPage: 15,
                 rows: [row],
             });
 
@@ -113,7 +113,7 @@ test('payments transactions fix omitted, 10, 50, and 200 page-size requests at 5
             const filterParams = [from, to, 'CHK', [7, 9], '%VIP%'];
             assert.deepEqual(countCall.params, filterParams);
             assert.deepEqual(dataCall.params, filterParams);
-            assert.match(dataCall.sql, new RegExp(`LIMIT 50 OFFSET ${expected.offset}`));
+            assert.match(dataCall.sql, new RegExp(`LIMIT 15 OFFSET ${expected.offset}`));
             assert.match(dataCall.sql, /_branch_id = ANY\(\$4::int\[\]\)/);
             assert.match(dataCall.sql, /COALESCE\(gep, 0\)\s+<> 0/);
             assert.match(dataCall.sql, /AS cash/);
@@ -183,7 +183,7 @@ test('payments bill-health fixes page size while preserving scope, status filter
                 summary,
                 total: 123,
                 page: expected.page,
-                perPage: 50,
+                perPage: 15,
                 rows: [{ ...row, unique_bill_id: 'CHK/INV-001' }],
             });
 
@@ -198,7 +198,7 @@ test('payments bill-health fixes page size while preserving scope, status filter
             assert.deepEqual(summaryCall.params, scopeParams);
             assert.deepEqual(dataCall.params, filteredParams);
             assert.deepEqual(countCall.params, filteredParams);
-            assert.match(dataCall.sql, new RegExp(`LIMIT 50 OFFSET ${expected.offset}`));
+            assert.match(dataCall.sql, new RegExp(`LIMIT 15 OFFSET ${expected.offset}`));
             assert.match(dataCall.sql, /s\._branch_id = ANY\(\$4::int\[\]\)/);
             assert.match(dataCall.sql, /p\._branch_id = ANY\(\$5::int\[\]\)/);
             assert.match(dataCall.sql, /WHERE match_status = 'DIFF_OTHER'/);

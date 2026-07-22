@@ -19,7 +19,7 @@ const responseHarness = () => {
     return { res, state };
 };
 
-test('advance-orders register fixes omitted, 10, 50, and 200 requests at 50 with stable offsets', async () => {
+test('advance-orders register fixes omitted, 10, 50, and 200 requests at 15 with stable offsets', async () => {
     const originalQuery = pool.query;
     const calls = [];
     const rows = [{ branch_code: 'CHK', order_no: 'A-1' }];
@@ -41,9 +41,9 @@ test('advance-orders register fixes omitted, 10, 50, and 200 requests at 50 with
 
         for (const expected of [
             { page: 1, perPage: undefined, offset: 0 },
-            { page: 2, perPage: 10, offset: 50 },
-            { page: 3, perPage: 50, offset: 100 },
-            { page: 4, perPage: 200, offset: 150 },
+            { page: 2, perPage: 10, offset: 15 },
+            { page: 3, perPage: 50, offset: 30 },
+            { page: 4, perPage: 200, offset: 45 },
         ]) {
             calls.length = 0;
             const query = { page: String(expected.page) };
@@ -59,14 +59,14 @@ test('advance-orders register fixes omitted, 10, 50, and 200 requests at 50 with
             assert.deepEqual(state.body, {
                 total: 123,
                 page: expected.page,
-                perPage: 50,
-                pages: 3,
+                perPage: 15,
+                pages: 9,
                 rows,
             });
 
             const dataCall = calls.find(({ sql }) => /ORDER BY[\s\S]+LIMIT \$\d+ OFFSET \$\d+/i.test(sql));
             assert.ok(dataCall);
-            assert.deepEqual(dataCall.params.slice(-2), [50, expected.offset]);
+            assert.deepEqual(dataCall.params.slice(-2), [15, expected.offset]);
         }
     } finally {
         pool.query = originalQuery;

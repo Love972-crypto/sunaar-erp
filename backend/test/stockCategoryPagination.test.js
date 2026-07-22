@@ -27,12 +27,12 @@ const responseHarness = () => {
 
 const fixedPageCases = [
     { page: 1, perPage: undefined, offset: 0 },
-    { page: 2, perPage: 10, offset: 50 },
-    { page: 3, perPage: 50, offset: 100 },
-    { page: 4, perPage: 200, offset: 150 },
+    { page: 2, perPage: 10, offset: 15 },
+    { page: 3, perPage: 50, offset: 30 },
+    { page: 4, perPage: 200, offset: 45 },
 ];
 
-test('stock category product, vendor, showroom, and dead-stock registers use fixed-50 metadata and offsets', async () => {
+test('stock category product, vendor, showroom, and dead-stock registers use fixed-15 metadata and offsets', async () => {
     const originalQuery = pool.query;
     const calls = [];
     const date = '2026-07-22';
@@ -120,9 +120,9 @@ test('stock category product, vendor, showroom, and dead-stock registers use fix
                 assert.equal(state.body.date, date, endpoint.name);
                 assert.equal(state.body.category, 'gold-plain', endpoint.name);
                 assert.equal(state.body.page, expected.page, endpoint.name);
-                assert.equal(state.body.perPage, 50, endpoint.name);
+                assert.equal(state.body.perPage, 15, endpoint.name);
                 assert.equal(state.body.total, 123, endpoint.name);
-                assert.equal(state.body.pages, 3, endpoint.name);
+                assert.equal(state.body.pages, 9, endpoint.name);
                 assert.equal(state.body.sortBy, endpoint.sortBy, endpoint.name);
                 assert.deepEqual(state.body.rows, [], endpoint.name);
 
@@ -135,7 +135,7 @@ test('stock category product, vendor, showroom, and dead-stock registers use fix
                 );
                 assert.deepEqual(
                     dataCall.params,
-                    [date, 'gold-plain', endpoint.expectedSearch, 50, expected.offset],
+                    [date, 'gold-plain', endpoint.expectedSearch, 15, expected.offset],
                     endpoint.name,
                 );
 
@@ -151,7 +151,7 @@ test('stock category product, vendor, showroom, and dead-stock registers use fix
     }
 });
 
-test('stock by-category tag drill fixes page-size and legacy limit overrides at 50 with nested metadata', async () => {
+test('stock by-category tag drill fixes page-size and legacy limit overrides at 15 with nested metadata', async () => {
     const originalQuery = pool.query;
     const calls = [];
     const date = '2026-07-22';
@@ -197,7 +197,7 @@ test('stock by-category tag drill fixes page-size and legacy limit overrides at 
 
         const cases = [
             ...fixedPageCases,
-            { page: 5, perPage: undefined, limit: 200, offset: 200 },
+            { page: 5, perPage: undefined, limit: 200, offset: 60 },
         ];
 
         for (const expected of cases) {
@@ -229,9 +229,9 @@ test('stock by-category tag drill fixes page-size and legacy limit overrides at 
             });
             assert.deepEqual(state.body.pagination, {
                 page: expected.page,
-                perPage: 50,
+                perPage: 15,
                 total: 123,
-                pages: 3,
+                pages: 9,
             });
             assert.equal(state.body.rowCount, 0);
             assert.deepEqual(state.body.rows, []);
@@ -247,7 +247,7 @@ test('stock by-category tag drill fixes page-size and legacy limit overrides at 
             assert.deepEqual(metricsCall.params, [date, 'gold-plain', '%TAG-001%']);
             assert.deepEqual(
                 dataCall.params,
-                [date, 'gold-plain', '%TAG-001%', 50, expected.offset],
+                [date, 'gold-plain', '%TAG-001%', 15, expected.offset],
             );
         }
     } finally {

@@ -1,11 +1,15 @@
 /** Normalize pagination query params → { limit, offset, page, perPage } */
-export const PAGINATION_PAGE_SIZE = 50;
+export const PAGINATION_PAGE_SIZE = 15;
+
+/* Flexible/non-operational callers keep their own legacy default and cap.
+ * The user-visible operational contract is enforced separately below. */
+const FLEXIBLE_PAGINATION_PAGE_SIZE = 50;
 
 export const pagination = (
     q = {},
     {
-        defaultPerPage = PAGINATION_PAGE_SIZE,
-        max = PAGINATION_PAGE_SIZE,
+        defaultPerPage = FLEXIBLE_PAGINATION_PAGE_SIZE,
+        max = FLEXIBLE_PAGINATION_PAGE_SIZE,
         fixedPerPage = null,
     } = {},
 ) => {
@@ -14,8 +18,8 @@ export const pagination = (
         return Number.isFinite(parsed) ? Math.max(1, Math.trunc(parsed)) : fallback;
     };
     const page = positiveWhole(q.page, 1);
-    const maximum = positiveWhole(max, PAGINATION_PAGE_SIZE);
-    const fallback = Math.min(positiveWhole(defaultPerPage, PAGINATION_PAGE_SIZE), maximum);
+    const maximum = positiveWhole(max, FLEXIBLE_PAGINATION_PAGE_SIZE);
+    const fallback = Math.min(positiveWhole(defaultPerPage, FLEXIBLE_PAGINATION_PAGE_SIZE), maximum);
     const requested = fixedPerPage == null
         ? positiveWhole(q.perPage, fallback)
         : positiveWhole(fixedPerPage, fallback);
@@ -24,7 +28,7 @@ export const pagination = (
 };
 
 /**
- * Fixed-50 pagination for user-visible operational lists.
+ * Fixed-15 pagination for user-visible operational lists.
  *
  * Lookup/dropdown results, exports, and intentionally bounded analytics must
  * keep using `pagination` (or their purpose-built limits) so this list

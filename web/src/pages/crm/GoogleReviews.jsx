@@ -215,7 +215,7 @@ export default function GoogleReviews() {
     );
 
     /* Export every fixed-size response page so backend enforcement can never
-       truncate the CSV to the first 50 reviews. */
+       truncate the CSV to the first response page. */
     const exportCsv = async () => {
         if (!total) return;
         const tid = toast.loading(`Preparing ${fmtN(total)} rows…`);

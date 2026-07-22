@@ -19,7 +19,7 @@ const responseHarness = () => {
     return { res, state };
 };
 
-test('vendor advance-order register fixes omitted, 10, 50, and 200 requests at 50', async () => {
+test('vendor advance-order register fixes omitted, 10, 50, and 200 requests at 15', async () => {
     const originalQuery = pool.query;
     const calls = [];
 
@@ -43,9 +43,9 @@ test('vendor advance-order register fixes omitted, 10, 50, and 200 requests at 5
 
         for (const expected of [
             { page: 1, perPage: undefined, offset: 0 },
-            { page: 2, perPage: 10, offset: 50 },
-            { page: 3, perPage: 50, offset: 100 },
-            { page: 4, perPage: 200, offset: 150 },
+            { page: 2, perPage: 10, offset: 15 },
+            { page: 3, perPage: 50, offset: 30 },
+            { page: 4, perPage: 200, offset: 45 },
         ]) {
             calls.length = 0;
             const query = { status: 'confirm', page: String(expected.page) };
@@ -59,15 +59,15 @@ test('vendor advance-order register fixes omitted, 10, 50, and 200 requests at 5
 
             assert.equal(state.status, 200);
             assert.equal(state.body.page, expected.page);
-            assert.equal(state.body.perPage, 50);
+            assert.equal(state.body.perPage, 15);
             assert.equal(state.body.total, 123);
-            assert.equal(state.body.pages, 3);
+            assert.equal(state.body.pages, 9);
             assert.equal(state.body.rows[0]?.id, 9);
 
             const countCall = calls.find(({ sql }) => /^\s*SELECT\s+COUNT\(\*\)::int\s+AS\s+total/i.test(sql));
             const dataCall = calls.find(({ sql }) => /LIMIT\s+\$3\s+OFFSET\s+\$4/i.test(sql));
             assert.deepEqual(countCall.params, [7, ['sent_to_vendor']]);
-            assert.deepEqual(dataCall.params, [7, ['sent_to_vendor'], 50, expected.offset]);
+            assert.deepEqual(dataCall.params, [7, ['sent_to_vendor'], 15, expected.offset]);
         }
     } finally {
         pool.query = originalQuery;

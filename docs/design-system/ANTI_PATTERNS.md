@@ -83,7 +83,7 @@ Building pagination logic inside a specific page because "the table
 here is different."
 
 ✅ **Correct**: `AppPagination`. Its attached status-and-navigation
-footer and fixed 50-record page size are implemented once.
+footer and fixed 15-record page size are implemented once.
 
 ### ❌ Page-local design tokens
 Defining `const colors = { brand: '#c8a15a' }` in a page file.
@@ -159,7 +159,7 @@ page" selector all create a second pagination language and can overflow.
 
 ✅ **Correct**: the attached `AppPagination` footer — left
 `Total pages: N | Records: N`; right first / previous / `Page N` / next /
-last — with a fixed 50 records per operational-list page. Lookup /
+last — with a fixed 15 records per operational-list page. Lookup /
 dropdown results and intentionally bounded top-N analytics are excluded.
 
 ### ❌ Manual currency formatting

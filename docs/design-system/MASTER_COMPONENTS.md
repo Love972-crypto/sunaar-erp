@@ -86,7 +86,7 @@ Companion inventory with every legacy version and verdict:
   inside the same container. Use the same DOM tree at every breakpoint;
   mobile targets are at least 44px and the
   footer never scrolls horizontally.
-- Operational lists use a fixed **50 records per page**. Numbered /
+- Operational lists use a fixed **15 records per page**. Numbered /
   ellipsis strips and rows-per-page / page-size selectors are forbidden.
 - Replaces: `Pager`, `ui/Pagination` (`.pager`), `orgx-pp` selects, and
   `tgx-rows` selects.

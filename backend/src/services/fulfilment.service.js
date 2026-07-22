@@ -22,6 +22,7 @@ import { broadcastEvent } from '../realtime/eventBus.js';
 import { ensureSchema } from './advanceOrdersStorage.service.js';
 import { sendVendorOrderEmail } from './email.service.js';
 import { optimizeImageToWebp } from '../utils/imagePipeline.js';
+import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import {
     assertBriefOptionsExist,
     briefSqlValues,
@@ -848,7 +849,7 @@ export const listVendorFulfilments = async ({
     user,
     status = 'confirm',
     page = 1,
-    perPage = 50,
+    perPage = PAGINATION_PAGE_SIZE,
 }) => {
     await ensureSchema();
     if (user?.role !== 'vendor') throw fail(403, 'Vendor only.');
@@ -863,7 +864,7 @@ export const listVendorFulfilments = async ({
     };
     const stages = stagesByStatus[status] || stagesByStatus.confirm;
     const safePage = Math.max(1, Number(page) || 1);
-    const safePerPage = Math.max(1, Number(perPage) || 50);
+    const safePerPage = Math.max(1, Number(perPage) || PAGINATION_PAGE_SIZE);
     const offset = (safePage - 1) * safePerPage;
     const [countResult, rowsResult] = await Promise.all([
         pool.query(

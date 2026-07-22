@@ -227,7 +227,7 @@ approved non-operational standalone use.
 Visible contract on every breakpoint:
 
 ```
-Total pages: 5 | Records: 250        |‹  ‹  Page 1  ›  ›|
+Total pages: 17 | Records: 250       |‹  ‹  Page 1  ›  ›|
 ```
 
 **Rules:**
@@ -235,7 +235,7 @@ Total pages: 5 | Records: 250        |‹  ‹  Page 1  ›  ›|
 - Right controls are exactly first, previous, `Page N`, next, last.
 - `Page N` is a current-page label, not a numbered-page strip or jump
   control.
-- Operational lists use a fixed **50 records per page**. There is no
+- Operational lists use a fixed **15 records per page**. There is no
   page-size selector inside or outside this component.
 - Numbered buttons and ellipsis pagination are forbidden.
 - First / previous disable on page 1; next / last disable on the final
@@ -253,7 +253,7 @@ Total pages: 5 | Records: 250        |‹  ‹  Page 1  ›  ›|
   and the current-page label is announced when it changes.
 - Lookup / dropdown result sets and intentionally bounded top-N analytics
   widgets are excluded; they do not receive this footer merely to satisfy
-  the 50-record operational-list rule.
+  the 15-record operational-list rule.
 
 ---
 

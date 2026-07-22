@@ -285,7 +285,7 @@ export const dashboardOverview = async ({ user, from, to } = {}) => {
    ═══════════════════════════════════════════════════════════════════════ */
 export const nonConversionList = async ({
     user, from, to,
-    page = 1, perPage = 50, q = '',
+    page = 1, perPage = PAGINATION_PAGE_SIZE, q = '',
     branchId = null, rso = '',
 } = {}) => {
     const range = dateRangeBounds(from, to);

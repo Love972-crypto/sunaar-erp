@@ -13,6 +13,7 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import { pool } from '../config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 
 const todayIST = () =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
@@ -110,7 +111,7 @@ export const overview = async ({ user, from, to } = {}) => {
    2) LIST — paginated referrals with filters
    ═══════════════════════════════════════════════════════════════════════ */
 export const list = async ({
-    user, from, to, page = 1, perPage = 50, q = '', branchId = null, rso = '',
+    user, from, to, page = 1, perPage = PAGINATION_PAGE_SIZE, q = '', branchId = null, rso = '',
 } = {}) => {
     const { from: f, to: t } = dateRangeBounds(from, to);
 

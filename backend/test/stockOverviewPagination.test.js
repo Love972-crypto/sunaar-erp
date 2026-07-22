@@ -24,9 +24,9 @@ const responseHarness = () => {
 
 const fixedPageCases = [
     { page: 1, perPage: undefined, offset: 0 },
-    { page: 2, perPage: 10, offset: 50 },
-    { page: 3, perPage: 50, offset: 100 },
-    { page: 4, perPage: 200, offset: 150 },
+    { page: 2, perPage: 10, offset: 15 },
+    { page: 3, perPage: 50, offset: 30 },
+    { page: 4, perPage: 200, offset: 45 },
 ];
 
 const verifyOverviewPagination = async ({
@@ -80,9 +80,9 @@ const verifyOverviewPagination = async ({
             assert.deepEqual(state.body, {
                 date,
                 page: expected.page,
-                perPage: 50,
+                perPage: 15,
                 total: 123,
-                pages: 3,
+                pages: 9,
                 sortBy,
                 rows: [],
             });
@@ -93,7 +93,7 @@ const verifyOverviewPagination = async ({
                 /SELECT COUNT\(\*\)::int AS total FROM stock_snapshots ss WHERE snapshot_date/i.test(sql));
 
             assert.deepEqual(countCall.params, [date, expectedSearch]);
-            assert.deepEqual(dataCall.params, [date, expectedSearch, 50, expected.offset]);
+            assert.deepEqual(dataCall.params, [date, expectedSearch, 15, expected.offset]);
             assert.deepEqual(grandCall.params, [date]);
         }
     } finally {
@@ -101,7 +101,7 @@ const verifyOverviewPagination = async ({
     }
 };
 
-test('stock overview branches fix omitted, 10, 50, and 200 requests at 50 with stable metadata and offsets', async () => {
+test('stock overview branches fix omitted, 10, 50, and 200 requests at 15 with stable metadata and offsets', async () => {
     await verifyOverviewPagination({
         handler: overviewBranches,
         q: ' BR01 ',
@@ -111,7 +111,7 @@ test('stock overview branches fix omitted, 10, 50, and 200 requests at 50 with s
     });
 });
 
-test('stock overview vendors fix omitted, 10, 50, and 200 requests at 50 with stable metadata and offsets', async () => {
+test('stock overview vendors fix omitted, 10, 50, and 200 requests at 15 with stable metadata and offsets', async () => {
     await verifyOverviewPagination({
         handler: overviewVendors,
         q: ' vendor one ',

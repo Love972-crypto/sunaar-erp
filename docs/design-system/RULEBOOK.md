@@ -53,7 +53,7 @@
 |---|---|
 | KPI | `KpiCard` (accent/icon/label/value/title/sub/deltas) |
 | Section wrapper | `SectionCard` (collapsible head, `right` slot) |
-| Pagination | `AppPagination` only — table/list ke niche attached: `Total pages: N \| Records: N` + first / previous / `Page N` / next / last; operational lists fixed 50 |
+| Pagination | `AppPagination` only — table/list ke niche attached: `Total pages: N \| Records: N` + first / previous / `Page N` / next / last; operational lists fixed 15 |
 | Loading | `BrandLoader` (page-level, max EK per page) / `.sk-cell` skeletons (sections) |
 | Search | `AppSearchBar` (36px, icon, clear, Esc) |
 | Inputs/Buttons | `AppInput` (border shell pattern) / `AppButton` |

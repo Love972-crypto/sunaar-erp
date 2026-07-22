@@ -19,6 +19,7 @@ import * as XLSX from 'xlsx';
 import { pool } from '../config/db.js';
 import { ensureSchema as ensureSalesSchema } from './salesStorage.service.js';
 import { parseRso } from '../utils/rso.js';
+import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 
 /* ─── Constants ─────────────────────────────────────────────────────── */
 const CATEGORY_SLUGS = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
@@ -2508,7 +2509,7 @@ export const rsoAuditList = async ({
 export const rsoAuditSummary = async ({
     user, from, to,
     status = 'active',          // 'active' | 'resolved' | 'reviewed' | 'all'
-    page = 1, perPage = 50,
+    page = 1, perPage = PAGINATION_PAGE_SIZE,
     q = '',
 } = {}) => {
     await ensureSalesSchema();
@@ -2684,7 +2685,7 @@ export const unmarkRsoAuditReviewed = async ({ sale_date, invno, tagid }) => {
 /** Tag-level drill-down (one row per sale line item). */
 export const transactionsList = async ({
     user, from, to, cat = null,
-    page = 1, perPage = 50, q = '',
+    page = 1, perPage = PAGINATION_PAGE_SIZE, q = '',
 } = {}) => {
     const range = dateRangeBounds(from, to);
     const { sql: whereSql, params, nextIdx } = buildWhere(user, range.from, range.to, cat);

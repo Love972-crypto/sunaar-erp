@@ -11,7 +11,7 @@ Use these wrappers for new and migrated pages before creating page-specific cont
 - `AppDropdown`: searchable single or multiple select.
 - `AppDatePicker`: token-backed date field wrapper.
 - `AppDataTable`: table entry point with loading, empty, error, and retry contract.
-- `AppPagination`: canonical attached fixed-50 footer with total-pages,
+- `AppPagination`: canonical attached fixed-page-size footer with total-pages,
   records, first, previous, current-page, next, and last controls.
 - `AppFilterBar`: desktop inline filters and mobile drawer filters.
 - `MobileDataCard`: mobile card representation for data rows.
