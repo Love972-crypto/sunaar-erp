@@ -270,4 +270,18 @@ cd /opt/sunaar-erp && git pull && cd web && npm run build && cd .. && pm2 restar
 
 cd /opt/sunaar-erp && git pull && cd web && npm ci --include=dev && npm run build && npm run migrate && cd ../backend && npm ci --omit=dev && npm run migrate && cd .. && pm2 restart sunaar-erp-api --update-env
 
-`
+
+cd /opt/sunaar-erp \
+&& git pull --ff-only \
+&& cd backend \
+&& npm ci --omit=dev \
+&& npm run migrate \
+&& cd ../web \
+&& npm ci --include=dev \
+&& npm run build \
+&& cd .. \
+&& pm2 restart sunaar-erp-api --update-env \
+&& pm2 status \
+&& pm2 logs sunaar-erp-api --lines 50 --nostream
+
+

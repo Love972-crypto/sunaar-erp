@@ -590,7 +590,39 @@ test('media tickets are four-hour resource/user-bound JWTs and expired tickets f
     }
 });
 
-test('media ticket secret must be strong and distinct from the login secret', () => {
+test('media tickets derive a stable domain-separated key when the dedicated override is missing or blank', () => {
+    const previousMedia = process.env.TRAINING_MEDIA_TOKEN_SECRET;
+    const previousLogin = process.env.JWT_SECRET;
+    const actor = { sub: 17, account_type: 'employee', role: 'user' };
+    const resource = { id: 91, resource_type: 'video', status: 'published' };
+    try {
+        process.env.JWT_SECRET = 'login-secret-that-is-longer-than-thirty-two-characters';
+        delete process.env.TRAINING_MEDIA_TOKEN_SECRET;
+
+        const missingOverrideTicket = issueTrainingMediaTicket({ resource, actor });
+        process.env.TRAINING_MEDIA_TOKEN_SECRET = '   ';
+        const blankOverrideTicket = issueTrainingMediaTicket({ resource, actor });
+
+        for (const issued of [missingOverrideTicket, blankOverrideTicket]) {
+            const payload = verifyTrainingMediaTicket(issued.token);
+
+            assert.equal(payload.resourceId, '91');
+            assert.equal(payload.accountId, '17');
+            assert.throws(
+                () => jwt.verify(issued.token, process.env.JWT_SECRET, { algorithms: ['HS256'] }),
+                (error) => error?.name === 'JsonWebTokenError',
+                'the media ticket must not be signed directly with the login JWT secret',
+            );
+        }
+    } finally {
+        if (previousMedia === undefined) delete process.env.TRAINING_MEDIA_TOKEN_SECRET;
+        else process.env.TRAINING_MEDIA_TOKEN_SECRET = previousMedia;
+        if (previousLogin === undefined) delete process.env.JWT_SECRET;
+        else process.env.JWT_SECRET = previousLogin;
+    }
+});
+
+test('configured media ticket override must be strong and distinct from the login secret', () => {
     const previousMedia = process.env.TRAINING_MEDIA_TOKEN_SECRET;
     const previousLogin = process.env.JWT_SECRET;
     const actor = { sub: 17, account_type: 'employee', role: 'user' };
@@ -602,10 +634,22 @@ test('media ticket secret must be strong and distinct from the login secret', ()
             () => issueTrainingMediaTicket({ resource, actor }),
             (error) => error.status === 503 && error.code === 'MEDIA_TICKET_NOT_CONFIGURED',
         );
+        process.env.JWT_SECRET = 'login-secret-that-is-longer-than-thirty-two-characters';
+        process.env.TRAINING_MEDIA_TOKEN_SECRET = '<optional-independent-random-secret-at-least-32-characters>';
+        assert.throws(
+            () => issueTrainingMediaTicket({ resource, actor }),
+            (error) => error.status === 503 && error.code === 'MEDIA_TICKET_NOT_CONFIGURED',
+        );
         process.env.TRAINING_MEDIA_TOKEN_SECRET = process.env.JWT_SECRET;
         assert.throws(
             () => issueTrainingMediaTicket({ resource, actor }),
             (error) => error.status === 503 && error.code === 'MEDIA_TICKET_SECRET_REUSED',
+        );
+        process.env.TRAINING_MEDIA_TOKEN_SECRET = '';
+        process.env.JWT_SECRET = 'short';
+        assert.throws(
+            () => issueTrainingMediaTicket({ resource, actor }),
+            (error) => error.status === 503 && error.code === 'MEDIA_TICKET_NOT_CONFIGURED',
         );
     } finally {
         if (previousMedia === undefined) delete process.env.TRAINING_MEDIA_TOKEN_SECRET;

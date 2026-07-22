@@ -1,4 +1,5 @@
 import jwt from 'jsonwebtoken';
+import { createHmac } from 'node:crypto';
 
 export const INTERNAL_TRAINING_ROLES = Object.freeze([
     'super_admin',
@@ -13,29 +14,49 @@ const INTERNAL_ROLE_SET = new Set(INTERNAL_TRAINING_ROLES);
 const TICKET_LIFETIME_SECONDS = 4 * 60 * 60;
 const MEDIA_TICKET_ISSUER = 'sunaar-erp';
 const MEDIA_TICKET_AUDIENCE = 'sunaar-training-media';
+const MEDIA_SECRET_DERIVATION_CONTEXT = 'sunaar-erp/training-media-ticket/v1';
+const SECRET_PLACEHOLDER = /^(?:<[^>]+>|change|replace|example|placeholder|your[-_])/i;
 
 const httpError = (status, message, code) =>
     Object.assign(new Error(message), { status, expose: true, ...(code ? { code } : {}) });
 
 const mediaSecret = () => {
-    const secret = String(process.env.TRAINING_MEDIA_TOKEN_SECRET || '').trim();
-    const looksLikePlaceholder = /^(change|replace|example|placeholder|your[-_])/i.test(secret);
-    if (secret.length < 32 || looksLikePlaceholder) {
+    const configuredSecret = String(process.env.TRAINING_MEDIA_TOKEN_SECRET || '').trim();
+    const loginSecret = String(process.env.JWT_SECRET || '').trim();
+
+    if (!configuredSecret) {
+        if (loginSecret.length < 32 || SECRET_PLACEHOLDER.test(loginSecret)) {
+            throw httpError(
+                503,
+                'Training video access is temporarily unavailable.',
+                'MEDIA_TICKET_NOT_CONFIGURED',
+            );
+        }
+
+        // HMAC domain separation gives media tickets a deterministic signing
+        // key that is different from the login JWT key. This keeps videos
+        // working across restarts and PM2 processes even when the optional
+        // dedicated override was not added to an older deployment's .env.
+        return createHmac('sha256', loginSecret)
+            .update(MEDIA_SECRET_DERIVATION_CONTEXT, 'utf8')
+            .digest('base64url');
+    }
+
+    if (configuredSecret.length < 32 || SECRET_PLACEHOLDER.test(configuredSecret)) {
         throw httpError(
             503,
-            'Training media tickets require a dedicated secret of at least 32 characters.',
+            'Training video access is temporarily unavailable.',
             'MEDIA_TICKET_NOT_CONFIGURED',
         );
     }
-    const loginSecret = String(process.env.JWT_SECRET || '').trim();
-    if (loginSecret && secret === loginSecret) {
+    if (loginSecret && configuredSecret === loginSecret) {
         throw httpError(
             503,
-            'The training media secret must be different from the login JWT secret.',
+            'Training video access is temporarily unavailable.',
             'MEDIA_TICKET_SECRET_REUSED',
         );
     }
-    return secret;
+    return configuredSecret;
 };
 
 export const assertInternalTrainingActor = (actor) => {

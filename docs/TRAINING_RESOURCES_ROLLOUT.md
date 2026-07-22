@@ -26,20 +26,25 @@ so removing **Anyone with the link** access makes the resource unavailable.
 This sharing mode also means anyone who obtains the original Drive link can
 open the source outside the ERP; ERP media tickets protect only the ERP route.
 
-## 2. Configure the media-ticket secret
+## 2. Media-ticket signing
 
 Public Drive share links are fetched through Google's public download/export
-URLs, so no Google service account or Drive API key is required. Set only the
-independent media-ticket signing secret in the deployment environment; never
-commit it:
+URLs, so no Google service account or Drive API key is required. By default,
+the API derives a stable, domain-separated media signing key from the existing
+strong `JWT_SECRET`. This means older deployments do not need a new environment
+variable before videos can play.
+
+An independent override remains available for deployments that want separate
+secret rotation. Never commit its value:
 
 ```dotenv
-TRAINING_MEDIA_TOKEN_SECRET=<independent-random-secret-at-least-32-characters>
+TRAINING_MEDIA_TOKEN_SECRET=<optional-independent-random-secret-at-least-32-characters>
 ```
 
-`TRAINING_MEDIA_TOKEN_SECRET` must be different from `JWT_SECRET`. Production
-`CORS_ORIGIN` must include the web origin and `https://localhost` for the
-Capacitor Android origin.
+When set, `TRAINING_MEDIA_TOKEN_SECRET` must be different from `JWT_SECRET`.
+An explicitly configured weak, placeholder, or reused value is rejected rather
+than silently ignored. Production `CORS_ORIGIN` must include the web origin and
+`https://localhost` for the Capacitor Android origin.
 
 The public download/export URLs do not expose Drive's checksum, revision ID, or
 video duration. The app uses available filename, MIME, size and Last-Modified
