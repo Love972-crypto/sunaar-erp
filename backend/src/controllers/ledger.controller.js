@@ -20,6 +20,7 @@
 import * as XLSX from 'xlsx';
 import { pool } from '../config/db.js';
 import { runLedgerNow } from '../cron/ledgerDaily.js';
+import { operationalPagination } from '../utils/pagination.js';
 
 /* The 4 canonical main_category slugs match the CHECK constraint on
  * analytics.daily_stock_ledger.main_category — kept in lock-step with
@@ -74,6 +75,7 @@ const emptyCategoryRow = (cat) => ({
    ═════════════════════════════════════════════════════════════════════ */
 export const getLedger = async (req, res) => {
     try {
+        const { page, perPage, offset } = operationalPagination(req.query);
         const date = String(req.query.date || '').trim();
         if (!isYmd(date)) {
             return res.status(400).json({ message: 'date (YYYY-MM-DD) required.' });
@@ -266,6 +268,21 @@ export const getLedger = async (req, res) => {
         }
         branches.sort((a, b) => String(a.branch_code).localeCompare(String(b.branch_code)));
 
+        /* The branch register is fixed at 50 records per response. Keep the
+         * complete aggregate above so totals/anomalies remain scoped only by
+         * date/branch/category, never by the register search or page. */
+        const branchOptions = branches.map((branch) => ({
+            _branch_id: branch._branch_id,
+            branch_code: branch.branch_code,
+            branch_name: branch.branch_name,
+        }));
+        const branchNeedle = String(req.query.q || '').trim().toLowerCase();
+        const matchingBranches = branchNeedle
+            ? branches.filter((branch) => `${branch.branch_code || ''} ${branch.branch_name || ''}`.toLowerCase().includes(branchNeedle))
+            : branches;
+        const branchTotal = matchingBranches.length;
+        const pagedBranches = matchingBranches.slice(offset, offset + perPage);
+
         /* ─── Recon failures count for the date ──────────────────────── */
         const reconFailParams = [date];
         let reconFailWhere = `WHERE ledger_date = $1`;
@@ -293,12 +310,18 @@ export const getLedger = async (req, res) => {
 
         return res.json({
             date,
+            page,
+            perPage,
+            total: branchTotal,
+            pages: Math.max(1, Math.ceil(branchTotal / perPage)),
+            branch_total: branches.length,
             totals: {
                 ...grandTotals,
                 recon_status:          grandWorst,
                 recon_failures_count:  reconFailures,
             },
-            branches,
+            branches: pagedBranches,
+            branch_options: branchOptions,
             anomalies,
             computed_at: computedAt,
         });

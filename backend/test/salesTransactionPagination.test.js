@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { pool } from '../src/config/db.js';
+import { getTransactions } from '../src/controllers/sales.controller.js';
+
+function responseHarness() {
+    return {
+        statusCode: 200,
+        payload: undefined,
+        status(code) {
+            this.statusCode = code;
+            return this;
+        },
+        json(payload) {
+            this.payload = payload;
+            return this;
+        },
+    };
+}
+
+test('sales tag transactions fix omitted, 10, 50, and 200 requests at 50 with stable metadata and offsets', async () => {
+    const originalQuery = pool.query;
+    const calls = [];
+    const from = '2026-07-01';
+    const to = '2026-07-22';
+    const row = {
+        sale_date: '2026-07-22',
+        invno: 'INV-001',
+        tagid: 'TAG-001',
+    };
+
+    pool.query = async (text, params) => {
+        calls.push({ text, params });
+
+        if (/SELECT COUNT\(\*\)::int AS total/i.test(text)) {
+            return { rows: [{ total: 123 }] };
+        }
+        if (/SELECT ss\.sale_date/i.test(text) && /LIMIT \$\d+ OFFSET \$\d+/i.test(text)) {
+            return { rows: [row] };
+        }
+
+        throw new Error(`Unexpected query: ${text}`);
+    };
+
+    try {
+        const cases = [
+            { page: 1, perPage: undefined, offset: 0 },
+            { page: 2, perPage: 10, offset: 50 },
+            { page: 3, perPage: 50, offset: 100 },
+            { page: 4, perPage: 200, offset: 150 },
+        ];
+
+        for (const current of cases) {
+            calls.length = 0;
+            const query = {
+                from,
+                to,
+                cat: 'gold-plain',
+                page: current.page,
+                q: ' TAG-001 ',
+            };
+            if (current.perPage !== undefined) query.perPage = current.perPage;
+            const res = responseHarness();
+
+            await getTransactions({
+                user: { role: 'super_admin', branch_ids: [] },
+                query,
+            }, res);
+
+            assert.equal(res.statusCode, 200);
+            assert.deepEqual(res.payload, {
+                range: { from, to },
+                page: current.page,
+                perPage: 50,
+                total: 123,
+                pages: 3,
+                rows: [row],
+            });
+
+            const countCall = calls.find(({ text }) => /SELECT COUNT\(\*\)::int AS total/i.test(text));
+            const dataCall = calls.find(({ text }) => /SELECT ss\.sale_date/i.test(text) && /LIMIT \$\d+ OFFSET \$\d+/i.test(text));
+
+            assert.deepEqual(countCall.params, [from, to, 'gold-plain', '%TAG-001%']);
+            assert.deepEqual(dataCall.params, [from, to, 'gold-plain', '%TAG-001%', 50, current.offset]);
+        }
+    } finally {
+        pool.query = originalQuery;
+    }
+});

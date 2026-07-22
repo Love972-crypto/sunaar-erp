@@ -13,7 +13,8 @@ import {
     IconLayers, IconRotate, IconBox, IconCircle,
     IconExpand, IconInfo,
 } from '../../components/ui/Icons.jsx';
-import { AppButton } from '../../components/shared/index.js';
+import { AppButton, AppPagination } from '../../components/shared/index.js';
+import { useClientPager } from '../../components/shared/useClientPager.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
@@ -107,7 +108,9 @@ export const StockNorms = () => {
     const [activeId, setActiveId] = useState(null);
     /* Free-text filter for the desktop Products sidebar (mobile uses the
        SearchableSelect picker instead, so this is hidden under 980px). */
-    const [productSearch, setProductSearch] = useState('');
+    const productPager = useClientPager(products, { searchKeys: ['name'] });
+    const productSearch = productPager.q;
+    const setProductSearch = productPager.setQ;
 
     const [grid, setGrid]       = useState(null);
     const [busyGrid, setBusyGrid] = useState(false);
@@ -179,8 +182,14 @@ export const StockNorms = () => {
             setProducts(list);
             if (list.length) {
                 const id = selectId ?? activeId ?? list[0].id;
-                if (list.find((p) => p.id === id)) setActiveId(id);
-                else setActiveId(list[0].id);
+                const selectedIndex = list.findIndex((p) => p.id === id);
+                if (selectedIndex >= 0) {
+                    setActiveId(id);
+                    productPager.setPage(Math.floor(selectedIndex / productPager.pageSize) + 1);
+                } else {
+                    setActiveId(list[0].id);
+                    productPager.setPage(1);
+                }
             } else {
                 setActiveId(null);
                 setGrid(null);
@@ -1261,11 +1270,9 @@ export const StockNorms = () => {
                         )}
                     </div>
                     {(() => {
-                        const q = productSearch.trim().toLowerCase();
-                        const filtered = q
-                            ? products.filter((p) => (p.name || '').toLowerCase().includes(q))
-                            : products;
+                        const filtered = productPager.filtered;
                         return (
+                    <>
                     <div className="norms-product-list">
                         {busyList && products.length === 0 && <div className="np-empty">Loading...</div>}
                         {!busyList && products.length === 0 && (
@@ -1274,7 +1281,7 @@ export const StockNorms = () => {
                         {!busyList && products.length > 0 && filtered.length === 0 && (
                             <div className="np-empty">No {typeLabel.toLowerCase()}s match &ldquo;{productSearch}&rdquo;.</div>
                         )}
-                        {filtered.map((p) => {
+                        {productPager.pageRows.map((p) => {
                             const diff = (p.actual_total || 0) - (p.norm_total || 0);
                             return (
                             <div
@@ -1324,6 +1331,15 @@ export const StockNorms = () => {
                             );
                         })}
                     </div>
+                    <AppPagination
+                        page={productPager.page}
+                        pageCount={productPager.pages}
+                        totalRecords={productPager.filteredTotal}
+                        onChange={productPager.setPage}
+                        loading={busyList}
+                        ariaLabel={`${typeLabel} pagination`}
+                    />
+                    </>
                         );
                     })()}
                 </aside>

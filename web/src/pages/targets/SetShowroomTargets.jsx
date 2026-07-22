@@ -6,13 +6,14 @@ import toast from 'react-hot-toast';
 import { targetsApi, downloadBlob } from '../../api/targets.js';
 import { queryClient } from '../../api/queryClient.js';
 import { useApiQueries } from '../../hooks/useApiQuery.js';
-import { PageContainer, AppButton, SectionCard, Pager, BrandLoader } from '../../components/shared/index.js';
+import { PageContainer, AppButton, AppPagination, SectionCard, BrandLoader } from '../../components/shared/index.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { IconChevR, IconChevD } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { compactRs, prettyMonth } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import '../../styles/targets.css';
 import '../../styles/targets-pages.css';
 
@@ -55,7 +56,6 @@ export default function SetShowroomTargets() {
     const [seededFrom, setSeededFrom] = useState(null);
     const [saving, setSaving]     = useState(false);
     const [page, setPage]         = useState(1);
-    const [perPage, setPerPage]   = useState(10);
     const [openKeys, setOpenKeys] = useState(() => new Set());
     const [q, setQ]   = useState('');
     const [dq, setDq] = useState('');
@@ -186,8 +186,14 @@ export default function SetShowroomTargets() {
     const filtered = dq
         ? branches.filter((b) => `${b.name || ''} ${b.code || ''}`.toLowerCase().includes(dq))
         : branches;
-    const totalPages   = Math.max(1, Math.ceil(filtered.length / perPage));
-    const pageBranches = filtered.slice((page - 1) * perPage, (page - 1) * perPage + perPage);
+    const totalPages = Math.max(1, Math.ceil(filtered.length / PAGINATION_PAGE_SIZE));
+    const pageBranches = filtered.slice(
+        (page - 1) * PAGINATION_PAGE_SIZE,
+        page * PAGINATION_PAGE_SIZE,
+    );
+    useEffect(() => {
+        if (page > totalPages) setPage(totalPages);
+    }, [page, totalPages]);
 
     return (
         <PageContainer className="tgx">
@@ -230,8 +236,18 @@ export default function SetShowroomTargets() {
                             )}
                         </div>
                     }
+                    footer={(
+                        <AppPagination
+                            page={page}
+                            pageCount={filtered.length ? totalPages : 0}
+                            totalRecords={filtered.length}
+                            onChange={setPage}
+                            ariaControls="tgx-store-target-list"
+                            ariaLabel="Showroom target pagination"
+                        />
+                    )}
                 >
-                    <div className="tva-rso-list">
+                    <div id="tgx-store-target-list" className="tva-rso-list">
                         {pageBranches.length === 0 ? (
                             <div className="tva-empty">{dq ? `No showroom matches “${q}”.` : 'No showrooms.'}</div>
                         ) : pageBranches.map((b) => {
@@ -297,17 +313,6 @@ export default function SetShowroomTargets() {
                         })}
                     </div>
 
-                    {filtered.length > perPage && (
-                        <div className="tgx-pgr">
-                            <Pager page={page} pages={totalPages} onPage={(p) => setPage(p)} />
-                            <label className="tgx-rows">
-                                Rows
-                                <select value={perPage} onChange={(e) => { setPerPage(Number(e.target.value)); setPage(1); }}>
-                                    {[10, 25, 50].map((n) => <option key={n} value={n}>{n}</option>)}
-                                </select>
-                            </label>
-                        </div>
-                    )}
                     <p className="tva-card__hint" style={{ marginTop: 'var(--space-3)' }}>
                         Sale is ₹ only. Diamond / Antique-PJWS / Kitty can be ₹ or % of total sale, and can have multiple
                         entries (e.g. Diamond 9% / 10% / 12.5%). Incentive is set separately, later.

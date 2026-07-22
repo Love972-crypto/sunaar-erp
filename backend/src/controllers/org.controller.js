@@ -1,6 +1,6 @@
 import multer from 'multer';
 import { pool } from '../config/db.js';
-import { pagination, paged } from '../utils/pagination.js';
+import { operationalPagination, paged } from '../utils/pagination.js';
 import { parseSheet, rowsToCsv } from '../services/bulkImport.service.js';
 import * as branchSvc   from '../services/branch.service.js';
 import * as categorySvc from '../services/category.service.js';
@@ -250,7 +250,7 @@ export const dashboard = async (req, res) => {
 // ═══════════════════════════════════════════════════════════════════════
 export const listBranches = async (req, res) => {
     try {
-        const { page, perPage, limit, offset } = pagination(req.query);
+        const { page, perPage, limit, offset } = operationalPagination(req.query);
         const { rows, total } = await branchSvc.listBranches({
             q:        req.query.q        || '',
             code:     req.query.code     || '',
@@ -371,7 +371,7 @@ export const exportBranches = async (_req, res) => {
 // ═══════════════════════════════════════════════════════════════════════
 export const listCategories = async (req, res) => {
     try {
-        const { page, perPage, limit, offset } = pagination(req.query);
+        const { page, perPage, limit, offset } = operationalPagination(req.query);
         const { rows, total } = await categorySvc.listCategories({
             q: req.query.q || '',  main: req.query.main || '',  limit, offset,
         });
@@ -451,7 +451,7 @@ export const exportCategories = async (_req, res) => {
 // ═══════════════════════════════════════════════════════════════════════
 export const listUsers = async (req, res) => {
     try {
-        const { page, perPage, limit, offset } = pagination(req.query);
+        const { page, perPage, limit, offset } = operationalPagination(req.query);
         // Only Super Admin may opt-in to see other admins / super_admins.
         const include_admins =
             req.query.include_admins === '1' && req.user.role === 'super_admin';
@@ -555,7 +555,7 @@ export const exportUsers = async (_req, res) => {
 // ═══════════════════════════════════════════════════════════════════════
 export const listStaff = async (req, res) => {
     try {
-        const { page, perPage, limit, offset } = pagination(req.query);
+        const { page, perPage, limit, offset } = operationalPagination(req.query);
         const { rows, total } = await staffSvc.listStaff({
             q:         req.query.q || '',
             role:      req.query.role || '',
@@ -638,7 +638,7 @@ const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const todayIST = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 export const getActivity = async (req, res) => {
     try {
-        const { page, perPage, limit, offset } = pagination(req.query);
+        const { page, perPage, limit, offset } = operationalPagination(req.query);
         const to = YMD.test(req.query.to || '') ? req.query.to : todayIST();
         let from = req.query.from;
         if (!YMD.test(from || '')) {

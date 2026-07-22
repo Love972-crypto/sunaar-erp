@@ -11,6 +11,7 @@ import * as heal     from '../services/salesHealing.service.js';
 import { runHealingNow } from '../cron/salesHealing.js';
 import * as vbi from '../services/vendorBuyIndex.service.js';
 import { withCache, scopeKey, ANALYTICS_TTL_MS } from '../lib/responseCache.js';
+import { operationalPagination } from '../utils/pagination.js';
 
 const ok   = (res, body) => res.json(body);
 const fail = (res, err, status = 500) => {
@@ -118,18 +119,18 @@ const maybeRefreshLiveRange = (from, to, { maxAgeSec } = {}) => {
     });
 };
 
-/* perPage cap: admins can pull large batches (used for CSV exports);
- * everyone else is capped at 1000 to limit memory blow-ups. */
+/* Flexible caps remain for raw audit detail and retired VBI compatibility
+ * handlers that are intentionally outside the fixed-50 operational contract. */
 const MAX_PER_PAGE_ADMIN = 100000;
 const MAX_PER_PAGE_USER  = 1000;
 const isAdminRole = (req) =>
     ['super_admin', 'admin'].includes(req.user?.role);
 
 const parsePaginated = (req, defaultSort = 'value') => {
-    const cap = isAdminRole(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER;
+    const { page, perPage } = operationalPagination(req.query);
     return {
-        page:    Math.max(1, Number(req.query.page) || 1),
-        perPage: Math.min(Math.max(1, Number(req.query.perPage) || 20), cap),
+        page,
+        perPage,
         q:       (req.query.q || '').trim(),
         sortBy:  ['value','pieces','avg_ticket'].includes(req.query.sortBy)
                     ? req.query.sortBy : defaultSort,
@@ -238,10 +239,8 @@ export const getShowroomsByRange = async (req, res) => {
                 error: 'from and to are required (YYYY-MM-DD)',
             });
         }
-        const cap = isAdminRole(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER;
+        const { page, perPage } = operationalPagination(req.query);
         const sortByRaw = String(req.query.sortBy || '').trim();
-        const page    = Math.max(1, Number(req.query.page) || 1);
-        const perPage = Math.min(Math.max(1, Number(req.query.perPage) || 20), cap);
         const q       = (req.query.q || '').trim();
         const sortBy  = SHOWROOM_RANGE_SORT_SET.has(sortByRaw) ? sortByRaw : 'value_desc';
         maybeRefreshLiveRange(from, to);   // fire-and-forget
@@ -367,9 +366,11 @@ export const getBranchDetail = async (req, res) => {
 // ─── GET /api/sales/products ─────────────────────────────────────────
 export const getProducts = async (req, res) => {
     try {
+        const { q, sortBy } = parsePaginated(req);
+        const { page, perPage } = operationalPagination(req.query);
         const data = await insights.productList({
             user: req.user, ...parseRange(req), cat: catParam(req),
-            ...parsePaginated(req),
+            page, perPage, q, sortBy,
         });
         ok(res, data);
     } catch (err) { fail(res, err); }
@@ -378,9 +379,11 @@ export const getProducts = async (req, res) => {
 // ─── GET /api/sales/vendors ──────────────────────────────────────────
 export const getVendors = async (req, res) => {
     try {
+        const { q, sortBy } = parsePaginated(req);
+        const { page, perPage } = operationalPagination(req.query);
         const data = await insights.vendorList({
             user: req.user, ...parseRange(req), cat: catParam(req),
-            ...parsePaginated(req),
+            page, perPage, q, sortBy,
         });
         ok(res, data);
     } catch (err) { fail(res, err); }
@@ -427,7 +430,7 @@ const parseMainCategories = (raw) => {
 
 export const getVendorTurn = async (req, res) => {
     try {
-        const cap = isAdminRole(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER;
+        const { page, perPage } = operationalPagination(req.query);
         const sortByRaw = String(req.query.sortBy || '').trim();
         const range = parseRange(req);
         /* Read straight from PostgreSQL. Upstream sync into PG (sales.*
@@ -439,8 +442,8 @@ export const getVendorTurn = async (req, res) => {
         const data = await insights.vendorTurnList({
             user: req.user,
             ...range,
-            page:           Math.max(1, Number(req.query.page) || 1),
-            perPage:        Math.min(Math.max(1, Number(req.query.perPage) || 25), cap),
+            page,
+            perPage,
             q:              (req.query.q || '').trim(),
             sortBy:         VENDOR_TURN_SORTS.has(sortByRaw) ? sortByRaw : 'turn',
             minPieces:      parseMinPieces(req.query.minPieces),
@@ -603,11 +606,11 @@ export const getRsoAudit = async (req, res) => {
 //       'reviewed' = admin has marked it OK
 export const getRsoAuditSummary = async (req, res) => {
     try {
+        const { page, perPage } = operationalPagination(req.query);
         const data = await insights.rsoAuditSummary({
             user: req.user, ...parseRange(req),
-            page:    Math.max(1, Number(req.query.page) || 1),
-            perPage: Math.min(Math.max(1, Number(req.query.perPage) || 50),
-                              isAdminRole(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER),
+            page,
+            perPage,
             q:       (req.query.q || '').trim(),
             status:  ['active','resolved','reviewed','all'].includes(req.query.status)
                         ? req.query.status : 'active',
@@ -653,11 +656,11 @@ export const deleteRsoAuditReview = async (req, res) => {
 // ─── GET /api/sales/transactions ─────────────────────────────────────
 export const getTransactions = async (req, res) => {
     try {
+        const { page, perPage } = operationalPagination(req.query);
         const data = await insights.transactionsList({
             user: req.user, ...parseRange(req), cat: catParam(req),
-            page:    Math.max(1, Number(req.query.page) || 1),
-            perPage: Math.min(Math.max(1, Number(req.query.perPage) || 50),
-                              isAdminRole(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER),
+            page,
+            perPage,
             q:       (req.query.q || '').trim(),
         });
         ok(res, data);

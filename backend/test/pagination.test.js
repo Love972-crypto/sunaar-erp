@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { paged, pagination } from '../src/utils/pagination.js';
+import { operationalPagination, paged, pagination } from '../src/utils/pagination.js';
 
 test('pagination defaults to page 1 with 50 records', () => {
     assert.deepEqual(pagination(), {
@@ -38,6 +38,49 @@ test('pagination normalizes invalid and below-minimum values', () => {
 
 test('pagination caps the requested page size at 50', () => {
     assert.deepEqual(pagination({ page: 2, perPage: 500 }), {
+        page: 2,
+        perPage: 50,
+        limit: 50,
+        offset: 50,
+    });
+});
+
+test('pagination supports an exact fixed page size for operational lists', () => {
+    for (const perPage of [undefined, 20, 100, 500]) {
+        assert.deepEqual(
+            pagination({ page: 2.9, perPage }, { fixedPerPage: 50 }),
+            {
+                page: 2,
+                perPage: 50,
+                limit: 50,
+                offset: 50,
+            },
+        );
+    }
+});
+
+test('operationalPagination ignores omitted, smaller, and larger page-size requests', () => {
+    for (const query of [
+        {},
+        { perPage: 20 },
+        { perPage: 50 },
+        { perPage: 100 },
+        { perPage: 5000 },
+    ]) {
+        assert.deepEqual(
+            operationalPagination({ page: 2, ...query }),
+            {
+                page: 2,
+                perPage: 50,
+                limit: 50,
+                offset: 50,
+            },
+        );
+    }
+});
+
+test('operationalPagination normalizes a fractional page before calculating its offset', () => {
+    assert.deepEqual(operationalPagination({ page: 2.9, perPage: 5000 }), {
         page: 2,
         perPage: 50,
         limit: 50,

@@ -6,6 +6,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
 import { fullN, prettyDate } from '../../utils/numberFormat.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
     AppButton,
     AppDataTable,
@@ -136,12 +137,16 @@ export const VendorAdvanceOrders = () => {
 
     const { user } = useAuth();
     const [tab, setTab] = useState('confirm');
+    const [page, setPage] = useState(1);
     const [drawerOrder, setDrawerOrder] = useState(null);
-    const listStatus = tab === 'history' ? 'history' : 'active';
 
     const listQ = useApiQuery(
-        ['vendor-advance-orders', listStatus],
-        () => advanceOrdersApi.vendorList(listStatus),
+        ['vendor-advance-orders', tab, { page, perPage: PAGINATION_PAGE_SIZE }],
+        () => advanceOrdersApi.vendorList({
+            status: tab,
+            page,
+            perPage: PAGINATION_PAGE_SIZE,
+        }),
         { staleTime: 0, refetchInterval: 60_000, placeholderData: (previous) => previous },
     );
     const countsQ = useApiQuery(
@@ -156,13 +161,21 @@ export const VendorAdvanceOrders = () => {
     }, [listQ.refetch, countsQ.refetch]);
     useRealTimeEvents(LIVE_EVENTS, refresh);
 
-    const sourceRows = listQ.data || [];
-    const rows = tab === 'confirm'
-        ? sourceRows.filter((row) => row.stage === 'sent_to_vendor')
-        : tab === 'dispatch'
-            ? sourceRows.filter((row) => row.stage === 'confirmed_by_vendor')
-            : sourceRows;
+    const data = listQ.data || {
+        rows: [],
+        total: 0,
+        page,
+        perPage: PAGINATION_PAGE_SIZE,
+        pages: 1,
+    };
+    const rows = data.rows || [];
     const getPhotoUrl = useReferencePhotos(rows);
+
+    useEffect(() => {
+        if (!listQ.data || listQ.isFetching) return;
+        const validPage = Math.min(page, Math.max(1, Number(data.pages) || 1));
+        if (validPage !== page) setPage(validPage);
+    }, [data.pages, listQ.data, listQ.isFetching, page]);
 
     const columns = useMemo(() => [
         {
@@ -210,7 +223,10 @@ export const VendorAdvanceOrders = () => {
                         className={tab === item.value ? 'is-active' : ''}
                         role="tab"
                         aria-selected={tab === item.value}
-                        onClick={() => setTab(item.value)}
+                        onClick={() => {
+                            setTab(item.value);
+                            setPage(1);
+                        }}
                     >
                         <span>{item.label}</span>
                         {item.countKey && <span className="aox-queue-count">{fullN(counts[item.countKey] || 0)}</span>}
@@ -222,7 +238,7 @@ export const VendorAdvanceOrders = () => {
                 <div className="aox-region-heading">
                     <div>
                         <h2>{currentTabLabel}</h2>
-                        <p>{listQ.data ? `${fullN(rows.length)} order${rows.length === 1 ? '' : 's'}` : 'Loading orders'}</p>
+                        <p>{listQ.data ? `${fullN(data.total)} order${data.total === 1 ? '' : 's'}` : 'Loading orders'}</p>
                     </div>
                     {listQ.isFetching && listQ.data && <span className="aox-refresh-state" role="status">Refreshing</span>}
                 </div>
@@ -241,6 +257,14 @@ export const VendorAdvanceOrders = () => {
                         ? 'Confirmed, rejected, and dispatched orders will appear here.'
                         : 'New assignments will appear here as soon as they are sent.'}
                     mobileCard={mobileCard}
+                    pagination={{
+                        page: listQ.data ? data.page : page,
+                        pageCount: listQ.data && data.total ? data.pages : 0,
+                        totalRecords: listQ.data ? data.total : 0,
+                        onChange: setPage,
+                        loading: listQ.isFetching,
+                        ariaLabel: 'Vendor advance orders pagination',
+                    }}
                     actions={(row) => (
                         <AppButton
                             variant="secondary"

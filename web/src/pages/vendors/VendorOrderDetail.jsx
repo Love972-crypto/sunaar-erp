@@ -15,7 +15,8 @@ import { vendorOrderApi } from '../../api/vendorOrder.api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useApiQueries } from '../../hooks/useApiQuery.js';
 import { queryClient } from '../../api/queryClient.js';
-import { AppButton, BrandLoader } from '../../components/shared/index.js';
+import { AppButton, AppPagination, BrandLoader } from '../../components/shared/index.js';
+import { useClientPager } from '../../components/shared/useClientPager.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
@@ -85,6 +86,7 @@ export const VendorOrderDetail = () => {
     ]);
     const [order, timelineData] = coreQ.results;
     const timeline = timelineData || [];
+    const itemPager = useClientPager(order?.items || []);
 
     usePageHeaderSet({
         label: isVendor ? 'Vendor Portal' : 'Vendors',
@@ -103,7 +105,13 @@ export const VendorOrderDetail = () => {
     /* New route param → reset transient UI (lightbox) + clear any stale
        error from a previous order. Data refetch is handled by the id being
        part of the query key above. */
-    useEffect(() => { setLightboxIdx(null); setLoadError(''); }, [id]);
+    useEffect(() => {
+        setLightboxIdx(null);
+        setLoadError('');
+        itemPager.setPage(1);
+    // itemPager.setPage is stable React state dispatch; route id is the reset key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [id]);
 
     const openAction = (kind) => {
         setActionModal({ open: true, kind });
@@ -219,10 +227,16 @@ export const VendorOrderDetail = () => {
                                 </span>
                             </div>
                             <div className="order-item-grid" style={{ marginTop: 12 }}>
-                                {(order.items || []).map((item, idx) => (
+                                {itemPager.pageRows.map((item) => (
                                     <div key={item.id} className="order-item-card">
                                         <div className="order-item-card__photo"
-                                             onClick={() => item.primary_photo_url && setLightboxIdx(idx)}>
+                                             onClick={() => {
+                                                 if (!item.primary_photo_url) return;
+                                                 const photoIndex = (order.items || [])
+                                                     .filter((entry) => entry.primary_photo_url)
+                                                     .findIndex((entry) => entry.id === item.id);
+                                                 if (photoIndex >= 0) setLightboxIdx(photoIndex);
+                                             }}>
                                             <SafeProductImg src={item.primary_photo_url} alt={item.snapshot_name} />
                                         </div>
                                         <div className="order-item-card__body">
@@ -256,6 +270,13 @@ export const VendorOrderDetail = () => {
                                     </div>
                                 ))}
                             </div>
+                            <AppPagination
+                                page={itemPager.page}
+                                pageCount={itemPager.pages}
+                                totalRecords={itemPager.filteredTotal}
+                                onChange={itemPager.setPage}
+                                ariaLabel="Order items pagination"
+                            />
                         </div>
                     </div>
 

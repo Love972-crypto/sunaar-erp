@@ -8,17 +8,74 @@ import {
     AppButton,
     AppDataTable,
     AppFilterBar,
-    AppPagination,
     AppSearchBar,
     SectionCard,
 } from '../../../components/shared/index.js';
 import { getApiErrorMessage } from '../../../utils/errorText.js';
-import { compactN, fullN } from '../../../utils/numberFormat.js';
+import { fullN } from '../../../utils/numberFormat.js';
+import { PAGINATION_PAGE_SIZE as PAGE_SIZE } from '../../../constants/pagination.js';
 
-const PAGE_SIZE_OPTIONS = [10, 20, 50];
+const compactNumberFormatter = new Intl.NumberFormat('en-IN', {
+    notation: 'compact',
+    compactDisplay: 'short',
+    maximumFractionDigits: 2,
+});
+
+const MODE_CONFIG = {
+    below: {
+        queryKey: 'norm-shortages',
+        load: stockApi.normShortages,
+        exportXlsx: stockApi.normShortagesExportXlsx,
+        sectionId: 'stx-below-product-norm',
+        title: 'Below Product Norm',
+        metricKey: 'shortagePcs',
+        metricHeader: 'Shortage PCS',
+        metricWord: 'short',
+        metricTitle: 'PCS short',
+        tone: 'is-bad',
+        mobileTitle: 'Below-norm filters',
+        searchAriaLabel: 'Search below-norm showrooms or products',
+        caption: 'Showroom product weight slabs below Product PCS norm',
+        staleMessage: 'The latest refresh failed. Showing the last loaded below-norm report.',
+        noNormMessage: 'Add showroom-wise Product PCS norms for this category to see shortages here.',
+        noCoverageMessage: 'No eligible showroom has stock coverage for this date, so shortages were not calculated.',
+        searchEmptyTitle: 'No below-norm rows match this search',
+        healthyEmptyTitle: 'All covered slabs meet their norms',
+        healthyEmptyMessage: 'No showroom, product, and weight-slab combination is below its Product PCS norm.',
+        exportFilename: (cat, date) => `below-norm-${cat}-${date}.xlsx`,
+        exportSuccess: 'Below-norm Excel report downloaded.',
+        exportError: 'Could not download the below-norm report.',
+    },
+    above: {
+        queryKey: 'norm-overages',
+        load: stockApi.normOverages,
+        exportXlsx: stockApi.normOveragesExportXlsx,
+        sectionId: 'stx-above-product-norm',
+        title: 'Above Product Norm',
+        metricKey: 'excessPcs',
+        metricHeader: 'Excess PCS',
+        metricWord: 'over',
+        metricTitle: 'PCS over',
+        tone: 'is-warn',
+        mobileTitle: 'Above-norm filters',
+        searchAriaLabel: 'Search above-norm showrooms or products',
+        caption: 'Showroom product weight slabs above Product PCS norm',
+        staleMessage: 'The latest refresh failed. Showing the last loaded above-norm report.',
+        noNormMessage: 'Add showroom-wise Product PCS norms for this category to see excess stock here.',
+        noCoverageMessage: 'No eligible showroom has stock coverage for this date, so overages were not calculated.',
+        searchEmptyTitle: 'No above-norm rows match this search',
+        healthyEmptyTitle: 'No covered slabs exceed their norms',
+        healthyEmptyMessage: 'No showroom, product, and weight-slab combination is above its Product PCS norm.',
+        exportFilename: (cat, date) => `above-norm-${cat}-${date}.xlsx`,
+        exportSuccess: 'Above-norm Excel report downloaded.',
+        exportError: 'Could not download the above-norm report.',
+    },
+};
 
 const displayNumber = (value, digits = 0) => (
-    Math.abs(Number(value) || 0) >= 1000 ? compactN(value, 2) : fullN(value, digits)
+    Math.abs(Number(value) || 0) >= 1000
+        ? compactNumberFormatter.format(Number(value) || 0)
+        : fullN(value, digits)
 );
 
 const NumberValue = ({ value, digits = 0 }) => (
@@ -40,31 +97,31 @@ const coverageLabel = (showroom) => showroom?.branchName
     || showroom?.branchCode
     || 'Unknown showroom';
 
-const emptyCopy = (coverage, hasSearch) => {
+const emptyCopy = (coverage, hasSearch, config) => {
     const eligible = Number(coverage?.eligibleShowrooms || 0);
     const covered = Number(coverage?.coveredShowrooms || 0);
 
     if (eligible === 0) {
         return {
             title: 'No Product PCS norms configured',
-            message: 'Add showroom-wise Product PCS norms for this category to see shortages here.',
+            message: config.noNormMessage,
         };
     }
     if (covered === 0) {
         return {
             title: 'Stock snapshot unavailable',
-            message: 'No eligible showroom has stock coverage for this date, so shortages were not calculated.',
+            message: config.noCoverageMessage,
         };
     }
     if (hasSearch) {
         return {
-            title: 'No below-norm rows match this search',
+            title: config.searchEmptyTitle,
             message: 'Try another showroom, product, or weight-slab search.',
         };
     }
     return {
-        title: 'All covered slabs meet their norms',
-        message: 'No showroom, product, and weight-slab combination is below its Product PCS norm.',
+        title: config.healthyEmptyTitle,
+        message: config.healthyEmptyMessage,
     };
 };
 
@@ -79,28 +136,31 @@ const downloadBlob = (blob, filename) => {
     URL.revokeObjectURL(href);
 };
 
-export default function BelowProductNormSection({ cat, date, allowExport }) {
+export default function BelowProductNormSection({ cat, date, allowExport, mode = 'below' }) {
+    const config = MODE_CONFIG[mode] || MODE_CONFIG.below;
     const [page, setPage] = useState(1);
-    const [perPage, setPerPage] = useState(20);
     const [queryText, setQueryText] = useState('');
     const [debouncedQuery, setDebouncedQuery] = useState('');
     const [exporting, setExporting] = useState(false);
 
     useEffect(() => {
-        const timer = setTimeout(() => setDebouncedQuery(queryText.trim()), 250);
+        const timer = setTimeout(() => {
+            setPage(1);
+            setDebouncedQuery(queryText.trim());
+        }, 250);
         return () => clearTimeout(timer);
     }, [queryText]);
 
     useEffect(() => {
         setPage(1);
-    }, [cat, date, debouncedQuery, perPage]);
+    }, [cat, date, config.queryKey]);
 
     const reportQuery = useApiQuery(
-        ['stock', 'norm-shortages', { cat, date, page, perPage, q: debouncedQuery }],
-        () => stockApi.normShortages(cat, {
+        ['stock', config.queryKey, { cat, date, page, perPage: PAGE_SIZE, q: debouncedQuery }],
+        () => config.load(cat, {
             date,
             page,
-            perPage,
+            perPage: PAGE_SIZE,
             q: debouncedQuery,
         }),
     );
@@ -113,7 +173,7 @@ export default function BelowProductNormSection({ cat, date, allowExport }) {
     const missingShowrooms = Array.isArray(coverage?.missingShowrooms)
         ? coverage.missingShowrooms
         : [];
-    const empty = emptyCopy(coverage, Boolean(debouncedQuery));
+    const empty = emptyCopy(coverage, Boolean(debouncedQuery), config);
 
     const columns = useMemo(() => [
         {
@@ -143,12 +203,15 @@ export default function BelowProductNormSection({ cat, date, allowExport }) {
             render: (row) => <NumberValue value={row.actualPcs} />,
         },
         {
-            key: 'shortagePcs',
-            header: 'Shortage PCS',
+            key: config.metricKey,
+            header: config.metricHeader,
             align: 'right',
             render: (row) => (
-                <span className="stx-risk is-bad" title={`${fullN(row.shortagePcs)} PCS short`}>
-                    {displayNumber(row.shortagePcs)} short
+                <span
+                    className={`stx-risk ${config.tone}`}
+                    title={`${fullN(row[config.metricKey])} ${config.metricTitle}`}
+                >
+                    {displayNumber(row[config.metricKey])} {config.metricWord}
                 </span>
             ),
         },
@@ -164,19 +227,19 @@ export default function BelowProductNormSection({ cat, date, allowExport }) {
             align: 'right',
             render: (row) => <NumberValue value={row.normWeight} digits={3} />,
         },
-    ], [unit]);
+    ], [config, unit]);
 
     const exportReport = async () => {
         setExporting(true);
         try {
-            const blob = await stockApi.normShortagesExportXlsx(cat, {
+            const blob = await config.exportXlsx(cat, {
                 date,
                 q: debouncedQuery,
             });
-            downloadBlob(blob, `below-norm-${cat}-${date}.xlsx`);
-            toast.success('Below-norm Excel report downloaded.');
+            downloadBlob(blob, config.exportFilename(cat, date));
+            toast.success(config.exportSuccess);
         } catch (error) {
-            toast.error(getApiErrorMessage(error, 'Could not download the below-norm report.'));
+            toast.error(getApiErrorMessage(error, config.exportError));
         } finally {
             setExporting(false);
         }
@@ -198,37 +261,55 @@ export default function BelowProductNormSection({ cat, date, allowExport }) {
     const activeFilters = debouncedQuery ? [{
         key: 'search',
         label: `Search: ${debouncedQuery}`,
-        onRemove: () => setQueryText(''),
+        onRemove: () => {
+            setQueryText('');
+            setPage(1);
+            setDebouncedQuery('');
+        },
     }] : [];
+
+    const applySearch = () => {
+        setPage(1);
+        setDebouncedQuery(queryText.trim());
+    };
+
+    const resetSearch = () => {
+        setQueryText('');
+        setPage(1);
+        setDebouncedQuery('');
+    };
 
     return (
         <SectionCard
-            id="stx-below-product-norm"
-            title="Below Product Norm"
+            id={config.sectionId}
+            title={config.title}
             sub={report ? (
-                <span title={`${fullN(summary?.affectedCells)} slabs · ${fullN(summary?.shortagePcs)} PCS short`}>
-                    {displayNumber(summary?.affectedCells)} slabs · {displayNumber(summary?.shortagePcs)} PCS short
+                <span
+                    title={`${fullN(summary?.affectedCells)} slabs · ${fullN(summary?.[config.metricKey])} ${config.metricTitle}`}
+                >
+                    {displayNumber(summary?.affectedCells)} slabs ·{' '}
+                    {displayNumber(summary?.[config.metricKey])} {config.metricTitle}
                 </span>
             ) : 'Showroom × product × weight slab'}
         >
             <AppFilterBar
                 actions={exportButton}
                 activeFilters={activeFilters}
-                onApply={() => setDebouncedQuery(queryText.trim())}
-                onReset={() => setQueryText('')}
-                mobileTitle="Below-norm filters"
+                onApply={applySearch}
+                onReset={resetSearch}
+                mobileTitle={config.mobileTitle}
             >
                 <AppSearchBar
                     value={queryText}
                     onChange={setQueryText}
                     placeholder="Search showroom or product…"
-                    ariaLabel="Search below-norm showrooms or products"
+                    ariaLabel={config.searchAriaLabel}
                 />
             </AppFilterBar>
 
             {reportQuery.backgroundError && (
                 <div className="stx-alert is-warn">
-                    The latest refresh failed. Showing the last loaded below-norm report.
+                    {config.staleMessage}
                 </div>
             )}
 
@@ -242,7 +323,7 @@ export default function BelowProductNormSection({ cat, date, allowExport }) {
             <AppDataTable
                 columns={columns}
                 rows={rows}
-                caption="Showroom product weight slabs below Product PCS norm"
+                caption={config.caption}
                 loading={reportQuery.loading}
                 refreshing={reportQuery.isFetching && !reportQuery.loading}
                 error={reportQuery.error}
@@ -251,6 +332,14 @@ export default function BelowProductNormSection({ cat, date, allowExport }) {
                 emptyMessage={empty.message}
                 getRowId={(row) => row._key}
                 minRows={5}
+                pagination={{
+                    page: report?.page ?? page,
+                    pageCount: report?.pages ?? 0,
+                    totalRecords: report?.total ?? 0,
+                    onChange: setPage,
+                    loading: reportQuery.loading || reportQuery.isFetching,
+                    ariaLabel: `${config.title} pagination`,
+                }}
                 mobileCard={(row) => ({
                     title: row.product,
                     meta: `${row.branchCode || 'BR'} · ${row.branchName || 'Showroom'}`,
@@ -259,11 +348,14 @@ export default function BelowProductNormSection({ cat, date, allowExport }) {
                         { key: 'norm', label: 'Norm PCS', value: <NumberValue value={row.normPcs} /> },
                         { key: 'actual', label: 'Actual PCS', value: <NumberValue value={row.actualPcs} /> },
                         {
-                            key: 'shortage',
-                            label: 'Shortage PCS',
+                            key: config.metricKey,
+                            label: config.metricHeader,
                             value: (
-                                <span className="stx-risk is-bad" title={`${fullN(row.shortagePcs)} PCS short`}>
-                                    {displayNumber(row.shortagePcs)} short
+                                <span
+                                    className={`stx-risk ${config.tone}`}
+                                    title={`${fullN(row[config.metricKey])} ${config.metricTitle}`}
+                                >
+                                    {displayNumber(row[config.metricKey])} {config.metricWord}
                                 </span>
                             ),
                         },
@@ -279,18 +371,6 @@ export default function BelowProductNormSection({ cat, date, allowExport }) {
                     ],
                 })}
             />
-
-            {report && (
-                <AppPagination
-                    currentPage={report.page || 1}
-                    totalPages={report.pages || 1}
-                    totalItems={report.total || 0}
-                    pageSize={report.perPage || perPage}
-                    onPageChange={setPage}
-                    onPageSizeChange={setPerPage}
-                    pageSizeOptions={PAGE_SIZE_OPTIONS}
-                />
-            )}
         </SectionCard>
     );
 }

@@ -2057,10 +2057,9 @@ export const rsoDetail = async ({ user, name, from, to } = {}) => {
                COUNT(*)::int                                     AS pieces,
                COUNT(DISTINCT invno)::int                        AS bills,
                COALESCE(SUM(finalsalepricewithtax), 0)::float    AS value
-          FROM sales.transactions ${where}
+         FROM sales.transactions ${where}
          GROUP BY 1, 2
          ORDER BY value DESC
-         LIMIT 200
     `, params);
 
     /* "Current showroom" — the RSO's most recent sale's branch (ALL-TIME,
@@ -2262,7 +2261,7 @@ export const branchDetail = async ({ user, code, from, to } = {}) => {
                COALESCE(SUM(ss.finalsalepricewithtax), 0)::float AS value
           FROM sales.transactions ss
      LEFT JOIN branches b ON b.id = ss._branch_id
-         ${where} GROUP BY 1 ORDER BY value DESC LIMIT 50
+         ${where} GROUP BY 1 ORDER BY value DESC
     `, params);
 
     /* 13-month trend + cat mix per month for this branch. Window is the

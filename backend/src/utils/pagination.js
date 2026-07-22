@@ -3,12 +3,36 @@ export const PAGINATION_PAGE_SIZE = 50;
 
 export const pagination = (
     q = {},
-    { defaultPerPage = PAGINATION_PAGE_SIZE, max = PAGINATION_PAGE_SIZE } = {},
+    {
+        defaultPerPage = PAGINATION_PAGE_SIZE,
+        max = PAGINATION_PAGE_SIZE,
+        fixedPerPage = null,
+    } = {},
 ) => {
-    const page    = Math.max(1, Number(q.page) || 1);
-    const perPage = Math.min(Math.max(1, Number(q.perPage) || defaultPerPage), max);
+    const positiveWhole = (value, fallback) => {
+        const parsed = Number(value);
+        return Number.isFinite(parsed) ? Math.max(1, Math.trunc(parsed)) : fallback;
+    };
+    const page = positiveWhole(q.page, 1);
+    const maximum = positiveWhole(max, PAGINATION_PAGE_SIZE);
+    const fallback = Math.min(positiveWhole(defaultPerPage, PAGINATION_PAGE_SIZE), maximum);
+    const requested = fixedPerPage == null
+        ? positiveWhole(q.perPage, fallback)
+        : positiveWhole(fixedPerPage, fallback);
+    const perPage = Math.min(requested, maximum);
     return { page, perPage, limit: perPage, offset: (page - 1) * perPage };
 };
+
+/**
+ * Fixed-50 pagination for user-visible operational lists.
+ *
+ * Lookup/dropdown results, exports, and intentionally bounded analytics must
+ * keep using `pagination` (or their purpose-built limits) so this list
+ * contract never truncates those non-operational responses.
+ */
+export const operationalPagination = (query = {}) => pagination(query, {
+    fixedPerPage: PAGINATION_PAGE_SIZE,
+});
 
 /** Build a `{ data, pagination: {...} }` envelope. */
 export const paged = (rows, totalCount, { page, perPage }) => {

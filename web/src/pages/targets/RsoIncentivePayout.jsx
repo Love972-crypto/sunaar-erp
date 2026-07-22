@@ -5,8 +5,9 @@ import toast from 'react-hot-toast';
 
 import { targetsApi } from '../../api/targets.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
-import { PageContainer, AppButton, SectionCard, Pager, KpiCard, BrandLoader } from '../../components/shared/index.js';
+import { PageContainer, AppButton, AppPagination, SectionCard, KpiCard, BrandLoader } from '../../components/shared/index.js';
 import { IconChevR, IconChevD, IconRupee, IconUsers, IconCoins, IconAward, IconGem, IconStore } from '../../components/ui/Icons.jsx';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { compactRs, prettyMonth } from '../../utils/numberFormat.js';
@@ -266,7 +267,6 @@ export default function RsoIncentivePayout() {
 
     const [q, setQ] = useState('');
     const [page, setPage] = useState(1);
-    const [perPage, setPerPage] = useState(25);
     const [openKeys, setOpenKeys] = useState(() => new Set());
     const [openShrooms, setOpenShrooms] = useState(() => new Set());
     const [live, setLive] = useState(false);          // admin: view live numbers even when finalized (RSO only)
@@ -298,7 +298,7 @@ export default function RsoIncentivePayout() {
     const error   = payoutQ.error;
     const load    = payoutQ.refetch;
 
-    useEffect(() => { setPage(1); setOpenKeys(new Set()); }, [q, month, tab]);
+    useEffect(() => { setPage(1); setOpenKeys(new Set()); }, [q, month, tab, live]);
     useEffect(() => { setShPage(1); setOpenShrooms(new Set()); }, [month, live, tab]);
 
     const finalize = async () => {
@@ -323,7 +323,14 @@ export default function RsoIncentivePayout() {
         const n = q.trim().toLowerCase();
         return n ? src.filter((r) => `${r.name || ''} ${r.emp_code || ''} ${r.branch_code || ''}`.toLowerCase().includes(n)) : src;
     }, [data, q]);
-    const pageRows = rows.slice((page - 1) * perPage, (page - 1) * perPage + perPage);
+    const pageCount = rows.length > 0
+        ? Math.ceil(rows.length / PAGINATION_PAGE_SIZE)
+        : 0;
+    const validPage = Math.min(Math.max(1, page), pageCount || 1);
+    const pageRows = rows.slice(
+        (validPage - 1) * PAGINATION_PAGE_SIZE,
+        validPage * PAGINATION_PAGE_SIZE,
+    );
 
     /* ── Analysis (client-side from the full, unfiltered payout) ── */
     const allRows = data?.rows || [];
@@ -351,10 +358,20 @@ export default function RsoIncentivePayout() {
         return Object.values(m).filter((s) => s.total > 0).sort((a, b) => b.total - a.total);
     }, [data, branchMap, headDefs]);
 
-    const SH_PER = 8;
-    const shPages = Math.max(1, Math.ceil(byShowroom.length / SH_PER));
-    const shPageSafe = Math.min(shPage, shPages);
-    const shroomRows = byShowroom.slice((shPageSafe - 1) * SH_PER, (shPageSafe - 1) * SH_PER + SH_PER);
+    const shPages = byShowroom.length > 0
+        ? Math.ceil(byShowroom.length / PAGINATION_PAGE_SIZE)
+        : 0;
+    const shPageSafe = Math.min(Math.max(1, shPage), shPages || 1);
+    const shroomRows = byShowroom.slice(
+        (shPageSafe - 1) * PAGINATION_PAGE_SIZE,
+        shPageSafe * PAGINATION_PAGE_SIZE,
+    );
+
+    useEffect(() => {
+        if (!data || payoutQ.isFetching) return;
+        if (page !== validPage) setPage(validPage);
+        if (shPage !== shPageSafe) setShPage(shPageSafe);
+    }, [data, page, payoutQ.isFetching, shPage, shPageSafe, validPage]);
 
     const topEarner = allRows.length ? allRows.reduce((b, r) => (r.total > (b?.total || 0) ? r : b), null) : null;
 
@@ -504,6 +521,17 @@ export default function RsoIncentivePayout() {
                     {grand > 0 && (
                         <SectionCard
                             id="tgx-by-showroom"
+                            footer={(
+                                <AppPagination
+                                    page={shPageSafe}
+                                    pageCount={shPages}
+                                    totalRecords={byShowroom.length}
+                                    onChange={setShPage}
+                                    loading={payoutQ.isFetching || branchesQ.isFetching}
+                                    ariaControls="tgx-by-showroom"
+                                    ariaLabel="Showroom payout pagination"
+                                />
+                            )}
                             title={<span className="tgx-sc-ttl"><IconStore size={15} /> Incentive by showroom</span>}
                             sub={`${byShowroom.length} showroom${byShowroom.length === 1 ? '' : 's'} · ${prettyMonth(month)}`}
                             defaultOpen
@@ -517,11 +545,6 @@ export default function RsoIncentivePayout() {
                                             <ShowroomBar key={s.code} s={s} grand={grand} headDefs={headDefs} unit={tabDef.unit}
                                                 open={openShrooms.has(s.code)} onToggle={() => toggleShroom(s.code)} />
                                         ))}
-                                        {shPages > 1 && (
-                                            <div className="tgx-bd-pager">
-                                                <Pager page={shPageSafe} pages={shPages} onPage={setShPage} />
-                                            </div>
-                                        )}
                                     </>
                                 ) : (
                                     <div className="tva-empty">No showroom breakdown.</div>
@@ -532,6 +555,17 @@ export default function RsoIncentivePayout() {
 
                     <SectionCard
                         id="tgx-payout-list"
+                        footer={(
+                            <AppPagination
+                                page={validPage}
+                                pageCount={pageCount}
+                                totalRecords={rows.length}
+                                onChange={setPage}
+                                loading={payoutQ.isFetching}
+                                ariaControls="tgx-payout-list"
+                                ariaLabel={`${tabDef.label} payout pagination`}
+                            />
+                        )}
                         title={`Payout by ${tabDef.label}`}
                         sub={`${rows.length} ${tabDef.unit}${rows.length === 1 ? '' : 's'} · ${prettyMonth(month)}`}
                         right={
@@ -552,17 +586,6 @@ export default function RsoIncentivePayout() {
                                         <PayRow key={r.rso_key} row={r} headDefs={headDefs} open={openKeys.has(r.rso_key)} onToggle={() => toggle(r.rso_key)} />
                                     ))}
                                 </div>
-                                {rows.length > perPage && (
-                                    <div className="tgx-pgr">
-                                        <Pager page={page} pages={Math.max(1, Math.ceil(rows.length / perPage))} onPage={setPage} />
-                                        <label className="tgx-rows">
-                                            Rows
-                                            <select value={perPage} onChange={(e) => { setPerPage(Number(e.target.value)); setPage(1); }}>
-                                                {[25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
-                                            </select>
-                                        </label>
-                                    </div>
-                                )}
                             </>
                         )}
                         <p className="tva-card__hint" style={{ marginTop: 'var(--space-3)' }}>

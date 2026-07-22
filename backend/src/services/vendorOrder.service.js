@@ -14,6 +14,7 @@
 
 import { pool } from '../config/db.js';
 import { uploadUrlFor } from '../utils/imagePipeline.js';
+import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { broadcastEvent } from '../realtime/eventBus.js';
 
 /* Wrap broadcastEvent so SSE plumbing failures (rare) never bubble up
@@ -833,7 +834,7 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
 export const listOrders = async ({
     vendorId = null, q = '', status = '', date_from = '', date_to = '',
     actor = null, vendorSafe = false,
-    limit = 20, offset = 0,
+    limit = PAGINATION_PAGE_SIZE, offset = 0,
 }) => {
     const params = [];
     const where = [];

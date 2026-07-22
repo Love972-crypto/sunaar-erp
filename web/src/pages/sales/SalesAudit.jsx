@@ -18,7 +18,7 @@ import {
     IconShield, IconReports, IconClock,
 } from '../../components/ui/Icons.jsx';
 import {
-    BrandLoader, KpiCard, Pager, SectionCard as Section,
+    AppButton, AppPagination, BrandLoader, KpiCard, SectionCard as Section,
 } from '../../components/shared/index.js';
 import { BarListSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
@@ -28,6 +28,7 @@ import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import { prettyDate } from '../../utils/numberFormat.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import '../../styles/sales-drill.css';
 
 const todayYMD = () => {
@@ -59,7 +60,6 @@ const PRESETS = [
 const presetFor = (from, to) =>
     PRESETS.find((p) => { const r = p.range(); return r.from === from && r.to === to; })?.key || 'custom';
 
-const PAGE_SIZE = 50;
 const fmtN = (n) => Number(n || 0).toLocaleString('en-IN');
 const fmtTime = (s) => {
     if (!s) return '-';
@@ -122,7 +122,6 @@ export const SalesAudit = () => {
     const [dQ, setDQ]                   = useState('');
     const [statusFilter, setStatusFilter] = useState('active');
     const [page, setPage]               = useState(1);
-    const [perPage, setPerPage]         = useState(PAGE_SIZE);
     const [busyExport, setBusyExport]   = useState(false);
     const [busyRow, setBusyRow]         = useState(null);
     const [noteFor, setNoteFor]         = useState(null);   // { key, note } when open
@@ -141,8 +140,15 @@ export const SalesAudit = () => {
        caches independently; cached 60s, instant on revisit. Keep the
        current page visible while the next loads. */
     const auditQuery = useApiQuery(
-        ['sales', 'rso-audit', { from, to, page, perPage, q: dQ, status: statusFilter }],
-        () => salesApi.rsoAuditSummary({ from, to, page, perPage, q: dQ, status: statusFilter }),
+        ['sales', 'rso-audit', { from, to, page, perPage: PAGINATION_PAGE_SIZE, q: dQ, status: statusFilter }],
+        () => salesApi.rsoAuditSummary({
+            from,
+            to,
+            page,
+            perPage: PAGINATION_PAGE_SIZE,
+            q: dQ,
+            status: statusFilter,
+        }),
         { placeholderData: (prev) => prev },
     );
     const data = auditQuery.data;
@@ -160,11 +166,21 @@ export const SalesAudit = () => {
         setDetailRows({});
         setDetailBusy({});
         setDetailError({});
-    }, [from, to, page, perPage, dQ, statusFilter]);
+    }, [from, to, page, dQ, statusFilter]);
 
     const handlePage = (nextPage) => {
         setPage(nextPage);
     };
+
+    /* Reconcile a stale controlled page only after the server response has
+       settled, so placeholder data cannot move the user backwards mid-fetch. */
+    useEffect(() => {
+        if (!auditQuery.data || auditQuery.isFetching) return;
+        const responsePage = Math.max(1, Number.parseInt(data.page, 10) || 1);
+        const lastPage = Math.max(1, Number.parseInt(data.pages, 10) || 1);
+        const validPage = Math.min(responsePage, lastPage);
+        if (page !== validPage) setPage(validPage);
+    }, [auditQuery.data, auditQuery.isFetching, data?.page, data?.pages, page]);
 
     const loadDetail = async (r, key = rowKey(r)) => {
         if (detailRows[key] || detailBusy[key]) return;
@@ -201,7 +217,7 @@ export const SalesAudit = () => {
     useEffect(() => { const t = setTimeout(() => setDQ(q.trim()), 250); return () => clearTimeout(t); }, [q]);
     /* New range/filter → snap back to page 1 (the query key carries page, so
        React Query refetches on change automatically). */
-    useEffect(() => { setPage(1); }, [from, to, dQ, statusFilter, perPage]);
+    useEffect(() => { setPage(1); }, [from, to, dQ, statusFilter]);
 
     const exportCsv = async () => {
         if (!allowExport) return;
@@ -210,6 +226,7 @@ export const SalesAudit = () => {
             const all = await fetchAllPages(
                 (args) => salesApi.rsoAuditSummary(args),
                 { from, to, q: dQ, status: statusFilter },
+                { perPage: PAGINATION_PAGE_SIZE },
             );
             if (!all.rows.length) { toast.error('Nothing to export.'); return; }
             const cols = [
@@ -351,11 +368,9 @@ export const SalesAudit = () => {
                 </div>
             </div>
 
-            {/* ONE Brand loader until data EXISTS — chips + KPI counts would
-               flash fake zeros if they rendered before the first load lands. */}
-            {!data ? (
-                <BrandLoader label="Loading audit log…" className="sov-pageloader" />
-            ) : (
+            {/* Summary controls stay hidden until real data exists so counts
+               never flash fake zeros during the first request. */}
+            {data && (
             <>
             {/* ── Status filter chips ── */}
             <div className="sdx-chiprow" role="group" aria-label="Status filter">
@@ -403,15 +418,40 @@ export const SalesAudit = () => {
                     sub="Manually checked and noted"
                 />
             </div>
+            </>
+            )}
 
             {/* ── Audit table ── */}
             <Section
                 id="sa-table"
                 title={tableTitle}
                 sub={tableSub}
+                footer={(
+                    <AppPagination
+                        page={data ? data.page : page}
+                        pageCount={data ? data.pages : 0}
+                        totalRecords={data ? data.total : 0}
+                        onChange={handlePage}
+                        loading={busy}
+                        ariaControls="sa-table-region"
+                        ariaLabel="Sales audit pagination"
+                    />
+                )}
             >
-                {data && (
-                    <div className="sdx-stack">
+                <div id="sa-table-region" className="sdx-stack" aria-busy={busy || undefined}>
+                    {!data && busy && (
+                        <BrandLoader label="Loading audit log…" className="sov-pageloader" />
+                    )}
+                    {!data && auditQuery.error && (
+                        <div className="sov-empty" role="alert">
+                            <p>{getApiErrorMessage(auditQuery.error, 'Could not load the audit log.')}</p>
+                            <AppButton variant="secondary" size="sm" loading={busy} onClick={load}>
+                                Try again
+                            </AppButton>
+                        </div>
+                    )}
+                    {data && (
+                    <>
                         <div className="sdx-meta">
                             <span><strong>{fmtN(data.total)}</strong> groups</span>
                             {dQ && <span>matching "{dQ}"</span>}
@@ -573,24 +613,10 @@ export const SalesAudit = () => {
                                 </tbody>
                             </table>
                         </div>
-                        {data.total > 0 && (
-                            <>
-                                <select
-                                    className="sov-date"
-                                    value={data.perPage}
-                                    onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
-                                    aria-label="Rows per page"
-                                >
-                                    {[10, 20, 50].map((n) => <option key={n} value={n}>{n} / page</option>)}
-                                </select>
-                                <Pager page={data.page} pages={data.pages} busy={busy} onPage={handlePage} />
-                            </>
-                        )}
-                    </div>
-                )}
+                    </>
+                    )}
+                </div>
             </Section>
-            </>
-            )}
         </div>
     );
 };

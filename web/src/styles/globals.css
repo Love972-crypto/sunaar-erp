@@ -3771,6 +3771,39 @@ a:hover { color: var(--gold); }
     background: var(--color-gold-100);
 }
 
+.ss-create-row.is-text-action .ss-create-actions {
+    justify-content: flex-start;
+}
+
+.ss-create-row.is-text-action .ss-create {
+    flex: 0 0 auto;
+    width: auto;
+    padding-inline: var(--space-2);
+    border-color: transparent;
+    background: transparent;
+    color: var(--color-primary);
+}
+
+.ss-create-row.is-text-action .ss-create > span {
+    font-size: var(--fs-button);
+    line-height: var(--line-height-ui);
+}
+
+.ss-create-row.is-text-action .ss-create:disabled {
+    color: var(--color-text-muted);
+}
+
+.ss-create-row.is-text-action .ss-create:not(:disabled):hover {
+    border-color: transparent;
+    background: var(--color-primary-soft);
+}
+
+.ss-create-row.is-text-action .ss-create:focus-visible {
+    outline: var(--app-border-width) solid var(--color-primary);
+    outline-offset: var(--space-1);
+    box-shadow: 0 0 0 var(--space-1) var(--color-focus-ring);
+}
+
 .ss-create:disabled {
     cursor: wait;
     color: var(--text-muted);

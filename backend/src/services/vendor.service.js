@@ -8,6 +8,7 @@
 
 import bcrypt from 'bcryptjs';
 import { pool } from '../config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { MAIN_CATEGORIES } from './masterProductNames.service.js';
 
 const EMAIL_RE  = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -102,10 +103,11 @@ const handleUniqueViolation = (err) => {
  * Filters (all optional):
  *   q          — free text on vendor_name / contact_person / email / mobile
  *   is_active  — 'true' | 'false' | both/neither = no filter
+ *   main_categories — comma-separated canonical slugs; matches any selected
  */
 export const listVendors = async ({
-    q = '', is_active = '',
-    limit = 20, offset = 0,
+    q = '', is_active = '', main_categories = '',
+    limit = PAGINATION_PAGE_SIZE, offset = 0,
 } = {}) => {
     const params = [];
     const where  = [];
@@ -119,6 +121,16 @@ export const listVendors = async ({
     if (actives.length === 1) {
         params.push(actives[0] === 'true');
         where.push(`is_active = $${params.length}`);
+    }
+    const categories = String(main_categories || '')
+        .split(',')
+        .map((value) => value.trim().toLowerCase())
+        .filter((value, index, values) => (
+            CANONICAL_MAIN_CATEGORY_SLUGS.has(value) && values.indexOf(value) === index
+        ));
+    if (categories.length) {
+        params.push(categories);
+        where.push(`main_categories && $${params.length}::text[]`);
     }
     const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
@@ -138,6 +150,16 @@ export const listVendors = async ({
     ]);
 
     return { rows: r.rows, total: c.rows[0].total };
+};
+
+/** Minimal unpaginated vendor records for staff filters and selectors. */
+export const listVendorOptions = async () => {
+    const { rows } = await pool.query(`
+        SELECT id, vendor_name, is_active, main_categories
+          FROM vendors.accounts
+         ORDER BY is_active DESC, LOWER(vendor_name) ASC, id ASC
+    `);
+    return rows;
 };
 
 /** Single vendor by id (admin-side detail view). */

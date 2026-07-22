@@ -23,6 +23,7 @@ import {
     verifyTrainingMediaTicket,
     normalizeMediaRange,
 } from '../services/trainingMedia.service.js';
+import { operationalPagination } from '../utils/pagination.js';
 
 const fail = (res, error, fallback = 'Training operation failed.') => {
     const status = Number(error?.status) || 500;
@@ -79,8 +80,10 @@ export const pipeDriveResponse = (
 };
 
 export const listResources = async (req, res) => {
-    try { return res.json(await listTrainingResources(req.query, req.user)); }
-    catch (error) { return fail(res, error, 'Could not load training resources.'); }
+    try {
+        const { page, perPage } = operationalPagination(req.query);
+        return res.json(await listTrainingResources({ ...req.query, page, perPage }, req.user));
+    } catch (error) { return fail(res, error, 'Could not load training resources.'); }
 };
 
 export const getResource = async (req, res) => {
@@ -192,8 +195,10 @@ export const reportSummary = async (req, res) => {
 };
 
 export const reportSessions = async (req, res) => {
-    try { return res.json(await listTrainingReportSessions(req.query)); }
-    catch (error) { return fail(res, error, 'Could not load training sessions.'); }
+    try {
+        const { page, perPage } = operationalPagination(req.query);
+        return res.json(await listTrainingReportSessions({ ...req.query, page, perPage }));
+    } catch (error) { return fail(res, error, 'Could not load training sessions.'); }
 };
 
 export const exportReport = async (req, res) => {

@@ -17,8 +17,9 @@ import {
     IconCircle, IconReports, IconFile, IconGrid, IconClock, IconHome,
 } from '../../components/ui/Icons.jsx';
 import {
-    AnimatedRupee, AppButton, BrandLoader, KpiCard, SectionCard as Section,
+    AnimatedRupee, AppButton, AppPagination, BrandLoader, KpiCard, SectionCard as Section,
 } from '../../components/shared/index.js';
+import { useClientPager } from '../../components/shared/useClientPager.js';
 import {
     CAT_ORDER,
     SalesCategoryGrid,
@@ -120,6 +121,7 @@ export const SalesBranchDetail = () => {
     const data = branchQuery.data;
     const busy = branchQuery.isFetching;
     const load = branchQuery.refetch;
+    const productPager = useClientPager(data?.subCategories || []);
 
     const branchTitle = `${decodeURIComponent(code || '')}${data?.name ? ` - ${data.name}` : ''}`;
     usePageHeaderSet({
@@ -499,7 +501,7 @@ export const SalesBranchDetail = () => {
                             animate="show"
                             variants={DAILY_LIST_VARIANTS}
                         >
-                            {(data.subCategories || []).map((s) => (
+                            {productPager.pageRows.map((s) => (
                                 <motion.div
                                     key={s.subcat}
                                     className="sales-subcat-card"
@@ -519,6 +521,17 @@ export const SalesBranchDetail = () => {
                                 </motion.div>
                             ))}
                         </motion.div>
+                    )}
+
+                    {data && (
+                        <AppPagination
+                            page={productPager.page}
+                            pageCount={productPager.pages}
+                            totalRecords={productPager.filteredTotal}
+                            onChange={productPager.setPage}
+                            loading={busy}
+                            ariaLabel="Showroom product pulse pagination"
+                        />
                     )}
 
                     {data && !(data.subCategories || []).length && (

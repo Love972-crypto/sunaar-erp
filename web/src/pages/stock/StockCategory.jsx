@@ -23,11 +23,11 @@ import {
 } from '../../components/ui/Icons.jsx';
 import {
     AppButton,
+    AppPagination,
     AppSearchBar,
     BrandLoader,
     EntityEmptyState,
     KpiCard,
-    Pager,
     SectionCard as Section,
 } from '../../components/shared/index.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
@@ -36,6 +36,7 @@ import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import { compactRs, fullRs, fullN, prettyDate } from '../../utils/numberFormat.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import BelowProductNormSection from './components/BelowProductNormSection.jsx';
 import '../../styles/stock-pages.css';
 
@@ -43,9 +44,6 @@ const todayYMD = () => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-
-const PAGE_SIZE = 20;
-const ROWS_CHOICES = [10, 20, 50];
 
 const META = {
     'gold-plain': {
@@ -170,20 +168,38 @@ const SortSelect = ({ value, onChange, options }) => (
     </label>
 );
 
-const RowsSelect = ({ value, onChange }) => (
-    <label className="stx-selectwrap">
-        <span>Rows</span>
-        <select className="stx-select" value={value} onChange={(e) => onChange(Number(e.target.value))} aria-label="Rows per page">
-            {ROWS_CHOICES.map((n) => <option key={n} value={n}>{n}</option>)}
-        </select>
-    </label>
-);
-
 const SkRows = ({ rows = 5 }) => (
     <div className="stx-skel" aria-hidden>
         {Array.from({ length: rows }).map((_, i) => <span key={i} className="sk-cell" />)}
     </div>
 );
+
+const paginationMeta = (payload) => {
+    const rawTotal = Number(payload?.total ?? payload?.pagination?.total);
+    const total = Number.isFinite(rawTotal) ? Math.max(0, Math.trunc(rawTotal)) : 0;
+    const rawPages = Number(payload?.pages ?? payload?.pagination?.pages);
+    const pages = total === 0
+        ? 0
+        : Math.max(
+            1,
+            Number.isFinite(rawPages) && rawPages > 0
+                ? Math.trunc(rawPages)
+                : Math.ceil(total / PAGINATION_PAGE_SIZE),
+        );
+    return { total, pages };
+};
+
+const useSettledPageClamp = (payload, isFetching, page, pageCount, setPage) => {
+    useEffect(() => {
+        if (!payload || isFetching) return;
+        const rawResponsePage = Number(payload.page ?? payload.pagination?.page);
+        const responsePage = Number.isFinite(rawResponsePage)
+            ? Math.max(1, Math.trunc(rawResponsePage))
+            : page;
+        const nextPage = Math.min(responsePage, pageCount || 1);
+        if (page !== nextPage) setPage(nextPage);
+    }, [payload, isFetching, page, pageCount, setPage]);
+};
 
 /* ─── Page ──────────────────────────────────────────────────────────── */
 
@@ -203,29 +219,24 @@ export const StockCategory = () => {
     const [q, setQ] = useState('');
     const [debouncedQ, setDQ] = useState('');
     const [page, setPage] = useState(1);
-    const [perPage, setPerPage] = useState(PAGE_SIZE);
     const [showTags, setShowTags] = useState(false);
 
     const [deadPage, setDeadPage] = useState(1);
-    const [deadPerPage, setDeadPerPage] = useState(PAGE_SIZE);
     const [deadQ, setDeadQ] = useState('');
     const [deadDebouncedQ, setDeadDQ] = useState('');
     const [deadSortBy, setDeadSortBy] = useState('age');
 
     const [venPage, setVenPage] = useState(1);
-    const [venPerPage, setVenPerPage] = useState(PAGE_SIZE);
     const [venQ, setVenQ] = useState('');
     const [venDebouncedQ, setVenDQ] = useState('');
     const [venSortBy, setVenSortBy] = useState('weight');
 
     const [shPage, setShPage] = useState(1);
-    const [shPerPage, setShPerPage] = useState(PAGE_SIZE);
     const [shQ, setShQ] = useState('');
     const [shDebouncedQ, setShDQ] = useState('');
     const [shSortBy, setShSortBy] = useState('weight');
 
     const [szPage, setSzPage] = useState(1);
-    const [szPerPage, setSzPerPage] = useState(PAGE_SIZE);
     const [szQ, setSzQ] = useState('');
     const [szDebouncedQ, setSzDQ] = useState('');
     const [szSortBy, setSzSortBy] = useState('weight');
@@ -256,8 +267,8 @@ export const StockCategory = () => {
     const loadKarat = () => karatQ.refetch();
 
     const szQuery = useApiQuery(
-        ['stock', 'products', { cat, date, page: szPage, perPage: szPerPage, q: szDebouncedQ, sortBy: szSortBy }],
-        () => stockApi.products(cat, { date, page: szPage, perPage: szPerPage, q: szDebouncedQ, sortBy: szSortBy }),
+        ['stock', 'products', { cat, date, page: szPage, perPage: PAGINATION_PAGE_SIZE, q: szDebouncedQ, sortBy: szSortBy }],
+        () => stockApi.products(cat, { date, page: szPage, perPage: PAGINATION_PAGE_SIZE, q: szDebouncedQ, sortBy: szSortBy }),
         { placeholderData: (prev) => prev },
     );
     const sz = szQuery.data;
@@ -266,8 +277,8 @@ export const StockCategory = () => {
     const loadSz = () => szQuery.refetch();
 
     const venQuery = useApiQuery(
-        ['stock', 'cat-vendors', { cat, date, page: venPage, perPage: venPerPage, q: venDebouncedQ, sortBy: venSortBy }],
-        () => stockApi.vendors(cat, { date, page: venPage, perPage: venPerPage, q: venDebouncedQ, sortBy: venSortBy }),
+        ['stock', 'cat-vendors', { cat, date, page: venPage, perPage: PAGINATION_PAGE_SIZE, q: venDebouncedQ, sortBy: venSortBy }],
+        () => stockApi.vendors(cat, { date, page: venPage, perPage: PAGINATION_PAGE_SIZE, q: venDebouncedQ, sortBy: venSortBy }),
         { placeholderData: (prev) => prev },
     );
     const ven = venQuery.data;
@@ -276,8 +287,8 @@ export const StockCategory = () => {
     const loadVen = () => venQuery.refetch();
 
     const shQuery = useApiQuery(
-        ['stock', 'cat-showrooms', { cat, date, page: shPage, perPage: shPerPage, q: shDebouncedQ, sortBy: shSortBy }],
-        () => stockApi.showrooms(cat, { date, page: shPage, perPage: shPerPage, q: shDebouncedQ, sortBy: shSortBy }),
+        ['stock', 'cat-showrooms', { cat, date, page: shPage, perPage: PAGINATION_PAGE_SIZE, q: shDebouncedQ, sortBy: shSortBy }],
+        () => stockApi.showrooms(cat, { date, page: shPage, perPage: PAGINATION_PAGE_SIZE, q: shDebouncedQ, sortBy: shSortBy }),
         { placeholderData: (prev) => prev },
     );
     const sh = shQuery.data;
@@ -286,8 +297,8 @@ export const StockCategory = () => {
     const loadSh = () => shQuery.refetch();
 
     const deadQuery = useApiQuery(
-        ['stock', 'dead', { cat, date, page: deadPage, perPage: deadPerPage, q: deadDebouncedQ, sortBy: deadSortBy }],
-        () => stockApi.deadStock(cat, { date, page: deadPage, perPage: deadPerPage, q: deadDebouncedQ, sortBy: deadSortBy }),
+        ['stock', 'dead', { cat, date, page: deadPage, perPage: PAGINATION_PAGE_SIZE, q: deadDebouncedQ, sortBy: deadSortBy }],
+        () => stockApi.deadStock(cat, { date, page: deadPage, perPage: PAGINATION_PAGE_SIZE, q: deadDebouncedQ, sortBy: deadSortBy }),
         { placeholderData: (prev) => prev },
     );
     const dead = deadQuery.data;
@@ -298,8 +309,8 @@ export const StockCategory = () => {
     /* Tag drill-down stays lazy — only fetched once "Show tags" is on
        (enabled gate). Heavy raw rows are never pulled until asked for. */
     const tagsQ = useApiQuery(
-        ['stock', 'by-category', { cat, date, page, perPage, q: debouncedQ }],
-        () => stockApi.byCategory(cat, { date, q: debouncedQ, page, perPage }),
+        ['stock', 'by-category', { cat, date, page, perPage: PAGINATION_PAGE_SIZE, q: debouncedQ }],
+        () => stockApi.byCategory(cat, { date, q: debouncedQ, page, perPage: PAGINATION_PAGE_SIZE }),
         { enabled: showTags, placeholderData: (prev) => prev },
     );
     const data = tagsQ.data;
@@ -332,7 +343,7 @@ export const StockCategory = () => {
         return () => clearTimeout(t);
     }, [szQ]);
 
-    /* Pager just moves the page — the key change drives the refetch. */
+    /* Footer pagination only moves the page — the key change drives the refetch. */
     const handleTagPage = (nextPage) => setPage(nextPage);
     const handleDeadPage = (nextPage) => setDeadPage(nextPage);
     const handleVendorPage = (nextPage) => setVenPage(nextPage);
@@ -348,32 +359,32 @@ export const StockCategory = () => {
     useEffect(() => { if (deadQuery.error) toast.error(deadQuery.error); }, [deadQuery.error]);
     useEffect(() => { if (tagsQ.error)     toast.error(tagsQ.error); },     [tagsQ.error]);
 
-    /* New category / date / filter / page-size → snap paginated lists back
+    /* New category / date / filter → snap paginated lists back
        to page 1 (the key change then drives the refetch). */
     useEffect(() => {
         setDeadPage(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [cat, date, deadDebouncedQ, deadSortBy, deadPerPage]);
+    }, [cat, date, deadDebouncedQ, deadSortBy]);
 
     useEffect(() => {
         setVenPage(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [cat, date, venDebouncedQ, venSortBy, venPerPage]);
+    }, [cat, date, venDebouncedQ, venSortBy]);
 
     useEffect(() => {
         setShPage(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [cat, date, shDebouncedQ, shSortBy, shPerPage]);
+    }, [cat, date, shDebouncedQ, shSortBy]);
 
     useEffect(() => {
         setSzPage(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [cat, date, szDebouncedQ, szSortBy, szPerPage]);
+    }, [cat, date, szDebouncedQ, szSortBy]);
 
     useEffect(() => {
         setPage(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [showTags, cat, date, debouncedQ, perPage]);
+    }, [showTags, cat, date, debouncedQ]);
 
     const exportSection = async (kind) => {
         if (!allowExport) return;
@@ -390,6 +401,7 @@ export const StockCategory = () => {
                 const all = await fetchAllPages(
                     (args) => stockApi.vendors(cat, args),
                     { date, q: venDebouncedQ, sortBy: venSortBy },
+                    { perPage: PAGINATION_PAGE_SIZE },
                 );
                 rows = all.rows;
                 cols = [
@@ -410,6 +422,7 @@ export const StockCategory = () => {
                 const all = await fetchAllPages(
                     (args) => stockApi.showrooms(cat, args),
                     { date, q: shDebouncedQ, sortBy: shSortBy },
+                    { perPage: PAGINATION_PAGE_SIZE },
                 );
                 rows = all.rows;
                 cols = [
@@ -433,7 +446,7 @@ export const StockCategory = () => {
                 const all = await fetchAllPages(
                     (args) => stockApi.byCategory(cat, args),
                     { date, q: debouncedQ },
-                    { perPage: 5000 },
+                    { perPage: PAGINATION_PAGE_SIZE },
                 );
                 rows = all.rows;
                 cols = [
@@ -466,6 +479,7 @@ export const StockCategory = () => {
                 const all = await fetchAllPages(
                     (args) => stockApi.products(cat, args),
                     { date, q: szDebouncedQ, sortBy: szSortBy },
+                    { perPage: PAGINATION_PAGE_SIZE },
                 );
                 rows = all.rows;
                 cols = [
@@ -491,6 +505,7 @@ export const StockCategory = () => {
                 const all = await fetchAllPages(
                     (args) => stockApi.deadStock(cat, args),
                     { date, q: deadDebouncedQ, sortBy: deadSortBy },
+                    { perPage: PAGINATION_PAGE_SIZE },
                 );
                 rows = all.rows;
                 cols = [
@@ -523,9 +538,18 @@ export const StockCategory = () => {
     /* ── derived ── */
     const karatRows = karat?.rows || [];
     const tagRows = data?.rows || [];
-    const tagTotal = data?.total || 0;
-    const tagPages = data?.pagination?.pages || Math.max(1, Math.ceil(tagTotal / perPage));
     const tagColumns = data?.columns || [];
+    const { total: szTotal, pages: szPages } = paginationMeta(sz);
+    const { total: venTotal, pages: venPages } = paginationMeta(ven);
+    const { total: shTotal, pages: shPages } = paginationMeta(sh);
+    const { total: deadTotal, pages: deadPages } = paginationMeta(dead);
+    const { total: tagTotal, pages: tagPages } = paginationMeta(data);
+
+    useSettledPageClamp(sz, busySz, szPage, szPages, setSzPage);
+    useSettledPageClamp(ven, busyVen, venPage, venPages, setVenPage);
+    useSettledPageClamp(sh, busySh, shPage, shPages, setShPage);
+    useSettledPageClamp(dead, busyDead, deadPage, deadPages, setDeadPage);
+    useSettledPageClamp(data, busyTbl, page, tagPages, setPage);
 
     const ageRows = useMemo(() => AGE_BUCKETS_UI.map((b) => ({
         ...b,
@@ -756,12 +780,21 @@ export const StockCategory = () => {
                 id="stx-products"
                 title="Product Analysis"
                 sub={`${fullN(sz?.total ?? 0)} products · ${unit}-based`}
+                footer={(
+                    <AppPagination
+                        page={szPage}
+                        pageCount={szPages}
+                        totalRecords={szTotal}
+                        onChange={handleSizePage}
+                        loading={busySz}
+                        ariaControls="stx-products"
+                        ariaLabel="Product analysis pagination"
+                    />
+                )}
                 right={
                     <div className="stx-tools">
                         <AppSearchBar value={szQ} onChange={setSzQ} placeholder="Search product…" ariaLabel="Search product" />
                         <SortSelect value={szSortBy} onChange={setSzSortBy} options={SORT_COMMON} />
-                        <RowsSelect value={szPerPage} onChange={(v) => { setSzPage(1); setSzPerPage(v); }} />
-                        <Pager page={sz?.page || 1} pages={sz?.pages || 1} busy={busySz} onPage={handleSizePage} />
                         {reloadBtn(() => loadSz(szPage), busySz)}
                         {exportBtn('products')}
                     </div>
@@ -813,12 +846,21 @@ export const StockCategory = () => {
                 id="stx-vendors"
                 title="Vendor Performance"
                 sub={`${fullN(ven?.total ?? 0)} vendors · weight share + dead stock`}
+                footer={(
+                    <AppPagination
+                        page={venPage}
+                        pageCount={venPages}
+                        totalRecords={venTotal}
+                        onChange={handleVendorPage}
+                        loading={busyVen}
+                        ariaControls="stx-vendors"
+                        ariaLabel="Vendor performance pagination"
+                    />
+                )}
                 right={
                     <div className="stx-tools">
                         <AppSearchBar value={venQ} onChange={setVenQ} placeholder="Search vendor…" ariaLabel="Search vendor" />
                         <SortSelect value={venSortBy} onChange={setVenSortBy} options={SORT_COMMON.filter((item) => item.value !== 'dead')} />
-                        <RowsSelect value={venPerPage} onChange={(v) => { setVenPage(1); setVenPerPage(v); }} />
-                        <Pager page={ven?.page || 1} pages={ven?.pages || 1} busy={busyVen} onPage={handleVendorPage} />
                         {reloadBtn(() => loadVen(venPage), busyVen)}
                         {exportBtn('vendors')}
                     </div>
@@ -843,7 +885,7 @@ export const StockCategory = () => {
                     {(ven.rows || []).map((r, i) => (
                         <div key={r.name || i} className="sov-tr" role="row">
                             <span className="sov-entity" role="cell">
-                                <span className="sov-rank">{((ven.page || 1) - 1) * (ven.perPage || venPerPage) + i + 1}</span>
+                                <span className="sov-rank">{((ven.page || 1) - 1) * PAGINATION_PAGE_SIZE + i + 1}</span>
                                 <span className="sov-entity__name" title={r.name}>{r.name}</span>
                             </span>
                             <span className="num strong" role="cell" title={`${fullRs(r.value)} · ${fullN(r.pct, 1)}% share · dead ${compactRs(r.deadValue)}`}>
@@ -866,12 +908,21 @@ export const StockCategory = () => {
                 id="stx-showrooms"
                 title="Showroom Scorecard"
                 sub={`${fullN(sh?.total ?? 0)} showrooms · weight share + age mix`}
+                footer={(
+                    <AppPagination
+                        page={shPage}
+                        pageCount={shPages}
+                        totalRecords={shTotal}
+                        onChange={handleShowroomPage}
+                        loading={busySh}
+                        ariaControls="stx-showrooms"
+                        ariaLabel="Showroom scorecard pagination"
+                    />
+                )}
                 right={
                     <div className="stx-tools">
                         <AppSearchBar value={shQ} onChange={setShQ} placeholder="Search showroom…" ariaLabel="Search showroom" />
                         <SortSelect value={shSortBy} onChange={setShSortBy} options={SORT_COMMON.filter((item) => item.value !== 'dead')} />
-                        <RowsSelect value={shPerPage} onChange={(v) => { setShPage(1); setShPerPage(v); }} />
-                        <Pager page={sh?.page || 1} pages={sh?.pages || 1} busy={busySh} onPage={handleShowroomPage} />
                         {reloadBtn(() => loadSh(shPage), busySh)}
                         {exportBtn('showrooms')}
                     </div>
@@ -920,11 +971,20 @@ export const StockCategory = () => {
             </Section>
 
             {['gold-plain', 'diamond', 'pjws'].includes(cat) && (
-                <BelowProductNormSection
-                    cat={cat}
-                    date={date}
-                    allowExport={allowExport}
-                />
+                <>
+                    <BelowProductNormSection
+                        mode="below"
+                        cat={cat}
+                        date={date}
+                        allowExport={allowExport}
+                    />
+                    <BelowProductNormSection
+                        mode="above"
+                        cat={cat}
+                        date={date}
+                        allowExport={allowExport}
+                    />
+                </>
             )}
 
             {/* ── Dead stock action list ── */}
@@ -932,12 +992,21 @@ export const StockCategory = () => {
                 id="stx-dead"
                 title="Dead Stock Action List"
                 sub={`${fullN(dead?.total ?? 0)} tags over ${DEAD_LO_DAYS} d · return / transfer / promote`}
+                footer={(
+                    <AppPagination
+                        page={deadPage}
+                        pageCount={deadPages}
+                        totalRecords={deadTotal}
+                        onChange={handleDeadPage}
+                        loading={busyDead}
+                        ariaControls="stx-dead"
+                        ariaLabel="Dead stock action list pagination"
+                    />
+                )}
                 right={
                     <div className="stx-tools">
                         <AppSearchBar value={deadQ} onChange={setDeadQ} placeholder="Search tag, vendor, product…" ariaLabel="Search dead stock" />
                         <SortSelect value={deadSortBy} onChange={setDeadSortBy} options={SORT_AGE} />
-                        <RowsSelect value={deadPerPage} onChange={(v) => { setDeadPage(1); setDeadPerPage(v); }} />
-                        <Pager page={dead?.page || 1} pages={dead?.pages || 1} busy={busyDead} onPage={handleDeadPage} />
                         {reloadBtn(() => loadDead(deadPage), busyDead)}
                         {exportBtn('dead')}
                     </div>
@@ -988,6 +1057,17 @@ export const StockCategory = () => {
                 title="Tag-Level Drill-Down"
                 sub={showTags && data ? `${fullN(tagTotal, 0)} tags · ${fullN(data.branches, 0)} branches` : 'every raw tag in the snapshot'}
                 defaultOpen={false}
+                footer={showTags ? (
+                    <AppPagination
+                        page={page}
+                        pageCount={tagPages}
+                        totalRecords={tagTotal}
+                        onChange={handleTagPage}
+                        loading={busyTbl}
+                        ariaControls="stx-tags"
+                        ariaLabel="Tag-level drill-down pagination"
+                    />
+                ) : null}
                 right={
                     <div className="stx-tools">
                         <AppButton variant="secondary" size="sm" onClick={() => setShowTags((current) => !current)}>
@@ -1002,8 +1082,6 @@ export const StockCategory = () => {
                 <>
                     <div className="stx-tools" style={{ marginBottom: 10 }}>
                         <AppSearchBar value={q} onChange={setQ} placeholder="Search tag, branch or any field…" ariaLabel="Search tags" />
-                        <RowsSelect value={perPage} onChange={(v) => { setPage(1); setPerPage(v); }} />
-                        <Pager page={page} pages={tagPages} busy={busyTbl} onPage={handleTagPage} />
                         {reloadBtn(() => loadTable(page), busyTbl)}
                         {exportBtn('tags')}
                     </div>

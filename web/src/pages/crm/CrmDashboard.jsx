@@ -21,7 +21,7 @@ import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { withoutAdminRso } from '../../utils/rso.js';
 import {
-    BrandLoader, SectionCard as Section, AppButton, AppSearchBar, Pager,
+    AppPagination, BrandLoader, SectionCard as Section, AppButton, AppSearchBar,
 } from '../../components/shared/index.js';
 import { useClientPager } from '../../components/shared/useClientPager.js';
 import {
@@ -83,9 +83,9 @@ export default function CrmDashboard() {
         [data],
     );
 
-    /* Showroom + RSO pulse — searchable + paginated client-side (5 today → 200). */
-    const branchPager = useClientPager(branches, { pageSize: 12, searchKeys: ['code', 'name'] });
-    const rsoPager    = useClientPager(rsos,     { pageSize: 12, searchKeys: ['rso_name', 'rso_emp_code'] });
+    /* Showroom + RSO pulse — searchable + fixed-50 client pagination. */
+    const branchPager = useClientPager(branches, { searchKeys: ['code', 'name'] });
+    const rsoPager    = useClientPager(rsos,     { searchKeys: ['rso_name', 'rso_emp_code'] });
 
     /* Totals follow the FILTERED set: a search narrows the grand total to the
        matching rows; with no search it's every row (the true grand total). */
@@ -233,17 +233,27 @@ export default function CrmDashboard() {
                 sub={branchPager.qx
                     ? `${branchPager.filtered.length} of ${branchPager.total} matching “${branchPager.q}” · ${rangeLabel}`
                     : `${branches.length} showrooms · ${rangeLabel}`}
-                right={(branchPager.total > 0 || branchPager.pages > 1) ? (
+                right={branchPager.total > 0 ? (
                     <div className="crx-tools">
                         <AppSearchBar
                             value={branchPager.q} onChange={branchPager.setQ}
                             placeholder="Search showroom…" ariaLabel="Search showrooms"
                         />
-                        <Pager page={branchPager.page} pages={branchPager.pages} busy={busy} onPage={branchPager.setPage} />
                     </div>
                 ) : undefined}
+                footer={(
+                    <AppPagination
+                        page={branchPager.page}
+                        pageCount={branchPager.filteredTotal ? branchPager.pages : 0}
+                        totalRecords={branchPager.filteredTotal}
+                        onChange={branchPager.setPage}
+                        loading={busy}
+                        ariaControls="crx-showrooms-table"
+                        ariaLabel="CRM showroom pagination"
+                    />
+                )}
             >
-                <div className={`sov-table sov-table--exp sov-table--crmshowrooms ${busy ? 'is-busy' : ''}`} role="table" aria-label="Showroom CRM pulse">
+                <div id="crx-showrooms-table" className={`sov-table sov-table--exp sov-table--crmshowrooms ${busy ? 'is-busy' : ''}`} role="table" aria-label="Showroom CRM pulse">
                     <div className="sov-tr sov-tr--head" role="row">
                         <span role="columnheader">Showroom</span>
                         <span role="columnheader" className="num">Walked</span>
@@ -348,11 +358,6 @@ export default function CrmDashboard() {
                         <CrmEmptyState>{branchPager.qx ? `No showroom matches “${branchPager.q}”.` : 'No showroom CRM data for this window.'}</CrmEmptyState>
                     )}
                 </div>
-                {branchPager.pages > 1 && (
-                    <div className="crx-pagerwrap">
-                        <Pager page={branchPager.page} pages={branchPager.pages} busy={busy} onPage={branchPager.setPage} />
-                    </div>
-                )}
             </Section>
 
             {/* ── RSO pulse (emp_code-keyed, ADMIN excluded) ── */}
@@ -362,17 +367,27 @@ export default function CrmDashboard() {
                 sub={rsoPager.qx
                     ? `${rsoPager.filtered.length} of ${rsoPager.total} matching “${rsoPager.q}” · by emp code`
                     : `${rsos.length} RSOs · by emp code`}
-                right={(rsoPager.total > 0 || rsoPager.pages > 1) ? (
+                right={rsoPager.total > 0 ? (
                     <div className="crx-tools">
                         <AppSearchBar
                             value={rsoPager.q} onChange={rsoPager.setQ}
                             placeholder="Search RSO…" ariaLabel="Search RSOs"
                         />
-                        <Pager page={rsoPager.page} pages={rsoPager.pages} busy={busy} onPage={rsoPager.setPage} />
                     </div>
                 ) : undefined}
+                footer={(
+                    <AppPagination
+                        page={rsoPager.page}
+                        pageCount={rsoPager.filteredTotal ? rsoPager.pages : 0}
+                        totalRecords={rsoPager.filteredTotal}
+                        onChange={rsoPager.setPage}
+                        loading={busy}
+                        ariaControls="crx-rsos-table"
+                        ariaLabel="CRM RSO pagination"
+                    />
+                )}
             >
-                <div className={`sov-table sov-table--exp sov-table--crmrsos ${busy ? 'is-busy' : ''}`} role="table" aria-label="RSO CRM pulse">
+                <div id="crx-rsos-table" className={`sov-table sov-table--exp sov-table--crmrsos ${busy ? 'is-busy' : ''}`} role="table" aria-label="RSO CRM pulse">
                     <div className="sov-tr sov-tr--head" role="row">
                         <span role="columnheader">RSO</span>
                         <span role="columnheader" className="num">Net</span>
@@ -451,11 +466,6 @@ export default function CrmDashboard() {
                         <CrmEmptyState>{rsoPager.qx ? `No RSO matches “${rsoPager.q}”.` : 'No RSO CRM data for this window.'}</CrmEmptyState>
                     )}
                 </div>
-                {rsoPager.pages > 1 && (
-                    <div className="crx-pagerwrap">
-                        <Pager page={rsoPager.page} pages={rsoPager.pages} busy={busy} onPage={rsoPager.setPage} />
-                    </div>
-                )}
             </Section>
             </>
             )}

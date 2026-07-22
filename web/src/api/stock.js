@@ -53,6 +53,18 @@ export const stockApi = {
             { responseType: 'blob', timeout: 120_000 },
         ).then((r) => r.data);
     },
+    normOverages: (cat, { date, page, perPage, q } = {}) =>
+        paginatedGet(`/stock/norm-overages/${cat}`, { date, page, perPage, q }),
+    normOveragesExportXlsx: (cat, { date, q } = {}) => {
+        const params = new URLSearchParams();
+        if (date) params.set('date', date);
+        if (q) params.set('q', q);
+        const qs = params.toString();
+        return api.get(
+            `/stock/norm-overages/${cat}/export.xlsx${qs ? `?${qs}` : ''}`,
+            { responseType: 'blob', timeout: 120_000 },
+        ).then((r) => r.data);
+    },
     karats:    (cat, date) => api.get(`/stock/karats/${cat}${date ? `?date=${date}` : ''}`,
                                       { timeout: 60_000 }).then((r) => r.data),
 };

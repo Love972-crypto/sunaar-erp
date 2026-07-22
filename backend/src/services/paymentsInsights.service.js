@@ -197,11 +197,10 @@ export const overviewInsights = async ({
                    FILTER (WHERE customer_id IS NOT NULL
                            AND TRIM(customer_id) <> '')::int          AS customers,
                ${methodMixSelect('c')}
-          FROM payments.v_collections c
+         FROM payments.v_collections c
          ${whereSql} ${netFilter}
          GROUP BY branch_code
-         ORDER BY value DESC
-         LIMIT 500`;
+         ORDER BY value DESC`;
 
     /* 4) Top RSOs. Same RSO name can appear at multiple branches; using
           unique_bill_id correctly counts bills across them. */
@@ -217,8 +216,7 @@ export const overviewInsights = async ({
          ${whereSql} ${netFilter}
            AND rso_name IS NOT NULL AND TRIM(rso_name) <> ''
          GROUP BY rso_name
-         ORDER BY value DESC
-         LIMIT 500`;
+         ORDER BY value DESC`;
 
     /* 5) Daily trend.
           No artificial LIMIT — the WHERE clause already bounds it to the
@@ -544,8 +542,7 @@ export const overviewInsights = async ({
                )::float                                                                                 AS value_diff_other
           FROM per_bill
          GROUP BY branch_code
-         ORDER BY bills_missing DESC, ABS(COALESCE(SUM(sale_net) - SUM(pay_net), 0)) DESC
-         LIMIT 100`;
+         ORDER BY bills_missing DESC, ABS(COALESCE(SUM(sale_net) - SUM(pay_net), 0)) DESC`;
 
     const [totals, modes, branches, rsos, daily, monthly, customers, returns, showroomHealth, reconciliation]
         = await Promise.all([

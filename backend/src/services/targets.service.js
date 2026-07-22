@@ -433,7 +433,7 @@ export const saveRsoTargets = async ({ month, rows, user }) => {
 /** Sales RSOs (this month, in scope) whose name carries NO emp code → these
  *  sales cannot be attributed to a tracked RSO. Surfaced as an alert so ops
  *  can fix the POS/sales rsoname. */
-export const listRsosMissingEmpCode = async ({ month, user }) => {
+export const listRsosMissingEmpCode = async ({ month, user, page = 1, perPage = 50 }) => {
     const pm = normMonth(month);
     const params = [pm];
     const scope = salesBranchScope(user, params);
@@ -447,10 +447,20 @@ export const listRsosMissingEmpCode = async ({ month, user }) => {
           GROUP BY _branch_id, rsoname`,
         params,
     );
-    return rows
+    const ordered = rows
         .filter((r) => rsoKeyOf(r.rsoname) == null && !isExcludedRso(r.rsoname))
         .map((r) => ({ branch_id: r.branch_id, rsoname: r.rsoname, value: Number(r.value || 0) }))
         .sort((a, b) => b.value - a.value);
+    const p = Math.max(1, Number(page) || 1);
+    const pp = Math.max(1, Number(perPage) || 50);
+    const total = ordered.length;
+    return {
+        rows: ordered.slice((p - 1) * pp, p * pp),
+        total,
+        page: p,
+        perPage: pp,
+        pages: Math.max(1, Math.ceil(total / pp)),
+    };
 };
 
 /* ── RSO active/inactive status (dismiss from the "no target" alert) ──
@@ -498,8 +508,8 @@ export const setRsoStatus = async ({ rso_key, is_active, rso_name = null, user =
 /** RSOs (with an emp code) who have ACTIVITY this month — SALES or KITTY — but
  *  NO target set yet, so the owner doesn't miss assigning them a target.
  *  Excludes admin/system names; RSOs marked inactive are split out so the UI
- *  can hide (and restore) them. Returns { rows: [active], inactive: [...] }. */
-export const listRsosSalesNoTarget = async ({ month, user }) => {
+ *  can hide (and restore) them. Each status queue is independently paged. */
+export const listRsosSalesNoTarget = async ({ month, user, status: requestedStatus = 'active', page = 1, perPage = 50 }) => {
     const pm = normMonth(month);
     const scheme = await getScheme(month);
     const byKey = new Map();   // rso_key → { rso_key, name, value, kitty, branches:Set }
@@ -561,7 +571,20 @@ export const listRsosSalesNoTarget = async ({ month, user }) => {
     }
     const bySize = (a, b) => (b.value + b.kitty) - (a.value + a.kitty);
     rows.sort(bySize); inactive.sort(bySize);
-    return { rows, inactive };
+
+    const statusKey = requestedStatus === 'inactive' ? 'inactive' : 'active';
+    const selected = statusKey === 'inactive' ? inactive : rows;
+    const p = Math.max(1, Number(page) || 1);
+    const pp = Math.max(1, Number(perPage) || 50);
+    const total = selected.length;
+    return {
+        status: statusKey,
+        rows: selected.slice((p - 1) * pp, p * pp),
+        total,
+        page: p,
+        perPage: pp,
+        pages: Math.max(1, Math.ceil(total / pp)),
+    };
 };
 
 /* ═══════════════════════════════════════════════════════════════════════

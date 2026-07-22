@@ -7,6 +7,7 @@
 import * as svc from '../services/targets.service.js';
 import { syncRecentWindowIfStale } from '../services/sales.service.js';
 import { withCache, scopeKey, ANALYTICS_TTL_MS, bustNamespace } from '../lib/responseCache.js';
+import { operationalPagination } from '../utils/pagination.js';
 
 const ok   = (res, body) => res.json(body);
 const fail = (res, err) => {
@@ -69,9 +70,10 @@ export const saveStore = async (req, res) => {
 /* ─── rso targets ──────────────────────────────────────────────────── */
 export const getRso = async (req, res) => {
     try {
+        const { page, perPage } = operationalPagination(req.query);
         ok(res, await svc.getRsoGrid({
             month: monthOf(req), user: req.user,
-            page: req.query.page, perPage: req.query.perPage, q: req.query.q,
+            page, perPage, q: req.query.q,
         }));
     } catch (e) { fail(res, e); }
 };
@@ -80,11 +82,22 @@ export const saveRso = async (req, res) => {
     catch (e) { fail(res, e); }
 };
 export const getMissingEmpCode = async (req, res) => {
-    try { ok(res, await svc.listRsosMissingEmpCode({ month: monthOf(req), user: req.user })); }
+    try {
+        const { page, perPage } = operationalPagination(req.query);
+        ok(res, await svc.listRsosMissingEmpCode({
+            month: monthOf(req), user: req.user, page, perPage,
+        }));
+    }
     catch (e) { fail(res, e); }
 };
 export const getUntargeted = async (req, res) => {
-    try { ok(res, await svc.listRsosSalesNoTarget({ month: monthOf(req), user: req.user })); }
+    try {
+        const { page, perPage } = operationalPagination(req.query);
+        const status = req.query.status === 'inactive' ? 'inactive' : 'active';
+        ok(res, await svc.listRsosSalesNoTarget({
+            month: monthOf(req), user: req.user, status, page, perPage,
+        }));
+    }
     catch (e) { fail(res, e); }
 };
 export const setRsoActive = async (req, res) => {

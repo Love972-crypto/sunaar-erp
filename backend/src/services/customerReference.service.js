@@ -89,8 +89,7 @@ export const overview = async ({ user, from, to } = {}) => {
          WHERE r.ref_date BETWEEN $1::date AND $2::date
            ${bs.sql}
          GROUP BY r.rso_emp_code, b.code
-         ORDER BY references_count DESC, r.rso_emp_code
-         LIMIT 50`;
+         ORDER BY references_count DESC, r.rso_emp_code`;
 
     const params = [f, t, ...bs.params];
     const [tot, byShow, byRso] = await Promise.all([

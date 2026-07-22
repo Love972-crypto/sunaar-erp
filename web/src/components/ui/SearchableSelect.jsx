@@ -17,6 +17,12 @@ import {
 
 const normalizeText = (value) => String(value ?? '').trim().toLocaleLowerCase();
 
+const keepOptionClickAlive = (event) => {
+    // Options stay non-focusable while aria-activedescendant owns keyboard focus.
+    // Prevent the wrapper blur from unmounting the panel before click can select.
+    event.preventDefault();
+};
+
 const normalizeCreatedOption = (result, fallbackLabel) => {
     const candidate = result?.option ?? result;
     if (candidate && typeof candidate === 'object') {
@@ -70,6 +76,9 @@ export const SearchableSelect = ({
     onCreateOption,
     createOptionLabel = (query) => `Add “${query}”`,
     createActionLabel = 'Add new option',
+    createTriggerLabel,
+    createAriaLabel,
+    createActionVariant = 'button',
     createInputPlaceholder = 'Enter a new value...',
     createSubmitLabel = 'Add value',
     createErrorMessage = "Couldn't add this option. Try again.",
@@ -135,6 +144,7 @@ export const SearchableSelect = ({
         ));
     }, [mergedOptions, trimmedQuery]);
     const supportsCreate = searchable && typeof onCreateOption === 'function';
+    const textCreateAction = createActionVariant === 'text';
     const canCreate = supportsCreate
         && Boolean(trimmedQuery)
         && !hasExactMatch
@@ -536,6 +546,7 @@ export const SearchableSelect = ({
                                     data-idx={index}
                                     className={`ss-opt ${index === highlight ? 'is-hl' : ''} ${selected ? 'is-sel' : ''}`}
                                     onMouseEnter={() => setHighlight(index)}
+                                    onMouseDown={keepOptionClickAlive}
                                     onClick={() => choose(option)}
                                 >
                                     {multi && (
@@ -554,7 +565,14 @@ export const SearchableSelect = ({
                     </ul>
 
                     {(supportsCreate || creating || createError) && (
-                        <div className={`ss-create-row ${createMode ? 'is-active' : ''}`} aria-live="polite">
+                        <div
+                            className={[
+                                'ss-create-row',
+                                createMode ? 'is-active' : '',
+                                textCreateAction ? 'is-text-action' : '',
+                            ].filter(Boolean).join(' ')}
+                            aria-live="polite"
+                        >
                             {createMode && (
                                 <div className="ss-create-copy">
                                     <strong>{createActionLabel}</strong>
@@ -582,15 +600,18 @@ export const SearchableSelect = ({
                                     onClick={canCreate ? createOption : startCreate}
                                     disabled={creating || (createMode && !canCreate)}
                                     aria-busy={creating || undefined}
+                                    aria-label={createAriaLabel || (canCreate
+                                        ? createOptionLabel(trimmedQuery)
+                                        : createActionLabel)}
                                 >
-                                    <IconPlus size={14} aria-hidden />
+                                    {!textCreateAction && <IconPlus size={14} aria-hidden />}
                                     <span>{creating
                                         ? 'Adding...'
                                         : createMode
                                             ? createSubmitLabel
-                                            : canCreate
+                                            : createTriggerLabel || (canCreate
                                                 ? createOptionLabel(trimmedQuery)
-                                                : createActionLabel}</span>
+                                                : createActionLabel)}</span>
                                 </button>
                             </div>
                             {createError && <p className="ss-create-error" role="alert">{createError}</p>}

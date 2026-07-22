@@ -10,7 +10,6 @@ import { AppDatePicker } from '../../components/shared/AppDatePicker.jsx';
 import { AppDropdown } from '../../components/shared/AppDropdown.jsx';
 import { AppFilterBar } from '../../components/shared/AppFilterBar.jsx';
 import { AppInput } from '../../components/shared/AppInput.jsx';
-import { AppPagination } from '../../components/shared/AppPagination.jsx';
 import { EntityToolbar } from '../../components/shared/EntityList.jsx';
 import { KpiCard } from '../../components/shared/KpiCard.jsx';
 import { PageContainer } from '../../components/shared/PageContainer.jsx';
@@ -18,6 +17,8 @@ import { ResponsiveGrid } from '../../components/shared/ResponsiveGrid.jsx';
 import { SectionCard } from '../../components/shared/SectionCard.jsx';
 import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
 import { IconArrowL, IconClock, IconDownload, IconFile, IconReports, IconSearch, IconUsers } from '../../components/ui/Icons.jsx';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
+import { fetchAllPages } from '../../utils/csv.js';
 import {
     branchText,
     formatCount,
@@ -48,8 +49,6 @@ const ROLE_OPTIONS = [
     { value: 'user', label: 'User' },
 ];
 
-const PAGE_SIZE_OPTIONS = [20, 50, 100];
-
 const defaultFilters = () => ({
     ...thisMonthRange(),
     resourceId: '',
@@ -71,6 +70,11 @@ const readValue = (source, keys, fallback = 0) => {
         if (source?.[key] !== undefined && source?.[key] !== null) return source[key];
     }
     return fallback;
+};
+
+const positivePage = (value) => {
+    const number = Number(value);
+    return Number.isFinite(number) && number >= 1 ? Math.trunc(number) : 1;
 };
 
 const normalizeSummary = (value = {}) => {
@@ -133,21 +137,28 @@ export default function TrainingReports() {
     const [summary, setSummary] = useState(() => normalizeSummary());
     const [summaryLoading, setSummaryLoading] = useState(true);
     const [summaryError, setSummaryError] = useState('');
-    const [sessions, setSessions] = useState({ data: [], pagination: { page: 1, perPage: 20, total: 0, pages: 1 } });
+    const [sessions, setSessions] = useState({ data: [], pagination: { page: 1, perPage: PAGINATION_PAGE_SIZE, total: 0, pages: 1 } });
     const [sessionsLoading, setSessionsLoading] = useState(true);
     const [sessionsError, setSessionsError] = useState('');
-    const [page, setPage] = useState(1);
-    const [perPage, setPerPage] = useState(20);
+    const [resourcePage, setResourcePage] = useState(1);
+    const [userPage, setUserPage] = useState(1);
+    const [sessionPage, setSessionPage] = useState(1);
     const [reloadKey, setReloadKey] = useState(0);
     const [exporting, setExporting] = useState(false);
+
+    const resetPages = useCallback(() => {
+        setResourcePage(1);
+        setUserPage(1);
+        setSessionPage(1);
+    }, []);
 
     useEffect(() => {
         const timer = window.setTimeout(() => {
             setDebouncedSearch(search.trim());
-            setPage(1);
+            resetPages();
         }, 250);
         return () => window.clearTimeout(timer);
-    }, [search]);
+    }, [resetPages, search]);
 
     useEffect(() => {
         const focusSearch = (event) => {
@@ -166,18 +177,18 @@ export default function TrainingReports() {
 
     useEffect(() => {
         const controller = new AbortController();
-        trainingApi.listResources({ status: 'all', page: 1, perPage: 100 }, controller.signal)
-            .then(async (firstPage) => {
-                const remainingPages = Array.from(
-                    { length: Math.max(0, firstPage.pagination.pages - 1) },
-                    (_, index) => index + 2,
+        fetchAllPages(
+            async ({ page, perPage }) => {
+                const response = await trainingApi.listResources(
+                    { status: 'all', page, perPage },
+                    controller.signal,
                 );
-                const remaining = await Promise.all(remainingPages.map((nextPage) => (
-                    trainingApi.listResources({ status: 'all', page: nextPage, perPage: 100 }, controller.signal)
-                )));
-                return [firstPage, ...remaining].flatMap((response) => response.data);
-            })
-            .then((rows) => setResources(rows.map(normalizeResource)))
+                return { rows: response.data, pagination: response.pagination };
+            },
+            {},
+            { perPage: PAGINATION_PAGE_SIZE },
+        )
+            .then(({ rows }) => setResources(rows.map(normalizeResource)))
             .catch(() => setResources([]));
         orgApi.branchesLookup().then(setBranches).catch(() => setBranches([]));
         return () => controller.abort();
@@ -190,9 +201,9 @@ export default function TrainingReports() {
 
     const requestParams = useMemo(() => ({
         ...reportFilters,
-        page,
-        perPage,
-    }), [page, perPage, reportFilters]);
+        page: sessionPage,
+        perPage: PAGINATION_PAGE_SIZE,
+    }), [reportFilters, sessionPage]);
 
     const loadReport = useCallback(() => {
         const controller = new AbortController();
@@ -228,10 +239,46 @@ export default function TrainingReports() {
 
     useEffect(loadReport, [loadReport]);
 
+    const resourceTotal = summary.byResource.length;
+    const resourcePageCount = resourceTotal > 0
+        ? Math.ceil(resourceTotal / PAGINATION_PAGE_SIZE)
+        : 0;
+    const visibleResourceRows = useMemo(() => {
+        const validPage = Math.min(positivePage(resourcePage), resourcePageCount || 1);
+        const start = (validPage - 1) * PAGINATION_PAGE_SIZE;
+        return summary.byResource.slice(start, start + PAGINATION_PAGE_SIZE);
+    }, [resourcePage, resourcePageCount, summary.byResource]);
+
+    const userTotal = summary.byUser.length;
+    const userPageCount = userTotal > 0
+        ? Math.ceil(userTotal / PAGINATION_PAGE_SIZE)
+        : 0;
+    const visibleUserRows = useMemo(() => {
+        const validPage = Math.min(positivePage(userPage), userPageCount || 1);
+        const start = (validPage - 1) * PAGINATION_PAGE_SIZE;
+        return summary.byUser.slice(start, start + PAGINATION_PAGE_SIZE);
+    }, [summary.byUser, userPage, userPageCount]);
+
+    useEffect(() => {
+        if (summaryLoading || summaryError) return;
+        const validResourcePage = Math.min(positivePage(resourcePage), resourcePageCount || 1);
+        const validUserPage = Math.min(positivePage(userPage), userPageCount || 1);
+        if (resourcePage !== validResourcePage) setResourcePage(validResourcePage);
+        if (userPage !== validUserPage) setUserPage(validUserPage);
+    }, [resourcePage, resourcePageCount, summaryError, summaryLoading, userPage, userPageCount]);
+
+    useEffect(() => {
+        if (sessionsLoading || sessionsError) return;
+        const responsePage = positivePage(sessions.pagination.page);
+        const lastPage = positivePage(sessions.pagination.pages);
+        const validPage = Math.min(responsePage, lastPage);
+        if (sessionPage !== validPage) setSessionPage(validPage);
+    }, [sessionPage, sessions.pagination.page, sessions.pagination.pages, sessionsError, sessionsLoading]);
+
     const updatePending = (key, value) => setPendingFilters((current) => ({ ...current, [key]: value }));
 
     const applyFilters = () => {
-        setPage(1);
+        resetPages();
         setAppliedFilters({ ...pendingFilters });
         setReloadKey((value) => value + 1);
     };
@@ -242,7 +289,7 @@ export default function TrainingReports() {
         setAppliedFilters(next);
         setSearch('');
         setDebouncedSearch('');
-        setPage(1);
+        resetPages();
         setReloadKey((value) => value + 1);
     };
 
@@ -395,8 +442,8 @@ export default function TrainingReports() {
     const clearAppliedFilter = useCallback((key, value = '') => {
         setPendingFilters((current) => ({ ...current, [key]: value }));
         setAppliedFilters((current) => ({ ...current, [key]: value }));
-        setPage(1);
-    }, []);
+        resetPages();
+    }, [resetPages]);
 
     const activeFilters = useMemo(() => {
         const defaults = defaultFilters();
@@ -408,7 +455,7 @@ export default function TrainingReports() {
                 onRemove: () => {
                     setPendingFilters((current) => ({ ...current, from: defaults.from, to: defaults.to }));
                     setAppliedFilters((current) => ({ ...current, from: defaults.from, to: defaults.to }));
-                    setPage(1);
+                    resetPages();
                 },
             });
         }
@@ -447,12 +494,12 @@ export default function TrainingReports() {
                 onRemove: () => {
                     setSearch('');
                     setDebouncedSearch('');
-                    setPage(1);
+                    resetPages();
                 },
             });
         }
         return filters;
-    }, [appliedFilters, branchOptions, clearAppliedFilter, resourceOptions, search]);
+    }, [appliedFilters, branchOptions, clearAppliedFilter, resetPages, resourceOptions, search]);
 
     return (
         <PageContainer as="div" className="training-page training-reports-page">
@@ -579,8 +626,7 @@ export default function TrainingReports() {
                 )}
             </AsyncContentRegion>
 
-            {!summaryError && (
-                <section className="training-report-summaries" aria-label="Engagement summaries">
+            <section className="training-report-summaries" aria-label="Engagement summaries">
                 <SectionCard
                     id="training-resource-summary"
                     title="By Resource"
@@ -592,10 +638,20 @@ export default function TrainingReports() {
                         className="training-report-table training-report-summary-table"
                         caption="Engagement summary by training resource"
                         columns={resourceColumns}
-                        rows={summary.byResource}
+                        rows={visibleResourceRows}
                         loading={summaryLoading}
+                        error={summaryError}
+                        onRetry={() => setReloadKey((value) => value + 1)}
                         emptyTitle="No resource activity found"
                         emptyMessage="No resource activity matches the current report filters."
+                        pagination={{
+                            page: resourcePage,
+                            pageCount: summaryError ? 0 : resourcePageCount,
+                            totalRecords: summaryError ? 0 : resourceTotal,
+                            onChange: setResourcePage,
+                            loading: summaryLoading,
+                            ariaLabel: 'Resource engagement pagination',
+                        }}
                         mobileCard={resourceMobileCard}
                         minRows={3}
                     />
@@ -612,16 +668,25 @@ export default function TrainingReports() {
                         className="training-report-table training-report-summary-table"
                         caption="Engagement summary by staff member"
                         columns={userColumns}
-                        rows={summary.byUser}
+                        rows={visibleUserRows}
                         loading={summaryLoading}
+                        error={summaryError}
+                        onRetry={() => setReloadKey((value) => value + 1)}
                         emptyTitle="No user activity found"
                         emptyMessage="No staff activity matches the current report filters."
+                        pagination={{
+                            page: userPage,
+                            pageCount: summaryError ? 0 : userPageCount,
+                            totalRecords: summaryError ? 0 : userTotal,
+                            onChange: setUserPage,
+                            loading: summaryLoading,
+                            ariaLabel: 'User engagement pagination',
+                        }}
                         mobileCard={userMobileCard}
                         minRows={3}
                     />
                 </SectionCard>
-                </section>
-            )}
+            </section>
 
             <SectionCard
                 id="training-session-details"
@@ -642,23 +707,17 @@ export default function TrainingReports() {
                     onRetry={() => setReloadKey((value) => value + 1)}
                     emptyTitle="No engagement sessions found"
                     emptyMessage="Try a wider date range or clear one of the report filters."
+                    pagination={{
+                        page: sessions.pagination.page || sessionPage,
+                        pageCount: sessionsError ? 0 : sessions.pagination.pages,
+                        totalRecords: sessionsError ? 0 : sessions.pagination.total,
+                        onChange: setSessionPage,
+                        loading: sessionsLoading,
+                        ariaLabel: 'Training session pagination',
+                    }}
                     mobileCard={sessionMobileCard}
                     minRows={4}
                 />
-                {!sessionsLoading && !sessionsError && Number(sessions.pagination.total || 0) > 0 && (
-                    <AppPagination
-                        currentPage={sessions.pagination.page || page}
-                        totalPages={sessions.pagination.pages}
-                        totalItems={sessions.pagination.total}
-                        pageSize={sessions.pagination.perPage || perPage}
-                        pageSizeOptions={PAGE_SIZE_OPTIONS}
-                        onPageChange={setPage}
-                        onPageSizeChange={(size) => {
-                            setPage(1);
-                            setPerPage(size);
-                        }}
-                    />
-                )}
             </SectionCard>
         </PageContainer>
     );

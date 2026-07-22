@@ -9,7 +9,7 @@ import { FormDrawer }       from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog }    from '../../components/ui/ConfirmDialog.jsx';
 import { BulkUploadDialog } from '../../components/ui/BulkUploadDialog.jsx';
 import {
-    AppButton, AppInput, AppSearchBar, BrandLoader, Pager, SectionCard,
+    AppButton, AppInput, AppPagination, AppSearchBar, BrandLoader, SectionCard,
 } from '../../components/shared/index.js';
 import {
     IconPlus, IconUpload, IconDownload, IconCheck, IconX,
@@ -17,6 +17,7 @@ import {
 } from '../../components/ui/Icons.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { fullN } from '../../utils/numberFormat.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 
 import './BranchesList.css';
@@ -33,7 +34,6 @@ const IconFilter = ({ size = 14 }) => (
     </svg>
 );
 
-const PER_PAGE = 20;
 const EMPTY = { code: '', location: '', city: '', address: '', state: '', gmap_link: '' };
 const CODE_MAX = 20;
 const ADDRESS_MIN = 10;
@@ -560,7 +560,6 @@ export const BranchesList = () => {
 
     const [q, setQ]             = useState('');
     const [page, setPage]       = useState(1);
-    const [perPage, setPerPage] = useState(PER_PAGE);
     const [facets, setFacets]   = useState({ codes: [], locations: [], states: [] });
     const [fCode, setFCode]     = useState([]);
     const [fLoc, setFLoc]       = useState([]);
@@ -599,20 +598,39 @@ export const BranchesList = () => {
     });
 
     const listQ = useApiQuery(
-        ['org', 'branches', { q, page, perPage, fCode, fLoc, fState }],
+        ['org', 'branches', { q, page, perPage: PAGINATION_PAGE_SIZE, fCode, fLoc, fState }],
         () => orgApi.branchesList({
-            q, page, perPage,
+            q, page, perPage: PAGINATION_PAGE_SIZE,
             code:     fCode,
             location: fLoc,
             state:    fState,
         }),
         { placeholderData: (prev) => prev },   // keep current page visible while the next loads
     );
-    const data = listQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } };
+    const data = listQ.data ?? {
+        data: [],
+        pagination: { page: 1, pages: 1, total: 0, perPage: PAGINATION_PAGE_SIZE },
+    };
     const busy = listQ.isFetching;
+    const loadError = listQ.error;
+    const load = () => listQ.refetch();
 
     /* Surface load failures the way the old loader did (toast on error). */
     useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
+
+    /* A mutation or filter change can leave the controlled page beyond the
+     * new last page. Wait for the request to settle so placeholder data cannot
+     * move the page backwards, then reconcile to the server's valid page. */
+    useEffect(() => {
+        if (!listQ.data || listQ.isFetching) return;
+        const responsePage = Math.max(1, Number.parseInt(data.pagination.page, 10) || 1);
+        const lastPage = Math.max(1, Number.parseInt(data.pagination.pages, 10) || 1);
+        const validPage = Math.min(responsePage, lastPage);
+        if (page !== validPage) {
+            setPage(validPage);
+            setOpenIds(new Set());
+        }
+    }, [data.pagination.page, data.pagination.pages, listQ.data, listQ.isFetching, page]);
 
     // Pull facet values for the 3 filter dropdowns (refreshed when data changes)
     const refreshFacets = () => orgApi.branchesFacets().then(setFacets).catch(() => {});
@@ -721,8 +739,9 @@ export const BranchesList = () => {
     };
 
     const rows = data.data || [];
-    const showSkeleton = busy && rows.length === 0;
-    const showEmpty    = !busy && rows.length === 0;
+    const showSkeleton = busy && rows.length === 0 && !loadError;
+    const showError    = !!loadError && rows.length === 0;
+    const showEmpty    = !busy && !showError && rows.length === 0;
 
     return (
         <div className="page orgx">
@@ -802,29 +821,30 @@ export const BranchesList = () => {
             <SectionCard
                 id="orgx-branches-list"
                 title="Branches"
-                sub={showSkeleton ? 'loading…' : `${fullN(data.pagination.total)} showrooms`}
-                right={(
-                    <div className="orgx-cardtools">
-                        <select
-                            className="orgx-pp"
-                            value={perPage}
-                            onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
-                            aria-label="Rows per page"
-                        >
-                            {[20, 50, 100].map((n) => (
-                                <option key={n} value={n}>{n} / page</option>
-                            ))}
-                        </select>
-                        <Pager
-                            page={data.pagination.page}
-                            pages={data.pagination.pages}
-                            busy={busy}
-                            onPage={setPage}
-                        />
-                    </div>
+                sub={showSkeleton ? 'loading…' : showError ? 'count unavailable' : `${fullN(data.pagination.total)} showrooms`}
+                footer={(
+                    <AppPagination
+                        page={listQ.data ? data.pagination.page : page}
+                        pageCount={listQ.data ? data.pagination.pages : 0}
+                        totalRecords={listQ.data ? data.pagination.total : 0}
+                        onChange={(nextPage) => {
+                            setOpenIds(new Set());
+                            setPage(nextPage);
+                        }}
+                        loading={busy}
+                        ariaControls="orgx-branches-list"
+                        ariaLabel="Branch list pagination"
+                    />
                 )}
             >
                 {showSkeleton && <BrandLoader label="Loading branches…" className="orgx-loader" />}
+                {showError && (
+                    <div className="branches-empty" role="alert">
+                        <p className="branches-empty-title">Could not load branches</p>
+                        <p className="branches-empty-hint">Try again. Your filters will stay in place.</p>
+                        <AppButton variant="secondary" size="sm" loading={busy} onClick={load}>Try again</AppButton>
+                    </div>
+                )}
                 {showEmpty && (
                     <BranchesEmpty
                         hasQuery={!!q.trim()}

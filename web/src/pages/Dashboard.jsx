@@ -17,7 +17,8 @@ import { salesApi } from '../api/sales.js';
 import { targetsApi } from '../api/targets.js';
 import { useApiQuery, useApiQueries } from '../hooks/useApiQuery.js';
 import { compactRs, fullRs, fullN, formatPct, prettyDate } from '../utils/numberFormat.js';
-import { KpiCard, BrandLoader, SectionCard } from '../components/shared/index.js';
+import { AppPagination, KpiCard, BrandLoader, SectionCard } from '../components/shared/index.js';
+import { useClientPager } from '../components/shared/useClientPager.js';
 import {
     IconTrendUp, IconBox, IconTarget, IconUserCheck, IconCard,
     IconBuilding, IconTruck, IconReports, IconRupee, IconStore,
@@ -126,6 +127,7 @@ export const Dashboard = () => {
         })).filter((r) => r.sale && Number(r.sale.target) > 0);
         return rows.sort((a, b) => (Number(b.sale.achievement_pct) || 0) - (Number(a.sale.achievement_pct) || 0));
     }, [tva]);
+    const storePager = useClientPager(storeRows);
 
     const links = QUICK_LINKS.filter((l) => l.roles.includes(user?.role));
     const firstName = user?.full_name?.split(' ')[0] || '';
@@ -241,8 +243,9 @@ export const Dashboard = () => {
                         )}
 
                         {storeRows.length > 0 && (
+                            <>
                             <div className="dbx-stores">
-                                {storeRows.map((r) => (
+                                {storePager.pageRows.map((r) => (
                                     <Link
                                         key={r.code}
                                         to={`/sales/branch/${encodeURIComponent(r.code)}`}
@@ -262,6 +265,14 @@ export const Dashboard = () => {
                                     </Link>
                                 ))}
                             </div>
+                            <AppPagination
+                                page={storePager.page}
+                                pageCount={storePager.pages}
+                                totalRecords={storePager.filteredTotal}
+                                onChange={storePager.setPage}
+                                ariaLabel="Showroom target achievement pagination"
+                            />
+                            </>
                         )}
 
                         {myRso && (

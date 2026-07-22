@@ -16,8 +16,10 @@ const router = Router();
 
 router.use(requireAuth);
 const allowManage = requireRole('super_admin', 'admin', 'branch_manager', 'inventory');
+const allowLookup = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'inventory');
 
 router.get  ('/',            allowManage, c.listVendors);
+router.get  ('/lookup',      allowLookup, c.lookupVendors);
 router.get  ('/:id',         allowManage, c.getVendor);
 router.post ('/',            allowManage, c.createVendor);
 router.put  ('/:id',         allowManage, c.updateVendor);

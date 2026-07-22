@@ -18,7 +18,7 @@
     margin: 0 0 var(--control-gap);
     padding: 0;
     color: var(--color-text);
-    font-size: var(--fs-card-title);
+    font-size: var(--fs-body);
     font-weight: var(--fw-card-title);
     line-height: var(--lh-title);
 }

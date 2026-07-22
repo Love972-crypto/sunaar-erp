@@ -8,6 +8,7 @@ import * as heal      from '../services/paymentsHealing.service.js';
 import { syncMonth, syncCurrentMonth, backfill }
     from '../services/payments.service.js';
 import { pool } from '../config/db.js';
+import { operationalPagination } from '../utils/pagination.js';
 
 const ok   = (res, body) => res.json(body);
 const fail = (res, err, status = 500) => {
@@ -31,11 +32,6 @@ const safeView = (v) => {
     const s = String(v || '').toLowerCase();
     return insights.VALID_VIEWS.includes(s) ? s : 'dashboard';
 };
-
-const MAX_PER_PAGE_ADMIN = 100000;
-const MAX_PER_PAGE_USER  = 1000;
-const isAdminRole = (req) =>
-    ['super_admin', 'admin'].includes(req.user?.role);
 
 /* ── GET /api/payments/insights?view=…&from=&to=&net=1&branchCode=… ──── */
 export const getInsights = async (req, res) => {
@@ -62,7 +58,7 @@ export const getShowrooms = async (req, res) => {
 /* ── GET /api/payments/bill-health?from=&to=&status=&q=&page=&branchCode= */
 export const getBillHealth = async (req, res) => {
     try {
-        const cap = isAdminRole(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER;
+        const { page, perPage } = operationalPagination(req.query);
         const data = await insights.billHealth({
             user:    req.user,
             ...parseRange(req),
@@ -73,8 +69,8 @@ export const getBillHealth = async (req, res) => {
             status:  ['all', 'MATCH', 'DIFF', 'DIFF_OTHER', 'DIFF_GRN', 'MISSING']
                         .includes(req.query.status)
                         ? req.query.status : 'all',
-            page:    Math.max(1, Number(req.query.page) || 1),
-            perPage: Math.min(Math.max(1, Number(req.query.perPage) || 100), cap),
+            page,
+            perPage,
             q:       (req.query.q || '').trim(),
             branchCode: String(req.query.branchCode || '').trim() || null,
         });
@@ -85,13 +81,13 @@ export const getBillHealth = async (req, res) => {
 /* ── GET /api/payments/transactions?view=…&from=&to=&page=&perPage=&q=&branchCode= */
 export const getTransactions = async (req, res) => {
     try {
-        const cap = isAdminRole(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER;
+        const { page, perPage } = operationalPagination(req.query);
         const data = await insights.transactionsList({
             user:    req.user,
             view:    safeView(req.query.view),
             ...parseRange(req),
-            page:    Math.max(1, Number(req.query.page) || 1),
-            perPage: Math.min(Math.max(1, Number(req.query.perPage) || 50), cap),
+            page,
+            perPage,
             q:       (req.query.q || '').trim(),
             branchCode: String(req.query.branchCode || '').trim() || null,
         });

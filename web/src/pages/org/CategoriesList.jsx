@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
+import { useSearchParams } from 'react-router-dom';
 
 import { orgApi } from '../../api/org.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
@@ -17,7 +18,7 @@ import {
     EntityEmptyState,
     EntityFilterPopover,
     EntityToolbar,
-    Pager,
+    AppPagination,
     SectionCard,
     AppSearchBar,
 } from '../../components/shared/index.js';
@@ -26,12 +27,11 @@ import {
     IconEdit, IconTrash, IconSearch, IconRefresh,
 } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { fullN } from '../../utils/numberFormat.js';
 
 import '../../styles/org-pages.css';
-
-const PER_PAGE = 20;
 
 const MAIN_OPTIONS = [
     { value: 'gold-plain',         label: 'Gold Plain'        },
@@ -48,6 +48,10 @@ const EMPTY = { main_category: 'gold-plain', category_name: '' };
 
 const mainLabel = (value) => MAIN_OPTIONS.find((option) => option.value === value)?.label || value;
 const mainTone = (value) => (MAIN_TONES.includes(value) ? value : 'others');
+const positivePage = (value) => {
+    const number = Number(value);
+    return Number.isFinite(number) && number >= 1 ? Math.trunc(number) : 1;
+};
 
 const MainChip = ({ value }) => (
     <span className={`orgx-chip orgx-chip--${mainTone(value)}`}>
@@ -160,10 +164,15 @@ export const CategoriesList = () => {
         tag: 'Create, search and bulk-upload product categories.',
     });
 
+    const [searchParams, setSearchParams] = useSearchParams();
     const [q, setQ]             = useState('');
     const [main, setMain]       = useState([]);
-    const [page, setPage]       = useState(1);
-    const [perPage, setPerPage] = useState(PER_PAGE);
+    const page = positivePage(searchParams.get('page'));
+    const setPage = useCallback((nextPage) => {
+        const nextParams = new URLSearchParams(searchParams);
+        nextParams.set('page', String(positivePage(nextPage)));
+        setSearchParams(nextParams, { replace: true });
+    }, [searchParams, setSearchParams]);
     const [drawer, setDrawer]   = useState({ open: false, editing: null });
     const [form, setForm]       = useState(EMPTY);
     const [touched, setTouched] = useState({});
@@ -178,18 +187,36 @@ export const CategoriesList = () => {
     const showErr = (key) => (touched[key] || submitAttempted) ? errors[key] : undefined;
     const isValid = Object.keys(errors).length === 0;
 
+    useEffect(() => {
+        if (searchParams.get('page') === String(page)) return;
+        const nextParams = new URLSearchParams(searchParams);
+        nextParams.set('page', String(page));
+        setSearchParams(nextParams, { replace: true });
+    }, [page, searchParams, setSearchParams]);
+
     const listQ = useApiQuery(
-        ['org', 'categories', { q, main, page, perPage }],
-        () => orgApi.categoriesList({ q, main, page, perPage }),
+        ['org', 'categories', { q, main, page, perPage: PAGINATION_PAGE_SIZE }],
+        () => orgApi.categoriesList({ q, main, page, perPage: PAGINATION_PAGE_SIZE }),
         { placeholderData: (prev) => prev },   // keep current page visible while the next loads
     );
-    const data = listQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } };
+    const data = listQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PAGINATION_PAGE_SIZE } };
     const busy = listQ.isFetching;
     const loadError = listQ.error || '';
     const load = listQ.refetch;
 
     /* Surface load failures the way the old loader did (toast on error). */
     useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
+
+    useEffect(() => {
+        if (!listQ.data || listQ.isFetching) return;
+        const responsePage = positivePage(data.pagination.page);
+        const lastPage = positivePage(data.pagination.pages);
+        const validPage = Math.min(responsePage, lastPage);
+        if (page !== validPage) {
+            setPage(validPage);
+            setOpenIds(new Set());
+        }
+    }, [data.pagination.page, data.pagination.pages, listQ.data, listQ.isFetching, page, setPage]);
 
     useEffect(() => {
         if (!drawer.open) {
@@ -364,25 +391,19 @@ export const CategoriesList = () => {
                 id="orgx-cats-list"
                 title="Categories"
                 sub={showSkeleton ? 'loading…' : `${fullN(data.pagination.total)} categories`}
-                right={(
-                    <div className="orgx-cardtools">
-                        <select
-                            className="orgx-pp"
-                            value={perPage}
-                            onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
-                            aria-label="Rows per page"
-                        >
-                            {[20, 50, 100].map((n) => (
-                                <option key={n} value={n}>{n} / page</option>
-                            ))}
-                        </select>
-                        <Pager
-                            page={data.pagination.page}
-                            pages={data.pagination.pages}
-                            busy={busy}
-                            onPage={setPage}
-                        />
-                    </div>
+                footer={(
+                    <AppPagination
+                        page={listQ.data ? data.pagination.page : page}
+                        pageCount={listQ.data ? data.pagination.pages : 0}
+                        totalRecords={listQ.data ? data.pagination.total : 0}
+                        onChange={(nextPage) => {
+                            setOpenIds(new Set());
+                            setPage(nextPage);
+                        }}
+                        loading={busy}
+                        ariaControls="orgx-cats-list"
+                        ariaLabel="Category list pagination"
+                    />
                 )}
             >
                 {showSkeleton && <BrandLoader label="Loading categories…" className="orgx-loader" />}

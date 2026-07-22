@@ -17,7 +17,7 @@ import toast from 'react-hot-toast';
 
 import { reportsApi, runReport } from '../api/reports.js';
 import { usePageHeaderSet } from '../context/PageHeaderContext.jsx';
-import { BrandLoader, AppButton, Pager, SectionCard as Section } from '../components/shared/index.js';
+import { AppPagination, BrandLoader, AppButton, SectionCard as Section } from '../components/shared/index.js';
 import {
     IconBox, IconCard, IconCart, IconCoins, IconFile, IconPlay, IconRefresh, IconReports,
     IconRotate, IconStop, IconTags, IconUserCheck, IconUsers,
@@ -25,10 +25,10 @@ import {
 import { PhotoLightbox } from '../components/ui/PhotoLightbox.jsx';
 import { cleanUiText, getApiErrorMessage } from '../utils/errorText.js';
 import { fullN, prettyDate } from '../utils/numberFormat.js';
+import { PAGINATION_PAGE_SIZE } from '../constants/pagination.js';
 import '../styles/payments-pages.css';
 
 const todayYMD = () => new Date().toISOString().slice(0, 10);
-const PAGE_SIZE = 20;
 
 /* Existing icons only (reuse mandate) — one identity per report. */
 const REPORT_ICONS = {
@@ -69,17 +69,6 @@ const fmtElapsed = (ms) => {
     return `${Math.floor(s / 60)}m ${s % 60}s`;
 };
 
-const RowsSelect = ({ value, onChange, options = [20, 50, 100] }) => (
-    <select
-        className="sov-date"
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        aria-label="Rows per page"
-    >
-        {options.map((n) => <option key={n} value={n}>{n} / page</option>)}
-    </select>
-);
-
 const RunSkeleton = () => (
     <div className="pmx-skel" aria-hidden>
         <span className="sk-cell" /><span className="sk-cell" /><span className="sk-cell" />
@@ -107,7 +96,6 @@ export const Reports = () => {
     const [result, setResult]       = useState(null);
     const [error, setError]         = useState(null);
     const [page, setPage]           = useState(1);
-    const [perPage, setPerPage]     = useState(PAGE_SIZE);
     const [zoomSrc, setZoomSrc]     = useState(null);   // product photo lightbox src
 
     const abortRef = useRef(null);
@@ -149,9 +137,9 @@ export const Reports = () => {
 
     const pagedRows = useMemo(() => {
         if (!result?.rows?.length) return [];
-        const start = (page - 1) * perPage;
-        return result.rows.slice(start, start + perPage);
-    }, [result, page, perPage]);
+        const start = (page - 1) * PAGINATION_PAGE_SIZE;
+        return result.rows.slice(start, start + PAGINATION_PAGE_SIZE);
+    }, [result, page]);
 
     const onRun = async (opts = {}) => {
         if (!active) return;
@@ -219,7 +207,7 @@ export const Reports = () => {
     const clearDates = () => { setFrom(''); setTo(''); };
 
     const ActiveIcon = (active && REPORT_ICONS[active.key]) || IconFile;
-    const pages = result ? Math.max(1, Math.ceil(result.rowCount / perPage)) : 1;
+    const pages = result ? Math.max(1, Math.ceil(result.rowCount / PAGINATION_PAGE_SIZE)) : 0;
     const numericCols = useMemo(() => {
         if (!result?.columns) return {};
         const map = {};
@@ -272,6 +260,17 @@ export const Reports = () => {
                         <AppButton variant="secondary" size="sm" onClick={onCancel} icon={<IconStop size={13} />}>
                             Cancel
                         </AppButton>
+                    )}
+                    footer={(
+                        <AppPagination
+                            page={result ? page : 1}
+                            pageCount={result ? pages : 0}
+                            totalRecords={result?.rowCount || 0}
+                            onChange={setPage}
+                            loading={busy}
+                            ariaControls="pmx-report-result"
+                            ariaLabel="Report result pagination"
+                        />
                     )}
                 >
                     {/* Active report identity — dbx-link-style tile */}
@@ -400,6 +399,7 @@ export const Reports = () => {
                     )}
 
                     {/* Result table — inner scroll, sticky header */}
+                    <div id="pmx-report-result" aria-busy={busy || undefined}>
                     {result && !busy && result.rowCount > 0 && (
                         <>
                             <div className="pmx-rawwrap">
@@ -437,13 +437,6 @@ export const Reports = () => {
                                     </tbody>
                                 </table>
                             </div>
-                            <div className="pmx-tablefoot">
-                                <span className="pmx-tablefoot__count">
-                                    Showing {fullN((page - 1) * perPage + 1)}–{fullN(Math.min(page * perPage, result.rowCount))} of {fullN(result.rowCount)}
-                                </span>
-                                <Pager page={page} pages={pages} onPage={setPage} />
-                                <RowsSelect value={perPage} onChange={(v) => { setPage(1); setPerPage(v); }} />
-                            </div>
                         </>
                     )}
 
@@ -454,6 +447,7 @@ export const Reports = () => {
                     {!result && !busy && !error && (
                         <div className="sov-empty">Click <b>Run report</b> to load data.</div>
                     )}
+                    </div>
                 </Section>
             )}
 

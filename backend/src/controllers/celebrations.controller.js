@@ -4,6 +4,7 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import * as celeb from '../services/celebrations.service.js';
+import { operationalPagination } from '../utils/pagination.js';
 
 const fail = (res, err, status = 500) => {
     console.error('celebrations controller error:', err.message);
@@ -14,14 +15,15 @@ const fail = (res, err, status = 500) => {
 // ─── GET /api/crm/celebrations?from&to&branchId&q&page&perPage ──────────
 export const list = async (req, res) => {
     try {
+        const { page, perPage } = operationalPagination(req.query);
         res.json(await celeb.list({
             user:     req.user,
             from:     req.query.from,
             to:       req.query.to,
             branchId: req.query.branchId ? Number(req.query.branchId) : null,
             q:        req.query.q,
-            page:     req.query.page,
-            perPage:  req.query.perPage,
+            page,
+            perPage,
         }));
     } catch (err) { fail(res, err); }
 };
@@ -29,7 +31,8 @@ export const list = async (req, res) => {
 // ─── GET /api/crm/celebrations/issues  — wrong/corrected DOB-DOA analysis ──
 export const issues = async (req, res) => {
     try {
-        res.json(await celeb.issues({ user: req.user }));
+        const { page, perPage } = operationalPagination(req.query);
+        res.json(await celeb.issues({ user: req.user, page, perPage }));
     } catch (err) { fail(res, err); }
 };
 

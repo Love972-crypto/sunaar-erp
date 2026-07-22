@@ -25,6 +25,8 @@ router.get('/showrooms/:cat',     allow, ctrl.showrooms);
 router.get('/dead-stock/:cat',    allow, ctrl.deadStock);
 router.get('/norm-shortages/:cat/export.xlsx', allowNormExport, ctrl.exportNormShortagesXlsx);
 router.get('/norm-shortages/:cat', allow, ctrl.normShortages);
+router.get('/norm-overages/:cat/export.xlsx', allowNormExport, ctrl.exportNormOveragesXlsx);
+router.get('/norm-overages/:cat', allow, ctrl.normOverages);
 router.get('/history/:tagId',     allow, ctrl.tagHistory);
 router.get('/runs',               allow, ctrl.runs);
 

@@ -1,5 +1,5 @@
 /* CRM-local shared pieces — thin wrappers over the MASTER components
- * (KpiCard / SectionCard / Pager / BrandLoader / AppSearchBar) plus the
+ * (KpiCard / SectionCard / AppPagination / BrandLoader / AppSearchBar) plus the
  * small grid-table fragments every CRM page shares.
  *
  * Rules honoured here (docs/design-system/RULEBOOK.md):
@@ -11,7 +11,7 @@
  */
 
 import {
-    KpiCard, AppButton, SectionCard, AppSearchBar, Pager,
+    AppPagination, BrandLoader, KpiCard, AppButton, SectionCard, AppSearchBar,
 } from '../../../components/shared/index.js';
 import { useClientPager } from '../../../components/shared/useClientPager.js';
 import { IconRefresh, IconChevD } from '../../../components/ui/Icons.jsx';
@@ -223,7 +223,7 @@ export const CrmBars = ({ rows = [] }) => (
 
 /* ─── Breakdown — a CrmBars list that is SEARCHABLE + PAGINATED ───────
  * Showroom-/RSO-/vendor-wise breakdowns grow unbounded (5 showrooms today,
- * 200 tomorrow). This wraps SectionCard + AppSearchBar + Pager + CrmBars so
+ * 200 tomorrow). This wraps SectionCard + AppSearchBar + AppPagination + CrmBars so
  * every breakdown gets the same search box + pagination by construction —
  * one widget, every CRM page (RULEBOOK §3). Bounded lists (rating split,
  * category mix) stay on the plain <SectionCard><CrmBars/></SectionCard>.
@@ -237,15 +237,18 @@ export const CrmBreakdown = ({
     rows = [],
     searchable = false,
     searchPlaceholder = 'Search…',
-    pageSize = 12,
     emptyText = 'Nothing in this window.',
+    loading = false,
+    error = null,
+    onRetry,
+    actions,
 }) => {
     const { q, setQ, qx, page, setPage, pages, filtered, pageRows, total } =
-        useClientPager(rows, { pageSize });
+        useClientPager(rows);
 
     const subText = qx ? `${filtered.length} of ${total} matching “${q}”` : sub;
     const showSearch = searchable && total > 0;
-    const tools = (showSearch || pages > 1) ? (
+    const tools = (showSearch || actions) ? (
         <div className="crx-tools">
             {showSearch && (
                 <AppSearchBar
@@ -253,24 +256,40 @@ export const CrmBreakdown = ({
                     placeholder={searchPlaceholder} ariaLabel={searchPlaceholder}
                 />
             )}
-            <Pager page={page} pages={pages} onPage={setPage} />
+            {actions}
         </div>
     ) : undefined;
 
     return (
-        <SectionCard id={id} title={title} sub={subText} defaultOpen={defaultOpen} right={tools}>
-            {filtered.length ? (
-                <>
-                    <CrmBars rows={pageRows} />
-                    {pages > 1 && (
-                        <div className="crx-pagerwrap">
-                            <Pager page={page} pages={pages} onPage={setPage} />
-                        </div>
-                    )}
-                </>
+        <SectionCard
+            id={id}
+            title={title}
+            sub={subText}
+            defaultOpen={defaultOpen}
+            right={tools}
+            footer={(
+                <AppPagination
+                    page={page}
+                    pageCount={filtered.length ? pages : 0}
+                    totalRecords={filtered.length}
+                    onChange={setPage}
+                    loading={loading}
+                    ariaControls={`${id}-region`}
+                    ariaLabel={`${title} pagination`}
+                />
+            )}
+        >
+            <div id={`${id}-region`}>
+            {error ? (
+                <CrmErrorBanner message={error} onRetry={onRetry} />
+            ) : loading && !total ? (
+                <BrandLoader label={`Loading ${title.toLowerCase()}…`} className="sov-pageloader" />
+            ) : filtered.length ? (
+                <CrmBars rows={pageRows} />
             ) : (
                 <CrmEmptyState>{qx ? `No matches for “${q}”.` : emptyText}</CrmEmptyState>
             )}
+            </div>
         </SectionCard>
     );
 };

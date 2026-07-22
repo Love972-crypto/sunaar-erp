@@ -21,10 +21,12 @@ import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
-import { toCsv, downloadCsv } from '../../utils/csv.js';
+import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import {
-    BrandLoader, SectionCard as Section, Pager, AppSearchBar, AppButton, AppDropdown,
+    BrandLoader, SectionCard as Section, AppPagination, AppSearchBar, AppButton, AppDropdown,
 } from '../../components/shared/index.js';
+import { useClientPager } from '../../components/shared/useClientPager.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
 import {
@@ -36,8 +38,6 @@ import {
     TONES, firstOfMonthYMD, todayYMD, fmtN, formatDate, safePct,
 } from './components/CrmShared.jsx';
 import '../../styles/crm-pages.css';
-
-const PER_PAGE = 50;
 
 /* Compact star + score, tone by score (styles in crm-pages.css). */
 const GrRating = ({ value, raw }) => {
@@ -73,8 +73,7 @@ export default function GoogleReviews() {
     const [qDebounced, setQDebounced] = useState(q.trim());
     const [rating, setRating] = useState(searchParams.get('rating') || '');
     const [branchId, setBranchId] = useState(searchParams.get('branchId') || '');
-    const [page, setPage] = useState(Number(searchParams.get('page')) || 1);
-    const [perPage, setPerPage] = useState(PER_PAGE);
+    const [page, setPage] = useState(() => Math.max(1, Math.trunc(Number(searchParams.get('page')) || 1)));
 
     const [onlyUnassigned, setOnlyUnassigned] = useState(false);  // list filter
     /* Assign-RSO drawer state. */
@@ -89,7 +88,7 @@ export default function GoogleReviews() {
         return () => clearTimeout(id);
     }, [q]);
 
-    useEffect(() => { setPage(1); }, [from, to, qDebounced, rating, branchId, perPage, onlyUnassigned]);
+    useEffect(() => { setPage(1); }, [from, to, qDebounced, rating, branchId, onlyUnassigned]);
 
     useEffect(() => {
         const sp = new URLSearchParams(searchParams);
@@ -114,8 +113,8 @@ export default function GoogleReviews() {
        each variant caches independently; the current page stays visible while
        the next loads (placeholderData). */
     const listQ = useApiQuery(
-        ['crm', 'google-reviews', { from, to, page, perPage, q: qDebounced, rating, branchId, unassigned: onlyUnassigned }],
-        () => googleReviewsApi.list({ from, to, page, perPage, q: qDebounced, rating, branchId, unassigned: onlyUnassigned }),
+        ['crm', 'google-reviews', { from, to, page, perPage: PAGINATION_PAGE_SIZE, q: qDebounced, rating, branchId, unassigned: onlyUnassigned }],
+        () => googleReviewsApi.list({ from, to, page, perPage: PAGINATION_PAGE_SIZE, q: qDebounced, rating, branchId, unassigned: onlyUnassigned }),
         { placeholderData: (prev) => prev },
     );
     const data = listQ.data;
@@ -130,6 +129,12 @@ export default function GoogleReviews() {
         { enabled: canManage },
     );
     const unassignedData = unassignedQ.data;
+    const pendingShowrooms = useClientPager(unassignedData?.byShowroom || [], {
+        searchKeys: ['showroom_code'],
+    });
+    const pendingAiNames = useClientPager(unassignedData?.byAiName || [], {
+        searchKeys: ['ai_rso_name', 'showroom_code'],
+    });
 
     /* Admin "All showrooms" RSO list (RSOs transfer between showrooms) —
        fetched lazily, only once the admin switches the drawer to "All". */
@@ -147,8 +152,16 @@ export default function GoogleReviews() {
 
     const rows = data?.rows || [];
     const total = Number(data?.total) || 0;
-    const effPerPage = Number(data?.perPage) || perPage;
-    const totalPages = Math.max(1, Math.ceil(total / effPerPage));
+    const totalPages = total > 0 ? Math.max(1, Math.ceil(total / PAGINATION_PAGE_SIZE)) : 0;
+
+    /* Filters and RSO mapping can shrink the result set. Ignore placeholder
+       data while fetching, then redirect a stale URL page to the last valid page. */
+    useEffect(() => {
+        if (!data || listQ.isFetching) return;
+        const responsePage = Math.max(1, Math.trunc(Number(data.page) || page));
+        const nextPage = Math.min(responsePage, totalPages || 1);
+        if (page !== nextPage) setPage(nextPage);
+    }, [data, listQ.isFetching, page, totalPages]);
     const totals = overview?.totals;
     const replyRate = safePct(totals?.replied, totals?.total);
     const fiveShare = safePct(totals?.five_star, totals?.total);
@@ -201,14 +214,32 @@ export default function GoogleReviews() {
         [filterShowrooms],
     );
 
-    /* Export ALL rows in the current date range + filters — not just the page
-       on screen. We re-fetch with perPage = total so the CSV is complete. */
+    /* Export every fixed-size response page so backend enforcement can never
+       truncate the CSV to the first 50 reviews. */
     const exportCsv = async () => {
         if (!total) return;
         const tid = toast.loading(`Preparing ${fmtN(total)} rows…`);
         try {
-            const all = await googleReviewsApi.list({ from, to, page: 1, perPage: total, q: qDebounced, rating, branchId });
-            const allRows = all.rows || [];
+            const all = await fetchAllPages(
+                async (args) => {
+                    const response = await googleReviewsApi.list({
+                        ...args,
+                        from,
+                        to,
+                        q: qDebounced,
+                        rating,
+                        branchId,
+                    });
+                    return {
+                        ...response,
+                        pages: response.pages
+                            ?? Math.max(1, Math.ceil((response.total || 0) / PAGINATION_PAGE_SIZE)),
+                    };
+                },
+                {},
+                { perPage: PAGINATION_PAGE_SIZE },
+            );
+            const allRows = all.rows;
             const cols = [
                 { key: 'review_ts',     label: 'Date', format: formatDate },
                 { key: 'showroom_code', label: 'Showroom' },
@@ -290,11 +321,7 @@ export default function GoogleReviews() {
                 }
             />
 
-            {err && <CrmErrorBanner message={err} onRetry={load} />}
-
-            {!data ? (
-                !err && <BrandLoader label="Loading reviews…" className="sov-pageloader" />
-            ) : (
+            {data && (
             <>
                 {/* ── KPI row ── */}
                 <div className="sov-kpis">
@@ -331,6 +358,9 @@ export default function GoogleReviews() {
                     searchable
                     searchPlaceholder="Search RSO…"
                     emptyText="No reviews mapped to an RSO yet — use the ✎ in the RSO column below."
+                    loading={overviewQ.isFetching}
+                    error={overviewQ.error}
+                    onRetry={overviewQ.refetch}
                 />
 
                 {/* ── Rating distribution ── */}
@@ -357,42 +387,122 @@ export default function GoogleReviews() {
                 />
 
                 {/* ── Pending RSO mapping (AI-named, not assigned) — manager+ ── */}
-                {canManage && unassignedData?.total > 0 && (
-                    <Section
-                        id="gr-unassigned"
-                        title="Pending RSO mapping (AI-guessed)"
-                        sub={`${fmtN(unassignedData.total)} AI-named reviews not assigned yet`}
-                        defaultOpen
-                    >
-                        <div className="gr-unassigned">
-                            <div className="gr-unassigned__block">
-                                <h4>By showroom</h4>
-                                <div className="gr-uchips">
-                                    {unassignedData.byShowroom.map((s) => (
-                                        <button key={s.branch_id} type="button" className="gr-uchip"
-                                            onClick={() => { setBranchId(String(s.branch_id)); setQ(''); setOnlyUnassigned(true); }}
-                                            title={`${s.cnt} unassigned in ${s.showroom_code}`}>
-                                            {s.showroom_code} <strong>{s.cnt}</strong>
-                                        </button>
-                                    ))}
-                                </div>
+                {canManage && (
+                    <>
+                        <Section
+                            id="gr-unassigned-showrooms"
+                            title="Pending RSO mapping — showroom-wise"
+                            sub={pendingShowrooms.qx
+                                ? `${pendingShowrooms.filteredTotal} of ${pendingShowrooms.total} matching “${pendingShowrooms.q}”`
+                                : unassignedData
+                                    ? `${fmtN(unassignedData.total)} AI-named reviews · ${pendingShowrooms.total} showrooms`
+                                    : 'Loading…'}
+                            defaultOpen
+                            right={pendingShowrooms.total > 0 ? (
+                                <AppSearchBar
+                                    value={pendingShowrooms.q}
+                                    onChange={pendingShowrooms.setQ}
+                                    placeholder="Search showroom…"
+                                    ariaLabel="Search pending mapping showrooms"
+                                />
+                            ) : undefined}
+                            footer={(
+                                <AppPagination
+                                    page={pendingShowrooms.page}
+                                    pageCount={pendingShowrooms.filteredTotal ? pendingShowrooms.pages : 0}
+                                    totalRecords={pendingShowrooms.filteredTotal}
+                                    onChange={pendingShowrooms.setPage}
+                                    loading={unassignedQ.isFetching}
+                                    ariaControls="gr-unassigned-showroom-rows"
+                                    ariaLabel="Pending RSO mapping showrooms pagination"
+                                />
+                            )}
+                        >
+                            <div id="gr-unassigned-showroom-rows">
+                                {unassignedQ.error ? (
+                                    <CrmErrorBanner message={unassignedQ.error} onRetry={unassignedQ.refetch} />
+                                ) : unassignedQ.loading ? (
+                                    <BrandLoader label="Loading pending mapping showrooms…" className="sov-pageloader" />
+                                ) : pendingShowrooms.filteredTotal ? (
+                                    <div className="gr-uchips">
+                                        {pendingShowrooms.pageRows.map((s) => (
+                                            <AppButton
+                                                key={s.branch_id}
+                                                variant="ghost"
+                                                size="sm"
+                                                className="gr-uchip"
+                                                onClick={() => { setBranchId(String(s.branch_id)); setQ(''); setOnlyUnassigned(true); }}
+                                                title={`${s.cnt} unassigned in ${s.showroom_code}`}
+                                            >
+                                                {s.showroom_code} <strong>{s.cnt}</strong>
+                                            </AppButton>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <CrmEmptyState>{pendingShowrooms.qx ? `No showroom matches “${pendingShowrooms.q}”.` : 'No pending RSO mappings by showroom.'}</CrmEmptyState>
+                                )}
                             </div>
-                            <div className="gr-unassigned__block">
-                                <h4>By AI-guessed RSO</h4>
-                                <div className="gr-uchips">
-                                    {unassignedData.byAiName.map((r, idx) => (
-                                        <button key={`${r.branch_id}-${idx}`} type="button" className="gr-uchip"
-                                            onClick={() => { setBranchId(String(r.branch_id)); setQ(r.ai_rso_name); setOnlyUnassigned(true); }}
-                                            title={`${r.cnt} review(s) AI-named “${r.ai_rso_name}” at ${r.showroom_code}`}>
-                                            {r.ai_rso_name} <span className="sov-code sov-code--soft">{r.showroom_code}</span> <strong>{r.cnt}</strong>
-                                        </button>
-                                    ))}
-                                </div>
+                        </Section>
+
+                        <Section
+                            id="gr-unassigned-ai"
+                            title="Pending RSO mapping — AI-guessed RSO"
+                            sub={pendingAiNames.qx
+                                ? `${pendingAiNames.filteredTotal} of ${pendingAiNames.total} matching “${pendingAiNames.q}”`
+                                : unassignedData
+                                    ? `${fmtN(unassignedData.total)} AI-named reviews · ${pendingAiNames.total} RSO/showroom groups`
+                                    : 'Loading…'}
+                            defaultOpen
+                            right={pendingAiNames.total > 0 ? (
+                                <AppSearchBar
+                                    value={pendingAiNames.q}
+                                    onChange={pendingAiNames.setQ}
+                                    placeholder="Search AI guess or showroom…"
+                                    ariaLabel="Search AI-guessed RSO mappings"
+                                />
+                            ) : undefined}
+                            footer={(
+                                <AppPagination
+                                    page={pendingAiNames.page}
+                                    pageCount={pendingAiNames.filteredTotal ? pendingAiNames.pages : 0}
+                                    totalRecords={pendingAiNames.filteredTotal}
+                                    onChange={pendingAiNames.setPage}
+                                    loading={unassignedQ.isFetching}
+                                    ariaControls="gr-unassigned-ai-rows"
+                                    ariaLabel="AI-guessed RSO mapping pagination"
+                                />
+                            )}
+                        >
+                            <div id="gr-unassigned-ai-rows">
+                                {unassignedQ.error ? (
+                                    <CrmErrorBanner message={unassignedQ.error} onRetry={unassignedQ.refetch} />
+                                ) : unassignedQ.loading ? (
+                                    <BrandLoader label="Loading AI-guessed RSO mappings…" className="sov-pageloader" />
+                                ) : pendingAiNames.filteredTotal ? (
+                                    <div className="gr-uchips">
+                                        {pendingAiNames.pageRows.map((r) => (
+                                            <AppButton
+                                                key={`${r.branch_id}-${r.ai_rso_name}`}
+                                                variant="ghost"
+                                                size="sm"
+                                                className="gr-uchip"
+                                                onClick={() => { setBranchId(String(r.branch_id)); setQ(r.ai_rso_name); setOnlyUnassigned(true); }}
+                                                title={`${r.cnt} review(s) AI-named “${r.ai_rso_name}” at ${r.showroom_code}`}
+                                            >
+                                                {r.ai_rso_name} <span className="sov-code sov-code--soft">{r.showroom_code}</span> <strong>{r.cnt}</strong>
+                                            </AppButton>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <CrmEmptyState>{pendingAiNames.qx ? `No AI guess matches “${pendingAiNames.q}”.` : 'No AI-guessed RSO mappings are pending.'}</CrmEmptyState>
+                                )}
+                                <p className="gr-uhint">Click a person to filter the list below to them (unassigned only); use ✎ to assign. Once assigned, the review leaves this list.</p>
                             </div>
-                        </div>
-                        <p className="gr-uhint">Click a person to filter the list below to them (unassigned only); use ✎ to assign. Once assigned, the review leaves this list.</p>
-                    </Section>
+                        </Section>
+                    </>
                 )}
+            </>
+            )}
 
                 {/* ── Full register ── */}
                 <Section
@@ -431,17 +541,26 @@ export default function GoogleReviews() {
                                 <option value="">All ratings</option>
                                 {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} ★ only</option>)}
                             </select>
-                            <select
-                                className="sov-date" value={perPage}
-                                onChange={(e) => setPerPage(Number(e.target.value))}
-                                aria-label="Rows per page"
-                            >
-                                {[25, 50, 100].map((n) => <option key={n} value={n}>{n} / page</option>)}
-                            </select>
-                            <Pager page={page} pages={totalPages} busy={busy} onPage={setPage} />
                         </div>
                     }
+                    footer={(
+                        <AppPagination
+                            page={page}
+                            pageCount={data ? totalPages : 0}
+                            totalRecords={data ? total : 0}
+                            onChange={setPage}
+                            loading={busy}
+                            ariaControls="gr-list-rows"
+                            ariaLabel="Google reviews pagination"
+                        />
+                    )}
                 >
+                    <div id="gr-list-rows">
+                    {err && <CrmErrorBanner message={err} onRetry={load} />}
+
+                    {!data ? (
+                        !err && <BrandLoader label="Loading reviews…" className="sov-pageloader" />
+                    ) : (
                     <div className={`sov-table sov-table--reviews ${busy ? 'is-busy' : ''}`} role="table" aria-label="Google reviews">
                         <div className="sov-tr sov-tr--head" role="row">
                             <span role="columnheader" className="hide-sm">Date</span>
@@ -508,15 +627,9 @@ export default function GoogleReviews() {
 
                         {!rows.length && <CrmEmptyState>No reviews in this window.</CrmEmptyState>}
                     </div>
-
-                    {total > 0 && (
-                        <div className="crx-pagerwrap">
-                            <Pager page={page} pages={totalPages} busy={busy} onPage={setPage} />
-                        </div>
                     )}
+                    </div>
                 </Section>
-            </>
-            )}
 
             {/* ── Assign-RSO drawer ── */}
             <FormDrawer

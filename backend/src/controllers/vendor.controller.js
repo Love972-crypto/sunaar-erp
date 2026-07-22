@@ -6,7 +6,7 @@
    other 5xx errors are sanitised in production.
    ─────────────────────────────────────────────────────────────────── */
 
-import { pagination } from '../utils/pagination.js';
+import { PAGINATION_PAGE_SIZE, pagination } from '../utils/pagination.js';
 import * as vendorSvc from '../services/vendor.service.js';
 
 const ok   = (res, body) => res.json(body);
@@ -35,10 +35,26 @@ const fail = (res, err) => {
 // ═══════════════════════════════════════════════════════════════════════
 export const listVendors = async (req, res) => {
     try {
-        const { page, perPage, limit, offset } = pagination(req.query);
-        const { q = '', is_active = '' } = req.query;
-        const { rows, total } = await vendorSvc.listVendors({ q, is_active, limit, offset });
+        const { page, perPage, limit, offset } = pagination(req.query, {
+            fixedPerPage: PAGINATION_PAGE_SIZE,
+        });
+        const { q = '', is_active = '', main_categories = '' } = req.query;
+        const { rows, total } = await vendorSvc.listVendors({
+            q,
+            is_active,
+            main_categories,
+            limit,
+            offset,
+        });
         ok(res, { data: rows, pagination: { page, perPage, total, pages: Math.max(1, Math.ceil(total / perPage)) } });
+    } catch (err) {
+        fail(res, err);
+    }
+};
+
+export const lookupVendors = async (_req, res) => {
+    try {
+        ok(res, { data: await vendorSvc.listVendorOptions() });
     } catch (err) {
         fail(res, err);
     }

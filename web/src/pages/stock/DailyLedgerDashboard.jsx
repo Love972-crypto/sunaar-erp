@@ -21,6 +21,7 @@ import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { IconDownload, IconRefresh, IconBox, IconTruck, IconTrendUp, IconLayers, IconReports } from '../../components/ui/Icons.jsx';
 import {
     AppButton,
+    AppPagination,
     AppSearchBar,
     BrandLoader,
     EntityEmptyState,
@@ -28,6 +29,7 @@ import {
     KpiCard,
     SectionCard as Section,
 } from '../../components/shared/index.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { fullN } from '../../utils/numberFormat.js';
 import { LedgerBranchRow, ReconPill } from './ledger/LedgerBranchRow.jsx';
@@ -73,6 +75,9 @@ export const DailyLedgerDashboard = () => {
     const [date, setDate] = useState(searchParams.get('date') || yesterdayIST_YMD());
     const [branchFilter, setBranchFilter] = useState('all');
     const [mainCatFilter, setMainCatFilter] = useState('all');
+    const [branchPage, setBranchPage] = useState(1);
+    const [branchSearch, setBranchSearch] = useState('');
+    const [branchQuery, setBranchQuery] = useState('');
 
     /* Per-branch expansion state — Map-style object keyed by branch id. */
     const [openBranches, setOpenBranches] = useState({});
@@ -80,9 +85,6 @@ export const DailyLedgerDashboard = () => {
         (key) => setOpenBranches((prev) => ({ ...prev, [key]: !prev[key] })),
         [],
     );
-
-    /* Branch list search (client-side, presentation only). */
-    const [rowQ, setRowQ] = useState('');
 
     /* Sync date back to URL (no history spam). */
     useEffect(() => {
@@ -98,8 +100,18 @@ export const DailyLedgerDashboard = () => {
        day's row list means old keys are no longer meaningful. */
     useEffect(() => { setOpenBranches({}); }, [date]);
 
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setBranchQuery(branchSearch.trim());
+            setBranchPage(1);
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [branchSearch]);
+
+    useEffect(() => { setBranchPage(1); }, [date, branchFilter, mainCatFilter]);
+
     /* ─── Loader (React Query) ───────────────────────────────────────────
-       Key carries date + both filters — every param that shapes the
+       Key carries date, filters, branch search, and page — every param that shapes the
        response — so each variant caches on its own and a revisit within the
        cache window paints instantly with no loader.
 
@@ -108,13 +120,14 @@ export const DailyLedgerDashboard = () => {
        cron-timing empty-state shows rather than the generic retry one. Any
        other non-OK status throws → `error`. */
     const ledgerQ = useApiQuery(
-        ['stock', 'daily-ledger', { date, branchId: branchFilter, mainCategory: mainCatFilter }],
+        ['stock', 'daily-ledger', { date, branchId: branchFilter, mainCategory: mainCatFilter, page: branchPage, q: branchQuery }],
         async () => {
             const token   = localStorage.getItem('sunaar.token');
             const baseURL = import.meta.env.VITE_API_BASE_URL || '/api';
-            const params  = new URLSearchParams({ date });
+            const params  = new URLSearchParams({ date, page: branchPage, perPage: PAGINATION_PAGE_SIZE });
             if (branchFilter  !== 'all') params.set('branchId',      branchFilter);
             if (mainCatFilter !== 'all') params.set('mainCategory',  mainCatFilter);
+            if (branchQuery) params.set('q', branchQuery);
 
             const res = await fetch(`${baseURL}/stock/daily-ledger?${params}`, {
                 headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -164,7 +177,7 @@ export const DailyLedgerDashboard = () => {
 
     /* ─── Filter options ─────────────────────────────────────────────── */
     const branchOptions = useMemo(() => {
-        const fromApi = (data?.branches || []).map((b) => ({
+        const fromApi = (data?.branch_options || data?.branches || []).map((b) => ({
             value: String(b._branch_id ?? b.branchId ?? b.id ?? b.code ?? b.name),
             label: b.branch_name || b.name || b.branch_code || b.code || `Branch ${b._branch_id ?? b.branchId}`,
         }));
@@ -172,7 +185,7 @@ export const DailyLedgerDashboard = () => {
     }, [data]);
 
     const totals = data?.totals || {};
-    const isEmpty = !pipelineMissing && !!data && !(data.branches?.length);
+    const isEmpty = !pipelineMissing && !!data && Number(data.branch_total ?? data.branches?.length ?? 0) === 0;
 
     /* The ledger equation, derived once for KPIs + movement table. */
     const flows = useMemo(() => {
@@ -196,14 +209,12 @@ export const DailyLedgerDashboard = () => {
 
     const maxFlow = Math.max(1, ...flows.rows.map((f) => Math.abs(f.pcs)));
 
-    const branchRows = useMemo(() => {
-        const all = data?.branches || [];
-        const q = rowQ.trim().toLowerCase();
-        if (!q) return all;
-        return all.filter((b) =>
-            String(b.branch_code || '').toLowerCase().includes(q)
-            || String(b.branch_name || '').toLowerCase().includes(q));
-    }, [data, rowQ]);
+    useEffect(() => {
+        if (busy || !data) return;
+        const pageCount = Number(data.total) > 0 ? Math.max(1, Number(data.pages) || 1) : 1;
+        const validPage = Math.min(Math.max(1, branchPage), pageCount);
+        if (validPage !== branchPage) setBranchPage(validPage);
+    }, [branchPage, busy, data]);
 
     return (
         <div className="page stx daily-ledger-page">
@@ -394,21 +405,33 @@ export const DailyLedgerDashboard = () => {
             <Section
                 id="stx-ledger-branches"
                 title="Showroom Movement"
-                sub={`${fmtN(data?.branches?.length || 0)} showrooms · open → close per category`}
+                sub={`${fmtN(data?.branch_total ?? data?.branches?.length ?? 0)} showrooms · open → close per category`}
                 right={
                     <div className="stx-tools">
-                        <AppSearchBar value={rowQ} onChange={setRowQ} placeholder="Search showroom…" ariaLabel="Search showroom" />
+                        <AppSearchBar value={branchSearch} onChange={setBranchSearch} placeholder="Search showroom…" ariaLabel="Search showroom" />
                     </div>
                 }
+                footer={(
+                    <AppPagination
+                        page={branchPage}
+                        pageCount={Number(data?.total) > 0 ? Number(data?.pages) || 1 : 0}
+                        totalRecords={Number(data?.total) || 0}
+                        onChange={setBranchPage}
+                        loading={busy}
+                        ariaControls="stx-ledger-branch-list"
+                        ariaLabel="Daily ledger showroom pagination"
+                    />
+                )}
             >
                 <motion.div
+                    id="stx-ledger-branch-list"
                     role="list"
                     initial="hidden"
                     animate="show"
                     variants={{ show: { transition: { staggerChildren: 0.04 } } }}
                     className={`ledger-rows ${busy ? 'is-busy' : ''}`}
                 >
-                    {branchRows.map((branch) => {
+                    {(data?.branches || []).map((branch) => {
                         const branchKey = String(branch._branch_id);
                         return (
                             <LedgerBranchRow
@@ -419,11 +442,11 @@ export const DailyLedgerDashboard = () => {
                             />
                         );
                     })}
-                    {branchRows.length === 0 && (
-                        <div className="sov-empty">No showrooms match “{rowQ.trim()}”.</div>
+                    {Number(data?.total) === 0 && (
+                        <div className="sov-empty">No showrooms match “{branchSearch.trim()}”.</div>
                     )}
                     {/* TOTAL footer — BLOCKER B2 fix */}
-                    {data?.totals && data?.branches?.length > 0 && (
+                    {data?.totals && Number(data?.branch_total ?? data?.branches?.length ?? 0) > 0 && (
                         <article className="ledger-row is-total" role="listitem">
                             <div className="ledger-row__head ledger-row__head--total">
                                 <span className="ledger-row__code">TOTAL</span>

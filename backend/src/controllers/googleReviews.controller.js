@@ -4,6 +4,7 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import * as svc from '../services/googleReviews.service.js';
+import { operationalPagination } from '../utils/pagination.js';
 
 const ok   = (res, body) => res.json(body);
 const fail = (res, err, status = 500) => {
@@ -19,15 +20,11 @@ const safeYmd = (v) => {
 };
 const parseRange = (req) => ({ from: safeYmd(req.query.from), to: safeYmd(req.query.to) });
 
-const isAdmin = (req) => ['super_admin', 'admin'].includes(req.user?.role);
-const MAX_PER_PAGE_ADMIN = 100000;
-const MAX_PER_PAGE_USER  = 1000;
-
 const parsePaginated = (req) => {
-    const cap = isAdmin(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER;
+    const { page, perPage } = operationalPagination(req.query);
     return {
-        page:    Math.max(1, Number(req.query.page) || 1),
-        perPage: Math.min(Math.max(1, Number(req.query.perPage) || 50), cap),
+        page,
+        perPage,
         q:       String(req.query.q || '').trim().slice(0, 100),
     };
 };

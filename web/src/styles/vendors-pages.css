@@ -548,6 +548,8 @@
 
 /* ---------- Grid tables (.sov-tr twin) ---------- */
 
+.vnx-paged-region { min-height: calc(var(--control-h) * 6); }
+
 .vnx-table { display: flex; flex-direction: column; }
 .vnx-table.is-busy { opacity: 0.55; pointer-events: none; }
 

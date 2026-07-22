@@ -25,7 +25,8 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
 import { FormDrawer } from '../ui/FormDrawer.jsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.jsx';
-import { AppButton, EntityEmptyState, EntitySkeletonList } from '../shared/index.js';
+import { AppButton, AppPagination, EntityEmptyState, EntitySkeletonList } from '../shared/index.js';
+import { useClientPager } from '../shared/useClientPager.js';
 import { SafeProductImg } from './SafeProductImg.jsx';
 import {
     IconArrowR, IconCheck, IconRefresh, IconX,
@@ -131,6 +132,13 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
     const [actionModal, setActionModal] = useState({ open: false, kind: null });
     const [actionRemarks, setActionRemarks] = useState('');
     const [actionBusy, setActionBusy] = useState(false);
+    const itemPager = useClientPager(order?.items || []);
+
+    useEffect(() => {
+        if (open) itemPager.setPage(1);
+    // State dispatch is stable; opening/order identity resets the item register.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [open, orderId]);
 
     const load = useCallback(async (silent = false) => {
         if (!orderId) return;
@@ -368,7 +376,7 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                                 </span>
                             </div>
                             <ul className="opd-items">
-                                {(order.items || []).map((it) => (
+                                {itemPager.pageRows.map((it) => (
                                     <li key={it.id} className="opd-item">
                                         <div className="opd-item__thumb">
                                             <SafeProductImg src={it.primary_photo_url} alt={it.snapshot_name} />
@@ -390,6 +398,13 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                                     </li>
                                 ))}
                             </ul>
+                            <AppPagination
+                                page={itemPager.page}
+                                pageCount={itemPager.pages}
+                                totalRecords={itemPager.filteredTotal}
+                                onChange={itemPager.setPage}
+                                ariaLabel="Order items pagination"
+                            />
                         </section>
 
                         {/* ── Remarks ────────────────────────────────────── */}

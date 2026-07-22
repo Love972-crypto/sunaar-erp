@@ -3,6 +3,7 @@
    query (GET) or body (POST); photos arrive as multipart on /send. */
 
 import * as svc from '../services/fulfilment.service.js';
+import { operationalPagination } from '../utils/pagination.js';
 
 const keyFrom = (src = {}) => ({
     fy_year:     src.fy_year != null && src.fy_year !== '' ? Number(src.fy_year) : null,
@@ -145,7 +146,15 @@ export const markDone = async (req, res) => {
 
 /* ── vendor-facing ── */
 export const vendorList = async (req, res) => {
-    try { res.json(await svc.listVendorFulfilments({ user: req.user, status: (req.query.status || 'active') })); }
+    try {
+        const { page, perPage } = operationalPagination(req.query);
+        res.json(await svc.listVendorFulfilments({
+            user: req.user,
+            status: req.query.status || 'confirm',
+            page,
+            perPage,
+        }));
+    }
     catch (e) { onErr(res, e, 'vendor-list'); }
 };
 export const vendorCounts = async (req, res) => {

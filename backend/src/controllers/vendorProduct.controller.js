@@ -9,7 +9,7 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import multer from 'multer';
-import { pagination } from '../utils/pagination.js';
+import { operationalPagination } from '../utils/pagination.js';
 import { isAcceptedImageUpload, photoUploader } from '../utils/imagePipeline.js';
 import { parseSheet } from '../services/bulkImport.service.js';
 import * as svc from '../services/vendorProduct.service.js';
@@ -71,7 +71,7 @@ const vendorIdFromReq = (req) => {
 export const listMine = async (req, res) => {
     try {
         const vendorId = vendorIdFromReq(req);
-        const { page, perPage, limit, offset } = pagination(req.query);
+        const { page, perPage, limit, offset } = operationalPagination(req.query);
         const { q = '', status = '', master_category = '' } = req.query;
         const { rows, total, counts } = await svc.listVendorProducts({
             vendorId, q, status, master_category, limit, offset,
@@ -265,7 +265,7 @@ export const deleteMyPhoto = async (req, res) => {
 
 export const listAll = async (req, res) => {
     try {
-        const { page, perPage, limit, offset } = pagination(req.query);
+        const { page, perPage, limit, offset } = operationalPagination(req.query);
         const { q = '', vendor_id = '', status = '', master_category = '' } = req.query;
         const { rows, total, applied_statuses } = await svc.listAllVendorProducts({
             q, vendor_id, status, master_category, limit, offset,

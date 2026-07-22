@@ -18,16 +18,24 @@ export const crmApi = {
         api.get(`/crm/non-conversion${buildQS({ from, to, page, perPage, q, branchId, rso })}`,
                 { timeout: 60_000 }).then(r => r.data),
 
-    returns:       ({ from, to } = {}) =>
-        api.get(`/crm/returns${buildQS({ from, to })}`,
+    returns:       ({ from, to, page, perPage } = {}) =>
+        api.get(`/crm/returns${buildQS({ from, to, page, perPage })}`,
                 { timeout: 60_000 }).then(r => r.data),
 
     conversion:    ({ from, to } = {}) =>
         api.get(`/crm/conversion${buildQS({ from, to })}`,
                 { timeout: 60_000 }).then(r => r.data),
 
-    dataFill:      ({ from, to } = {}) =>
-        api.get(`/crm/data-fill${buildQS({ from, to })}`,
+    dataFill:      ({
+        from, to,
+        showroomPage, showroomPerPage,
+        rsoPage, rsoPerPage,
+    } = {}) =>
+        api.get(`/crm/data-fill${buildQS({
+            from, to,
+            showroomPage, showroomPerPage,
+            rsoPage, rsoPerPage,
+        })}`,
                 { timeout: 60_000 }).then(r => r.data),
 
     /* uniqueCustomerId is "branch_id/customer_id" (e.g. "25/2215") */

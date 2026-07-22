@@ -15,9 +15,10 @@ import { vendorApi } from '../../api/vendor.api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
-    AppButton, AppSearchBar, BrandLoader, KpiCard, Pager, SectionCard,
+    AppButton, AppPagination, AppSearchBar, BrandLoader, KpiCard, SectionCard,
     EntityActiveFilters, EntityFilterPopover, EntityToolbar,
 } from '../../components/shared/index.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
     IconRefresh, IconBox,
     IconClock, IconRotate, IconCheck, IconX,
@@ -27,10 +28,9 @@ import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
 import { OrderPeekDrawer } from '../../components/vendor/OrderPeekDrawer.jsx';
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
+import { getApiErrorMessage } from '../../utils/errorText.js';
 
 import '../../styles/vendors-pages.css';
-
-const PER_PAGE = 20;
 
 const STATUS_OPTIONS = [
     { value: 'draft_cart',           label: 'Draft Cart' },
@@ -72,7 +72,6 @@ export const VendorOrdersList = () => {
     const [dateFrom, setDateFrom] = useState('');
     const [dateTo, setDateTo]     = useState('');
     const [page, setPage]       = useState(1);
-    const [perPage, setPerPage] = useState(PER_PAGE);
     /* Peek drawer state — currently-selected order id, or null. */
     const [peekId, setPeekId]   = useState(null);
 
@@ -85,8 +84,8 @@ export const VendorOrdersList = () => {
 
     /* Vendor list for the filter (manager-only, cached read). */
     const vendorsQ = useApiQuery(
-        ['vendors', 'list', { perPage: 200 }],
-        () => vendorApi.list({ perPage: 200 }),
+        ['vendors', 'lookup'],
+        () => vendorApi.lookup(),
         { enabled: canFilterVendors },
     );
     const vendors = canFilterVendors ? (vendorsQ.data?.data || []) : [];
@@ -97,16 +96,35 @@ export const VendorOrdersList = () => {
        drawer trigger. refetchOnWindowFocus (global default) replaces the
        old useAutoRefresh focus-reload. */
     const listQ = useApiQuery(
-        ['vendors', 'orders', { mine: isVendor, q, status: statusF, vendor_id: isVendor ? null : vendorF, dateFrom, dateTo, page, perPage }],
+        ['vendors', 'orders', {
+            mine: isVendor,
+            q,
+            status: statusF,
+            vendor_id: isVendor ? null : vendorF,
+            dateFrom,
+            dateTo,
+            page,
+            perPage: PAGINATION_PAGE_SIZE,
+        }],
         () => {
             const fn = isVendor ? vendorOrderApi.listMine : vendorOrderApi.list;
-            const params = { q, status: statusF, page, perPage, date_from: dateFrom, date_to: dateTo };
+            const params = {
+                q,
+                status: statusF,
+                page,
+                perPage: PAGINATION_PAGE_SIZE,
+                date_from: dateFrom,
+                date_to: dateTo,
+            };
             if (!isVendor && vendorF.length) params.vendor_id = vendorF[0];
             return fn(params);
         },
         { placeholderData: (prev) => prev },
     );
-    const data = listQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } };
+    const data = listQ.data ?? {
+        data: [],
+        pagination: { page: 1, pages: 1, total: 0, perPage: PAGINATION_PAGE_SIZE },
+    };
     const busy = listQ.isFetching;
     const loadError = listQ.error;
 
@@ -199,6 +217,14 @@ export const VendorOrdersList = () => {
     const showLoader = listQ.loading && !loadError;
     const showError = !!loadError && rows.length === 0;
     const showEmpty = !!listQ.data && !busy && !showError && rows.length === 0;
+
+    useEffect(() => {
+        if (!listQ.data || listQ.isFetching) return;
+        const responsePage = Math.max(1, Number.parseInt(data.pagination?.page, 10) || 1);
+        const lastPage = Math.max(1, Number.parseInt(data.pagination?.pages, 10) || 1);
+        const validPage = Math.min(responsePage, lastPage);
+        if (page !== validPage) setPage(validPage);
+    }, [data.pagination?.page, data.pagination?.pages, listQ.data, listQ.isFetching, page]);
 
     const filterGroups = useMemo(() => [
         {
@@ -316,32 +342,24 @@ export const VendorOrdersList = () => {
                 id="vnx-orders-list"
                 title="Orders"
                 sub={showLoader ? 'loading…' : `${fullN(data.pagination.total)} in view`}
-                right={(
-                    <div className="vnx-cardtools">
-                        <select
-                            className="vnx-pp"
-                            value={perPage}
-                            onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
-                            aria-label="Rows per page"
-                        >
-                            {[20, 50, 100].map((n) => (
-                                <option key={n} value={n}>{n} / page</option>
-                            ))}
-                        </select>
-                        <Pager
-                            page={data.pagination.page}
-                            pages={data.pagination.pages}
-                            busy={busy}
-                            onPage={setPage}
-                        />
-                    </div>
+                footer={(
+                    <AppPagination
+                        page={listQ.data ? data.pagination.page : page}
+                        pageCount={listQ.data ? data.pagination.pages : 0}
+                        totalRecords={listQ.data ? data.pagination.total : 0}
+                        onChange={setPage}
+                        loading={busy}
+                        ariaControls="vnx-orders-list"
+                        ariaLabel="Vendor orders pagination"
+                    />
                 )}
             >
+                <div className="vnx-paged-region" aria-busy={busy || undefined}>
                 {showLoader && <BrandLoader label="Loading orders…" className="vnx-pageloader" />}
                 {showError && (
                     <div className="vnx-empty" role="alert">
                         <strong>Could not load orders</strong>
-                        {loadError}
+                        {getApiErrorMessage(loadError, 'Try again or contact support if this continues.')}
                         <div style={{ marginTop: 10 }}>
                             <AppButton variant="secondary" size="sm" icon={<IconRefresh size={13} />} onClick={load}>
                                 Retry
@@ -428,6 +446,7 @@ export const VendorOrdersList = () => {
                         ))}
                     </div>
                 )}
+                </div>
             </SectionCard>
 
             <OrderPeekDrawer

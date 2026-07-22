@@ -497,8 +497,11 @@ export const AdvanceOrderSendForm = ({
                                 ? handleCreateMaster(ADVANCE_ORDER_SPEC_OPTION_TYPES.goldCarat)
                                 : undefined}
                             createActionLabel="Add Gold Carat"
+                            createTriggerLabel="Add"
+                            createAriaLabel="Add Gold Carat"
+                            createActionVariant="text"
                             createInputPlaceholder="Enter new gold carat"
-                            createSubmitLabel="Add Gold Carat"
+                            createSubmitLabel="Add"
                             searchPlaceholder="Search gold carat"
                             placeholder={loadingOptions ? 'Loading options...' : 'Select gold carat'}
                             hint={masterHint}
@@ -510,7 +513,7 @@ export const AdvanceOrderSendForm = ({
                         />
                         <AppDropdown
                             id={fieldId('diamondColor')}
-                            label="Color"
+                            label="Diamond Color"
                             value={values.diamondColor}
                             onChange={(value) => updateField('diamondColor', value)}
                             options={masterOptions.diamondColor}
@@ -518,8 +521,11 @@ export const AdvanceOrderSendForm = ({
                                 ? handleCreateMaster(ADVANCE_ORDER_SPEC_OPTION_TYPES.diamondColor)
                                 : undefined}
                             createActionLabel="Add Diamond Color"
+                            createTriggerLabel="Add"
+                            createAriaLabel="Add Diamond Color"
+                            createActionVariant="text"
                             createInputPlaceholder="Enter new diamond color"
-                            createSubmitLabel="Add Diamond Color"
+                            createSubmitLabel="Add"
                             searchPlaceholder="Search diamond color"
                             placeholder={loadingOptions ? 'Loading options...' : 'Select diamond color'}
                             hint={masterHint}
@@ -539,8 +545,11 @@ export const AdvanceOrderSendForm = ({
                                 ? handleCreateMaster(ADVANCE_ORDER_SPEC_OPTION_TYPES.clarity)
                                 : undefined}
                             createActionLabel="Add Clarity"
+                            createTriggerLabel="Add"
+                            createAriaLabel="Add Clarity"
+                            createActionVariant="text"
                             createInputPlaceholder="Enter new clarity"
-                            createSubmitLabel="Add Clarity"
+                            createSubmitLabel="Add"
                             searchPlaceholder="Search clarity"
                             placeholder={loadingOptions ? 'Loading options...' : 'Select clarity'}
                             hint={masterHint}
@@ -560,8 +569,11 @@ export const AdvanceOrderSendForm = ({
                                 ? handleCreateMaster(ADVANCE_ORDER_SPEC_OPTION_TYPES.goldColor)
                                 : undefined}
                             createActionLabel="Add Gold Color"
+                            createTriggerLabel="Add"
+                            createAriaLabel="Add Gold Color"
+                            createActionVariant="text"
                             createInputPlaceholder="Enter new gold color"
-                            createSubmitLabel="Add Gold Color"
+                            createSubmitLabel="Add"
                             searchPlaceholder="Search gold color"
                             placeholder={loadingOptions ? 'Loading options...' : 'Select gold color'}
                             hint={masterHint}

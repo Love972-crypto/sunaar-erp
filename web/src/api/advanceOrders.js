@@ -121,9 +121,9 @@ export const advanceOrdersApi = {
         api.post('/advance-orders/fulfilment/cancel', { ...key, reason }).then((response) => response.data),
 
     /* Vendor-facing API. String argument remains the public legacy contract. */
-    vendorList: (status = 'active') => {
-        const resolved = typeof status === 'object' ? status.status : status;
-        return api.get(`/advance-orders/fulfilment/vendor/list${buildQS({ status: resolved })}`)
+    vendorList: (input = 'confirm') => {
+        const params = typeof input === 'object' ? input : { status: input };
+        return api.get(`/advance-orders/fulfilment/vendor/list${buildQS(params)}`)
             .then((response) => response.data);
     },
     vendorCounts: () =>

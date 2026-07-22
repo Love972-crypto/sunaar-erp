@@ -7,8 +7,8 @@
  * server-side. unique_customer_id is "branch_id/customer_id" — the
  * /crm/customer/* splat route takes it RAW (slashes intact).
  *
- * UI contract: .sov toolbar/table + AppSearchBar + shared Pager with
- * rows/page select; CSV export preserved; ONE BrandLoader gated on
+ * UI contract: .sov toolbar/table + AppSearchBar + canonical fixed-50
+ * pagination footer; CSV export preserved; ONE BrandLoader gated on
  * data EXISTENCE. Styles: styles/crm-pages.css.
  */
 
@@ -20,8 +20,9 @@ import { crmApi } from '../../api/crm.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { toCsv, downloadCsv } from '../../utils/csv.js';
-import { BrandLoader, SectionCard as Section, Pager, AppSearchBar, AppButton } from '../../components/shared/index.js';
+import { BrandLoader, SectionCard as Section, AppPagination, AppSearchBar, AppButton } from '../../components/shared/index.js';
 import { IconDownload } from '../../components/ui/Icons.jsx';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
     CrmToolbar, CrmErrorBanner, CrmEmptyState,
     RsoCell, SoftChip,
@@ -29,8 +30,6 @@ import {
     fmtN, formatDate,
 } from './components/CrmShared.jsx';
 import '../../styles/crm-pages.css';
-
-const PER_PAGE = 50;
 
 export default function CrmNonConversion() {
     usePageHeaderSet({
@@ -45,8 +44,7 @@ export default function CrmNonConversion() {
     const [to, setTo] = useState(searchParams.get('to') || todayYMD());
     const [q, setQ] = useState(searchParams.get('q') || '');
     const [qDebounced, setQDebounced] = useState(q.trim());
-    const [page, setPage] = useState(Number(searchParams.get('page')) || 1);
-    const [perPage, setPerPage] = useState(PER_PAGE);
+    const [page, setPage] = useState(() => Math.max(1, Math.trunc(Number(searchParams.get('page')) || 1)));
 
     useEffect(() => {
         const id = setTimeout(() => setQDebounced(q.trim()), 300);
@@ -55,7 +53,7 @@ export default function CrmNonConversion() {
 
     useEffect(() => {
         setPage(1);
-    }, [from, to, qDebounced, perPage]);
+    }, [from, to, qDebounced]);
 
     useEffect(() => {
         const sp = new URLSearchParams(searchParams);
@@ -68,13 +66,13 @@ export default function CrmNonConversion() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [from, to, qDebounced, page]);
 
-    /* React Query: every (range · page · perPage · search) variant caches
+    /* React Query: every (range · page · fixed-50 · search) variant caches
        independently; placeholderData keeps the current page on screen while the
        next loads. The DEBOUNCED query is what's in the key. (No mutations →
        no invalidate.) */
     const listQ = useApiQuery(
-        ['crm', 'non-conversion', { from, to, page, perPage, q: qDebounced }],
-        () => crmApi.nonConversion({ from, to, page, perPage, q: qDebounced }),
+        ['crm', 'non-conversion', { from, to, page, perPage: PAGINATION_PAGE_SIZE, q: qDebounced }],
+        () => crmApi.nonConversion({ from, to, page, perPage: PAGINATION_PAGE_SIZE, q: qDebounced }),
         { placeholderData: (prev) => prev },
     );
     const data = listQ.data;
@@ -87,8 +85,16 @@ export default function CrmNonConversion() {
 
     const rows = data?.rows || [];
     const total = Number(data?.total) || 0;
-    const effPerPage = Number(data?.perPage) || perPage;
-    const totalPages = Math.max(1, Math.ceil(total / effPerPage));
+    const totalPages = total > 0 ? Math.max(1, Math.ceil(total / PAGINATION_PAGE_SIZE)) : 0;
+
+    /* A filter can make a previously valid URL page too large. Wait for the
+       settled response because placeholder data is stale while fetching. */
+    useEffect(() => {
+        if (!data || listQ.isFetching) return;
+        const responsePage = Math.max(1, Math.trunc(Number(data.page) || page));
+        const nextPage = Math.min(responsePage, totalPages || 1);
+        if (page !== nextPage) setPage(nextPage);
+    }, [data, listQ.isFetching, page, totalPages]);
 
     const exportCsv = () => {
         if (!rows.length) return;
@@ -130,12 +136,6 @@ export default function CrmNonConversion() {
                 }
             />
 
-            {err && <CrmErrorBanner message={err} onRetry={load} />}
-
-            {/* ONE Brand loader until data EXISTS. */}
-            {!data ? (
-                !err && <BrandLoader label="Loading cold leads…" className="sov-pageloader" />
-            ) : (
             <Section
                 id="crx-coldleads"
                 title="Cold Leads"
@@ -148,18 +148,27 @@ export default function CrmNonConversion() {
                             placeholder="Search name, mobile or customer ID…"
                             ariaLabel="Search non-conversion customers"
                         />
-                        <select
-                            className="sov-date"
-                            value={perPage}
-                            onChange={(e) => setPerPage(Number(e.target.value))}
-                            aria-label="Rows per page"
-                        >
-                            {[25, 50, 100].map((n) => <option key={n} value={n}>{n} / page</option>)}
-                        </select>
-                        <Pager page={page} pages={totalPages} busy={busy} onPage={setPage} />
                     </div>
                 }
+                footer={(
+                    <AppPagination
+                        page={page}
+                        pageCount={data ? totalPages : 0}
+                        totalRecords={data ? total : 0}
+                        onChange={setPage}
+                        loading={busy}
+                        ariaControls="crx-coldleads-list"
+                        ariaLabel="Cold leads pagination"
+                    />
+                )}
             >
+                <div id="crx-coldleads-list">
+                {err && <CrmErrorBanner message={err} onRetry={load} />}
+
+                {/* ONE Brand loader until data EXISTS. */}
+                {!data ? (
+                    !err && <BrandLoader label="Loading cold leads…" className="sov-pageloader" />
+                ) : (
                 <div className={`sov-table sov-table--coldleads ${busy ? 'is-busy' : ''}`} role="table" aria-label="Non-converted customers">
                     <div className="sov-tr sov-tr--head" role="row">
                         <span role="columnheader">Customer</span>
@@ -201,14 +210,9 @@ export default function CrmNonConversion() {
 
                     {!rows.length && <CrmEmptyState>No non-converters in this window.</CrmEmptyState>}
                 </div>
-
-                {total > 0 && (
-                    <div className="crx-pagerwrap">
-                        <Pager page={page} pages={totalPages} busy={busy} onPage={setPage} />
-                    </div>
                 )}
+                </div>
             </Section>
-            )}
         </div>
     );
 }

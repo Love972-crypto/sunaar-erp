@@ -7,9 +7,9 @@ import { AppDataTable } from '../../components/shared/AppDataTable.jsx';
 import { AppDropdown } from '../../components/shared/AppDropdown.jsx';
 import { AppFilterBar } from '../../components/shared/AppFilterBar.jsx';
 import { AppInput } from '../../components/shared/AppInput.jsx';
-import { AppPagination } from '../../components/shared/AppPagination.jsx';
 import { AppTextarea } from '../../components/shared/AppTextarea.jsx';
 import { PageContainer } from '../../components/shared/PageContainer.jsx';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import {
@@ -97,8 +97,7 @@ export default function TrainingManage() {
     const [filters, setFilters] = useState({ q: '', type: '', status: '' });
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const [page, setPage] = useState(1);
-    const [perPage, setPerPage] = useState(20);
-    const [result, setResult] = useState({ data: [], pagination: { page: 1, perPage: 20, total: 0, pages: 1 } });
+    const [result, setResult] = useState({ data: [], pagination: { page: 1, perPage: PAGINATION_PAGE_SIZE, total: 0, pages: 1 } });
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [reloadKey, setReloadKey] = useState(0);
@@ -121,7 +120,7 @@ export default function TrainingManage() {
         return () => window.clearTimeout(timer);
     }, [filters.q]);
 
-    useEffect(() => { setPage(1); }, [debouncedSearch, filters.type, filters.status, perPage]);
+    useEffect(() => { setPage(1); }, [debouncedSearch, filters.type, filters.status]);
 
     const loadResources = useCallback(() => {
         const controller = new AbortController();
@@ -132,7 +131,7 @@ export default function TrainingManage() {
             type: filters.type,
             status: filters.status || 'all',
             page,
-            perPage,
+            perPage: PAGINATION_PAGE_SIZE,
         }, controller.signal)
             .then((response) => setResult({ ...response, data: response.data.map(normalizeResource) }))
             .catch((requestError) => {
@@ -144,9 +143,17 @@ export default function TrainingManage() {
                 if (!controller.signal.aborted) setLoading(false);
             });
         return () => controller.abort();
-    }, [debouncedSearch, filters.status, filters.type, page, perPage, reloadKey]);
+    }, [debouncedSearch, filters.status, filters.type, page, reloadKey]);
 
     useEffect(loadResources, [loadResources]);
+
+    useEffect(() => {
+        if (loading || error) return;
+        const responsePage = Math.max(1, Number.parseInt(result.pagination.page, 10) || 1);
+        const lastPage = Math.max(1, Number.parseInt(result.pagination.pages, 10) || 1);
+        const validPage = Math.min(responsePage, lastPage);
+        if (page !== validPage) setPage(validPage);
+    }, [error, loading, page, result.pagination.page, result.pagination.pages]);
 
     useEffect(() => {
         if (drawerMode !== 'create' || !validatedFile) return undefined;
@@ -477,6 +484,14 @@ export default function TrainingManage() {
                     emptyAction={!activeFilterCount ? (
                         <AppButton size="sm" icon={<IconPlus size={13} />} onClick={openCreate}>Add resource</AppButton>
                     ) : null}
+                    pagination={{
+                        page: result.pagination.page || page,
+                        pageCount: result.pagination.pages,
+                        totalRecords: result.pagination.total,
+                        onChange: setPage,
+                        loading,
+                        ariaLabel: 'Training resource pagination',
+                    }}
                     mobileCard={(row) => ({
                         title: row.title,
                         meta: (
@@ -504,18 +519,6 @@ export default function TrainingManage() {
                         </>
                     ) : null}
                 />
-
-                {!error && result.pagination.total > 0 && (
-                    <AppPagination
-                        className="training-manage-pagination"
-                        currentPage={result.pagination.page || page}
-                        totalPages={result.pagination.pages}
-                        totalItems={result.pagination.total}
-                        pageSize={result.pagination.perPage || perPage}
-                        onPageChange={setPage}
-                        onPageSizeChange={setPerPage}
-                    />
-                )}
             </section>
 
             <FormDrawer

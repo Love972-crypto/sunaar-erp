@@ -16,9 +16,12 @@ import {
 } from '../services/insights.service.js';
 import { runStockCronNow } from '../cron/stockDaily.js';
 import {
+    buildProductNormOveragesXlsx,
     buildProductNormShortagesXlsx,
+    getProductNormOverages,
     getProductNormShortages,
 } from '../services/norm.service.js';
+import { operationalPagination } from '../utils/pagination.js';
 
 const SYS_COL_SET = new Set([
     'id', 'snapshot_date', 'source', 'created_at',
@@ -252,14 +255,13 @@ export const summary = async (req, res) => {
     }
 };
 
-// ─── GET /api/stock/by-category/:cat?date=YYYY-MM-DD&q=&limit= ───────
+// ─── GET /api/stock/by-category/:cat?date=YYYY-MM-DD&q=&page= ────────
 export const byCategory = async (req, res) => {
     try {
         const date  = req.query.date || todayYMD();
         const cat   = String(req.params.cat || '').toLowerCase();
         const q     = (req.query.q || '').trim();
-        const page = Math.max(1, Number(req.query.page) || 1);
-        const perPage = Math.min(Math.max(1, Number(req.query.perPage) || Number(req.query.limit) || 20), 100000);
+        const { page, perPage } = operationalPagination(req.query);
         const offset = (page - 1) * perPage;
 
         if (!['gold-plain', 'diamond', 'pjws', 'other', 'all'].includes(cat)) {
@@ -471,8 +473,7 @@ export const insights = async (req, res) => {
 const parsePaginatedParams = (req, defaultSort = 'weight') => {
     const date    = req.query.date || todayYMD();
     const cat     = String(req.params.cat || '').toLowerCase();
-    const page    = Math.max(1, Number(req.query.page) || 1);
-    const perPage = Math.min(Math.max(1, Number(req.query.perPage) || 20), 100000);
+    const { page, perPage } = operationalPagination(req.query);
     const q       = (req.query.q || '').trim();
     const sortBy  = ['weight', 'age', 'age_ho'].includes(req.query.sortBy)
         ? req.query.sortBy : defaultSort;
@@ -482,8 +483,7 @@ const parsePaginatedParams = (req, defaultSort = 'weight') => {
 /** Paginated params for overview endpoints — no :cat path param. */
 const parseOverviewPaginated = (req, defaultSort = 'pieces') => {
     const date    = req.query.date || todayYMD();
-    const page    = Math.max(1, Number(req.query.page) || 1);
-    const perPage = Math.min(Math.max(1, Number(req.query.perPage) || 20), 100000);
+    const { page, perPage } = operationalPagination(req.query);
     const q       = (req.query.q || '').trim();
     const sortBy  = ['pieces', 'age', 'age_ho', 'dead'].includes(req.query.sortBy)
         ? req.query.sortBy : defaultSort;
@@ -606,8 +606,7 @@ export const deadStock = async (req, res) => {
     try {
         const date    = req.query.date || todayYMD();
         const cat     = String(req.params.cat || '').toLowerCase();
-        const page    = Math.max(1, Number(req.query.page) || 1);
-        const perPage = Math.min(Math.max(1, Number(req.query.perPage) || 20), 100000);
+        const { page, perPage } = operationalPagination(req.query);
         const q       = (req.query.q || '').trim();
         const sortBy  = req.query.sortBy === 'age_ho' ? 'age_ho' : 'age';
         if (!['gold-plain', 'diamond', 'pjws', 'other'].includes(cat)) {
@@ -623,7 +622,7 @@ export const deadStock = async (req, res) => {
     }
 };
 
-const sendNormShortageError = (res, err, fallbackMessage) => {
+const sendNormVarianceError = (res, err, fallbackMessage) => {
     const status = Number.isInteger(err?.status) && err.status >= 400 && err.status < 600
         ? err.status
         : 500;
@@ -644,13 +643,12 @@ export const normShortages = async (req, res) => {
             cat: req.params.cat,
             date: req.query.date || todayYMD(),
             page: req.query.page,
-            perPage: req.query.perPage,
             q: req.query.q,
         });
         return res.json(data);
     } catch (err) {
         console.error('stock norm-shortages error:', err);
-        return sendNormShortageError(res, err, 'Could not load below-norm stock.');
+        return sendNormVarianceError(res, err, 'Could not load below-norm stock.');
     }
 };
 
@@ -672,7 +670,48 @@ export const exportNormShortagesXlsx = async (req, res) => {
         return res.send(buffer);
     } catch (err) {
         console.error('stock norm-shortages export error:', err);
-        return sendNormShortageError(res, err, 'Could not export below-norm stock.');
+        return sendNormVarianceError(res, err, 'Could not export below-norm stock.');
+    }
+};
+
+// ─── GET /api/stock/norm-overages/:cat ──────────────────────────────
+//     Explicit Product Norm cells whose selected-date actual PCS is
+//     strictly above the configured norm; equality is intentionally absent.
+export const normOverages = async (req, res) => {
+    try {
+        const data = await getProductNormOverages({
+            user: req.user,
+            cat: req.params.cat,
+            date: req.query.date || todayYMD(),
+            page: req.query.page,
+            q: req.query.q,
+        });
+        return res.json(data);
+    } catch (err) {
+        console.error('stock norm-overages error:', err);
+        return sendNormVarianceError(res, err, 'Could not load above-norm stock.');
+    }
+};
+
+// ─── GET /api/stock/norm-overages/:cat/export.xlsx ──────────────────
+export const exportNormOveragesXlsx = async (req, res) => {
+    try {
+        const { buffer, filename } = await buildProductNormOveragesXlsx({
+            user: req.user,
+            cat: req.params.cat,
+            date: req.query.date || todayYMD(),
+            q: req.query.q,
+        });
+        res.setHeader(
+            'Content-Type',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        res.setHeader('Content-Length', buffer.length);
+        return res.send(buffer);
+    } catch (err) {
+        console.error('stock norm-overages export error:', err);
+        return sendNormVarianceError(res, err, 'Could not export above-norm stock.');
     }
 };
 

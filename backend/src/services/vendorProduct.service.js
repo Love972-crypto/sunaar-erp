@@ -27,6 +27,7 @@
 import { pool } from '../config/db.js';
 import xlsx from 'xlsx';
 import { broadcastEvent } from '../realtime/eventBus.js';
+import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import {
     saveVendorProductPhoto,
     deleteVendorProductPhoto,
@@ -277,7 +278,7 @@ const insertProductHistory = async (client, {
  *  round-trip. */
 export const listVendorProducts = async ({
     vendorId, q = '', status = '', master_category = '',
-    limit = 20, offset = 0,
+    limit = PAGINATION_PAGE_SIZE, offset = 0,
 }) => {
     const params = [vendorId];
     const where  = ['p.vendor_id = $1'];
@@ -367,7 +368,7 @@ export const listVendorProducts = async ({
  */
 export const listAllVendorProducts = async ({
     q = '', vendor_id = '', status = '', master_category = '',
-    limit = 20, offset = 0, actorRole = null,
+    limit = PAGINATION_PAGE_SIZE, offset = 0, actorRole = null,
 }) => {
     const role = String(actorRole || '').toLowerCase();
     const whitelist = STATUS_WHITELIST_BY_ROLE[role] || STATUS_WHITELIST_BY_ROLE.manager;

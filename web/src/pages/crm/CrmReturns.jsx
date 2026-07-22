@@ -19,8 +19,9 @@ import toast from 'react-hot-toast';
 import { crmApi } from '../../api/crm.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
-import { BrandLoader, SectionCard as Section } from '../../components/shared/index.js';
+import { AppPagination, BrandLoader, SectionCard as Section } from '../../components/shared/index.js';
 import { IconReceipt, IconReturn, IconRupee, IconUsers } from '../../components/ui/Icons.jsx';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
     CrmToolbar, CrmKpiCard, CrmErrorBanner, CrmEmptyState,
     ShareBar, RsoCell, SoftChip,
@@ -40,20 +41,26 @@ export default function CrmReturns() {
     const [searchParams, setSearchParams] = useSearchParams();
     const [from, setFrom] = useState(searchParams.get('from') || firstOfMonthYMD());
     const [to, setTo] = useState(searchParams.get('to') || todayYMD());
+    const [page, setPage] = useState(() => Math.max(1, Math.trunc(Number(searchParams.get('page')) || 1)));
+
+    const updateFrom = (value) => { setFrom(value); setPage(1); };
+    const updateTo = (value) => { setTo(value); setPage(1); };
 
     useEffect(() => {
         const sp = new URLSearchParams(searchParams);
         sp.set('from', from);
         sp.set('to', to);
+        sp.set('page', String(page));
         setSearchParams(sp, { replace: true });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [from, to]);
+    }, [from, to, page]);
 
     /* React Query: cached 60s, instant on revisit. Key varies by range so each
        window caches independently. (No mutations on this page → no invalidate.) */
     const q = useApiQuery(
-        ['crm', 'returns', { from, to }],
-        () => crmApi.returns({ from, to }),
+        ['crm', 'returns', { from, to, page, perPage: PAGINATION_PAGE_SIZE }],
+        () => crmApi.returns({ from, to, page, perPage: PAGINATION_PAGE_SIZE }),
+        { placeholderData: (prev) => prev },
     );
     const data = q.data;
     const busy = q.isFetching;
@@ -67,6 +74,18 @@ export default function CrmReturns() {
     const kpis = data?.kpis || {};
     const top = data?.top_returners || [];
     const full = data?.full_bill_returns || [];
+    const fullPagination = data?.full_bill_pagination;
+    const fullTotal = Number(fullPagination?.total) || 0;
+    const fullPages = fullTotal > 0
+        ? Math.max(1, Number(fullPagination?.pages) || Math.ceil(fullTotal / PAGINATION_PAGE_SIZE))
+        : 0;
+
+    useEffect(() => {
+        if (!data || q.isFetching) return;
+        const responsePage = Math.max(1, Math.trunc(Number(fullPagination?.page) || page));
+        const nextPage = Math.min(responsePage, fullPages || 1);
+        if (page !== nextPage) setPage(nextPage);
+    }, [data, fullPagination?.page, fullPages, page, q.isFetching]);
 
     const maxReturner = useMemo(
         () => Math.max(1, ...top.map((r) => Number(r.total_return_value) || 0)),
@@ -87,18 +106,13 @@ export default function CrmReturns() {
         <div className="page crx crm-returns-page">
 
             <CrmToolbar
-                from={from} to={to} onFrom={setFrom} onTo={setTo}
+                from={from} to={to} onFrom={updateFrom} onTo={updateTo}
                 onRefresh={load} busy={busy}
                 ariaLabel="Returns window"
             />
 
-            {err && <CrmErrorBanner message={err} onRetry={load} />}
+            {data && (
 
-            {/* ONE Brand loader until data EXISTS — gating on `busy`
-               flashes zero KPIs on the first paint. */}
-            {!data ? (
-                !err && <BrandLoader label="Loading returns analysis…" className="sov-pageloader" />
-            ) : (
             <>
             {/* ── KPI row — the return verdict ── */}
             <div className="sov-kpis">
@@ -187,14 +201,31 @@ export default function CrmReturns() {
                     {!top.length && <CrmEmptyState>No returns in this window.</CrmEmptyState>}
                 </div>
             </Section>
+            </>
+            )}
 
             {/* ── Full-bill returns ── */}
             <Section
                 id="crx-fullreturns"
                 title="Full-Bill Returns"
-                sub={`${fmtN(full.length)} bills${full.length ? ` · largest ${fmtRs(Math.max(...full.map((row) => Number(row.return_amt) || 0)))}` : ''}`}
+                sub={`${fmtN(fullTotal)} bills${fullTotal ? ` · largest ${fmtRs(fullPagination?.largest_return)}` : ''}`}
+                footer={(
+                    <AppPagination
+                        page={page}
+                        pageCount={data ? fullPages : 0}
+                        totalRecords={data ? fullTotal : 0}
+                        onChange={setPage}
+                        loading={busy}
+                        ariaControls="crx-fullreturns-list"
+                        ariaLabel="Full-bill returns pagination"
+                    />
+                )}
             >
-                <div className={`sov-table sov-table--fullreturns ${busy ? 'is-busy' : ''}`} role="table" aria-label="Full-bill returns">
+                {err && <CrmErrorBanner message={err} onRetry={load} />}
+                {!data ? (
+                    !err && <BrandLoader label="Loading returns analysis…" className="sov-pageloader" />
+                ) : (
+                <div id="crx-fullreturns-list" className={`sov-table sov-table--fullreturns ${busy ? 'is-busy' : ''}`} role="table" aria-label="Full-bill returns">
                     <div className="sov-tr sov-tr--head" role="row">
                         <span role="columnheader">Bill</span>
                         <span role="columnheader">Date</span>
@@ -232,9 +263,8 @@ export default function CrmReturns() {
 
                     {!full.length && <CrmEmptyState>No full-bill returns in this window.</CrmEmptyState>}
                 </div>
+                )}
             </Section>
-            </>
-            )}
         </div>
     );
 }

@@ -20,7 +20,8 @@ import toast from 'react-hot-toast';
 import { crmApi } from '../../api/crm.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
-import { BrandLoader, SectionCard as Section } from '../../components/shared/index.js';
+import { BrandLoader, SectionCard as Section, AppPagination } from '../../components/shared/index.js';
+import { useClientPager } from '../../components/shared/useClientPager.js';
 import { IconArrowL, IconRefresh, IconReceipt, IconReports, IconReturn, IconRupee } from '../../components/ui/Icons.jsx';
 import {
     CrmKpiCard, CrmErrorBanner, CrmEmptyState,
@@ -75,6 +76,12 @@ export default function Customer360() {
     const lifetime = data?.lifetime || {};
     const bills = data?.bills || [];
     const categoryMix = data?.category_mix || [];
+    const {
+        page: billsPage,
+        setPage: setBillsPage,
+        pages: billsPages,
+        pageRows: visibleBills,
+    } = useClientPager(bills);
 
     usePageHeaderSet({
         label: 'CRM',
@@ -86,7 +93,10 @@ export default function Customer360() {
 
     /* Param change on a mounted component → collapse any expanded bills so the
        new customer starts clean (the data swap itself is handled by the query). */
-    useEffect(() => { setOpenBills({}); }, [uniqueCustomerId]);
+    useEffect(() => {
+        setOpenBills({});
+        setBillsPage(1);
+    }, [uniqueCustomerId, setBillsPage]);
 
     /* Surface load failures the way the old loader did (toast on error). */
     useEffect(() => { if (q.error) toast.error(q.error); }, [q.error]);
@@ -134,12 +144,7 @@ export default function Customer360() {
                 </div>
             </div>
 
-            {err && <CrmErrorBanner message={err} onRetry={load} />}
-
-            {/* ONE Brand loader until data EXISTS. */}
-            {!data ? (
-                !err && <BrandLoader label="Loading customer profile…" className="sov-pageloader" />
-            ) : (
+            {data && (
             <>
             {/* ── Identity ── */}
             <Section
@@ -227,14 +232,32 @@ export default function Customer360() {
                     <CrmEmptyState>No category mix yet.</CrmEmptyState>
                 )}
             </Section>
+            </>
+            )}
 
             {/* ── Bills (expand a row for the payment-mode split) ── */}
             <Section
                 id="crx-bills"
                 title="Bills"
                 sub={`${fmtN(bills.length)} bills · net ${fmtRs(lifetime.lifetime_net)} · returns ${fmtRs(lifetime.lifetime_return)}`}
+                footer={(
+                    <AppPagination
+                        page={billsPage}
+                        pageCount={data ? billsPages : 0}
+                        totalRecords={data ? bills.length : 0}
+                        onChange={setBillsPage}
+                        loading={busy}
+                        ariaControls="crx-bills-rows"
+                        ariaLabel="Customer bills pagination"
+                    />
+                )}
             >
-                <div className={`sov-table sov-table--exp sov-table--bills ${busy ? 'is-busy' : ''}`} role="table" aria-label="Customer bills">
+                <div id="crx-bills-rows">
+                    {err && <CrmErrorBanner message={err} onRetry={load} />}
+                    {!data ? (
+                        !err && <BrandLoader label="Loading customer profile…" className="sov-pageloader" />
+                    ) : (
+                    <div className={`sov-table sov-table--exp sov-table--bills ${busy ? 'is-busy' : ''}`} role="table" aria-label="Customer bills">
                     <div className="sov-tr sov-tr--head" role="row">
                         <span role="columnheader">Bill</span>
                         <span role="columnheader">Date</span>
@@ -247,7 +270,7 @@ export default function Customer360() {
                         <span role="columnheader" aria-hidden />
                     </div>
 
-                    {bills.map((bill) => {
+                    {visibleBills.map((bill) => {
                         const gross = Number(bill.gross_amt) || 0;
                         const returned = Number(bill.return_amt) || 0;
                         const net = Number(bill.net_amt) || 0;
@@ -324,10 +347,10 @@ export default function Customer360() {
                     })}
 
                     {!bills.length && <CrmEmptyState>No purchases yet. This customer is not converted.</CrmEmptyState>}
+                    </div>
+                    )}
                 </div>
             </Section>
-            </>
-            )}
         </div>
     );
 }

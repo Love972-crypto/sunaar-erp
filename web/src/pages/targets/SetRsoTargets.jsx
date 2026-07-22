@@ -6,9 +6,10 @@ import toast from 'react-hot-toast';
 import { targetsApi, downloadBlob } from '../../api/targets.js';
 import { queryClient } from '../../api/queryClient.js';
 import { useApiQueries } from '../../hooks/useApiQuery.js';
-import { PageContainer, AppButton, SectionCard, Pager, BrandLoader } from '../../components/shared/index.js';
+import { PageContainer, AppButton, AppPagination, SectionCard, BrandLoader } from '../../components/shared/index.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { IconChevR, IconChevD } from '../../components/ui/Icons.jsx';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { compactRs, prettyMonth } from '../../utils/numberFormat.js';
@@ -24,6 +25,7 @@ const MULT_HEADS = [
     { slug: 'antique', label: 'Antique / PJWS' },
     { slug: 'kitty',   label: 'Kitty' },
 ];
+const EMPTY_PAGE = Object.freeze({ rows: [], total: 0, page: 1, perPage: PAGINATION_PAGE_SIZE, pages: 1 });
 
 const currentMonth = () =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
@@ -54,12 +56,14 @@ export default function SetRsoTargets() {
     const [rows, setRows]     = useState([]);
     const [seededFrom, setSeededFrom] = useState(null);
     const [page, setPage]     = useState(1);
-    const [perPage, setPerPage] = useState(50);
     const [q, setQ]   = useState('');
     const [dq, setDq] = useState('');
     const [showMissing, setShowMissing] = useState(false);
     const [showUntargeted, setShowUntargeted] = useState(false);
     const [showInactive, setShowInactive] = useState(false);
+    const [missingPage, setMissingPage] = useState(1);
+    const [untargetedPage, setUntargetedPage] = useState(1);
+    const [inactivePage, setInactivePage] = useState(1);
     const [openKeys, setOpenKeys] = useState(() => new Set());
     const [saving, setSaving]   = useState(false);
     const [confirmClear, setConfirmClear] = useState(false);
@@ -68,26 +72,34 @@ export default function SetRsoTargets() {
     const [editing, setEditing] = useState(false);
     const canEdit = isAdmin;   // only super_admin/admin may edit targets
 
-    /* Grid (server-paginated + server-searched → page/perPage/dq in the key)
-       + the two best-effort alert lists (month-keyed; a failure resolves to
-       empty so it never blocks the shared loader gate). */
+    /* Grid plus missing, active-untargeted, and inactive queues. Every
+       operational list has its own server page; alert failures resolve to
+       empty so they never block the shared loader gate. */
     const loadQ = useApiQueries([
-        { key: ['targets', 'rso', { month, page, perPage, q: dq }], fetcher: () => targetsApi.rso(month, page, perPage, dq) },
-        { key: ['targets', 'rso-missing',    { month }], fetcher: () => targetsApi.rsoMissing(month).catch(() => []),    options: { staleTime: 10 * 60 * 1000, retry: 0 } },
-        { key: ['targets', 'rso-untargeted', { month }], fetcher: () => targetsApi.rsoUntargeted(month).catch(() => []), options: { staleTime: 10 * 60 * 1000, retry: 0 } },
+        { key: ['targets', 'rso', { month, page, perPage: PAGINATION_PAGE_SIZE, q: dq }], fetcher: () => targetsApi.rso(month, page, PAGINATION_PAGE_SIZE, dq) },
+        { key: ['targets', 'rso-missing', { month, page: missingPage }], fetcher: () => targetsApi.rsoMissing(month, missingPage).catch(() => EMPTY_PAGE), options: { staleTime: 10 * 60 * 1000, retry: 0, placeholderData: (previous) => previous || EMPTY_PAGE } },
+        { key: ['targets', 'rso-untargeted', { month, status: 'active', page: untargetedPage }], fetcher: () => targetsApi.rsoUntargeted(month, 'active', untargetedPage).catch(() => EMPTY_PAGE), options: { staleTime: 10 * 60 * 1000, retry: 0, placeholderData: (previous) => previous || EMPTY_PAGE } },
+        { key: ['targets', 'rso-untargeted', { month, status: 'inactive', page: inactivePage }], fetcher: () => targetsApi.rsoUntargeted(month, 'inactive', inactivePage).catch(() => EMPTY_PAGE), options: { staleTime: 10 * 60 * 1000, retry: 0, placeholderData: (previous) => previous || EMPTY_PAGE } },
         /* Kitty periods (÷K) chip — same config the incentive engine reads;
            best-effort (admin-only endpoint) so it never blocks the grid. */
         { key: ['targets', 'incentive', { month }], fetcher: () => targetsApi.incentive(month).catch(() => null), options: { staleTime: 5 * 60 * 1000, retry: 0 } },
     ]);
-    const [grid, miss, untgt, incCfg] = loadQ.results;
+    const [grid, miss, untgt, inactiveResult, incCfg] = loadQ.results;
     const loading = loadQ.loading;
     const scheme  = grid?.scheme || null;
     const total   = grid?.total || 0;
-    const missing = Array.isArray(miss) ? miss : [];
-    const untargeted = untgt && Array.isArray(untgt.rows) ? untgt : { rows: [], inactive: [] };
+    const missing = miss && Array.isArray(miss.rows) ? miss : EMPTY_PAGE;
+    const untargeted = untgt && Array.isArray(untgt.rows) ? untgt : EMPTY_PAGE;
+    const inactive = inactiveResult && Array.isArray(inactiveResult.rows) ? inactiveResult : EMPTY_PAGE;
     const kPeriods = Math.max(1, Math.trunc(Number(incCfg?.settings?.kitty_periods_count) || 1));
 
     useEffect(() => { if (loadQ.error) toast.error(loadQ.error); }, [loadQ.error]);
+
+    useEffect(() => {
+        setMissingPage(1);
+        setUntargetedPage(1);
+        setInactivePage(1);
+    }, [month]);
 
     /* Map a grid response into editable rows. */
     const seedRows = (g) => (g.rows || []).map((r) => ({
@@ -113,8 +125,8 @@ export default function SetRsoTargets() {
        two alert lists + the achievement dashboard that reads these targets. */
     const invalidate = () => {
         queryClient.invalidateQueries({ queryKey: ['targets', 'rso'] });
-        queryClient.invalidateQueries({ queryKey: ['targets', 'rso-missing', { month }] });
-        queryClient.invalidateQueries({ queryKey: ['targets', 'rso-untargeted', { month }] });
+        queryClient.invalidateQueries({ queryKey: ['targets', 'rso-missing'] });
+        queryClient.invalidateQueries({ queryKey: ['targets', 'rso-untargeted'] });
         queryClient.invalidateQueries({ queryKey: ['targets', 'dashboard'] });
     };
 
@@ -201,7 +213,34 @@ export default function SetRsoTargets() {
         finally { setImporting(false); }
     };
 
-    const totalPages = Math.max(1, Math.ceil(total / perPage));
+    const totalPages = total > 0 ? Math.ceil(total / PAGINATION_PAGE_SIZE) : 0;
+    const missingPageCount = missing.total > 0
+        ? Number(missing.pages) || Math.ceil(missing.total / PAGINATION_PAGE_SIZE)
+        : 0;
+    const untargetedPageCount = untargeted.total > 0
+        ? Number(untargeted.pages) || Math.ceil(untargeted.total / PAGINATION_PAGE_SIZE)
+        : 0;
+    const inactivePageCount = inactive.total > 0
+        ? Number(inactive.pages) || Math.ceil(inactive.total / PAGINATION_PAGE_SIZE)
+        : 0;
+    const validMissingPage = Math.min(Math.max(1, missingPage), missingPageCount || 1);
+    const validUntargetedPage = Math.min(Math.max(1, untargetedPage), untargetedPageCount || 1);
+    const validInactivePage = Math.min(Math.max(1, inactivePage), inactivePageCount || 1);
+    const visibleMissing = missing.rows;
+    const visibleUntargeted = untargeted.rows;
+    const visibleInactive = inactive.rows;
+
+    useEffect(() => {
+        if (loadQ.isFetching) return;
+        if (grid) {
+            const responsePage = Math.max(1, Number.parseInt(grid.page, 10) || 1);
+            const validPage = Math.min(responsePage, totalPages || 1);
+            if (page !== validPage) setPage(validPage);
+        }
+        if (missingPage !== validMissingPage) setMissingPage(validMissingPage);
+        if (untargetedPage !== validUntargetedPage) setUntargetedPage(validUntargetedPage);
+        if (inactivePage !== validInactivePage) setInactivePage(validInactivePage);
+    }, [grid, inactivePage, loadQ.isFetching, missingPage, page, totalPages, untargetedPage, validInactivePage, validMissingPage, validUntargetedPage]);
 
     return (
         <PageContainer className="tgx">
@@ -221,20 +260,29 @@ export default function SetRsoTargets() {
                 {isAdmin && <AppButton variant={scheme?.status === 'locked' ? 'secondary' : 'primary'} size="sm" onClick={toggleLock}>{scheme?.status === 'locked' ? 'Unlock' : 'Lock month'}</AppButton>}
             </div>
 
-            {missing.length > 0 && (
+            {missing.total > 0 && (
                 <div className="tva-card tva-alert">
                     <div className="tva-card__head" style={{ marginBottom: showMissing ? 'var(--space-3)' : 0 }}>
                         <h2 className="tva-card__title" style={{ color: 'var(--color-amber-600)' }}>
-                            {missing.length} RSO{missing.length === 1 ? '' : 's'} in sales without an emp code
+                            {missing.total} RSO{missing.total === 1 ? '' : 's'} in sales without an emp code
                         </h2>
                         <button type="button" className="tva-linkbtn" onClick={() => setShowMissing((v) => !v)}>{showMissing ? 'Hide' : 'Show'}</button>
                     </div>
                     {showMissing && (
                         <div className="tva-table-wrap">
-                            <table className="tva-table">
+                            <table className="tva-table" id="tgx-rso-missing-list">
                                 <thead><tr><th>RSO name (as in sales)</th><th>Sale this month</th></tr></thead>
-                                <tbody>{missing.map((m, i) => <tr key={i}><td>{m.rsoname}</td><td>{compactRs(m.value)}</td></tr>)}</tbody>
+                                <tbody>{visibleMissing.map((m, i) => <tr key={`${validMissingPage}-${i}`}><td>{m.rsoname}</td><td>{compactRs(m.value)}</td></tr>)}</tbody>
                             </table>
+                            <AppPagination
+                                page={validMissingPage}
+                                pageCount={missingPageCount}
+                                totalRecords={missing.total}
+                                onChange={setMissingPage}
+                                loading={loadQ.isFetching}
+                                ariaControls="tgx-rso-missing-list"
+                                ariaLabel="Missing employee code pagination"
+                            />
                             <p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>
                                 Fix these at the source — the RSO name in sales/POS must carry the emp code (e.g. VIPIN-310) to be tracked.
                             </p>
@@ -243,22 +291,23 @@ export default function SetRsoTargets() {
                 </div>
             )}
 
-            {(untargeted.rows.length > 0 || untargeted.inactive.length > 0) && (
+            {(untargeted.total > 0 || inactive.total > 0) && (
                 <div className="tva-card tva-alert tva-alert--info">
                     <div className="tva-card__head" style={{ marginBottom: showUntargeted ? 'var(--space-3)' : 0 }}>
                         <h2 className="tva-card__title" style={{ color: 'var(--color-blue-600)' }}>
-                            {untargeted.rows.length > 0
-                                ? `${untargeted.rows.length} RSO${untargeted.rows.length === 1 ? '' : 's'} with sales/kitty this month but no target set`
-                                : `${untargeted.inactive.length} RSO${untargeted.inactive.length === 1 ? '' : 's'} dismissed (no target)`}
+                            {untargeted.total > 0
+                                ? `${untargeted.total} RSO${untargeted.total === 1 ? '' : 's'} with sales/kitty this month but no target set`
+                                : `${inactive.total} RSO${inactive.total === 1 ? '' : 's'} dismissed (no target)`}
                         </h2>
                         <button type="button" className="tva-linkbtn" onClick={() => setShowUntargeted((v) => !v)}>{showUntargeted ? 'Hide' : 'Show'}</button>
                     </div>
                     {showUntargeted && (
                         <div className="tva-table-wrap">
-                            {untargeted.rows.length > 0 && (
-                                <table className="tva-table">
+                            {untargeted.total > 0 && (
+                                <>
+                                <table className="tva-table" id="tgx-rso-untargeted-list">
                                     <thead><tr><th>RSO</th><th>Emp code</th><th>Showroom</th><th>Sale</th><th>Kitty</th><th aria-label="action" /></tr></thead>
-                                    <tbody>{untargeted.rows.map((u) => (
+                                    <tbody>{visibleUntargeted.map((u) => (
                                         <tr key={u.rso_key}>
                                             <td>{u.name}</td><td>{u.rso_key.replace(/^E:/, '')}</td>
                                             <td>{(u.branch_codes || []).join(', ') || '—'}</td>
@@ -272,20 +321,31 @@ export default function SetRsoTargets() {
                                         </tr>
                                     ))}</tbody>
                                 </table>
+                                <AppPagination
+                                    page={validUntargetedPage}
+                                    pageCount={untargetedPageCount}
+                                    totalRecords={untargeted.total}
+                                    onChange={setUntargetedPage}
+                                    loading={loadQ.isFetching}
+                                    ariaControls="tgx-rso-untargeted-list"
+                                    ariaLabel="Untargeted RSO pagination"
+                                />
+                                </>
                             )}
                             <p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>
                                 Set their targets (via Excel or by creating the user) — they match by emp code.
                                 {canEdit && ' To stop tracking an RSO, use “Mark inactive” — they disappear from this list.'}
                             </p>
-                            {untargeted.inactive.length > 0 && (
+                            {inactive.total > 0 && (
                                 <div style={{ marginTop: 'var(--space-3)' }}>
                                     <button type="button" className="tva-linkbtn" onClick={() => setShowInactive((v) => !v)}>
-                                        {showInactive ? 'Hide' : 'Show'} {untargeted.inactive.length} inactive
+                                        {showInactive ? 'Hide' : 'Show'} {inactive.total} inactive
                                     </button>
                                     {showInactive && (
-                                        <table className="tva-table" style={{ marginTop: 'var(--space-2)' }}>
+                                        <>
+                                        <table className="tva-table" id="tgx-rso-inactive-list" style={{ marginTop: 'var(--space-2)' }}>
                                             <thead><tr><th>RSO</th><th>Emp code</th><th>Showroom</th><th>Sale</th><th>Kitty</th><th aria-label="action" /></tr></thead>
-                                            <tbody>{untargeted.inactive.map((u) => (
+                                            <tbody>{visibleInactive.map((u) => (
                                                 <tr key={u.rso_key}>
                                                     <td>{u.name}</td><td>{u.rso_key.replace(/^E:/, '')}</td>
                                                     <td>{(u.branch_codes || []).join(', ') || '—'}</td>
@@ -294,6 +354,16 @@ export default function SetRsoTargets() {
                                                 </tr>
                                             ))}</tbody>
                                         </table>
+                                        <AppPagination
+                                            page={validInactivePage}
+                                            pageCount={inactivePageCount}
+                                            totalRecords={inactive.total}
+                                            onChange={setInactivePage}
+                                            loading={loadQ.isFetching}
+                                            ariaControls="tgx-rso-inactive-list"
+                                            ariaLabel="Inactive RSO pagination"
+                                        />
+                                        </>
                                     )}
                                 </div>
                             )}
@@ -329,6 +399,17 @@ export default function SetRsoTargets() {
                         )}
                     </div>
                 }
+                footer={(
+                    <AppPagination
+                        page={grid ? grid.page || page : page}
+                        pageCount={grid ? totalPages : 0}
+                        totalRecords={grid ? total : 0}
+                        onChange={setPage}
+                        loading={loading || loadQ.isFetching}
+                        ariaControls="tgx-rso-targets"
+                        ariaLabel="RSO target pagination"
+                    />
+                )}
             >
                 {loading ? <BrandLoader label="Loading RSO targets…" className="tgx-loader" />
                 : rows.length === 0 ? (
@@ -407,15 +488,6 @@ export default function SetRsoTargets() {
                             })}
                         </div>
 
-                        <div className="tgx-pgr">
-                            <Pager page={page} pages={totalPages} onPage={(p) => setPage(p)} />
-                            <label className="tgx-rows">
-                                Rows
-                                <select value={perPage} onChange={(e) => { setPerPage(Number(e.target.value)); setPage(1); }}>
-                                    {[25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
-                                </select>
-                            </label>
-                        </div>
                         <p className="tva-card__hint" style={{ marginTop: 'var(--space-3)' }}>
                             Tap a row to set its targets. Branch comes from the user record; calculations run on the emp code.
                             Press <strong>Save this page</strong> before moving to another page.

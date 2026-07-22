@@ -18,6 +18,7 @@
 
 import { pool } from '../config/db.js';
 import { optimizeImageToWebp } from '../utils/imagePipeline.js';
+import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 
 const STATUSES = new Set(['pending', 'wished', 'no_answer', 'wrong_number', 'wrong_date', 'skip']);
 const YMD_RE   = /^\d{4}-\d{2}-\d{2}$/;
@@ -177,7 +178,10 @@ export const list = async ({ user, from, to, branchId, q, page = 1, perPage = 50
    OR already corrected (crm.customers.corrected_* set). All-time (not
    window-scoped) — these are permanent data-quality issues. Scoped like
    the rest (admin all / manager branch / RSO own). */
-export const issues = async ({ user } = {}) => {
+export const issues = async ({ user, page = 1, perPage = PAGINATION_PAGE_SIZE } = {}) => {
+    const safePage = Math.max(1, Math.trunc(Number(page) || 1));
+    const cap = PAGINATION_PAGE_SIZE;
+    const offset = (safePage - 1) * cap;
     const scope = scopeFor(user, 1);
     const params = scope.params;
     const cte = `
@@ -217,12 +221,25 @@ export const issues = async ({ user } = {}) => {
                count(*) FILTER (WHERE flagged)::int   AS flagged,
                count(*) FILTER (WHERE corrected)::int AS corrected
           FROM affected GROUP BY rso_emp_code ORDER BY total DESC`, params)).rows;
+    const limIdx = params.length + 1;
+    const offIdx = limIdx + 1;
     const rows = (await pool.query(`${cte}
         SELECT branch_id, cust_id AS customer_id, name AS customer_name, mobile,
                rso_emp_code, rso_name, showroom_code, flagged, corrected,
                birthday_sp, birthday_corrected, anniversary_sp, anniversary_corrected
-          FROM affected ORDER BY showroom_code, name LIMIT 5000`, params)).rows;
-    return { totals, byShowroom, byRso, rows };
+          FROM affected ORDER BY showroom_code, name
+         LIMIT $${limIdx} OFFSET $${offIdx}`, [...params, cap, offset])).rows;
+    const total = Number(totals.affected) || 0;
+    return {
+        totals,
+        byShowroom,
+        byRso,
+        rows,
+        total,
+        page: safePage,
+        perPage: cap,
+        pages: total ? Math.ceil(total / cap) : 0,
+    };
 };
 
 /* ─── REPORT — celebrations DONE (celebrated + photo) by showroom + RSO ───

@@ -14,11 +14,13 @@ import toast from 'react-hot-toast';
 import { crmApi } from '../../api/crm.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
-import { toCsv, downloadCsv } from '../../utils/csv.js';
+import { fetchAllPages, toCsv, downloadCsv } from '../../utils/csv.js';
+import { getApiErrorMessage } from '../../utils/errorText.js';
 import {
-    BrandLoader, SectionCard as Section, AppButton,
+    AppPagination, BrandLoader, SectionCard as Section, AppButton,
 } from '../../components/shared/index.js';
 import { IconDownload, IconUsers, IconCard, IconUserCheck } from '../../components/ui/Icons.jsx';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
     CrmToolbar, CrmKpiCard, CrmErrorBanner, CrmEmptyState, CrmBars, RsoCell,
     TONES, todayYMD, fmtN, safePct,
@@ -50,19 +52,44 @@ export default function CrmDataFillRate() {
     const [searchParams, setSearchParams] = useSearchParams();
     const [from, setFrom] = useState(searchParams.get('from') || fyStartYMD());
     const [to,   setTo]   = useState(searchParams.get('to')   || todayYMD());
+    const [showroomPage, setShowroomPage] = useState(() => Math.max(1, Math.trunc(Number(searchParams.get('showroomPage')) || 1)));
+    const [rsoPage, setRsoPage] = useState(() => Math.max(1, Math.trunc(Number(searchParams.get('rsoPage')) || 1)));
+    const [exporting, setExporting] = useState(false);
+
+    const updateFrom = (value) => {
+        setFrom(value);
+        setShowroomPage(1);
+        setRsoPage(1);
+    };
+    const updateTo = (value) => {
+        setTo(value);
+        setShowroomPage(1);
+        setRsoPage(1);
+    };
 
     useEffect(() => {
         const sp = new URLSearchParams(searchParams);
         sp.set('from', from); sp.set('to', to);
+        sp.set('showroomPage', String(showroomPage));
+        sp.set('rsoPage', String(rsoPage));
         setSearchParams(sp, { replace: true });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [from, to]);
+    }, [from, to, showroomPage, rsoPage]);
 
     /* React Query: cached 60s, instant on revisit. Key varies by range so each
        window caches independently. (No mutations on this page → no invalidate.) */
     const q = useApiQuery(
-        ['crm', 'data-fill', { from, to }],
-        () => crmApi.dataFill({ from, to }),
+        ['crm', 'data-fill', {
+            from, to,
+            showroomPage, showroomPerPage: PAGINATION_PAGE_SIZE,
+            rsoPage, rsoPerPage: PAGINATION_PAGE_SIZE,
+        }],
+        () => crmApi.dataFill({
+            from, to,
+            showroomPage, showroomPerPage: PAGINATION_PAGE_SIZE,
+            rsoPage, rsoPerPage: PAGINATION_PAGE_SIZE,
+        }),
+        { placeholderData: (prev) => prev },
     );
     const data = q.data;
     const busy = q.isFetching;
@@ -76,8 +103,32 @@ export default function CrmDataFillRate() {
     const totals  = data?.totals;
     const byShow  = data?.byShowroom || [];
     const byRso   = data?.byRso || [];
+    const showroomPagination = data?.byShowroomPagination;
+    const rsoPagination = data?.byRsoPagination;
+    const showroomTotal = Number(showroomPagination?.total) || 0;
+    const rsoTotal = Number(rsoPagination?.total) || 0;
+    const showroomPages = showroomTotal > 0
+        ? Math.max(1, Number(showroomPagination?.pages) || Math.ceil(showroomTotal / PAGINATION_PAGE_SIZE))
+        : 0;
+    const rsoPages = rsoTotal > 0
+        ? Math.max(1, Number(rsoPagination?.pages) || Math.ceil(rsoTotal / PAGINATION_PAGE_SIZE))
+        : 0;
     const pctOf   = (row, key) => safePct(row?.[`f_${key}`], row?.[`a_${key}`]);
     const isNA    = (row, key) => !(Number(row?.[`a_${key}`]) > 0);  // field applies to nobody here
+
+    useEffect(() => {
+        if (!data || q.isFetching) return;
+        const responsePage = Math.max(1, Math.trunc(Number(showroomPagination?.page) || showroomPage));
+        const nextPage = Math.min(responsePage, showroomPages || 1);
+        if (showroomPage !== nextPage) setShowroomPage(nextPage);
+    }, [data, q.isFetching, showroomPage, showroomPages, showroomPagination?.page]);
+
+    useEffect(() => {
+        if (!data || q.isFetching) return;
+        const responsePage = Math.max(1, Math.trunc(Number(rsoPagination?.page) || rsoPage));
+        const nextPage = Math.min(responsePage, rsoPages || 1);
+        if (rsoPage !== nextPage) setRsoPage(nextPage);
+    }, [data, q.isFetching, rsoPage, rsoPages, rsoPagination?.page]);
 
     /* House-wide per-field completeness. */
     const fieldBars = useMemo(() => fields.map((fl) => {
@@ -99,47 +150,71 @@ export default function CrmDataFillRate() {
         title: `${s.showroom_name}: ${fmtN(s.total)} customers · ${s.fill_pct}% data filled`,
     })), [byShow]);
 
-    const exportCsv = () => {
-        if (!byRso.length) return;
-        const flat = byRso.map((r) => {
-            const o = {
-                rso_emp_code: r.rso_emp_code ?? '', rso_name: r.rso_name || '',
-                showroom_code: r.showroom_code || '', total: r.total, overall_pct: r.fill_pct,
-            };
-            for (const fl of fields) o[`${fl.key}_pct`] = isNA(r, fl.key) ? '' : pctOf(r, fl.key);
-            return o;
-        });
-        const cols = [
-            { key: 'rso_emp_code', label: 'RSO Emp' },
-            { key: 'rso_name',     label: 'RSO Name' },
-            { key: 'showroom_code', label: 'Showroom' },
-            { key: 'total',        label: 'Customers' },
-            ...fields.map((fl) => ({ key: `${fl.key}_pct`, label: `${fl.label} %` })),
-            { key: 'overall_pct',  label: 'Overall %' },
-        ];
-        downloadCsv(`crm-data-fill-${from}-to-${to}.csv`, toCsv(flat, cols));
-        toast.success(`${flat.length} RSOs downloaded.`);
+    const exportCsv = async () => {
+        if (!rsoTotal || exporting) return;
+        setExporting(true);
+        try {
+            const all = await fetchAllPages(
+                async ({ page: exportPage, perPage }) => {
+                    const response = await crmApi.dataFill({
+                        from,
+                        to,
+                        showroomPage: 1,
+                        showroomPerPage: perPage,
+                        rsoPage: exportPage,
+                        rsoPerPage: perPage,
+                    });
+                    const pagination = response.byRsoPagination || {};
+                    return {
+                        rows: response.byRso || [],
+                        page: pagination.page || exportPage,
+                        pages: pagination.pages || 1,
+                        total: pagination.total || 0,
+                    };
+                },
+                {},
+                { perPage: PAGINATION_PAGE_SIZE },
+            );
+            const flat = all.rows.map((r) => {
+                const o = {
+                    rso_emp_code: r.rso_emp_code ?? '', rso_name: r.rso_name || '',
+                    showroom_code: r.showroom_code || '', total: r.total, overall_pct: r.fill_pct,
+                };
+                for (const fl of fields) o[`${fl.key}_pct`] = isNA(r, fl.key) ? '' : pctOf(r, fl.key);
+                return o;
+            });
+            const cols = [
+                { key: 'rso_emp_code', label: 'RSO Emp' },
+                { key: 'rso_name',     label: 'RSO Name' },
+                { key: 'showroom_code', label: 'Showroom' },
+                { key: 'total',        label: 'Customers' },
+                ...fields.map((fl) => ({ key: `${fl.key}_pct`, label: `${fl.label} %` })),
+                { key: 'overall_pct',  label: 'Overall %' },
+            ];
+            downloadCsv(`crm-data-fill-${from}-to-${to}.csv`, toCsv(flat, cols));
+            toast.success(`${flat.length} RSOs downloaded.`);
+        } catch (error) {
+            toast.error(getApiErrorMessage(error, 'CSV export failed.'));
+        } finally {
+            setExporting(false);
+        }
     };
 
     return (
         <div className="page crx cref-page">
             <CrmToolbar
-                from={from} to={to} onFrom={setFrom} onTo={setTo}
+                from={from} to={to} onFrom={updateFrom} onTo={updateTo}
                 onRefresh={load} busy={busy}
                 ariaLabel="Customer-creation date window"
                 end={
                     <AppButton variant="secondary" size="sm" onClick={exportCsv}
-                               disabled={!byRso.length} icon={<IconDownload size={13} />}>
+                               loading={exporting} disabled={!rsoTotal} icon={<IconDownload size={13} />}>
                         Export CSV
                     </AppButton>
                 }
             />
 
-            {err && <CrmErrorBanner message={err} onRetry={load} />}
-
-            {!data ? (
-                !err && <BrandLoader label="Loading data fill rate…" className="sov-pageloader" />
-            ) : (
+            {data && (
             <>
                 <div className="sov-kpis">
                     <CrmKpiCard accent="indigo" icon={<IconUsers size={16} />}
@@ -165,19 +240,49 @@ export default function CrmDataFillRate() {
                         ? <CrmBars rows={fieldBars} />
                         : <CrmEmptyState>No customers created in this window.</CrmEmptyState>}
                 </Section>
+            </>
+            )}
 
                 {/* Showroom-wise */}
                 <Section id="df-showrooms" title="Showroom-wise"
-                    sub={`${byShow.length} showrooms · % of data filled`} defaultOpen>
-                    {showroomBars.length
+                    sub={`${showroomTotal} showrooms · % of data filled`} defaultOpen
+                    footer={(
+                        <AppPagination
+                            page={showroomPage}
+                            pageCount={data ? showroomPages : 0}
+                            totalRecords={data ? showroomTotal : 0}
+                            onChange={setShowroomPage}
+                            loading={busy}
+                            ariaControls="df-showrooms"
+                            ariaLabel="Data-fill showrooms pagination"
+                        />
+                    )}>
+                    {err && <CrmErrorBanner message={err} onRetry={load} />}
+                    {!data ? (
+                        !err && <BrandLoader label="Loading showroom data…" className="sov-pageloader" />
+                    ) : showroomBars.length
                         ? <CrmBars rows={showroomBars} />
                         : <CrmEmptyState>No customers in this window.</CrmEmptyState>}
                 </Section>
 
                 {/* RSO leaderboard — per-field fill matrix */}
                 <Section id="df-rsos" title="RSO Leaderboard"
-                    sub={`${byRso.length} RSOs · most customers first`} defaultOpen={false}>
-                    {byRso.length ? (
+                    sub={`${rsoTotal} RSOs · most customers first`} defaultOpen={false}
+                    footer={(
+                        <AppPagination
+                            page={rsoPage}
+                            pageCount={data ? rsoPages : 0}
+                            totalRecords={data ? rsoTotal : 0}
+                            onChange={setRsoPage}
+                            loading={busy}
+                            ariaControls="df-rsos"
+                            ariaLabel="Data-fill RSO pagination"
+                        />
+                    )}>
+                    {err && <CrmErrorBanner message={err} onRetry={load} />}
+                    {!data ? (
+                        !err && <BrandLoader label="Loading RSO data…" className="sov-pageloader" />
+                    ) : byRso.length ? (
                         <div className="df-tablewrap">
                             <table className="df-table">
                                 <thead>
@@ -208,8 +313,6 @@ export default function CrmDataFillRate() {
                         </div>
                     ) : <CrmEmptyState>No RSO data in this window.</CrmEmptyState>}
                 </Section>
-            </>
-            )}
         </div>
     );
 }

@@ -34,8 +34,9 @@ import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 
 import {
     AppButton, AppSearchBar, BrandLoader, BulkActionBar,
-    EntityFilterPopover, EntityToolbar, KpiCard, Pager, SectionCard,
+    AppPagination, EntityFilterPopover, EntityToolbar, KpiCard, SectionCard,
 } from '../../components/shared/index.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { ConfirmWithReasonDialog } from '../../components/ui/ConfirmWithReasonDialog.jsx';
 import ProductActivityTimeline from '../../components/vendor/ProductActivityTimeline.jsx';
@@ -49,7 +50,6 @@ import '../../styles/vendors-pages.css';
 
 /* ─── Constants ─────────────────────────────────────────────────────── */
 
-const PER_PAGE = 20;
 const APPROVAL_ROLES_FE = ['super_admin', 'admin', 'inventory'];
 const DELETE_ROLES_FE = ['super_admin', 'admin'];
 
@@ -433,7 +433,6 @@ export const VendorApprovalQueue = () => {
     const [catF, setCatF] = useState([]);
     const [sortBy, setSortBy] = useState('oldest');
     const [page, setPage] = useState(1);
-    const [perPage, setPerPage] = useState(PER_PAGE);
 
     const [busyExport, setBusyExport] = useState(false);
 
@@ -458,8 +457,8 @@ export const VendorApprovalQueue = () => {
 
     /* ─── Vendor list for the filter (cached read) ─── */
     const vendorsQ = useApiQuery(
-        ['vendors', 'list', { perPage: 200 }],
-        () => vendorApi.list({ perPage: 200 }),
+        ['vendors', 'lookup'],
+        () => vendorApi.lookup(),
     );
     const vendors = vendorsQ.data?.data || [];
 
@@ -469,11 +468,26 @@ export const VendorApprovalQueue = () => {
        keeps the page visible (and never null-flashed) during the silent
        refetches the SSE handler + mutations trigger below. */
     const queueQ = useApiQuery(
-        ['vendors', 'approval-queue', { q: dQ, vendor_id: vendorF, master_category: catF, page, perPage }],
-        () => vendorProductApi.listAll({ q: dQ, vendor_id: vendorF, master_category: catF, page, perPage }),
+        ['vendors', 'approval-queue', {
+            q: dQ,
+            vendor_id: vendorF,
+            master_category: catF,
+            page,
+            perPage: PAGINATION_PAGE_SIZE,
+        }],
+        () => vendorProductApi.listAll({
+            q: dQ,
+            vendor_id: vendorF,
+            master_category: catF,
+            page,
+            perPage: PAGINATION_PAGE_SIZE,
+        }),
         { placeholderData: (prev) => prev },
     );
-    const data = queueQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } };
+    const data = queueQ.data ?? {
+        data: [],
+        pagination: { page: 1, pages: 1, total: 0, perPage: PAGINATION_PAGE_SIZE },
+    };
     const busy = queueQ.isFetching;
     const loadError = queueQ.error;
     /* All existing call sites (SSE handler, mutations, animateRemove, Retry)
@@ -484,12 +498,23 @@ export const VendorApprovalQueue = () => {
     /* Surface load failures the way the old loader did (toast on error). */
     useEffect(() => { if (queueQ.error) toast.error(queueQ.error); }, [queueQ.error]);
 
-    /* Filter / page-size change → snap back to page 1 (page is in the key,
+    /* Filter change → snap back to page 1 (page is in the key,
        so the refetch itself is automatic). */
     useEffect(() => {
         setPage(1);
         /* eslint-disable-next-line react-hooks/exhaustive-deps */
-    }, [dQ, vendorF, catF, perPage]);
+    }, [dQ, vendorF, catF]);
+
+    /* A mutation or live update can remove the final row from the last page.
+       Reconcile only after the response settles so placeholder data cannot
+       redirect the controlled page while the next request is in flight. */
+    useEffect(() => {
+        if (!queueQ.data || queueQ.isFetching) return;
+        const responsePage = Math.max(1, Number.parseInt(data.pagination?.page, 10) || 1);
+        const lastPage = Math.max(1, Number.parseInt(data.pagination?.pages, 10) || 1);
+        const validPage = Math.min(responsePage, lastPage);
+        if (page !== validPage) setPage(validPage);
+    }, [data.pagination?.page, data.pagination?.pages, page, queueQ.data, queueQ.isFetching]);
 
     /* ─── Live updates — refetch silently on any product.* event that
          affects the queue. */
@@ -760,9 +785,7 @@ export const VendorApprovalQueue = () => {
 
             {/* ONE Brand loader for the whole page, gated on first data
                arrival — the KPI strip derives from the same response. */}
-            {showLoader ? (
-                <BrandLoader label="Loading approval queue…" className="vnx-pageloader" />
-            ) : (
+            {!showLoader && (
             <>
             {/* KPI strip — shared KpiCard */}
             <div className="vnx-kpis">
@@ -858,37 +881,33 @@ export const VendorApprovalQueue = () => {
                     </>
                 )}
             />
+            </>
+            )}
 
             {/* Queue */}
             <SectionCard
                 id="vnx-approval-queue"
                 title="Queue"
-                sub={`${fullN(total)} waiting${dQ ? ` · matching “${dQ}”` : ''}`}
-                right={(
-                    <div className="vnx-cardtools">
-                        <select
-                            className="vnx-pp"
-                            value={perPage}
-                            onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
-                            aria-label="Rows per page"
-                        >
-                            {[20, 50, 100].map((n) => (
-                                <option key={n} value={n}>{n} / page</option>
-                            ))}
-                        </select>
-                        <Pager
-                            page={data.pagination?.page || 1}
-                            pages={data.pagination?.pages || 1}
-                            busy={busy}
-                            onPage={setPage}
-                        />
-                    </div>
+                sub={showLoader ? 'loading…' : `${fullN(total)} waiting${dQ ? ` · matching “${dQ}”` : ''}`}
+                footer={(
+                    <AppPagination
+                        page={queueQ.data ? data.pagination?.page : page}
+                        pageCount={queueQ.data ? data.pagination?.pages : 0}
+                        totalRecords={queueQ.data ? total : 0}
+                        onChange={setPage}
+                        loading={busy}
+                        ariaControls="vnx-approval-queue"
+                        ariaLabel="Approval queue pagination"
+                    />
                 )}
             >
+                <div className="vnx-paged-region" aria-busy={busy || undefined}>
+                {showLoader && <BrandLoader label="Loading approval queue…" className="vnx-pageloader" />}
+
                 {showError && (
                     <div className="vnx-empty" role="alert">
                         <strong>Could not load the queue</strong>
-                        {loadError}
+                        {getApiErrorMessage(loadError, 'Try again or contact support if this continues.')}
                         <div style={{ marginTop: 10 }}>
                             <AppButton size="sm" variant="secondary" icon={<IconRotate size={13} />} onClick={() => load()}>
                                 Retry
@@ -931,9 +950,8 @@ export const VendorApprovalQueue = () => {
                         </AnimatePresence>
                     </div>
                 )}
+                </div>
             </SectionCard>
-            </>
-            )}
 
             {/* Bulk action bar */}
             <BulkActionBar

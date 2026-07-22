@@ -22,8 +22,8 @@ export const targetsApi = {
 
     rso:       (month, page, perPage, q) => api.get(`/targets/rso${qs({ month, page, perPage, q })}`).then(r => r.data),
     saveRso:   (month, rows)  => api.put('/targets/rso', { month, rows }).then(r => r.data),
-    rsoMissing:   (month)     => api.get(`/targets/rso-missing${qs({ month })}`).then(r => r.data),
-    rsoUntargeted:(month)     => api.get(`/targets/rso-untargeted${qs({ month })}`).then(r => r.data),
+    rsoMissing:   (month, page)         => api.get(`/targets/rso-missing${qs({ month, page })}`).then(r => r.data),
+    rsoUntargeted:(month, status, page) => api.get(`/targets/rso-untargeted${qs({ month, status, page })}`).then(r => r.data),
     setRsoActive: (rso_key, is_active, rso_name) =>
         api.post('/targets/rso-status', { rso_key, is_active, rso_name }).then(r => r.data),
 

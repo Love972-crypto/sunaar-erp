@@ -20,12 +20,12 @@ import {
     AppButton,
     AppDropdown,
     AppInput,
+    AppPagination,
     AppSearchBar,
     BrandLoader,
     EntityActiveFilters,
     EntityFilterPopover,
     EntityToolbar,
-    Pager,
     SectionCard,
 } from '../../components/shared/index.js';
 import {
@@ -33,12 +33,11 @@ import {
     IconEdit, IconPlay, IconStop,
 } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { fullN } from '../../utils/numberFormat.js';
 
 import '../../styles/vendors-pages.css';
-
-const PER_PAGE = 20;
 
 const STATUS_OPTIONS = [
     { value: 'true',  label: 'Active'   },
@@ -231,7 +230,6 @@ export const VendorsList = () => {
     const [statusFilter, setStatusF] = useState([]);
     const [categoryFilter, setCategoryF] = useState([]);
     const [page, setPage]       = useState(1);
-    const [perPage, setPerPage] = useState(PER_PAGE);
     const [drawer, setDrawer]   = useState({ open: false, editing: null });
     const [form, setForm]       = useState(EMPTY);
     const [touched, setTouched] = useState({});
@@ -246,11 +244,26 @@ export const VendorsList = () => {
        the response so each variant caches independently; placeholderData
        keeps the current page on screen while the next loads. */
     const listQ = useApiQuery(
-        ['vendors', 'list', { q, is_active: statusFilter, page, perPage }],
-        () => vendorApi.list({ q, is_active: statusFilter, page, perPage }),
+        ['vendors', 'list', {
+            q,
+            is_active: statusFilter,
+            main_categories: categoryFilter,
+            page,
+            perPage: PAGINATION_PAGE_SIZE,
+        }],
+        () => vendorApi.list({
+            q,
+            is_active: statusFilter,
+            main_categories: categoryFilter,
+            page,
+            perPage: PAGINATION_PAGE_SIZE,
+        }),
         { placeholderData: (prev) => prev },
     );
-    const data = listQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } };
+    const data = listQ.data ?? {
+        data: [],
+        pagination: { page: 1, pages: 1, total: 0, perPage: PAGINATION_PAGE_SIZE },
+    };
     const busy = listQ.isFetching;
     const loadError = listQ.error;
     const load = () => listQ.refetch();
@@ -281,6 +294,20 @@ export const VendorsList = () => {
     useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
     /* Non-fatal: fallback map still renders chips if main-categories fail. */
     useEffect(() => { if (catsQ.error) toast.error(catsQ.error); }, [catsQ.error]);
+
+    /* A mutation or filter change can shrink the final page. Wait for the
+     * controlled request to settle so placeholder data cannot send the page
+     * backwards, then reconcile to the last valid server page. */
+    useEffect(() => {
+        if (!listQ.data || listQ.isFetching) return;
+        const responsePage = Math.max(1, Number.parseInt(data.pagination.page, 10) || 1);
+        const lastPage = Math.max(1, Number.parseInt(data.pagination.pages, 10) || 1);
+        const validPage = Math.min(responsePage, lastPage);
+        if (page !== validPage) {
+            setPage(validPage);
+            setOpenIds(new Set());
+        }
+    }, [data.pagination.page, data.pagination.pages, listQ.data, listQ.isFetching, page]);
 
     useEffect(() => {
         if (!drawer.open) {
@@ -415,22 +442,11 @@ export const VendorsList = () => {
 
     const rows = data.data || [];
 
-    /* Client-side category filter (vendor list is small; server doesn't
-     * support this filter yet and adding it is out of scope). */
-    const filteredRows = useMemo(() => {
-        if (categoryFilter.length === 0) return rows;
-        const want = new Set(categoryFilter);
-        return rows.filter((row) => {
-            const cats = Array.isArray(row.main_categories) ? row.main_categories : [];
-            return cats.some((slug) => want.has(slug));
-        });
-    }, [rows, categoryFilter]);
-
     const hasQuery = !!q.trim();
     const hasFilters = statusFilter.length > 0 || categoryFilter.length > 0;
     const showLoader = busy && rows.length === 0 && !loadError;
     const showError = !!loadError && rows.length === 0;
-    const showEmpty = !busy && !showError && filteredRows.length === 0;
+    const showEmpty = !busy && !showError && rows.length === 0;
 
     const filterGroups = [
         {
@@ -491,87 +507,83 @@ export const VendorsList = () => {
                 id="vnx-vendors-list"
                 title="Vendors"
                 sub={showLoader ? 'loading…' : `${fullN(data.pagination.total)} accounts`}
-                right={(
-                    <div className="vnx-cardtools">
-                        <select
-                            className="vnx-pp"
-                            value={perPage}
-                            onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
-                            aria-label="Rows per page"
-                        >
-                            {[20, 50, 100].map((n) => (
-                                <option key={n} value={n}>{n} / page</option>
-                            ))}
-                        </select>
-                        <Pager
-                            page={data.pagination.page}
-                            pages={data.pagination.pages}
-                            busy={busy}
-                            onPage={setPage}
-                        />
-                    </div>
+                footer={(
+                    <AppPagination
+                        page={listQ.data ? data.pagination.page : page}
+                        pageCount={listQ.data ? data.pagination.pages : 0}
+                        totalRecords={listQ.data ? data.pagination.total : 0}
+                        onChange={(nextPage) => {
+                            setOpenIds(new Set());
+                            setPage(nextPage);
+                        }}
+                        loading={busy}
+                        ariaControls="vnx-vendors-list"
+                        ariaLabel="Vendor list pagination"
+                    />
                 )}
             >
-                {showLoader && <BrandLoader label="Loading vendors…" className="vnx-pageloader" />}
-                {showError && (
-                    <div className="vnx-empty" role="alert">
-                        <strong>Could not load vendors</strong>
-                        {loadError}
-                        <div style={{ marginTop: 10 }}>
-                            <AppButton variant="secondary" size="sm" onClick={load}>Retry</AppButton>
-                        </div>
-                    </div>
-                )}
-                {showEmpty && (
-                    <div className="vnx-empty">
-                        <strong>
-                            {hasQuery || hasFilters ? 'No vendors match your filters' : 'No vendors added yet'}
-                        </strong>
-                        {hasQuery || hasFilters
-                            ? 'Try a shorter search term or clear one of the filters above.'
-                            : 'Add your first vendor to start receiving product uploads.'}
-                        {!hasQuery && !hasFilters && (
+                <div className="vnx-paged-region" aria-busy={busy || undefined}>
+                    {showLoader && <BrandLoader label="Loading vendors…" className="vnx-pageloader" />}
+                    {showError && (
+                        <div className="vnx-empty" role="alert">
+                            <strong>Could not load vendors</strong>
+                            {loadError}
                             <div style={{ marginTop: 10 }}>
-                                <AppButton
-                                    variant="primary"
-                                    size="sm"
-                                    icon={<IconPlus size={13} />}
-                                    onClick={openAdd}
-                                >
-                                    Add Vendor
-                                </AppButton>
+                                <AppButton variant="secondary" size="sm" onClick={load}>Retry</AppButton>
                             </div>
-                        )}
-                    </div>
-                )}
-                {filteredRows.length > 0 && (
-                    <div
-                        className={`vnx-table vnx-table--vendlist${busy ? ' is-busy' : ''}`}
-                        role="table"
-                        aria-label="Vendors"
-                        aria-busy={busy || undefined}
-                    >
-                        <div className="vnx-tr vnx-tr--head" role="row">
-                            <span role="columnheader">Vendor</span>
-                            <span role="columnheader" className="hide-md">Email</span>
-                            <span role="columnheader" className="hide-md">Mobile</span>
-                            <span role="columnheader" className="hide-sm">Categories</span>
-                            <span role="columnheader">Status</span>
-                            <span role="columnheader" style={{ textAlign: 'right' }}>Actions</span>
                         </div>
-                        {filteredRows.map((row) => (
-                            <VendorRow
-                                key={row.id}
-                                row={row}
-                                labelFor={categoryLabel}
-                                isOpen={openIds.has(row.id)}
-                                onToggle={() => toggleOpen(row.id)}
-                                onEdit={openEdit}
-                                onConfirmStatus={(r) => setConfirm({ open: true, row: r })}
-                            />
-                        ))}
-                    </div>
-                )}
+                    )}
+                    {showEmpty && (
+                        <div className="vnx-empty">
+                            <strong>
+                                {hasQuery || hasFilters ? 'No vendors match your filters' : 'No vendors added yet'}
+                            </strong>
+                            {hasQuery || hasFilters
+                                ? 'Try a shorter search term or clear one of the filters above.'
+                                : 'Add your first vendor to start receiving product uploads.'}
+                            {!hasQuery && !hasFilters && (
+                                <div style={{ marginTop: 10 }}>
+                                    <AppButton
+                                        variant="primary"
+                                        size="sm"
+                                        icon={<IconPlus size={13} />}
+                                        onClick={openAdd}
+                                    >
+                                        Add Vendor
+                                    </AppButton>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                    {rows.length > 0 && (
+                        <div
+                            className={`vnx-table vnx-table--vendlist${busy ? ' is-busy' : ''}`}
+                            role="table"
+                            aria-label="Vendors"
+                            aria-busy={busy || undefined}
+                        >
+                            <div className="vnx-tr vnx-tr--head" role="row">
+                                <span role="columnheader">Vendor</span>
+                                <span role="columnheader" className="hide-md">Email</span>
+                                <span role="columnheader" className="hide-md">Mobile</span>
+                                <span role="columnheader" className="hide-sm">Categories</span>
+                                <span role="columnheader">Status</span>
+                                <span role="columnheader" style={{ textAlign: 'right' }}>Actions</span>
+                            </div>
+                            {rows.map((row) => (
+                                <VendorRow
+                                    key={row.id}
+                                    row={row}
+                                    labelFor={categoryLabel}
+                                    isOpen={openIds.has(row.id)}
+                                    onToggle={() => toggleOpen(row.id)}
+                                    onEdit={openEdit}
+                                    onConfirmStatus={(r) => setConfirm({ open: true, row: r })}
+                                />
+                            ))}
+                        </div>
+                    )}
+                </div>
             </SectionCard>
 
             <FormDrawer

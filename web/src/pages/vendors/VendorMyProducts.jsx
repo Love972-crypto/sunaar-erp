@@ -9,13 +9,14 @@ import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { queryClient } from '../../api/queryClient.js';
 import {
     AppButton, AppDropdown, AppInput, AppSearchBar, BrandLoader,
-    BulkActionBar, EntityActiveFilters, EntityFilterPopover,
-    EntityToolbar, KpiCard, Pager, SectionCard,
+    AppPagination, BulkActionBar, EntityActiveFilters, EntityFilterPopover,
+    EntityToolbar, KpiCard, SectionCard,
 } from '../../components/shared/index.js';
 import {
     CATEGORY_OPTIONS as ALL_CATEGORY_OPTIONS,
     buildVendorCategoryOptions, catLabel,
 } from '../../constants/categories.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import {
@@ -31,10 +32,9 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { compactN, fullN } from '../../utils/numberFormat.js';
+import { fetchAllPages } from '../../utils/csv.js';
 
 import '../../styles/vendors-pages.css';
-
-const PER_PAGE = 24;
 
 /* Vendor's My Products spans the full approval pipeline now: draft →
    submitted → approved → rejected. Ordered + cancelled live elsewhere. */
@@ -146,7 +146,6 @@ export const VendorMyProducts = () => {
     const [statusF, setStatusF] = useState([]);
     const [catF, setCatF]       = useState([]);
     const [page, setPage]       = useState(1);
-    const [perPage, setPerPage] = useState(PER_PAGE);
     const [lightbox, setLightbox] = useState(null); // { url, alt }
     const [busyId, setBusyId] = useState(null);     // for submit/unpublish on a card
     const [addOpen, setAddOpen] = useState(false);
@@ -187,11 +186,27 @@ export const VendorMyProducts = () => {
        refetchOnWindowFocus (global default) replaces the old useAutoRefresh
        focus-reload. */
     const listQ = useApiQuery(
-        ['vendors', 'my-products', { q, status: effectiveStatusF, master_category: catF, page, perPage }],
-        () => vendorProductApi.listMine({ q, status: effectiveStatusF, master_category: catF, page, perPage }),
+        ['vendors', 'my-products', {
+            q,
+            status: effectiveStatusF,
+            master_category: catF,
+            page,
+            perPage: PAGINATION_PAGE_SIZE,
+        }],
+        () => vendorProductApi.listMine({
+            q,
+            status: effectiveStatusF,
+            master_category: catF,
+            page,
+            perPage: PAGINATION_PAGE_SIZE,
+        }),
         { placeholderData: (prev) => prev },
     );
-    const data = listQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE }, counts: {} };
+    const data = listQ.data ?? {
+        data: [],
+        pagination: { page: 1, pages: 1, total: 0, perPage: PAGINATION_PAGE_SIZE },
+        counts: {},
+    };
     const busy = listQ.isFetching;
     const loadError = listQ.error;
     /* SSE handler + Retry call load() to revalidate the current view. */
@@ -268,6 +283,14 @@ export const VendorMyProducts = () => {
     /* Clear selection when filters or pagination change — selected ids
        may no longer be on the current page. */
     useEffect(() => { setSelected(new Set()); }, [tab, q, statusF, catF, page]);
+
+    useEffect(() => {
+        if (!listQ.data || listQ.isFetching) return;
+        const responsePage = Math.max(1, Number.parseInt(data.pagination?.page, 10) || 1);
+        const lastPage = Math.max(1, Number.parseInt(data.pagination?.pages, 10) || 1);
+        const validPage = Math.min(responsePage, lastPage);
+        if (page !== validPage) setPage(validPage);
+    }, [data.pagination?.page, data.pagination?.pages, listQ.data, listQ.isFetching, page]);
 
     const filterGroups = useMemo(() => [
         {
@@ -490,32 +513,24 @@ export const VendorMyProducts = () => {
                 id="vnx-my-products"
                 title="Products"
                 sub={showLoader ? 'loading…' : `${fullN(data.pagination.total)} in view`}
-                right={(
-                    <div className="vnx-cardtools">
-                        <select
-                            className="vnx-pp"
-                            value={perPage}
-                            onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
-                            aria-label="Items per page"
-                        >
-                            {[24, 48, 96].map((n) => (
-                                <option key={n} value={n}>{n} / page</option>
-                            ))}
-                        </select>
-                        <Pager
-                            page={data.pagination.page}
-                            pages={data.pagination.pages}
-                            busy={busy}
-                            onPage={setPage}
-                        />
-                    </div>
+                footer={(
+                    <AppPagination
+                        page={listQ.data ? data.pagination.page : page}
+                        pageCount={listQ.data ? data.pagination.pages : 0}
+                        totalRecords={listQ.data ? data.pagination.total : 0}
+                        onChange={setPage}
+                        loading={busy}
+                        ariaControls="vnx-my-products"
+                        ariaLabel="My products pagination"
+                    />
                 )}
             >
+                <div className="vnx-paged-region" aria-busy={busy || undefined}>
                 {showLoader && <BrandLoader label="Loading your products…" className="vnx-pageloader" />}
                 {showError && (
                     <div className="vnx-empty" role="alert">
                         <strong>Could not load your products</strong>
-                        {loadError}
+                        {getApiErrorMessage(loadError, 'Try again or contact support if this continues.')}
                         <div style={{ marginTop: 10 }}>
                             <AppButton variant="secondary" size="sm" icon={<IconRefresh size={13} />} onClick={() => load()}>
                                 Retry
@@ -591,6 +606,7 @@ export const VendorMyProducts = () => {
                         </AnimatePresence>
                     </motion.div>
                 )}
+                </div>
             </SectionCard>
 
             <BulkActionBar
@@ -1983,10 +1999,18 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
                anything without a photo, so this is safe. */
             let draftIds = [];
             try {
-                const drafts = await vendorProductApi.listMine({
-                    status: ['draft'], perPage: 500,
-                });
-                draftIds = (drafts?.data || []).map((d) => d.id);
+                const drafts = await fetchAllPages(async ({ page: draftPage, perPage }) => {
+                    const response = await vendorProductApi.listMine({
+                        status: ['draft'],
+                        page: draftPage,
+                        perPage,
+                    });
+                    return {
+                        rows: response?.data || [],
+                        pagination: response?.pagination,
+                    };
+                }, {}, { perPage: PAGINATION_PAGE_SIZE });
+                draftIds = drafts.rows.map((draft) => draft.id);
             } catch (e) {
                 console.warn('listMine drafts failed:', e);
             }

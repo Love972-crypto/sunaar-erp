@@ -32,12 +32,14 @@ import { paymentsApi } from '../../api/payments.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { compactRs, compactRsLoss, formatPct, fullRs, fullN, prettyDate } from '../../utils/numberFormat.js';
-import { toCsv, downloadCsv } from '../../utils/csv.js';
+import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { rsoDisplay, withoutAdminRso } from '../../utils/rso.js';
 import {
-    AppButton, AppSearchBar, BrandLoader, KpiCard, Pager, SectionCard as Section,
+    AppButton, AppPagination, AppSearchBar, BrandLoader, KpiCard, SectionCard as Section,
 } from '../../components/shared/index.js';
+import { useClientPager } from '../../components/shared/useClientPager.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
     IconCard, IconChevD, IconDownload, IconReceipt, IconRefresh, IconReports,
     IconReturn, IconRupee, IconScale, IconUsers,
@@ -90,8 +92,6 @@ const VIEW_META = {
         accent: 'teal', hue: '#14b8a6',
     },
 };
-
-const PAGE_SIZE = 10;
 
 /* ─── Method palette — ONE colour per mode, everywhere ──────────────── */
 const HUES = {
@@ -183,11 +183,6 @@ const filterRows = (rows = [], q = '', fields = []) => {
     ));
 };
 
-const pageRows = (rows = [], page = 1, perPage = PAGE_SIZE) => {
-    const start = (Math.max(1, page) - 1) * perPage;
-    return rows.slice(start, start + perPage);
-};
-
 /* Per-mode aggregation: which showrooms used a method, with ₹ value. */
 const aggregateByEntity = (rows, entityKey, methodMode) => {
     const out = [];
@@ -205,8 +200,6 @@ const aggregateByEntity = (rows, entityKey, methodMode) => {
     }
     return out.sort((a, b) => b.value - a.value);
 };
-
-const PER_PAGE_METHOD = 10;
 
 /* ─── Tiny shared pieces (page-local) ───────────────────────────────── */
 
@@ -319,18 +312,7 @@ const RsoCell = ({ raw, fallback = 'Unassigned' }) => {
     );
 };
 
-/* Rows-per-page — native select on the shared 36px control shell. */
-const RowsSelect = ({ value, onChange, options = [10, 20, 50] }) => (
-    <select
-        className="sov-date"
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        aria-label="Rows per page"
-    >
-        {options.map((n) => <option key={n} value={n}>{n} / page</option>)}
-    </select>
-);
-
+/* Compact CSV action used by the dense reconciliation sections. */
 const CsvButton = ({ onClick, busy = false, label = 'Download CSV' }) => (
     <button
         type="button"
@@ -509,66 +491,131 @@ const BillRow = ({ bill, type = 'diff' }) => {
     );
 };
 
-const HealthBillList = ({ title, subtitle, total, rows = [], type, pill }) => {
-    if (!rows.length) return null;
+const HealthBillList = ({
+    title,
+    subtitle,
+    expectedTotal = 0,
+    type,
+    pill,
+    status,
+    branchCode,
+    from,
+    to,
+}) => {
+    const [page, setPage] = useState(1);
+    const listQ = useApiQuery(
+        ['payments', 'showroom-health-bills', {
+            branchCode, status, from, to, page, perPage: PAGINATION_PAGE_SIZE,
+        }],
+        () => paymentsApi.billHealth({
+            branchCode, status, from, to, page, perPage: PAGINATION_PAGE_SIZE,
+        }),
+        { enabled: Boolean(branchCode), placeholderData: (previous) => previous },
+    );
+    const data = listQ.data;
+    const rows = data?.rows || [];
+    const total = Number(data?.total) || 0;
+    const pageCount = total > 0
+        ? Math.max(1, Math.ceil(total / PAGINATION_PAGE_SIZE))
+        : 0;
+    const regionId = `pmx-health-${String(branchCode || 'unknown').replace(/[^a-z0-9_-]/gi, '-')}-${String(status).toLowerCase()}`;
+
+    useEffect(() => { setPage(1); }, [branchCode, status, from, to]);
+    useEffect(() => {
+        if (!data || listQ.isFetching) return;
+        const responsePage = Math.max(1, Math.trunc(Number(data.page) || page));
+        const nextPage = Math.min(responsePage, pageCount || 1);
+        if (page !== nextPage) setPage(nextPage);
+    }, [data, listQ.isFetching, page, pageCount]);
+
     return (
         <div>
             <div className="pmx-billhead">
                 <h4>{title}</h4>
-                <span className={`pmx-pill pmx-pill--${pill}`}>{fullN(total ?? rows.length)}</span>
+                <span className={`pmx-pill pmx-pill--${pill}`}>{fullN(data ? total : expectedTotal)}</span>
                 {subtitle && <span className="pmx-billhead__sub">{subtitle}</span>}
             </div>
-            <div className="pmx-billlist">
-                {rows.map((bill) => (
-                    <BillRow
-                        key={bill.unique_bill_id || `${bill.invoice_no}-${bill.sale_date}`}
-                        bill={bill}
-                        type={type}
-                    />
-                ))}
+            <div id={regionId} aria-busy={listQ.isFetching || undefined}>
+                {listQ.error ? (
+                    <section className="pmx-error" role="alert">
+                        <div>
+                            <strong>Could not load {title.toLowerCase()}</strong>
+                            <span>{listQ.error}</span>
+                        </div>
+                        <AppButton variant="secondary" size="sm" onClick={() => listQ.refetch()}>
+                            Try again
+                        </AppButton>
+                    </section>
+                ) : !data ? (
+                    <div className="pmx-skel" aria-hidden>
+                        <span className="sk-cell" /><span className="sk-cell" /><span className="sk-cell" />
+                    </div>
+                ) : rows.length ? (
+                    <div className={`pmx-billlist ${listQ.isFetching ? 'pmx-dim' : ''}`}>
+                        {rows.map((bill) => (
+                            <BillRow
+                                key={bill.unique_bill_id || `${bill.invoice_no}-${bill.sale_date}`}
+                                bill={bill}
+                                type={type}
+                            />
+                        ))}
+                    </div>
+                ) : (
+                    <div className="pmx-health-note is-good">No matching bills in this window.</div>
+                )}
             </div>
+            <AppPagination
+                page={page}
+                pageCount={data ? pageCount : 0}
+                totalRecords={data ? total : 0}
+                onChange={setPage}
+                loading={listQ.isFetching}
+                ariaControls={regionId}
+                ariaLabel={`${title} pagination`}
+            />
         </div>
     );
 };
 
-const ShowroomHealthDrilldown = ({ detail }) => {
-    if (!detail || detail.busy) {
-        return (
-            <div className="pmx-skel" aria-hidden>
-                <span className="sk-cell" /><span className="sk-cell" /><span className="sk-cell" />
-            </div>
-        );
-    }
-    const diff = detail.diffBills    || [];
-    const miss = detail.missingBills || [];
-    if (!diff.length && !miss.length) {
+const ShowroomHealthDrilldown = ({ row, from, to }) => {
+    const diffTotal = Number(row?.bills_diff_other) || 0;
+    const missTotal = Number(row?.bills_missing) || 0;
+    if (!diffTotal && !missTotal) {
         return <div className="pmx-health-note is-good">No actionable differences — all bills reconcile for this showroom.</div>;
     }
     return (
         <>
-            <HealthBillList
+            {missTotal > 0 && <HealthBillList
+                key="missing"
                 title="Missing payment vouchers"
                 subtitle="sale recorded but no payment came in"
-                total={detail.missTotal ?? miss.length}
-                rows={miss}
+                expectedTotal={missTotal}
                 type="missing"
                 pill="rose"
-            />
-            <HealthBillList
+                status="MISSING"
+                branchCode={row.code}
+                from={from}
+                to={to}
+            />}
+            {diffTotal > 0 && <HealthBillList
+                key="other"
                 title="Other Charges differences"
                 subtitle="paise rounding, extra payment, or manual adjustment (GRN-driven diffs already explained by GRN Returns)"
-                total={detail.diffTotal ?? diff.length}
-                rows={diff}
+                expectedTotal={diffTotal}
                 type="diff"
                 pill="amber"
-            />
+                status="DIFF_OTHER"
+                branchCode={row.code}
+                from={from}
+                to={to}
+            />}
         </>
     );
 };
 
 /* ─── Method deep-dive: showrooms that used a method ────────────────── */
 
-const MethodShowroomList = ({ rows = [] }) => {
+const MethodShowroomList = ({ rows = [], mode, busy = false }) => {
     const [q, setQ] = useState('');
     const [page, setPage] = useState(1);
     const total = rows.reduce((s, r) => s + r.value, 0);
@@ -582,52 +629,69 @@ const MethodShowroomList = ({ rows = [] }) => {
         );
     }, [rows, q]);
 
-    const pages = Math.max(1, Math.ceil(filtered.length / PER_PAGE_METHOD));
-    const start = (Math.max(1, page) - 1) * PER_PAGE_METHOD;
-    const visible = filtered.slice(start, start + PER_PAGE_METHOD);
+    const pageCount = filtered.length > 0
+        ? Math.ceil(filtered.length / PAGINATION_PAGE_SIZE)
+        : 0;
+    const validPage = pageCount > 0 ? Math.min(Math.max(1, page), pageCount) : 1;
+    const start = (validPage - 1) * PAGINATION_PAGE_SIZE;
+    const visible = filtered.slice(start, start + PAGINATION_PAGE_SIZE);
+    const regionId = `pmx-method-${String(mode || 'unknown').replace(/[^a-z0-9_-]/gi, '-')}-showrooms`;
 
     useEffect(() => {
-        if (page > pages) setPage(pages);
-    }, [page, pages]);
-
-    if (!rows.length) {
-        return <div className="pmx-health-note">No showrooms used this method in the picked window.</div>;
-    }
+        if (busy || page === validPage) return;
+        setPage(validPage);
+    }, [busy, page, validPage]);
 
     return (
         <div>
-            <div className="pmx-subhead">
-                <span className="pmx-subhead__label">Showrooms using this method · {fullN(rows.length)}</span>
-                <div className="sov-rso-tools">
-                    <AppSearchBar
-                        value={q}
-                        onChange={(v) => { setQ(v); setPage(1); }}
-                        placeholder="Search showroom…"
-                        ariaLabel="Search showrooms using this method"
-                    />
-                    <Pager page={page} pages={pages} onPage={setPage} />
-                </div>
-            </div>
-            <div className="pmx-sublist">
-                {visible.length === 0 && <div className="sov-empty">No showroom matches “{q}”.</div>}
-                {visible.map((r, idx) => {
-                    const pct = total > 0 ? (r.value / total) * 100 : 0;
-                    const rank = start + idx + 1;
-                    return (
-                        <div key={r.key} className="pmx-subrow">
-                            <span className="pmx-subrow__rank">{rank}</span>
-                            <span style={{ minWidth: 0 }}>
-                                <span className="pmx-subrow__name">{r.label}</span>
-                                {r.sub && <span className="pmx-subrow__meta">{r.sub} · {fullN(r.bills)} bills</span>}
-                            </span>
-                            <span className="pmx-subrow__val" title={fullRs(r.value)}>
-                                {compactRs(r.value)}
-                                {pct >= 0.1 && <em>{pct >= 10 ? pct.toFixed(0) : pct.toFixed(1)}%</em>}
-                            </span>
+            <div id={regionId} aria-busy={busy || undefined}>
+                {rows.length === 0 ? (
+                    <div className="pmx-health-note">No showrooms used this method in the picked window.</div>
+                ) : (
+                    <>
+                        <div className="pmx-subhead">
+                            <span className="pmx-subhead__label">Showrooms using this method · {fullN(rows.length)}</span>
+                            <div className="sov-rso-tools">
+                                <AppSearchBar
+                                    value={q}
+                                    onChange={(v) => { setQ(v); setPage(1); }}
+                                    placeholder="Search showroom…"
+                                    ariaLabel="Search showrooms using this method"
+                                />
+                            </div>
                         </div>
-                    );
-                })}
+                        <div className="pmx-sublist">
+                            {visible.length === 0 && <div className="sov-empty">No showroom matches “{q}”.</div>}
+                            {visible.map((r, idx) => {
+                                const pct = total > 0 ? (r.value / total) * 100 : 0;
+                                const rank = start + idx + 1;
+                                return (
+                                    <div key={r.key} className="pmx-subrow">
+                                        <span className="pmx-subrow__rank">{rank}</span>
+                                        <span style={{ minWidth: 0 }}>
+                                            <span className="pmx-subrow__name">{r.label}</span>
+                                            {r.sub && <span className="pmx-subrow__meta">{r.sub} · {fullN(r.bills)} bills</span>}
+                                        </span>
+                                        <span className="pmx-subrow__val" title={fullRs(r.value)}>
+                                            {compactRs(r.value)}
+                                            {pct >= 0.1 && <em>{pct >= 10 ? pct.toFixed(0) : pct.toFixed(1)}%</em>}
+                                        </span>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </>
+                )}
             </div>
+            <AppPagination
+                page={validPage}
+                pageCount={pageCount}
+                totalRecords={filtered.length}
+                onChange={setPage}
+                loading={busy}
+                ariaControls={regionId}
+                ariaLabel={`${mode || 'Payment method'} showrooms pagination`}
+            />
         </div>
     );
 };
@@ -708,7 +772,7 @@ const MethodsSection = ({ modes, branches, totals, methodTotal, rangeLabel, busy
                                                     { label: 'Avg / Showroom',   value: compactRs(avgPerBranch), title: fullRs(avgPerBranch) },
                                                 ]}
                                             />
-                                            <MethodShowroomList rows={rows} />
+                                            <MethodShowroomList rows={rows} mode={m.mode} busy={busy} />
                                         </div>
                                     )}
                                 </div>
@@ -745,14 +809,13 @@ const ShowroomSection = ({
     branches = [],
     healthRows = [],
     busy,
+    from,
+    to,
     rangeLabel,
-    search, setSearch,
     statusFilter, setStatusFilter,
-    page, setPage,
-    perPage, setPerPage,
+    resetKey,
     openCodes = {},
     onToggle,
-    detailFor,
     onExport,
 }) => {
     /* Join collection-side branches with health-side rollup on `code`.
@@ -798,18 +861,27 @@ const ShowroomSection = ({
         return c;
     }, [merged]);
 
-    const filtered = useMemo(() => {
-        const bySearch = filterRows(merged, search, ['code', 'name']);
-        if (statusFilter === 'all') return bySearch;
-        return bySearch.filter((r) => {
+    const statusRows = useMemo(() => {
+        if (statusFilter === 'all') return merged;
+        return merged.filter((r) => {
             const s = computeShowroomStatus(r);
             if (statusFilter === 'issues') return s.key === 'missing' || s.key === 'other';
             return s.key === statusFilter;
         });
-    }, [merged, search, statusFilter]);
+    }, [merged, statusFilter]);
 
-    const pages = Math.max(1, Math.ceil(filtered.length / perPage));
-    const visible = pageRows(filtered, page, perPage);
+    const {
+        q: search,
+        setQ: setSearch,
+        page,
+        setPage,
+        pages,
+        pageRows: visible,
+        filteredTotal,
+    } = useClientPager(statusRows, {
+        searchKeys: ['code', 'name'],
+    });
+
     const totalCollection = useMemo(
         () => merged.reduce((s, r) => s + Math.abs(Number(r.value) || 0), 0),
         [merged],
@@ -819,9 +891,7 @@ const ShowroomSection = ({
         [visible],
     );
 
-    useEffect(() => {
-        if (page > pages) setPage(pages);
-    }, [page, pages, setPage]);
+    useEffect(() => { setPage(1); }, [resetKey, setPage]);
 
     return (
         <Section
@@ -836,11 +906,20 @@ const ShowroomSection = ({
                         placeholder="Search code / name…"
                         ariaLabel="Search showrooms"
                     />
-                    <Pager page={page} pages={pages} busy={busy} onPage={setPage} />
-                    <RowsSelect value={perPage} onChange={(v) => { setPerPage(v); setPage(1); }} />
                     {merged.length > 0 && onExport && <CsvButton onClick={onExport} label="Download showroom CSV" />}
                 </div>
             }
+            footer={(
+                <AppPagination
+                    page={page}
+                    pageCount={filteredTotal > 0 ? pages : 0}
+                    totalRecords={filteredTotal}
+                    onChange={setPage}
+                    loading={busy}
+                    ariaControls="pmx-showroom-rows"
+                    ariaLabel="Showroom collection and health pagination"
+                />
+            )}
         >
             <div className="pmx-fchips" role="group" aria-label="Reconciliation status filter">
                 {STATUS_FILTER_OPTIONS.map((opt) => {
@@ -862,7 +941,7 @@ const ShowroomSection = ({
                 })}
             </div>
 
-            <div className={`sov-table pmx-table--showrooms ${busy ? 'pmx-dim' : ''}`} role="table" aria-label="Showroom collection and reconciliation health">
+            <div id="pmx-showroom-rows" className={`sov-table pmx-table--showrooms ${busy ? 'pmx-dim' : ''}`} role="table" aria-label="Showroom collection and reconciliation health">
                 <div className="sov-tr sov-tr--head" role="row">
                     <span role="columnheader">Showroom</span>
                     <span role="columnheader" className="num">Collection</span>
@@ -891,7 +970,7 @@ const ShowroomSection = ({
                                 type="button"
                                 className="sov-tr sov-tr--click"
                                 role="row"
-                                onClick={() => onToggle(row.code, billsOther > 0 || billsMiss > 0)}
+                                onClick={() => onToggle(row.code)}
                                 aria-expanded={isOpen}
                                 title={`${row.name || row.code} — match ${fullN(matchCount)} · GRN ${fullN(billsGrn)} · other ${fullN(billsOther)} · missing ${fullN(billsMiss)}`}
                             >
@@ -934,7 +1013,7 @@ const ShowroomSection = ({
                                             <MethodChipRow mix={mix} limit={8} />
                                         </>
                                     )}
-                                    <ShowroomHealthDrilldown detail={detailFor(row.code)} />
+                                    <ShowroomHealthDrilldown row={row} from={from} to={to} />
                                 </div>
                             )}
                         </div>
@@ -954,14 +1033,17 @@ const RsoSection = ({
     rangeLabel,
     search, setSearch,
     page, setPage,
-    perPage, setPerPage,
     openMap = {},
     onToggle,
     onExport,
 }) => {
     const filtered = useMemo(() => filterRows(rows, search, ['name']), [rows, search]);
-    const pages = Math.max(1, Math.ceil(filtered.length / perPage));
-    const visible = pageRows(filtered, page, perPage);
+    const pageCount = filtered.length > 0
+        ? Math.ceil(filtered.length / PAGINATION_PAGE_SIZE)
+        : 0;
+    const validPage = pageCount > 0 ? Math.min(Math.max(1, page), pageCount) : 1;
+    const pageStart = (validPage - 1) * PAGINATION_PAGE_SIZE;
+    const visible = filtered.slice(pageStart, pageStart + PAGINATION_PAGE_SIZE);
     const total = useMemo(
         () => rows.reduce((s, r) => s + Math.abs(Number(r.value) || 0), 0),
         [rows],
@@ -972,8 +1054,9 @@ const RsoSection = ({
     );
 
     useEffect(() => {
-        if (page > pages) setPage(pages);
-    }, [page, pages, setPage]);
+        if (busy || page === validPage) return;
+        setPage(validPage);
+    }, [busy, page, setPage, validPage]);
 
     return (
         <Section
@@ -988,13 +1071,22 @@ const RsoSection = ({
                         placeholder="Search name / emp code…"
                         ariaLabel="Search RSOs"
                     />
-                    <Pager page={page} pages={pages} busy={busy} onPage={setPage} />
-                    <RowsSelect value={perPage} onChange={(v) => { setPerPage(v); setPage(1); }} />
                     {rows.length > 0 && onExport && <CsvButton onClick={onExport} label="Download RSO CSV" />}
                 </div>
             }
+            footer={(
+                <AppPagination
+                    page={validPage}
+                    pageCount={pageCount}
+                    totalRecords={filtered.length}
+                    onChange={setPage}
+                    loading={busy}
+                    ariaControls="pmx-rso-rows"
+                    ariaLabel="RSO payments pagination"
+                />
+            )}
         >
-            <div className={`sov-table pmx-table--rsos ${busy ? 'pmx-dim' : ''}`} role="table" aria-label="RSO payments">
+            <div id="pmx-rso-rows" className={`sov-table pmx-table--rsos ${busy ? 'pmx-dim' : ''}`} role="table" aria-label="RSO payments">
                 <div className="sov-tr sov-tr--head" role="row">
                     <span role="columnheader">RSO</span>
                     <span role="columnheader" className="num">Collection</span>
@@ -1010,7 +1102,7 @@ const RsoSection = ({
                     </div>
                 )}
                 {visible.map((row, index) => {
-                    const key = row.name || `rso-${(page - 1) * perPage + index + 1}`;
+                    const key = row.name || `rso-${pageStart + index + 1}`;
                     const isOpen = !!openMap[key];
                     const mix = row.method_mix || row.methodMix || [];
                     const val = Math.abs(Number(row.value) || 0);
@@ -1091,7 +1183,6 @@ const modeAmountOf = (row, view) => {
 
 const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) => {
     const [page, setPage]       = useState(1);
-    const [perPage, setPerPage] = useState(25);
     const [q, setQ]             = useState('');
     const [exporting, setExporting] = useState(false);
 
@@ -1101,13 +1192,21 @@ const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) 
     /* Per-mode bill dump — keyed by view/range/page/search; cached 60s, keeps
        the current page visible while the next loads. */
     const billsQ = useApiQuery(
-        ['payments', 'mode-bills', { view, from, to, page, perPage, q, branchCode: branchCode || null }],
-        () => paymentsApi.transactions({ view, from, to, page, perPage, q, branchCode: branchCode || null }),
+        ['payments', 'mode-bills', { view, from, to, page, perPage: PAGINATION_PAGE_SIZE, q, branchCode: branchCode || null }],
+        () => paymentsApi.transactions({
+            view,
+            from,
+            to,
+            page,
+            perPage: PAGINATION_PAGE_SIZE,
+            q,
+            branchCode: branchCode || null,
+        }),
         { placeholderData: (prev) => prev },
     );
     const rows  = billsQ.data?.rows || [];
     const total = billsQ.data?.total || 0;
-    const ready = billsQ.data !== null;
+    const ready = billsQ.data != null;
     const busy  = billsQ.isFetching;
 
     useEffect(() => { if (billsQ.error) toast.error(billsQ.error); }, [billsQ.error]);
@@ -1116,26 +1215,40 @@ const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) 
        refetch is automatic). */
     useEffect(() => { setPage(1); }, [view, from, to, q, branchCode]);
 
-    const pages = Math.max(1, Math.ceil(total / perPage));
+    const pages = Math.max(1, Math.ceil(total / PAGINATION_PAGE_SIZE));
+
+    useEffect(() => {
+        if (!ready || busy) return;
+        const validPage = Math.min(
+            Math.max(1, Number.parseInt(billsQ.data?.page, 10) || page),
+            pages,
+        );
+        if (page !== validPage) setPage(validPage);
+    }, [billsQ.data?.page, busy, page, pages, ready]);
 
     const exportCsv = async () => {
         if (exporting) return;
         setExporting(true);
         try {
-            /* Paginate through up to 20k rows */
-            const all = [];
-            const PER = 500;
-            const maxPages = 40;
-            for (let p = 1; p <= maxPages; p += 1) {
-                const res = await paymentsApi.transactions({
-                    view, from, to, page: p, perPage: PER, q,
-                    branchCode: branchCode || null,
-                });
-                const list = res.rows || [];
-                all.push(...list);
-                if (list.length < PER) break;
-                if (p >= Math.ceil((res.total || 0) / PER)) break;
-            }
+            const all = await fetchAllPages(
+                async (args) => {
+                    const response = await paymentsApi.transactions({
+                        ...args,
+                        view,
+                        from,
+                        to,
+                        q,
+                        branchCode: branchCode || null,
+                    });
+                    return {
+                        ...response,
+                        pages: response.pages
+                            ?? Math.max(1, Math.ceil((response.total || 0) / PAGINATION_PAGE_SIZE)),
+                    };
+                },
+                {},
+                { perPage: PAGINATION_PAGE_SIZE },
+            );
             const cols = [
                 { key: 'date',         label: 'Date' },
                 { key: 'branch_code',  label: 'Branch' },
@@ -1146,7 +1259,7 @@ const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) 
                 { key: 'mode_amount',  label: `${label} (₹)`, format: (_, r) => String(Math.round(modeAmountOf(r, view))) },
                 { key: 'invoice_amt',  label: 'Total Invoice (₹)', format: (v) => String(Math.round(Number(v) || 0)) },
             ];
-            downloadCsv(`payments-${view}-bills-${from}-to-${to}.csv`, toCsv(all, cols));
+            downloadCsv(`payments-${view}-bills-${from}-to-${to}.csv`, toCsv(all.rows, cols));
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'CSV export failed.'));
         } finally {
@@ -1168,12 +1281,22 @@ const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) 
                         placeholder="Bill #, customer, RSO, branch…"
                         ariaLabel={`Search ${label} bills`}
                     />
-                    <Pager page={page} pages={pages} busy={busy} onPage={setPage} />
-                    <RowsSelect value={perPage} onChange={(v) => { setPerPage(v); setPage(1); }} options={[10, 25, 50, 100]} />
                     {total > 0 && <CsvButton onClick={exportCsv} busy={exporting} label="Download bill CSV" />}
                 </div>
             }
+            footer={(
+                <AppPagination
+                    page={ready ? (billsQ.data?.page || page) : page}
+                    pageCount={ready && total ? pages : 0}
+                    totalRecords={ready ? total : 0}
+                    onChange={setPage}
+                    loading={busy}
+                    ariaControls="pmx-mode-bills-region"
+                    ariaLabel={`${label} bills pagination`}
+                />
+            )}
         >
+            <div id="pmx-mode-bills-region" aria-busy={busy || undefined}>
             {/* What this list measures vs the legacy Revenue Report. */}
             <div className="pmx-note">
                 <span className="pmx-note__icon" aria-hidden>i</span>
@@ -1188,10 +1311,19 @@ const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) 
             </div>
 
             {!ready ? (
-                <div className="pmx-skel" aria-hidden>
-                    <span className="sk-cell" /><span className="sk-cell" /><span className="sk-cell" />
-                    <span className="sk-cell" /><span className="sk-cell" /><span className="sk-cell" />
-                </div>
+                billsQ.error ? (
+                    <div className="sov-empty" role="alert">
+                        <p>{getApiErrorMessage(billsQ.error, `Could not load ${label.toLowerCase()} bills.`)}</p>
+                        <AppButton variant="secondary" size="sm" onClick={() => billsQ.refetch()}>
+                            Try again
+                        </AppButton>
+                    </div>
+                ) : (
+                    <div className="pmx-skel" aria-hidden>
+                        <span className="sk-cell" /><span className="sk-cell" /><span className="sk-cell" />
+                        <span className="sk-cell" /><span className="sk-cell" /><span className="sk-cell" />
+                    </div>
+                )
             ) : rows.length === 0 ? (
                 <div className="sov-empty">No {label.toLowerCase()} bills in this range{q ? ` matching “${q}”` : ''}.</div>
             ) : (
@@ -1234,6 +1366,7 @@ const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) 
                     </table>
                 </div>
             )}
+            </div>
         </Section>
     );
 };
@@ -1241,6 +1374,8 @@ const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) 
 /* ─── GEP Issued vs Applied — Revenue Report parity (gep view only) ─── */
 
 const GepIssuedPanel = ({ from, to, byBranchApplied = [], rangeLabel }) => {
+    const [page, setPage] = useState(1);
+
     /* GEP issued (Revenue Report parity) — keyed by range; cached 60s. */
     const gepQ = useApiQuery(
         ['payments', 'gep-issued', { from, to }],
@@ -1276,6 +1411,21 @@ const GepIssuedPanel = ({ from, to, byBranchApplied = [], rangeLabel }) => {
         applied: acc.applied + r.applied,
         delta:   acc.delta   + r.delta,
     }), { issued: 0, applied: 0, delta: 0 }), [rows]);
+    const pageCount = rows.length > 0
+        ? Math.ceil(rows.length / PAGINATION_PAGE_SIZE)
+        : 0;
+    const validPage = pageCount > 0 ? Math.min(Math.max(1, page), pageCount) : 1;
+    const pageStart = (validPage - 1) * PAGINATION_PAGE_SIZE;
+    const visibleRows = rows.slice(pageStart, pageStart + PAGINATION_PAGE_SIZE);
+
+    useEffect(() => {
+        setPage(1);
+    }, [from, to]);
+
+    useEffect(() => {
+        if (!ready || busy || page === validPage) return;
+        setPage(validPage);
+    }, [busy, page, ready, validPage]);
 
     const deltaColor = (delta) =>
         Math.abs(delta) < 1000 ? '#7a8398' : delta > 0 ? '#e11d48' : '#047857';
@@ -1285,7 +1435,19 @@ const GepIssuedPanel = ({ from, to, byBranchApplied = [], rangeLabel }) => {
             id="pmx-gep-issued"
             title="GEP Issued vs Applied"
             sub={ready ? `Revenue Report parity · ${fullN(rows.length)} branches · ${rangeLabel}` : 'Revenue Report parity · loading…'}
+            footer={(
+                <AppPagination
+                    page={validPage}
+                    pageCount={ready && !error ? pageCount : 0}
+                    totalRecords={ready && !error ? rows.length : 0}
+                    onChange={setPage}
+                    loading={busy}
+                    ariaControls="pmx-gep-issued-rows"
+                    ariaLabel="GEP issued versus applied pagination"
+                />
+            )}
         >
+            <div id="pmx-gep-issued-rows" aria-busy={busy || undefined}>
             <div className="pmx-note">
                 <span className="pmx-note__icon" aria-hidden>i</span>
                 <p style={{ margin: 0 }}>
@@ -1329,7 +1491,7 @@ const GepIssuedPanel = ({ from, to, byBranchApplied = [], rangeLabel }) => {
                                 <span role="columnheader" className="num">Δ Pending</span>
                                 <span role="columnheader" className="num hide-sm">Wt (g)</span>
                             </div>
-                            {rows.map((r) => (
+                            {visibleRows.map((r) => (
                                 <div key={r.boid} className="sov-tr" role="row">
                                     <span className="sov-entity" role="cell">
                                         <span className="sov-code">{r.branch_code}</span>
@@ -1357,6 +1519,7 @@ const GepIssuedPanel = ({ from, to, byBranchApplied = [], rangeLabel }) => {
                     )}
                 </div>
             )}
+            </div>
         </Section>
     );
 };
@@ -1380,18 +1543,12 @@ export const PaymentMethodPage = () => {
 
     const [lastSyncAt, setLastSyncAt] = useState(null);
 
-    /* Showroom merged section state — search + status filter +
-     * pagination + multi-open expand. */
-    const [showroomQ, setShowroomQ] = useState('');
+    /* Showroom merged section state — status filter + multi-open expand. */
     const [showroomStatus, setShowroomStatus] = useState('all');
-    const [showroomPage, setShowroomPage] = useState(1);
-    const [showroomPerPage, setShowroomPerPage] = useState(PAGE_SIZE);
     const [openShowroomCodes, setOpenShowroomCodes] = useState({});
-    const [healthDetails, setHealthDetails] = useState({});
 
     const [rsoQ, setRsoQ] = useState('');
     const [rsoPage, setRsoPage] = useState(1);
-    const [rsoPerPage, setRsoPerPage] = useState(PAGE_SIZE);
     const [openRsos, setOpenRsos] = useState({});
 
     /* Insights — keyed by view + range. :view switches inside the SAME
@@ -1415,10 +1572,8 @@ export const PaymentMethodPage = () => {
     useEffect(() => { if (insightsQ.data) setLastSyncAt(new Date()); }, [insightsQ.data]);
 
     useEffect(() => {
-        setShowroomPage(1);
         setRsoPage(1);
         setOpenShowroomCodes({});
-        setHealthDetails({});
         setOpenRsos({});
     }, [view, from, to]);
 
@@ -1454,49 +1609,6 @@ export const PaymentMethodPage = () => {
 
     const toggleOpen = (setter) => (key) => {
         setter((state) => ({ ...state, [key]: !state[key] }));
-    };
-
-    const cacheKey = (code) => `${code}:${from}:${to}`;
-    const toggleShowroomRow = async (code, hasIssues = true) => {
-        /* Multi-open: toggle this row's flag independently of others.
-         * Closing the row preserves its loaded details in the cache so
-         * re-opening is instant. */
-        const willOpen = !openShowroomCodes[code];
-        setOpenShowroomCodes((state) => ({ ...state, [code]: willOpen }));
-        if (!willOpen) return;
-        const key = cacheKey(code);
-        if (!hasIssues) {
-            setHealthDetails((state) => ({
-                ...state,
-                [key]: { diffBills: [], missingBills: [], loaded: true, busy: false },
-            }));
-            return;
-        }
-        if (healthDetails[key]?.loaded) return;
-        setHealthDetails((state) => ({ ...state, [key]: { ...(state[key] || {}), busy: true } }));
-        try {
-            /* Fetch only DIFF_OTHER (non-return mismatches) for the
-             * drilldown — GRN-driven diffs are already explained by
-             * the GRN Returns block. */
-            const [diff, miss] = await Promise.all([
-                paymentsApi.billHealth({ from, to, branchCode: code, status: 'DIFF_OTHER', perPage: 200 }),
-                paymentsApi.billHealth({ from, to, branchCode: code, status: 'MISSING',    perPage: 200 }),
-            ]);
-            setHealthDetails((state) => ({
-                ...state,
-                [key]: {
-                    diffBills:    diff.rows  || [],
-                    missingBills: miss.rows  || [],
-                    diffTotal:    diff.total || 0,
-                    missTotal:    miss.total || 0,
-                    loaded: true,
-                    busy: false,
-                },
-            }));
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load bill details.'));
-            setHealthDetails((state) => ({ ...state, [key]: { ...(state[key] || {}), busy: false } }));
-        }
     };
 
     /* CSV exports — flatten the in-memory data so the user can download
@@ -1776,18 +1888,14 @@ export const PaymentMethodPage = () => {
                 branches={branches}
                 healthRows={showroomHealth}
                 busy={busy}
+                from={from}
+                to={to}
                 rangeLabel={rangeLabel}
-                search={showroomQ}
-                setSearch={setShowroomQ}
                 statusFilter={showroomStatus}
                 setStatusFilter={setShowroomStatus}
-                page={showroomPage}
-                setPage={setShowroomPage}
-                perPage={showroomPerPage}
-                setPerPage={setShowroomPerPage}
+                resetKey={`${view}:${from}:${to}`}
                 openCodes={openShowroomCodes}
-                onToggle={toggleShowroomRow}
-                detailFor={(code) => healthDetails[cacheKey(code)]}
+                onToggle={toggleOpen(setOpenShowroomCodes)}
                 onExport={exportShowroomsCsv}
             />
 
@@ -1800,8 +1908,6 @@ export const PaymentMethodPage = () => {
                 setSearch={setRsoQ}
                 page={rsoPage}
                 setPage={setRsoPage}
-                perPage={rsoPerPage}
-                setPerPage={setRsoPerPage}
                 openMap={openRsos}
                 onToggle={toggleOpen(setOpenRsos)}
                 onExport={exportRsosCsv}

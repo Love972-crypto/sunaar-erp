@@ -1,19 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
+import { useSearchParams } from 'react-router-dom';
 
 import { orgApi } from '../../api/org.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
-    AppButton, AppSearchBar, BrandLoader, EntityEmptyState, EntityToolbar, Pager, SectionCard,
+    AppButton, AppPagination, AppSearchBar, BrandLoader, EntityEmptyState, EntityToolbar, SectionCard,
 } from '../../components/shared/index.js';
 import { IconDownload, IconUsers, IconCheckCircle, IconRefresh } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
-import { toCsv, downloadCsv } from '../../utils/csv.js';
+import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import { fullN } from '../../utils/numberFormat.js';
 import '../../styles/org-pages.css';
 
-const PER_PAGE = 50;
 const todayYMD = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 const daysAgoYMD = (n) => {
     const d = new Date(); d.setDate(d.getDate() - n);
@@ -21,6 +22,11 @@ const daysAgoYMD = (n) => {
 };
 const fmtDateTime = (v) => (v ? new Date(v).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 const fmtDate = (v) => (v ? new Date(v).toLocaleDateString('en-IN', { dateStyle: 'medium' }) : '—');
+
+const positivePage = (value) => {
+    const number = Number(value);
+    return Number.isFinite(number) && number >= 1 ? Math.trunc(number) : 1;
+};
 
 const TABS = [
     { v: 'logged_in', label: 'Logged In' },
@@ -34,19 +40,29 @@ export const RecentActivity = () => {
         tag: 'Account creates & logins — who has logged into the app and who hasn’t.',
     });
 
+    const [searchParams, setSearchParams] = useSearchParams();
     const [status, setStatus] = useState('logged_in');
     const [from, setFrom] = useState(daysAgoYMD(30));
     const [to, setTo]     = useState(todayYMD());
     const [q, setQ]       = useState('');
-    const [page, setPage] = useState(1);
-    const [perPage, setPerPage] = useState(PER_PAGE);
+    const page = positivePage(searchParams.get('page'));
+    const setPage = useCallback((nextPage) => {
+        const nextParams = new URLSearchParams(searchParams);
+        nextParams.set('page', String(positivePage(nextPage)));
+        setSearchParams(nextParams, { replace: true });
+    }, [searchParams, setSearchParams]);
     const [counts, setCounts] = useState({ logged_in: 0, never: 0 });
 
-    useEffect(() => { setPage(1); }, [status, from, to, q, perPage]);
+    useEffect(() => {
+        if (searchParams.get('page') === String(page)) return;
+        const nextParams = new URLSearchParams(searchParams);
+        nextParams.set('page', String(page));
+        setSearchParams(nextParams, { replace: true });
+    }, [page, searchParams, setSearchParams]);
 
     const activityQ = useApiQuery(
-        ['org', 'activity', { status, from, to, q, page, perPage }],
-        () => orgApi.activity({ status, from, to, q, page, perPage }),
+        ['org', 'activity', { status, from, to, q, page, perPage: PAGINATION_PAGE_SIZE }],
+        () => orgApi.activity({ status, from, to, q, page, perPage: PAGINATION_PAGE_SIZE }),
         { placeholderData: (prev) => prev },   // keep current tab/page visible while the next loads
     );
     const res = activityQ.data;
@@ -64,9 +80,27 @@ export const RecentActivity = () => {
     const pg = res?.pagination || { page: 1, pages: 1, total: 0 };
     const isLogged = status === 'logged_in';
 
+    useEffect(() => {
+        if (!res || activityQ.isFetching) return;
+        const responsePage = positivePage(pg.page);
+        const lastPage = positivePage(pg.pages);
+        const validPage = Math.min(responsePage, lastPage);
+        if (page !== validPage) setPage(validPage);
+    }, [activityQ.isFetching, page, pg.page, pg.pages, res, setPage]);
+
     const download = async () => {
         try {
-            const all = await orgApi.activity({ status, from, to, q, page: 1, perPage: 100000 });
+            const all = await fetchAllPages(
+                async (args) => {
+                    const result = await orgApi.activity(args);
+                    return {
+                        rows: result.data || [],
+                        pagination: result.pagination,
+                    };
+                },
+                { status, from, to, q },
+                { perPage: PAGINATION_PAGE_SIZE },
+            );
             const cols = [
                 { key: 'emp_code',      label: 'Emp Code' },
                 { key: 'full_name',     label: 'Name' },
@@ -76,19 +110,19 @@ export const RecentActivity = () => {
                 { key: 'created_at',    label: 'Created',    format: fmtDate },
                 { key: 'last_login_at', label: 'Last Login', format: fmtDateTime },
             ];
-            downloadCsv(`recent-activity-${status}-${from}-to-${to}.csv`, toCsv(all.data || [], cols));
-            toast.success(`${(all.data || []).length} rows downloaded.`);
+            downloadCsv(`recent-activity-${status}-${from}-to-${to}.csv`, toCsv(all.rows, cols));
+            toast.success(`${all.rows.length} rows downloaded.`);
         } catch (e) { toast.error(getApiErrorMessage(e, 'Download failed.')); }
     };
 
     return (
         <div className="page orgx">
             <EntityToolbar
-                search={<AppSearchBar placeholder="Search name, email or emp code…" value={q} onChange={setQ} width="100%" />}
+                search={<AppSearchBar placeholder="Search name, email or emp code…" value={q} onChange={(value) => { setPage(1); setQ(value); }} width="100%" />}
                 actions={(
                     <>
-                        <input type="date" className="orgx-pp" value={from} max={to} onChange={(e) => setFrom(e.target.value)} aria-label="From date" />
-                        <input type="date" className="orgx-pp" value={to} max={todayYMD()} onChange={(e) => setTo(e.target.value)} aria-label="To date" />
+                        <input type="date" className="orgx-pp" value={from} max={to} onChange={(e) => { setPage(1); setFrom(e.target.value); }} aria-label="From date" />
+                        <input type="date" className="orgx-pp" value={to} max={todayYMD()} onChange={(e) => { setPage(1); setTo(e.target.value); }} aria-label="To date" />
                         <AppButton variant="secondary" size="sm" icon={<IconDownload size={13} />} onClick={download} disabled={!rows.length}>Download</AppButton>
                     </>
                 )}
@@ -97,7 +131,7 @@ export const RecentActivity = () => {
             <div className="act-tabs" role="tablist">
                 {TABS.map((t) => (
                     <button key={t.v} type="button" role="tab" aria-selected={status === t.v}
-                        className={`act-tab${status === t.v ? ' is-active' : ''}`} onClick={() => setStatus(t.v)}>
+                        className={`act-tab${status === t.v ? ' is-active' : ''}`} onClick={() => { setPage(1); setStatus(t.v); }}>
                         {t.v === 'logged_in' ? <IconCheckCircle size={14} /> : <IconUsers size={14} />}
                         {t.label}
                         <span className="act-tab__count">{fullN(counts[t.v] || 0)}</span>
@@ -111,13 +145,16 @@ export const RecentActivity = () => {
                 sub={busy ? 'loading…'
                     : isLogged ? `${fullN(pg.total)} accounts logged in · ${from} → ${to}`
                         : `${fullN(pg.total)} accounts created but never logged in · ${from} → ${to}`}
-                right={(
-                    <div className="orgx-cardtools">
-                        <select className="orgx-pp" value={perPage} onChange={(e) => setPerPage(Number(e.target.value))} aria-label="Rows per page">
-                            {[50, 100, 200].map((n) => <option key={n} value={n}>{n} / page</option>)}
-                        </select>
-                        <Pager page={pg.page} pages={pg.pages} busy={busy} onPage={setPage} />
-                    </div>
+                footer={(
+                    <AppPagination
+                        page={res ? pg.page : page}
+                        pageCount={res ? pg.pages : 0}
+                        totalRecords={res ? pg.total : 0}
+                        onChange={setPage}
+                        loading={busy}
+                        ariaControls="orgx-activity"
+                        ariaLabel="Recent activity pagination"
+                    />
                 )}
             >
                 {busy && rows.length === 0 ? (

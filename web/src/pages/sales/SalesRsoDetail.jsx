@@ -18,8 +18,9 @@ import {
     IconShield, IconReports, IconFile, IconGrid, IconClock, IconHome,
 } from '../../components/ui/Icons.jsx';
 import {
-    AnimatedRupee, AppButton, BrandLoader, KpiCard, SectionCard as Section,
+    AnimatedRupee, AppButton, AppPagination, BrandLoader, KpiCard, SectionCard as Section,
 } from '../../components/shared/index.js';
+import { useClientPager } from '../../components/shared/useClientPager.js';
 import {
     CAT_ORDER, CAT_LABEL,
     SalesCategoryGrid,
@@ -86,6 +87,44 @@ const CatLegend = () => (
         ))}
     </div>
 );
+
+const ProductSubcategoryCards = ({ rows, masterValue, grandValue, masterLabel }) => {
+    const pager = useClientPager(rows);
+    return (
+        <>
+            <div className="sales-subcat-grid">
+                {pager.pageRows.map((s) => {
+                    const within = masterValue > 0 ? (s.value / masterValue) * 100 : 0;
+                    const overall = grandValue > 0 ? (s.value / grandValue) * 100 : 0;
+                    return (
+                        <div key={s.subcat} className="sales-subcat-card">
+                            <div className="sales-subcat-card__head">
+                                <strong>{s.subcat}</strong>
+                                <span>{within.toFixed(1)}%</span>
+                            </div>
+                            <div className="sales-subcat-card__value" title={fmtRsFull(s.value)}>
+                                <AnimatedRupee value={s.value} />
+                            </div>
+                            <div className="sales-subcat-card__meta">
+                                {fmtN(s.pieces)} pcs · {fmtN(s.bills)} bills · {overall.toFixed(1)}% overall
+                            </div>
+                        </div>
+                    );
+                })}
+                {!rows.length && (
+                    <div className="sov-empty">No sub-category breakdown for {masterLabel}.</div>
+                )}
+            </div>
+            <AppPagination
+                page={pager.page}
+                pageCount={pager.pages}
+                totalRecords={pager.filteredTotal}
+                onChange={pager.setPage}
+                ariaLabel={`${masterLabel} sub-category pagination`}
+            />
+        </>
+    );
+};
 
 export const SalesRsoDetail = () => {
     const { name }  = useParams();
@@ -491,29 +530,12 @@ export const SalesRsoDetail = () => {
                                 /* Sub-cats render as their own mini-card grid in
                                  * extras — the standard 4-cat grid stays hidden. */
                                 const subCards = (
-                                    <div className="sales-subcat-grid">
-                                        {childs.map((s) => {
-                                            const within  = (mc.value || 0) > 0 ? (s.value / mc.value) * 100 : 0;
-                                            const overall = grandValue > 0 ? (s.value / grandValue) * 100 : 0;
-                                            return (
-                                                <div key={`${slug}-${s.subcat}`} className="sales-subcat-card">
-                                                    <div className="sales-subcat-card__head">
-                                                        <strong>{s.subcat}</strong>
-                                                        <span>{within.toFixed(1)}%</span>
-                                                    </div>
-                                                    <div className="sales-subcat-card__value" title={fmtRsFull(s.value)}>
-                                                        <AnimatedRupee value={s.value} />
-                                                    </div>
-                                                    <div className="sales-subcat-card__meta">
-                                                        {fmtN(s.pieces)} pcs · {fmtN(s.bills)} bills · {overall.toFixed(1)}% overall
-                                                    </div>
-                                                </div>
-                                            );
-                                        })}
-                                        {!childs.length && hasData && (
-                                            <div className="sov-empty">No sub-category breakdown for {CAT_LABEL(slug)}.</div>
-                                        )}
-                                    </div>
+                                    <ProductSubcategoryCards
+                                        rows={childs}
+                                        masterValue={Number(mc.value) || 0}
+                                        grandValue={Number(grandValue) || 0}
+                                        masterLabel={CAT_LABEL(slug)}
+                                    />
                                 );
                                 return (
                                     <SalesEntityRow

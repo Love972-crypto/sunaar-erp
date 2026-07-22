@@ -17,9 +17,10 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { usePendingApprovalCount } from '../../context/PendingApprovalProvider.jsx';
 import { VendorCartDrawer } from '../../components/vendor/VendorCartDrawer.jsx';
 import {
-    AppButton, AppSearchBar, BrandLoader, Pager, SectionCard,
+    AppButton, AppPagination, AppSearchBar, BrandLoader, SectionCard,
     EntityActiveFilters, EntityFilterPopover, EntityToolbar,
 } from '../../components/shared/index.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
@@ -29,8 +30,6 @@ import { getApiErrorMessage } from '../../utils/errorText.js';
 import { CATEGORY_DISPLAY, catLabel } from '../../constants/categories.js';
 
 import '../../styles/vendors-pages.css';
-
-const PER_PAGE = 20;
 
 /* Catalog only ever shows AVAILABLE products — that's the whole point of
    the browse-and-order flow. "Ordered" items can't be reordered from
@@ -67,7 +66,6 @@ export const VendorProductReview = () => {
     const [catF, setCatF]       = useState([]);
     const [vendorF, setVendorF] = useState([]);
     const [page, setPage]       = useState(1);
-    const [perPage, setPerPage] = useState(PER_PAGE);
 
     const [lightbox, setLightbox] = useState(null);
     const [detailRow, setDetailRow] = useState(null);
@@ -86,8 +84,8 @@ export const VendorProductReview = () => {
        The category derivation runs for every role so non-admins still see
        a tight category filter. */
     const vendorsQ = useApiQuery(
-        ['vendors', 'list', { perPage: 500 }],
-        () => vendorApi.list({ perPage: 500 }),
+        ['vendors', 'lookup'],
+        () => vendorApi.lookup(),
     );
     const vendors = canFilterVendors ? (vendorsQ.data?.data || []) : [];
     /* Categories actually represented by active vendors. Falls back to all
@@ -108,11 +106,28 @@ export const VendorProductReview = () => {
        response; placeholderData keeps the current page visible while the
        next loads. statusF is locked to ['approved']. */
     const catalogQ = useApiQuery(
-        ['vendors', 'products', { q, status: statusF, master_category: catF, vendor_id: vendorF, page, perPage }],
-        () => vendorProductApi.listAll({ q, status: statusF, master_category: catF, vendor_id: vendorF, page, perPage }),
+        ['vendors', 'products', {
+            q,
+            status: statusF,
+            master_category: catF,
+            vendor_id: vendorF,
+            page,
+            perPage: PAGINATION_PAGE_SIZE,
+        }],
+        () => vendorProductApi.listAll({
+            q,
+            status: statusF,
+            master_category: catF,
+            vendor_id: vendorF,
+            page,
+            perPage: PAGINATION_PAGE_SIZE,
+        }),
         { placeholderData: (prev) => prev },
     );
-    const data = catalogQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } };
+    const data = catalogQ.data ?? {
+        data: [],
+        pagination: { page: 1, pages: 1, total: 0, perPage: PAGINATION_PAGE_SIZE },
+    };
     const busy = catalogQ.isFetching;
     const loadError = catalogQ.error;
     const load = () => catalogQ.refetch();
@@ -127,6 +142,14 @@ export const VendorProductReview = () => {
     const showLoader = catalogQ.loading && !loadError;
     const showError = !!loadError && rows.length === 0;
     const showEmpty = !!catalogQ.data && !busy && !showError && rows.length === 0;
+
+    useEffect(() => {
+        if (!catalogQ.data || catalogQ.isFetching) return;
+        const responsePage = Math.max(1, Number.parseInt(data.pagination?.page, 10) || 1);
+        const lastPage = Math.max(1, Number.parseInt(data.pagination?.pages, 10) || 1);
+        const validPage = Math.min(responsePage, lastPage);
+        if (page !== validPage) setPage(validPage);
+    }, [catalogQ.data, catalogQ.isFetching, data.pagination?.page, data.pagination?.pages, page]);
 
     const filterGroups = useMemo(() => [
         {
@@ -193,32 +216,24 @@ export const VendorProductReview = () => {
                 id="vnx-catalog"
                 title="Catalog"
                 sub={showLoader ? 'loading…' : `${data.pagination.total} approved products`}
-                right={(
-                    <div className="vnx-cardtools">
-                        <select
-                            className="vnx-pp"
-                            value={perPage}
-                            onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
-                            aria-label="Items per page"
-                        >
-                            {[20, 40, 80].map((n) => (
-                                <option key={n} value={n}>{n} / page</option>
-                            ))}
-                        </select>
-                        <Pager
-                            page={data.pagination.page}
-                            pages={data.pagination.pages}
-                            busy={busy}
-                            onPage={setPage}
-                        />
-                    </div>
+                footer={(
+                    <AppPagination
+                        page={catalogQ.data ? data.pagination.page : page}
+                        pageCount={catalogQ.data ? data.pagination.pages : 0}
+                        totalRecords={catalogQ.data ? data.pagination.total : 0}
+                        onChange={setPage}
+                        loading={busy}
+                        ariaControls="vnx-catalog"
+                        ariaLabel="Vendor catalog pagination"
+                    />
                 )}
             >
+                <div className="vnx-paged-region" aria-busy={busy || undefined}>
                 {showLoader && <BrandLoader label="Loading vendor catalog…" className="vnx-pageloader" />}
                 {showError && (
                     <div className="vnx-empty" role="alert">
                         <strong>Could not load vendor products</strong>
-                        {loadError}
+                        {getApiErrorMessage(loadError, 'Try again or contact support if this continues.')}
                         <div style={{ marginTop: 10 }}>
                             <AppButton variant="secondary" size="sm" icon={<IconRefresh size={13} />} onClick={load}>
                                 Retry
@@ -343,6 +358,7 @@ export const VendorProductReview = () => {
                         })}
                     </div>
                 )}
+                </div>
             </SectionCard>
 
             {/* Floating cart button — persists items across navigation. */}

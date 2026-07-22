@@ -274,24 +274,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_adv_spec_option_value
 CREATE INDEX IF NOT EXISTS idx_adv_spec_option_active
     ON orders.advance_order_spec_options (option_type, is_active, sort_order);
 
-INSERT INTO orders.advance_order_spec_options (option_type, value, sort_order, created_by_type, created_by_name)
-VALUES
-    ('gold_carat','14K',10,'system','System'), ('gold_carat','18K',20,'system','System'),
-    ('gold_carat','22K',30,'system','System'),
-    ('gold_color','Yellow',10,'system','System'), ('gold_color','White',20,'system','System'),
-    ('gold_color','Rose',30,'system','System'),
-    ('diamond_color','D',10,'system','System'), ('diamond_color','E',20,'system','System'),
-    ('diamond_color','F',30,'system','System'), ('diamond_color','G',40,'system','System'),
-    ('diamond_color','H',50,'system','System'), ('diamond_color','I',60,'system','System'),
-    ('diamond_color','J',70,'system','System'), ('diamond_color','K',80,'system','System'),
-    ('diamond_color','L',90,'system','System'), ('diamond_color','M',100,'system','System'),
-    ('diamond_clarity','FL',10,'system','System'), ('diamond_clarity','IF',20,'system','System'),
-    ('diamond_clarity','VVS1',30,'system','System'), ('diamond_clarity','VVS2',40,'system','System'),
-    ('diamond_clarity','VS1',50,'system','System'), ('diamond_clarity','VS2',60,'system','System'),
-    ('diamond_clarity','SI1',70,'system','System'), ('diamond_clarity','SI2',80,'system','System'),
-    ('diamond_clarity','I1',90,'system','System'), ('diamond_clarity','I2',100,'system','System'),
-    ('diamond_clarity','I3',110,'system','System')
-ON CONFLICT DO NOTHING;
+-- Intentionally starts empty. Inventory users add the specification values
+-- their jewellery house actually uses through the Vendor Brief dropdowns.
 
 -- ─── ≤5 order photos (BYTEA, like vendors.product_photos) ──────────────
 CREATE TABLE IF NOT EXISTS orders.fulfilment_photos (

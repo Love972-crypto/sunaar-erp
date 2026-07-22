@@ -8,7 +8,7 @@
      - shared KpiCard row (vendors analysed, Fast/OK/Slow, stuck capital)
      - Vendor Scorecard SectionCard: sortable .sov-tr grid rows with
        verdict pill, expandable detail (metrics + aging bar + lazy
-       per-vendor category breakdown), shared Pager + rows select
+       per-vendor category breakdown), canonical fixed-50 footer
      - ONE BrandLoader on first load (gated on !data); refetches dim
 
    Data contract unchanged: salesApi.vendorTurn / vendorTurnBreakdown /
@@ -30,12 +30,13 @@ import {
     compactRs, fullRs, compactN, fullN, prettyDate,
 } from '../../utils/numberFormat.js';
 import {
-    KpiCard, BrandLoader, SectionCard as Section, Pager, AppSearchBar, AppButton,
+    AppPagination, KpiCard, BrandLoader, SectionCard as Section, AppSearchBar, AppButton,
 } from '../../components/shared/index.js';
 import {
     IconReports, IconRefresh, IconDownload, IconInfo, IconChevD,
     IconBox, IconRing, IconShield, IconClock, IconRotate,
 } from '../../components/ui/Icons.jsx';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 
 import '../../styles/sales-drill.css';
 import '../../styles/vendor-turn.css';
@@ -52,7 +53,6 @@ const currentMonthStartYMD = () => {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
 };
 
-const PAGE_SIZE = 25;
 const fmtN   = (n) => Number(n || 0).toLocaleString('en-IN');
 const fmtPct = (n) => `${Number(n || 0).toFixed(Number(n || 0) >= 100 ? 0 : 1)}%`;
 
@@ -665,7 +665,6 @@ export const VendorTurnDashboard = () => {
     const [selectedVerdicts, setSelectedVerdicts]     = useState([]);
     const [selectedCategories, setSelectedCategories] = useState([]);
     const [page, setPage]           = useState(1);
-    const [perPage, setPerPage]     = useState(PAGE_SIZE);
 
     const [busyExport, setBusyExport] = useState(false);
     const [openCards, setOpenCards]   = useState(() => new Set());
@@ -682,16 +681,16 @@ export const VendorTurnDashboard = () => {
 
     /* New filters → snap back to page 1 (page is part of the query key). */
     useEffect(() => { setPage(1); },
-        [from, to, dQ, minPieces, sortBy, perPage, selectedVerdicts, selectedCategories]);
+        [from, to, dQ, minPieces, sortBy, selectedVerdicts, selectedCategories]);
 
     /* Vendor turn list — every filter is in the key so each variant caches
        independently. Vendor turn is intentionally always-fresh on the backend
        (no response cache), so staleTime 0 + a 60s foregrounded refetch keep it
        live; refetchOnWindowFocus (global default) covers tab focus. */
     const vtQ = useApiQuery(
-        ['sales', 'vendor-turn', { from, to, page, perPage, q: dQ, minPieces, sortBy, verdicts: selectedVerdicts, mainCategories: selectedCategories }],
+        ['sales', 'vendor-turn', { from, to, page, perPage: PAGINATION_PAGE_SIZE, q: dQ, minPieces, sortBy, verdicts: selectedVerdicts, mainCategories: selectedCategories }],
         () => salesApi.vendorTurn({
-            from, to, page, perPage,
+            from, to, page, perPage: PAGINATION_PAGE_SIZE,
             q: dQ, sortBy, minPieces,
             verdicts: selectedVerdicts,
             mainCategories: selectedCategories,
@@ -704,6 +703,17 @@ export const VendorTurnDashboard = () => {
     useEffect(() => { if (vtQ.error) toast.error(vtQ.error); }, [vtQ.error]);
 
     const handlePage = (nextPage) => { setPage(nextPage); };
+
+    useEffect(() => {
+        if (!vtQ.data || vtQ.isFetching) return;
+        const responsePage = Math.max(1, Number.parseInt(data.page, 10) || 1);
+        const lastPage = Math.max(1, Number.parseInt(data.pages, 10) || 1);
+        const validPage = Math.min(responsePage, lastPage);
+        if (page !== validPage) {
+            setPage(validPage);
+            setOpenCards(new Set());
+        }
+    }, [data?.page, data?.pages, page, vtQ.data, vtQ.isFetching]);
 
     /* Lazy 4-category breakdown on first expand; cached afterwards (keyed by
        vendor + window in the React Query cache, so a re-expand within the
@@ -913,11 +923,8 @@ export const VendorTurnDashboard = () => {
                 </div>
             </div>
 
-            {/* ONE BrandLoader for the whole page, gated on data EXISTENCE —
-                never on `busy` (that would flash on every refetch). */}
-            {!data ? (
-                <BrandLoader label="Loading vendor turn…" className="vtx-pageloader" />
-            ) : (
+            {/* KPI values render only after real data exists. */}
+            {data && (
             <>
             {/* ── KPI row — existing response fields only ── */}
             <div className="sov-kpis">
@@ -962,12 +969,14 @@ export const VendorTurnDashboard = () => {
                     sub={`${compactN(s.totalInStock)} pcs · ${fullN(s.totalDead)} dead (365+) · ${fullN(s.totalClearance)} clearance`}
                 />
             </div>
+            </>
+            )}
 
             {/* ── Vendor scorecard ── */}
             <Section
                 id="vtx-scorecard"
                 title="Vendor Scorecard"
-                sub={`${fmtN(data.total)} vendors · window ${rangeLabel}`}
+                sub={data ? `${fmtN(data.total)} vendors · window ${rangeLabel}` : 'Vendor rotation register'}
                 right={(
                     <div className="sdx-tools">
                         <select
@@ -996,7 +1005,35 @@ export const VendorTurnDashboard = () => {
                         </button>
                     </div>
                 )}
+                footer={(
+                    <AppPagination
+                        page={data ? data.page : page}
+                        pageCount={data ? data.pages : 0}
+                        totalRecords={data ? data.total : 0}
+                        onChange={(nextPage) => {
+                            setOpenCards(new Set());
+                            handlePage(nextPage);
+                        }}
+                        loading={busy}
+                        ariaControls="vtx-scorecard-region"
+                        ariaLabel="Vendor turn pagination"
+                    />
+                )}
             >
+                <div id="vtx-scorecard-region" aria-busy={busy || undefined}>
+                {!data && busy && (
+                    <BrandLoader label="Loading vendor turn…" className="vtx-pageloader" />
+                )}
+                {!data && vtQ.error && (
+                    <div className="sov-empty" role="alert">
+                        <p>{getApiErrorMessage(vtQ.error, 'Could not load vendor turn.')}</p>
+                        <AppButton variant="secondary" size="sm" loading={busy} onClick={() => vtQ.refetch()}>
+                            Try again
+                        </AppButton>
+                    </div>
+                )}
+                {data && (
+                <>
                 <div className="sdx-meta" style={{ marginBottom: 8 }}>
                     <span><strong>{fmtN(data.total)}</strong> vendors</span>
                     {dQ && <span>matching “{dQ}”</span>}
@@ -1036,27 +1073,10 @@ export const VendorTurnDashboard = () => {
                     </div>
                 )}
 
-                {data.total > 0 && (
-                    <div className="vtx-foot">
-                        <select
-                            className="sov-date"
-                            value={perPage}
-                            onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
-                            aria-label="Rows per page"
-                        >
-                            {[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n} / page</option>)}
-                        </select>
-                        <Pager
-                            page={data.page}
-                            pages={data.pages}
-                            busy={busy}
-                            onPage={handlePage}
-                        />
-                    </div>
+                </>
                 )}
+                </div>
             </Section>
-            </>
-            )}
         </div>
     );
 };

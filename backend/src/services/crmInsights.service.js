@@ -21,6 +21,7 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import { pool } from '../config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 
 /* ─── Helpers ─────────────────────────────────────────────────────── */
 
@@ -373,11 +374,19 @@ export const nonConversionList = async ({
 /* ═══════════════════════════════════════════════════════════════════════
    3) RETURNS ANALYSIS
    ═══════════════════════════════════════════════════════════════════════ */
-export const returnsAnalysis = async ({ user, from, to } = {}) => {
+export const returnsAnalysis = async ({
+    user,
+    from,
+    to,
+    page = 1,
+    perPage = PAGINATION_PAGE_SIZE,
+} = {}) => {
     const range = dateRangeBounds(from, to);
 
     const bs = branchScope(user, 3, 'b._branch_id');
     const params = [range.from, range.to, ...bs.params];
+    const pageParamIdx = params.length + 1;
+    const offset = (page - 1) * perPage;
 
     /* Sign-bug workaround: sales_return_value is already +ve magnitude;
      * compute net manually as gross - return; detect full-return via
@@ -422,6 +431,18 @@ export const returnsAnalysis = async ({ user, from, to } = {}) => {
          LIMIT 50
     `;
 
+    const fullReturnsWhere = `b.bill_first_date BETWEEN $1::date AND $2::date
+           AND b.has_return = TRUE
+           AND COALESCE(b.sales_return_value, 0) >= COALESCE(b.gross_invoice_amt, 0)
+           ${bs.sql}`;
+
+    const fullReturnsCountSql = `
+        SELECT COUNT(*)::int AS total,
+               COALESCE(MAX(b.sales_return_value), 0)::float AS largest_return
+          FROM payments.v_bill_net b
+         WHERE ${fullReturnsWhere}
+    `;
+
     const fullReturnsSql = `
         SELECT
             b.unique_bill_id,
@@ -435,23 +456,22 @@ export const returnsAnalysis = async ({ user, from, to } = {}) => {
             (b.gross_invoice_amt - b.sales_return_value)::float                                   AS net_amt,
             b.rso_name
           FROM payments.v_bill_net b
-         WHERE b.bill_first_date BETWEEN $1::date AND $2::date
-           AND b.has_return = TRUE
-           AND COALESCE(b.sales_return_value, 0) >= COALESCE(b.gross_invoice_amt, 0)
-           ${bs.sql}
-         ORDER BY return_amt DESC NULLS LAST
-         LIMIT 50
+         WHERE ${fullReturnsWhere}
+         ORDER BY return_amt DESC NULLS LAST, b.bill_first_date DESC, b.unique_bill_id
+         LIMIT $${pageParamIdx} OFFSET $${pageParamIdx + 1}
     `;
 
-    const [kpi, top, full] = await Promise.all([
+    const [kpi, top, fullCount, full] = await Promise.all([
         pool.query(kpiSql, params),
         pool.query(topReturnersSql, params),
-        pool.query(fullReturnsSql, params),
+        pool.query(fullReturnsCountSql, params),
+        pool.query(fullReturnsSql, [...params, perPage, offset]),
     ]);
 
     const k = kpi.rows[0] || {};
     const gross  = Number(k.gross_value)  || 0;
     const ret    = Number(k.return_value) || 0;
+    const fullTotal = Number(fullCount.rows[0]?.total) || 0;
     return {
         range,
         kpis: {
@@ -467,6 +487,13 @@ export const returnsAnalysis = async ({ user, from, to } = {}) => {
         },
         top_returners:  top.rows,
         full_bill_returns: full.rows,
+        full_bill_pagination: {
+            page,
+            perPage,
+            total: fullTotal,
+            pages: Math.max(1, Math.ceil(fullTotal / perPage)),
+            largest_return: Number(fullCount.rows[0]?.largest_return) || 0,
+        },
     };
 };
 

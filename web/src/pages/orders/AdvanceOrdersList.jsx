@@ -8,13 +8,13 @@ import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { fullN, prettyDate, prettyMonth } from '../../utils/numberFormat.js';
+import { PAGINATION_PAGE_SIZE as PAGE_SIZE } from '../../constants/pagination.js';
 import {
     AppButton,
     AppDataTable,
     AppDropdown,
     AppFilterBar,
     AppInput,
-    AppPagination,
     PageContainer,
 } from '../../components/shared/index.js';
 import {
@@ -28,7 +28,6 @@ import { AdvanceOrderDrawer, StagePill } from './AdvanceOrderDrawer.jsx';
 
 import '../../styles/advance-orders.css';
 
-const PAGE_SIZE = 25;
 const INVENTORY_ROLES = ['super_admin', 'admin', 'inventory'];
 const ADMIN_ROLES = ['super_admin', 'admin'];
 
@@ -182,24 +181,34 @@ const getSendDue = (row) => {
     return firstSeen ? new Date(firstSeen.getTime() + 86_400_000) : null;
 };
 
-const SlaCell = ({ row, now }) => {
+const SendSlaCell = ({ row, now }) => {
     const stage = stageFor(row);
     const due = getSendDue(row);
     const pending = ['pending_send', 'rejected_by_vendor'].includes(stage);
     const delayed = row.is_delayed === true || row.isDelayed === true || (pending && due && due.getTime() <= now);
+    if (pending && due) {
+        return (
+            <strong className={`aox-send-sla ${delayed ? 'is-overdue' : ''}`}>
+                <IconClock size={12} />
+                {delayed ? `Overdue by ${durationLabel(now - due.getTime())}` : `Send within ${durationLabel(due.getTime() - now)}`}
+            </strong>
+        );
+    }
+    if (row.sent_at) {
+        return <strong className="aox-send-sla">Sent {prettyDate(String(row.sent_at).slice(0, 10))}</strong>;
+    }
+    return <strong className="aox-send-sla">No send deadline</strong>;
+};
+
+const deliveryLabel = (row, prefix = '') => row.delivery_date
+    ? `${prefix}${prettyDate(String(row.delivery_date).slice(0, 10))}`
+    : 'No delivery date';
+
+const SlaCell = ({ row, now }) => {
     return (
         <div className="aox-sla-cell">
-            {pending && due ? (
-                <strong className={delayed ? 'is-overdue' : ''}>
-                    <IconClock size={12} />
-                    {delayed ? `Overdue by ${durationLabel(now - due.getTime())}` : `Send within ${durationLabel(due.getTime() - now)}`}
-                </strong>
-            ) : row.sent_at ? (
-                <strong>Sent {prettyDate(String(row.sent_at).slice(0, 10))}</strong>
-            ) : (
-                <strong>No send deadline</strong>
-            )}
-            <span>{row.delivery_date ? `Deliver by ${prettyDate(String(row.delivery_date).slice(0, 10))}` : 'No delivery date'}</span>
+            <SendSlaCell row={row} now={now} />
+            <span>{deliveryLabel(row, 'Deliver by ')}</span>
         </div>
     );
 };
@@ -309,6 +318,25 @@ const IdentityCell = ({ row, photoUrl }) => (
     </div>
 );
 
+const TableValue = ({ value, className = '' }) => {
+    const displayValue = hasValue(value) ? String(value) : '—';
+    return (
+        <span
+            className={['aox-table-value', className].filter(Boolean).join(' ')}
+            title={displayValue}
+        >
+            {displayValue}
+        </span>
+    );
+};
+
+const emailStatusLabel = (status) => {
+    if (status === 'failed') return 'Email failed';
+    if (status === 'sent') return 'Email sent';
+    if (status === 'pending') return 'Email pending';
+    return 'Not sent';
+};
+
 export const AdvanceOrdersList = () => {
     usePageHeaderSet({
         label: 'Sales',
@@ -412,23 +440,50 @@ export const AdvanceOrdersList = () => {
     const openOrder = useCallback((row) => setDrawerOrder(row), []);
     const columns = useMemo(() => [
         {
-            key: 'order',
-            header: 'ORDER',
-            render: (row) => <IdentityCell row={row} photoUrl={getPhotoUrl(row)} />,
+            key: 'photo',
+            header: 'PHOTO',
+            render: (row) => <OrderThumb row={row} url={getPhotoUrl(row)} />,
         },
-        { key: 'product', header: 'PRODUCT / CATEGORY', render: (row) => <ProductCell row={row} /> },
+        { key: 'order', header: 'ORDER', render: (row) => <TableValue value={`#${orderNumber(row)}`} /> },
         {
-            key: 'owner',
-            header: 'SHOWROOM / RSO',
-            render: (row) => <OwnerCell row={row} />,
+            key: 'orderDate',
+            header: 'ORDER DATE',
+            render: (row) => <TableValue value={row.order_date ? prettyDate(String(row.order_date).slice(0, 10)) : null} />,
         },
+        { key: 'product', header: 'PRODUCT', render: (row) => <TableValue value={effectiveProduct(row)} /> },
+        { key: 'category', header: 'CATEGORY', render: (row) => <TableValue value={categoryLabel(row.category)} /> },
         {
-            key: 'vendor',
-            header: 'VENDOR',
-            render: (row) => <VendorCell row={row} />,
+            key: 'weight',
+            header: 'WEIGHT',
+            align: 'right',
+            render: (row) => <TableValue value={hasValue(row.total_order_wt) ? `${fullN(row.total_order_wt, 3)} g` : null} />,
         },
+        { key: 'size', header: 'SIZE', render: (row) => <TableValue value={row.size} /> },
+        {
+            key: 'making',
+            header: 'MAKING %',
+            align: 'right',
+            render: (row) => <TableValue value={hasValue(row.making_per) ? `${fullN(row.making_per, 3)}%` : null} />,
+        },
+        { key: 'showroom', header: 'SHOWROOM', render: (row) => <TableValue value={row.branch_code} /> },
+        { key: 'rso', header: 'RSO', render: (row) => <TableValue value={row.rso_name || row.rso_name_raw} /> },
+        { key: 'employeeCode', header: 'EMP CODE', render: (row) => <TableValue value={row.emp_code ? `#${row.emp_code}` : null} /> },
+        { key: 'vendor', header: 'ASSIGNED VENDOR', render: (row) => <TableValue value={row.assigned_vendor || 'Not assigned'} /> },
+        {
+            key: 'emailStatus',
+            header: 'EMAIL STATUS',
+            render: (row) => (
+                <TableValue
+                    value={emailStatusLabel(row.notification_status)}
+                    className={`aox-email-state is-${row.notification_status || 'unsent'}`}
+                />
+            ),
+        },
+        { key: 'sourceVendor', header: 'SOURCE VENDOR', render: (row) => <TableValue value={row.src_vendor_name} /> },
+        { key: 'vendorTag', header: 'VENDOR TAG', render: (row) => <TableValue value={row.src_vendor_tag} /> },
         { key: 'stage', header: 'STAGE', render: (row) => <StagePill stage={stageFor(row)} /> },
-        { key: 'sla', header: 'SLA / DELIVERY', render: (row) => <SlaCell row={row} now={now} /> },
+        { key: 'sla', header: 'SLA', render: (row) => <SendSlaCell row={row} now={now} /> },
+        { key: 'delivery', header: 'DELIVERY', render: (row) => <TableValue value={deliveryLabel(row)} /> },
         {
             key: 'next',
             header: 'NEXT ACTION',
@@ -684,6 +739,14 @@ export const AdvanceOrdersList = () => {
                         <AppButton variant="secondary" size="sm" onClick={resetFilters}>Clear filters</AppButton>
                     ) : null}
                     mobileCard={mobileCard}
+                    pagination={data ? {
+                        page: data.page,
+                        pageCount: data.pages,
+                        totalRecords: data.total,
+                        onChange: setPage,
+                        loading: listQ.isFetching,
+                        ariaLabel: 'Advance orders pagination',
+                    } : null}
                     actions={(row) => (
                         <AppButton
                             variant="secondary"
@@ -696,17 +759,6 @@ export const AdvanceOrdersList = () => {
                         </AppButton>
                     )}
                 />
-
-                {data && data.pages > 1 && (
-                    <AppPagination
-                        currentPage={data.page}
-                        totalPages={data.pages}
-                        totalItems={data.total}
-                        pageSize={data.perPage || PAGE_SIZE}
-                        onPageChange={setPage}
-                        showRowsPerPage={false}
-                    />
-                )}
             </section>
 
             {drawerOrder && (

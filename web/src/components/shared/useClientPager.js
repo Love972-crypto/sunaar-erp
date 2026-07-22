@@ -17,7 +17,6 @@ import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
  *   />
  *   {pageRows.map(...)}                          // render only this slice
  *
- * opts.pageSize   rows per page (default 50)
  * opts.searchKeys row keys to match against (default common label/name/code)
  * opts.search     custom matcher (row, queryLower) => bool — overrides keys
  *
@@ -25,8 +24,8 @@ import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
  * precomputed % (share-of-total stays correct).
  */
 export function useClientPager(rows, opts = {}) {
-    const { pageSize = PAGINATION_PAGE_SIZE, searchKeys, search } = opts;
-    const safePageSize = Math.max(1, Math.trunc(Number(pageSize) || PAGINATION_PAGE_SIZE));
+    const { searchKeys, search } = opts;
+    const safePageSize = PAGINATION_PAGE_SIZE;
     const list = rows || [];
 
     const [q, setQ] = useState('');

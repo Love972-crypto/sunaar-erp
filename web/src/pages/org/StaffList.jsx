@@ -17,7 +17,7 @@ import {
     EntityEmptyState,
     EntityFilterPopover,
     EntityToolbar,
-    Pager,
+    AppPagination,
     SectionCard,
     AppSearchBar,
 } from '../../components/shared/index.js';
@@ -26,12 +26,11 @@ import {
     IconEdit, IconTrash, IconRefresh, IconUserX,
 } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { fullN } from '../../utils/numberFormat.js';
 
 import '../../styles/org-pages.css';
-
-const PER_PAGE = 20;
 
 const ROLE_OPTIONS = [
     { value: 'floor_manager', label: 'Floor Manager' },
@@ -165,7 +164,6 @@ export const StaffList = () => {
     const [roleFilter, setRoleF]  = useState([]);
     const [branchFilter, setBrF]  = useState([]);
     const [page, setPage]         = useState(1);
-    const [perPage, setPerPage]   = useState(PER_PAGE);
     const [branches, setBranches] = useState([]);
     const [drawer, setDrawer]     = useState({ open: false, editing: null });
     const [form, setForm]         = useState(EMPTY);
@@ -192,23 +190,35 @@ export const StaffList = () => {
     const branchLabel = (value) => branchOptions.find((b) => String(b.value) === String(value))?.label || value;
 
     const listQ = useApiQuery(
-        ['org', 'staff', { q, statusFilter, roleFilter, branchFilter, page, perPage }],
+        ['org', 'staff', { q, statusFilter, roleFilter, branchFilter, page, perPage: PAGINATION_PAGE_SIZE }],
         () => orgApi.staffList({
             q,
             is_active: statusFilter,
             role: roleFilter,
             branch_id: branchFilter,
-            page, perPage,
+            page,
+            perPage: PAGINATION_PAGE_SIZE,
         }),
         { placeholderData: (prev) => prev },   // keep current page visible while the next loads
     );
-    const data = listQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PER_PAGE } };
+    const data = listQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PAGINATION_PAGE_SIZE } };
     const busy = listQ.isFetching;
     const loadError = listQ.error || '';
     const load = listQ.refetch;
 
     /* Surface load failures the way the old loader did (toast on error). */
     useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
+
+    useEffect(() => {
+        if (!listQ.data || listQ.isFetching) return;
+        const responsePage = Math.max(1, Number.parseInt(data.pagination.page, 10) || 1);
+        const lastPage = Math.max(1, Number.parseInt(data.pagination.pages, 10) || 1);
+        const validPage = Math.min(responsePage, lastPage);
+        if (page !== validPage) {
+            setPage(validPage);
+            setOpenIds(new Set());
+        }
+    }, [data.pagination.page, data.pagination.pages, listQ.data, listQ.isFetching, page]);
 
     const setStatusFilter = (next) => { setPage(1); setStatusF(next); };
     const setRoleFilter   = (next) => { setPage(1); setRoleF(next); };
@@ -358,13 +368,19 @@ export const StaffList = () => {
                 id="orgx-staff-list"
                 title="Staff"
                 sub={showSkeleton ? 'loading…' : `${fullN(data.pagination.total)} staff`}
-                right={(
-                    <div className="orgx-cardtools">
-                        <select className="orgx-pp" value={perPage} onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }} aria-label="Rows per page">
-                            {[20, 50, 100].map((n) => <option key={n} value={n}>{n} / page</option>)}
-                        </select>
-                        <Pager page={data.pagination.page} pages={data.pagination.pages} busy={busy} onPage={setPage} />
-                    </div>
+                footer={(
+                    <AppPagination
+                        page={listQ.data ? data.pagination.page : page}
+                        pageCount={listQ.data ? data.pagination.pages : 0}
+                        totalRecords={listQ.data ? data.pagination.total : 0}
+                        onChange={(nextPage) => {
+                            setOpenIds(new Set());
+                            setPage(nextPage);
+                        }}
+                        loading={busy}
+                        ariaControls="orgx-staff-list"
+                        ariaLabel="Staff list pagination"
+                    />
                 )}
             >
                 {showSkeleton && <BrandLoader label="Loading staff…" className="orgx-loader" />}

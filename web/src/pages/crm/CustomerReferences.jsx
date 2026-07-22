@@ -21,11 +21,12 @@ import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
-import { toCsv, downloadCsv } from '../../utils/csv.js';
+import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import {
-    BrandLoader, SectionCard as Section, Pager, AppSearchBar, AppButton,
-    AppInput, AppDropdown,
+    BrandLoader, SectionCard as Section, AppSearchBar, AppButton,
+    AppInput, AppDropdown, AppPagination,
 } from '../../components/shared/index.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { useClientPager } from '../../components/shared/useClientPager.js';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
@@ -40,8 +41,6 @@ import {
     todayYMD, fmtN, formatDate, safePct,
 } from './components/CrmShared.jsx';
 import '../../styles/crm-pages.css';
-
-const PER_PAGE = 50;
 
 /* References are a historical register (data spans months/years), so the
    page opens on a WIDE default window — last 12 months — instead of the
@@ -88,15 +87,14 @@ export default function CustomerReferences() {
     const [q, setQ]       = useState(searchParams.get('q') || '');
     const [qDebounced, setQDebounced] = useState(q.trim());
     const [branchId, setBranchId] = useState(searchParams.get('branchId') || '');
-    const [page, setPage] = useState(Number(searchParams.get('page')) || 1);
-    const [perPage, setPerPage] = useState(PER_PAGE);
+    const [page, setPage] = useState(() => Math.max(1, Math.trunc(Number(searchParams.get('page')) || 1)));
 
     useEffect(() => {
         const id = setTimeout(() => setQDebounced(q.trim()), 300);
         return () => clearTimeout(id);
     }, [q]);
 
-    useEffect(() => { setPage(1); }, [from, to, qDebounced, branchId, perPage]);
+    useEffect(() => { setPage(1); }, [from, to, qDebounced, branchId]);
 
     useEffect(() => {
         const sp = new URLSearchParams(searchParams);
@@ -116,12 +114,12 @@ export default function CustomerReferences() {
     );
     const overview = overviewQ.data;
 
-    /* Paged register — page/q/branchId/perPage all live in the key so each
+    /* Paged register — page/q/branchId/fixed-50 all live in the key so each
        variant caches independently; the current page stays visible while the
        next loads (placeholderData). */
     const listQ = useApiQuery(
-        ['crm', 'customer-references', { from, to, page, perPage, q: qDebounced, branchId }],
-        () => customerReferenceApi.list({ from, to, page, perPage, q: qDebounced, branchId }),
+        ['crm', 'customer-references', { from, to, page, perPage: PAGINATION_PAGE_SIZE, q: qDebounced, branchId }],
+        () => customerReferenceApi.list({ from, to, page, perPage: PAGINATION_PAGE_SIZE, q: qDebounced, branchId }),
         { placeholderData: (prev) => prev },
     );
     const data = listQ.data;
@@ -135,8 +133,14 @@ export default function CustomerReferences() {
 
     const rows = data?.rows || [];
     const total = Number(data?.total) || 0;
-    const effPerPage = Number(data?.perPage) || perPage;
-    const totalPages = Math.max(1, Math.ceil(total / effPerPage));
+    const totalPages = total > 0 ? Math.max(1, Math.ceil(total / PAGINATION_PAGE_SIZE)) : 0;
+
+    useEffect(() => {
+        if (!data || listQ.isFetching) return;
+        const responsePage = Math.max(1, Math.trunc(Number(data.page) || page));
+        const nextPage = Math.min(responsePage, totalPages || 1);
+        if (page !== nextPage) setPage(nextPage);
+    }, [data, listQ.isFetching, page, totalPages]);
     const totals = overview?.totals;
 
     /* % = share of TOTAL references (bars sum to ~100% → a real distribution),
@@ -170,18 +174,28 @@ export default function CustomerReferences() {
     /* RSO leaderboard — searchable + paginated client-side (overview returns
        the full RSO array; it grows to 200+, so search + page it). */
     const rsoLeader = useClientPager(overview?.byRso || [], {
-        pageSize: 12,
         searchKeys: ['rso_name', 'rso_emp_code', 'showroom_code'],
     });
 
-    /* Export ALL rows in the current date range + filters — not just the page
-       on screen. We re-fetch with perPage = total so the CSV is complete. */
+    /* Export ALL rows in the current date range + filters in canonical
+       fixed-size pages so a server-side page cap cannot truncate the CSV. */
     const exportCsv = async () => {
         if (!total) return;
         const tid = toast.loading(`Preparing ${fmtN(total)} rows…`);
         try {
-            const all = await customerReferenceApi.list({ from, to, page: 1, perPage: total, q: qDebounced, branchId });
-            const allRows = all.rows || [];
+            const all = await fetchAllPages(
+                async (args) => {
+                    const response = await customerReferenceApi.list(args);
+                    return {
+                        ...response,
+                        pages: Number(response.pages)
+                            || Math.max(1, Math.ceil((Number(response.total) || 0) / PAGINATION_PAGE_SIZE)),
+                    };
+                },
+                { from, to, q: qDebounced, branchId },
+                { perPage: PAGINATION_PAGE_SIZE },
+            );
+            const allRows = all.rows;
             const cols = [
                 { key: 'ref_date',       label: 'Date', format: formatDate },
                 { key: 'showroom_code',  label: 'Showroom' },
@@ -388,12 +402,7 @@ export default function CustomerReferences() {
                 }
             />
 
-            {err && <CrmErrorBanner message={err} onRetry={load} />}
-
-            {/* ONE Brand loader until the list data EXISTS. */}
-            {!data ? (
-                !err && <BrandLoader label="Loading references…" className="sov-pageloader" />
-            ) : (
+            {data && (
             <>
                 {/* ── KPI row ── */}
                 <div className="sov-kpis">
@@ -442,23 +451,37 @@ export default function CustomerReferences() {
                         ? `${rsoLeader.filtered.length} of ${rsoLeader.total} matching “${rsoLeader.q}”`
                         : `${overview?.byRso?.length || 0} RSOs · most references first`}
                     defaultOpen
-                    right={(rsoLeader.total > 0 || rsoLeader.pages > 1) ? (
+                    right={rsoLeader.total > 0 ? (
                         <div className="crx-tools">
                             <AppSearchBar
                                 value={rsoLeader.q} onChange={rsoLeader.setQ}
                                 placeholder="Search RSO…" ariaLabel="Search RSO leaderboard"
                             />
-                            <Pager page={rsoLeader.page} pages={rsoLeader.pages} busy={busy} onPage={rsoLeader.setPage} />
                         </div>
                     ) : undefined}
+                    footer={(
+                        <AppPagination
+                            page={rsoLeader.page}
+                            pageCount={rsoLeader.filteredTotal ? rsoLeader.pages : 0}
+                            totalRecords={rsoLeader.filteredTotal}
+                            onChange={rsoLeader.setPage}
+                            loading={overviewQ.isFetching}
+                            ariaControls="cref-rso-table"
+                            ariaLabel="RSO leaderboard pagination"
+                        />
+                    )}
                 >
-                    <div className="sov-table sov-table--refrso" role="table" aria-label="RSO leaderboard">
+                    <div id="cref-rso-table" className="sov-table sov-table--refrso" role="table" aria-label="RSO leaderboard">
                         <div className="sov-tr sov-tr--head" role="row">
                             <span role="columnheader">RSO</span>
                             <span role="columnheader" className="hide-sm">Showroom</span>
                             <span role="columnheader" className="num">References</span>
                         </div>
-                        {rsoLeader.pageRows.map((r) => (
+                        {overviewQ.error ? (
+                            <CrmErrorBanner message={overviewQ.error} onRetry={overviewQ.refetch} />
+                        ) : overviewQ.loading ? (
+                            <BrandLoader label="Loading RSO leaderboard…" className="sov-pageloader" />
+                        ) : rsoLeader.pageRows.map((r) => (
                             <div className="sov-tr" role="row" key={`${r.rso_emp_code}-${r.showroom_code}`}>
                                 <span role="cell">
                                     <RsoCell name={r.rso_name} empCode={r.rso_emp_code} />
@@ -469,15 +492,12 @@ export default function CustomerReferences() {
                                 <span className="num strong" role="cell">{fmtN(r.references_count)}</span>
                             </div>
                         ))}
-                        {!rsoLeader.filtered.length &&
+                        {!overviewQ.loading && !overviewQ.error && !rsoLeader.filtered.length &&
                             <CrmEmptyState>{rsoLeader.qx ? `No RSO matches “${rsoLeader.q}”.` : 'No RSO activity in this window.'}</CrmEmptyState>}
                     </div>
-                    {rsoLeader.pages > 1 && (
-                        <div className="crx-pagerwrap">
-                            <Pager page={rsoLeader.page} pages={rsoLeader.pages} busy={busy} onPage={rsoLeader.setPage} />
-                        </div>
-                    )}
                 </Section>
+            </>
+            )}
 
                 {/* ── Full register ── */}
                 <Section
@@ -502,17 +522,26 @@ export default function CustomerReferences() {
                                     />
                                 </span>
                             )}
-                            <select
-                                className="sov-date" value={perPage}
-                                onChange={(e) => setPerPage(Number(e.target.value))}
-                                aria-label="Rows per page"
-                            >
-                                {[25, 50, 100].map((n) => <option key={n} value={n}>{n} / page</option>)}
-                            </select>
-                            <Pager page={page} pages={totalPages} busy={busy} onPage={setPage} />
                         </div>
                     }
+                    footer={(
+                        <AppPagination
+                            page={page}
+                            pageCount={data ? totalPages : 0}
+                            totalRecords={data ? total : 0}
+                            onChange={setPage}
+                            loading={busy}
+                            ariaControls="cref-list-rows"
+                            ariaLabel="Customer references pagination"
+                        />
+                    )}
                 >
+                    <div id="cref-list-rows">
+                    {err && <CrmErrorBanner message={err} onRetry={load} />}
+
+                    {!data ? (
+                        !err && <BrandLoader label="Loading references…" className="sov-pageloader" />
+                    ) : (
                     <div className={`sov-table sov-table--refs ${busy ? 'is-busy' : ''}`} role="table" aria-label="Customer references">
                         <div className="sov-tr sov-tr--head" role="row">
                             <span role="columnheader" className="hide-sm">Date</span>
@@ -548,15 +577,9 @@ export default function CustomerReferences() {
 
                         {!rows.length && <CrmEmptyState>No references in this window.</CrmEmptyState>}
                     </div>
-
-                    {total > 0 && (
-                        <div className="crx-pagerwrap">
-                            <Pager page={page} pages={totalPages} busy={busy} onPage={setPage} />
-                        </div>
                     )}
+                    </div>
                 </Section>
-            </>
-            )}
 
             {/* ── Add-Reference drawer ── */}
             <FormDrawer

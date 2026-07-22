@@ -17,8 +17,8 @@ export const celebrationsApi = {
                 { timeout: 60_000 }).then((r) => r.data),
 
     /* Wrong / corrected DOB-DOA analysis (showroom + RSO breakdown + rows). */
-    issues: () =>
-        api.get('/crm/celebrations/issues', { timeout: 60_000 }).then((r) => r.data),
+    issues: ({ page, perPage } = {}) =>
+        api.get(`/crm/celebrations/issues${buildQS({ page, perPage })}`, { timeout: 60_000 }).then((r) => r.data),
 
     /* Celebrations DONE (celebrated + photo) by showroom + RSO, for a window. */
     report: ({ from, to, branchId } = {}) =>

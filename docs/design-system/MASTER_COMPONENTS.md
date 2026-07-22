@@ -62,8 +62,9 @@ Companion inventory with every legacy version and verdict:
 - File: `web/src/components/shared/SectionCard.jsx` (+ `section-card.css`,
   class root `.sov-card`).
 - Props: `id`, `title`, `sub` (uppercase note), `right` (header actions
-  such as search / chips; pagination is forbidden here), `defaultOpen`,
-  `children`.
+  such as search / chips; pagination is forbidden here), `footer`
+  (attached content below the body, including canonical pagination),
+  `defaultOpen`, `children`.
 - Tokens: white surface, border `rgba(18,28,60,.07)`, radius 16, title
   `--fs-md`/600/`#101426`, sub `--fs-2xs` uppercase `#9aa3b5`, chevron hover
   `#4f46e5`.

@@ -241,7 +241,21 @@
 }
 
 .aox-command-table .app-data-table__table {
-    min-width: var(--table-min-wide);
+    width: max-content;
+    min-width: max(100%, var(--table-min-wide));
+}
+
+.aox-command-table .app-data-table__table th,
+.aox-command-table .app-data-table__table td {
+    white-space: nowrap;
+}
+
+.aox-table-value {
+    display: block;
+    max-width: var(--container-readable);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .aox-order-cell,
@@ -380,14 +394,30 @@
 }
 
 .aox-sla-cell strong.is-overdue,
+.aox-send-sla.is-overdue,
 .aox-email-state.is-failed,
 .aox-next-action {
     color: var(--color-danger);
 }
 
+.aox-send-sla {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--color-text-strong);
+    font-size: var(--fs-table);
+    font-weight: var(--font-weight-control);
+    white-space: nowrap;
+}
+
 .aox-email-state {
     padding: var(--space-0);
     color: var(--color-success);
+}
+
+.aox-email-state.is-pending,
+.aox-email-state.is-unsent {
+    color: var(--color-text-muted);
 }
 
 .aox-next-action {
@@ -402,6 +432,14 @@
 }
 
 /* FormDrawer content */
+.aox-order-drawer .drawer-head h3 {
+    font-size: var(--fs-card-title);
+}
+
+.aox-order-drawer .drawer-head p {
+    font-size: var(--fs-body-sm);
+}
+
 .aox-order-drawer .drawer-body {
     padding: var(--card-pad-sm);
 }

@@ -9,8 +9,7 @@ import { IconDownload, IconRotate, IconSearch, IconX } from '../ui/Icons.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import { prettyDate } from '../../utils/numberFormat.js';
-
-const PAGE_SIZE = 20;
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 
 const fmtN = (n, digits = 2) =>
     Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: digits });
@@ -57,9 +56,9 @@ export const StockDrilldownModal = ({
     const [q, setQ] = useState('');
     const [debouncedQ, setDebouncedQ] = useState('');
     const [page, setPage] = useState(1);
-    const [perPage, setPerPage] = useState(PAGE_SIZE);
     const [data, setData] = useState(null);
     const [busy, setBusy] = useState(false);
+    const [loadError, setLoadError] = useState('');
     const [busyExport, setBusyExport] = useState(false);
 
     useEffect(() => {
@@ -70,22 +69,25 @@ export const StockDrilldownModal = ({
     useEffect(() => {
         if (!open) return;
         setPage(1);
-    }, [open, cat, date, debouncedQ, perPage, filterKey]);
+    }, [open, cat, date, debouncedQ, filterKey]);
 
     const loadRows = async (nextPage = page) => {
         if (!open || !cat) return;
         setBusy(true);
+        setLoadError('');
         try {
             const res = await stockApi.byCategory(cat, {
                 date,
                 q: debouncedQ,
                 page: nextPage,
-                perPage,
+                perPage: PAGINATION_PAGE_SIZE,
                 ...(filters || {}),
             });
             setData(res);
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load stock drill-down.'));
+            const message = getApiErrorMessage(err, 'Could not load stock drill-down.');
+            setLoadError(message);
+            toast.error(message);
         } finally {
             setBusy(false);
         }
@@ -95,7 +97,18 @@ export const StockDrilldownModal = ({
         if (!open) return;
         loadRows(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [open, cat, date, debouncedQ, perPage, filterKey]);
+    }, [open, cat, date, debouncedQ, filterKey]);
+
+    useEffect(() => {
+        if (!data || busy) return;
+        const responsePage = Math.max(1, Number.parseInt(data.pagination?.page ?? data.page, 10) || 1);
+        const lastPage = Math.max(1, Number.parseInt(
+            data.pagination?.pages ?? data.pages ?? Math.ceil((data.total || 0) / PAGINATION_PAGE_SIZE),
+            10,
+        ) || 1);
+        const validPage = Math.min(responsePage, lastPage);
+        if (page !== validPage) setPage(validPage);
+    }, [busy, data, page]);
 
     const handlePage = (nextPage) => {
         setPage(nextPage);
@@ -109,7 +122,7 @@ export const StockDrilldownModal = ({
             const all = await fetchAllPages(
                 (args) => stockApi.byCategory(cat, args),
                 { date, q: debouncedQ, ...(filters || {}) },
-                { perPage: 5000 },
+                { perPage: PAGINATION_PAGE_SIZE },
             );
             const cols = [
                 { key: '_tag_id', label: 'Tag' },
@@ -195,8 +208,18 @@ export const StockDrilldownModal = ({
                     </div>
                 </div>
 
+                <div id="stock-drill-results">
                 {busy && !data && (
                     <div className="stock-drill-state">Loading tag-level rows...</div>
+                )}
+
+                {!busy && loadError && !data && (
+                    <div className="stock-drill-state" role="alert">
+                        <p>{loadError}</p>
+                        <AppButton variant="secondary" size="sm" onClick={() => loadRows(page)}>
+                            Try again
+                        </AppButton>
+                    </div>
                 )}
 
                 {!busy && data && rows.length === 0 && (
@@ -240,16 +263,20 @@ export const StockDrilldownModal = ({
                                 </tbody>
                             </table>
                         </div>
-                        <AppPagination
-                            currentPage={page}
-                            totalPages={data.pagination?.pages || Math.max(1, Math.ceil((data.total || 0) / perPage))}
-                            totalItems={data.total || 0}
-                            pageSize={data.pagination?.perPage || perPage}
-                            onPageChange={handlePage}
-                            onPageSizeChange={(v) => { setPage(1); setPerPage(v); }}
-                        />
                     </>
                 )}
+                </div>
+                <AppPagination
+                    page={data ? (data.pagination?.page ?? data.page ?? page) : page}
+                    pageCount={data
+                        ? (data.pagination?.pages ?? data.pages ?? Math.max(1, Math.ceil((data.total || 0) / PAGINATION_PAGE_SIZE)))
+                        : 0}
+                    totalRecords={data?.total || 0}
+                    onChange={handlePage}
+                    loading={busy}
+                    ariaControls="stock-drill-results"
+                    ariaLabel="Stock drill-down pagination"
+                />
             </div>
         </div>
     );

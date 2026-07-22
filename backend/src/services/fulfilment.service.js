@@ -843,17 +843,36 @@ export const getOrderReferencePhoto = async ({ detailId, user }) => {
     return { photo_data: row.photo_data, photo_mime: row.photo_mime };
 };
 
-/** A vendor's own fulfilments (assigned to them). status: active|history|all. */
-export const listVendorFulfilments = async ({ user, status = 'active' }) => {
+/** A vendor's own fulfilments (assigned to them), paged at the controller boundary. */
+export const listVendorFulfilments = async ({
+    user,
+    status = 'confirm',
+    page = 1,
+    perPage = 50,
+}) => {
     await ensureSchema();
     if (user?.role !== 'vendor') throw fail(403, 'Vendor only.');
     // A vendor's involvement ends when HO receives the goods — never surface
     // received_at_ho / showroom / delivered stages to them.
-    const stageFilter =
-        status === 'active'  ? `AND f.stage IN ('sent_to_vendor','confirmed_by_vendor')` :
-        status === 'history' ? `AND f.stage IN ('rejected_by_vendor','dispatched')` :
-                               `AND f.stage IN ('sent_to_vendor','confirmed_by_vendor','rejected_by_vendor','dispatched')`;
-    const r = await pool.query(
+    const stagesByStatus = {
+        confirm:  ['sent_to_vendor'],
+        dispatch: ['confirmed_by_vendor'],
+        active:   ['sent_to_vendor', 'confirmed_by_vendor'],
+        history:  ['rejected_by_vendor', 'dispatched'],
+        all:      ['sent_to_vendor', 'confirmed_by_vendor', 'rejected_by_vendor', 'dispatched'],
+    };
+    const stages = stagesByStatus[status] || stagesByStatus.confirm;
+    const safePage = Math.max(1, Number(page) || 1);
+    const safePerPage = Math.max(1, Number(perPage) || 50);
+    const offset = (safePage - 1) * safePerPage;
+    const [countResult, rowsResult] = await Promise.all([
+        pool.query(
+            `SELECT COUNT(*)::int AS total
+               FROM orders.advance_fulfilment f
+              WHERE f.vendor_id = $1 AND f.stage = ANY($2::text[])`,
+            [Number(user.sub), stages],
+        ),
+        pool.query(
         `SELECT f.id, f.fy_year, f.branch_code, f.order_id, f.stage, f.order_no,
                 f.sent_at, f.confirmed_at, f.rejected_at, f.dispatched_at,
                 f.inventory_remark,
@@ -867,16 +886,26 @@ export const listVendorFulfilments = async ({ user, status = 'active' }) => {
                 (SELECT p.id FROM orders.fulfilment_photos p
                   WHERE p.fulfilment_id=f.id AND p.photo_kind='reference' LIMIT 1) AS reference_photo_id
            FROM orders.advance_fulfilment f
-           LEFT JOIN orders.advance_order_detail o ON o.branch_code = f.branch_code AND o.order_no = f.order_no
-           LEFT JOIN branches b ON b.id = f.dest_branch_id
-          WHERE f.vendor_id = $1 ${stageFilter}
-          ORDER BY (f.stage='sent_to_vendor') DESC, (f.stage='confirmed_by_vendor') DESC, f.sent_at DESC NULLS LAST`,
-        [Number(user.sub)]);
-    return r.rows.map((row) => ({
+            LEFT JOIN orders.advance_order_detail o ON o.branch_code = f.branch_code AND o.order_no = f.order_no
+            LEFT JOIN branches b ON b.id = f.dest_branch_id
+          WHERE f.vendor_id = $1 AND f.stage = ANY($2::text[])
+          ORDER BY (f.stage='sent_to_vendor') DESC, (f.stage='confirmed_by_vendor') DESC, f.sent_at DESC NULLS LAST
+          LIMIT $3 OFFSET $4`,
+        [Number(user.sub), stages, safePerPage, offset]),
+    ]);
+    const rows = rowsResult.rows.map((row) => ({
         ...row,
         category: row.requested_category || null,
         specifications: specificationsFromRow(row),
     }));
+    const total = Number(countResult.rows[0]?.total) || 0;
+    return {
+        rows,
+        total,
+        page: safePage,
+        perPage: safePerPage,
+        pages: Math.max(1, Math.ceil(total / safePerPage)),
+    };
 };
 
 /** Vendor badge/popup counts: orders awaiting confirm + awaiting dispatch. */

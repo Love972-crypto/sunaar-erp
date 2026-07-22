@@ -24,9 +24,8 @@ export const AppPagination = (props) => {
     const pages = records === 0
         ? 0
         : Math.max(1, toWholeNumber(props.pageCount ?? props.totalPages, 1));
-    const current = records === 0
-        ? 0
-        : Math.max(1, toWholeNumber(props.page ?? props.currentPage, 1));
+    const requestedPage = toWholeNumber(props.page ?? props.currentPage, 1);
+    const current = records === 0 ? 0 : clamp(requestedPage, 1, pages);
     const onChange = typeof props.onChange === 'function'
         ? props.onChange
         : props.onPageChange;

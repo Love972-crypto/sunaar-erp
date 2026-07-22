@@ -31,6 +31,8 @@ import {
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { compactN, fullN } from '../../utils/numberFormat.js';
+import { fetchAllPages } from '../../utils/csv.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 
 import '../../styles/vendors-pages.css';
 
@@ -94,8 +96,8 @@ export const VendorOrdersDashboard = () => {
 
     /* Vendor dropdown only for managers (cached read). */
     const vendorsQ = useApiQuery(
-        ['vendors', 'list', { perPage: 200 }],
-        () => vendorApi.list({ perPage: 200 }),
+        ['vendors', 'lookup'],
+        () => vendorApi.lookup(),
         { enabled: !isVendor },
     );
     const vendors = vendorsQ.data?.data || [];
@@ -144,16 +146,26 @@ export const VendorOrdersDashboard = () => {
     /* ─── CSV downloads ────────────────────────────────────────────── */
     const downloadOrdersCsv = async () => {
         try {
-            const params = { perPage: 5000, page: 1 };
+            const params = {};
             if (dateFrom) params.date_from = dateFrom;
             if (dateTo)   params.date_to   = dateTo;
             if (!isVendor && vendorF) params.vendor_id = vendorF;
-            const res = isVendor
-                ? await vendorOrderApi.listMine(params)
-                : await vendorOrderApi.list(params);
+            const all = await fetchAllPages(
+                async (pageArgs) => {
+                    const response = isVendor
+                        ? await vendorOrderApi.listMine(pageArgs)
+                        : await vendorOrderApi.list(pageArgs);
+                    return {
+                        rows: response.data || [],
+                        pagination: response.pagination,
+                    };
+                },
+                params,
+                { perPage: PAGINATION_PAGE_SIZE },
+            );
             const rows = [
                 ['Order #','Vendor','Branch','Status','Items','Created','Sent','Confirmed','Completed','Cancelled','Rejected'],
-                ...((res.data || []).map((r) => [
+                ...(all.rows.map((r) => [
                     r.order_no,
                     r.vendor_name,
                     [r.branch_code, r.branch_name].filter(Boolean).join(' - '),
@@ -168,7 +180,7 @@ export const VendorOrdersDashboard = () => {
                 ])),
             ];
             downloadCsv(`vendor-orders-${new Date().toISOString().slice(0,10)}.csv`, rows);
-            toast.success(`Downloaded ${(res.data || []).length} orders.`);
+            toast.success(`Downloaded ${all.rows.length} orders.`);
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Download failed.'));
         }

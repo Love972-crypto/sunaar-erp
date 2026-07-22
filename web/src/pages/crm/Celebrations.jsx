@@ -20,10 +20,11 @@ import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
-import { toCsv, downloadCsv } from '../../utils/csv.js';
+import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import {
-    BrandLoader, SectionCard as Section, Pager, AppSearchBar, AppButton,
+    BrandLoader, SectionCard as Section, AppPagination, AppSearchBar, AppButton,
 } from '../../components/shared/index.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
 import {
@@ -31,11 +32,9 @@ import {
     IconCheckCircle, IconRefresh, IconEdit, IconDownload, IconLock,
 } from '../../components/ui/Icons.jsx';
 import {
-    CrmKpiCard, CrmErrorBanner, CrmEmptyState, CrmBars, RsoCell, TONES, todayYMD, fmtN, safePct,
+    CrmKpiCard, CrmErrorBanner, CrmEmptyState, CrmBreakdown, RsoCell, TONES, todayYMD, fmtN, safePct,
 } from './components/CrmShared.jsx';
 import '../../styles/crm-pages.css';
-
-const PER_PAGE = 50;
 
 const firstOfMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`; };
 const lastOfMonth  = () => {
@@ -94,7 +93,7 @@ export default function Celebrations() {
     const [q, setQ] = useState(sp.get('q') || '');
     const [qDeb, setQDeb] = useState(q.trim());
     const [branchId, setBranchId] = useState(sp.get('branchId') || '');
-    const [page, setPage] = useState(Number(sp.get('page')) || 1);
+    const [page, setPage] = useState(() => Math.max(1, Math.trunc(Number(sp.get('page')) || 1)));
 
     const [seenShops, setSeenShops] = useState({});
 
@@ -114,10 +113,10 @@ export default function Celebrations() {
     /* Paged register — every filter that changes the response is in the key so
        each variant caches independently; the current page stays visible while
        the next loads (placeholderData). */
-    const listKey = ['crm', 'celebrations', { from, to, branchId, q: qDeb, page, perPage: PER_PAGE }];
+    const listKey = ['crm', 'celebrations', { from, to, branchId, q: qDeb, page, perPage: PAGINATION_PAGE_SIZE }];
     const listQ = useApiQuery(
         listKey,
-        () => celebrationsApi.list({ from, to, branchId, q: qDeb, page, perPage: PER_PAGE }),
+        () => celebrationsApi.list({ from, to, branchId, q: qDeb, page, perPage: PAGINATION_PAGE_SIZE }),
         { placeholderData: (prev) => prev },
     );
     const data = listQ.data;
@@ -140,7 +139,7 @@ export default function Celebrations() {
     /* Wrong / corrected DOB-DOA analysis (all-time) — manager+ only. */
     const issuesQ = useApiQuery(
         ['crm', 'celebrations-issues', {}],
-        () => celebrationsApi.issues(),
+        () => celebrationsApi.issues({ page: 1, perPage: PAGINATION_PAGE_SIZE }),
         { enabled: canManage, retry: 0 },
     );
     const issues = issuesQ.data;
@@ -160,7 +159,16 @@ export default function Celebrations() {
     const rows  = data?.rows || [];
     const total = Number(data?.total) || 0;
     const kpis  = data?.kpis || { total: 0, wished: 0, celebrated: 0, pending: 0 };
-    const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
+    const totalPages = total > 0
+        ? Math.max(1, Math.ceil(total / PAGINATION_PAGE_SIZE))
+        : 0;
+
+    useEffect(() => {
+        if (!data || listQ.isFetching) return;
+        const responsePage = Math.max(1, Math.trunc(Number(data.page) || page));
+        const nextPage = Math.min(responsePage, totalPages || 1);
+        if (page !== nextPage) setPage(nextPage);
+    }, [data, listQ.isFetching, page, totalPages]);
 
     const preset = (from === todayYMD() && to === todayYMD()) ? 'today'
         : (from === firstOfMonth() && to === lastOfMonth()) ? 'month' : 'custom';
@@ -214,8 +222,10 @@ export default function Celebrations() {
         }));
     }, [rep]);
 
-    const exportIssues = () => {
-        if (!issues?.rows?.length) return;
+    const exportIssues = async () => {
+        const issueTotal = Number(issues?.total ?? issues?.totals?.affected) || 0;
+        if (!issueTotal) return;
+        const tid = toast.loading(`Preparing ${fmtN(issueTotal)} issue rows…`);
         const flat = (r) => ({
             showroom: r.showroom_code, cust_id: r.customer_id, name: r.customer_name, mobile: r.mobile,
             rso_emp: r.rso_emp_code, rso_name: r.rso_name,
@@ -233,8 +243,17 @@ export default function Celebrations() {
             { key: 'birthday', label: 'Birthday' }, { key: 'birthday_original', label: 'Birthday Original (server)' },
             { key: 'anniversary', label: 'Anniversary' }, { key: 'anniversary_original', label: 'Anniversary Original (server)' },
         ];
-        downloadCsv('celebration-date-issues.csv', toCsv(issues.rows.map(flat), cols));
-        toast.success(`${issues.rows.length} rows downloaded.`);
+        try {
+            const all = await fetchAllPages(
+                async (args) => celebrationsApi.issues(args),
+                {},
+                { perPage: PAGINATION_PAGE_SIZE },
+            );
+            downloadCsv('celebration-date-issues.csv', toCsv(all.rows.map(flat), cols));
+            toast.success(`${all.rows.length} rows downloaded.`, { id: tid });
+        } catch (error) {
+            toast.error(getApiErrorMessage(error, 'Could not export celebration date issues.'), { id: tid });
+        }
     };
 
     /* ── Export the whole window (incl. RSO + dates + corrections) so the
@@ -243,7 +262,18 @@ export default function Celebrations() {
         if (!total) return;
         const tid = toast.loading(`Preparing ${fmtN(total)} rows…`);
         try {
-            const all = await celebrationsApi.list({ from, to, branchId, q: qDeb, page: 1, perPage: total });
+            const all = await fetchAllPages(
+                async (args) => {
+                    const response = await celebrationsApi.list(args);
+                    return {
+                        ...response,
+                        pages: Number(response.pages)
+                            || Math.max(1, Math.ceil((Number(response.total) || 0) / PAGINATION_PAGE_SIZE)),
+                    };
+                },
+                { from, to, branchId, q: qDeb },
+                { perPage: PAGINATION_PAGE_SIZE },
+            );
             const flat = (r) => ({
                 showroom: r.showroom_code, cust_id: r.customer_id, name: r.customer_name, mobile: r.mobile,
                 rso_emp: r.rso_emp_code, rso_name: r.rso_name,
@@ -418,11 +448,7 @@ export default function Celebrations() {
                 </div>
             </div>
 
-            {err && <CrmErrorBanner message={err} onRetry={load} />}
-
-            {!data ? (
-                !err && <BrandLoader label="Loading celebrations…" className="sov-pageloader" />
-            ) : (
+            {data && (
             <>
                 {/* ── KPIs ── */}
                 <div className="sov-kpis">
@@ -436,71 +462,74 @@ export default function Celebrations() {
                         label="Celebrated" value={fmtN(kpis.celebrated)} sub="with photo proof" />
                 </div>
 
-                {/* ── Celebrations DONE report — showroom + RSO (celebrated + photo) ── */}
-                <Section
-                    id="celeb-report"
-                    title="Celebrations Done — showroom & RSO"
-                    sub={rep ? `${fmtN(rep.total)} celebrated with photo · ${from} → ${to}` : 'loading…'}
-                    defaultOpen
-                >
-                    {!rep ? (
-                        <BrandLoader label="Loading…" />
-                    ) : rep.total === 0 ? (
-                        <CrmEmptyState>
-                            No celebrations with a photo in this window yet. Open <strong>Celebrate</strong> on a
-                            row, tick <strong>Mark as celebrated</strong> and upload a photo — it counts here and
-                            in RSO / SM / FM scoring.
-                        </CrmEmptyState>
-                    ) : (
-                        <div className="celeb-issues">
-                            <div className="celeb-issues__block">
-                                <h4>Showroom-wise</h4>
-                                <CrmBars rows={repShopBars} />
-                            </div>
-                            <div className="celeb-issues__block">
-                                <h4>RSO-wise</h4>
-                                <CrmBars rows={repRsoBars} />
-                            </div>
-                        </div>
-                    )}
-                </Section>
+                {/* ── Celebrations DONE report — independent fixed-50 aggregate registers ── */}
+                <CrmBreakdown
+                    id="celeb-report-showrooms"
+                    title="Celebrations Done — showroom-wise"
+                    sub={rep ? `${fmtN(rep.total)} celebrated with photo · ${repShopBars.length} showrooms · ${from} → ${to}` : 'Loading…'}
+                    rows={repShopBars}
+                    searchable
+                    searchPlaceholder="Search showroom…"
+                    emptyText="No celebrations with a photo in this window yet."
+                    loading={repQ.isFetching}
+                    error={repQ.error}
+                    onRetry={repQ.refetch}
+                />
+                <CrmBreakdown
+                    id="celeb-report-rsos"
+                    title="Celebrations Done — RSO-wise"
+                    sub={rep ? `${fmtN(rep.total)} celebrated with photo · ${repRsoBars.length} RSOs · ${from} → ${to}` : 'Loading…'}
+                    rows={repRsoBars}
+                    searchable
+                    searchPlaceholder="Search RSO…"
+                    emptyText="No celebrations with a photo in this window yet."
+                    loading={repQ.isFetching}
+                    error={repQ.error}
+                    onRetry={repQ.refetch}
+                />
 
-                {/* ── Data issues (wrong / corrected dates) — showroom + RSO; manager+ only ── */}
+                {/* ── Data issues — independent fixed-50 showroom / RSO registers ── */}
                 {canManage && (
-                <Section
-                    id="celeb-issues"
-                    title="Data Issues — wrong / corrected dates"
-                    sub={issues
-                        ? `${fmtN(issues.totals.affected)} customers · ${fmtN(issues.totals.flagged)} flagged · ${fmtN(issues.totals.corrected)} corrected · all-time`
-                        : 'loading…'}
-                    defaultOpen={false}
-                    right={issues?.rows?.length ? (
-                        <AppButton variant="secondary" size="sm" onClick={exportIssues} icon={<IconDownload size={13} />}>
-                            Export issues
-                        </AppButton>
-                    ) : null}
-                >
-                    {!issues ? (
-                        <BrandLoader label="Loading…" />
-                    ) : issues.totals.affected === 0 ? (
-                        <CrmEmptyState>
-                            No wrong / corrected dates yet. Flag a wrong DOB/DOA (call status) or correct one (✎) —
-                            it shows up here, by showroom and RSO.
-                        </CrmEmptyState>
-                    ) : (
-                        <div className="celeb-issues">
-                            <div className="celeb-issues__block">
-                                <h4>Showroom-wise</h4>
-                                <CrmBars rows={issueShopBars} />
-                            </div>
-                            <div className="celeb-issues__block">
-                                <h4>RSO-wise</h4>
-                                <CrmBars rows={issueRsoBars} />
-                            </div>
-                        </div>
-                    )}
-                </Section>
+                    <>
+                        <CrmBreakdown
+                            id="celeb-issues-showrooms"
+                            title="Data Issues — showroom-wise"
+                            sub={issues
+                                ? `${fmtN(issues.totals.affected)} customers · ${fmtN(issues.totals.flagged)} flagged · ${fmtN(issues.totals.corrected)} corrected · all-time`
+                                : 'Loading…'}
+                            rows={issueShopBars}
+                            searchable
+                            searchPlaceholder="Search showroom…"
+                            emptyText="No wrong or corrected dates by showroom yet."
+                            defaultOpen={false}
+                            loading={issuesQ.isFetching}
+                            error={issuesQ.error}
+                            onRetry={issuesQ.refetch}
+                            actions={issues?.rows?.length ? (
+                                <AppButton variant="secondary" size="sm" onClick={exportIssues} icon={<IconDownload size={13} />}>
+                                    Export issues
+                                </AppButton>
+                            ) : null}
+                        />
+                        <CrmBreakdown
+                            id="celeb-issues-rsos"
+                            title="Data Issues — RSO-wise"
+                            sub={issues
+                                ? `${fmtN(issues.totals.affected)} customers · ${issueRsoBars.length} RSOs · all-time`
+                                : 'Loading…'}
+                            rows={issueRsoBars}
+                            searchable
+                            searchPlaceholder="Search RSO…"
+                            emptyText="No wrong or corrected dates by RSO yet."
+                            defaultOpen={false}
+                            loading={issuesQ.isFetching}
+                            error={issuesQ.error}
+                            onRetry={issuesQ.refetch}
+                        />
+                    </>
                 )}
+            </>
+            )}
 
                 {/* ── Register ── */}
                 <Section
@@ -518,11 +547,26 @@ export default function Celebrations() {
                                         options={shopOptions} placeholder="All showrooms" allowClear={false} />
                                 </span>
                             )}
-                            <Pager page={page} pages={totalPages} busy={busy} onPage={setPage} />
                         </div>
                     }
+                    footer={(
+                        <AppPagination
+                            page={page}
+                            pageCount={data ? totalPages : 0}
+                            totalRecords={data ? total : 0}
+                            onChange={setPage}
+                            loading={busy}
+                            ariaControls="celeb-list-rows"
+                            ariaLabel="Celebrations pagination"
+                        />
+                    )}
                 >
-                    <div className={`sov-table sov-table--celebs ${busy ? 'is-busy' : ''}`} role="table" aria-label="Celebrations">
+                    <div id="celeb-list-rows">
+                        {err && <CrmErrorBanner message={err} onRetry={load} />}
+                        {!data ? (
+                            !err && <BrandLoader label="Loading celebrations…" className="sov-pageloader" />
+                        ) : (
+                        <div className={`sov-table sov-table--celebs ${busy ? 'is-busy' : ''}`} role="table" aria-label="Celebrations">
                         <div className="sov-tr sov-tr--head" role="row">
                             <span role="columnheader" className="hide-md">Showroom</span>
                             <span role="columnheader">Customer</span>
@@ -610,16 +654,10 @@ export default function Celebrations() {
                         ); })}
 
                         {!rows.length && <CrmEmptyState>No celebrations in this window.</CrmEmptyState>}
-                    </div>
-
-                    {total > 0 && (
-                        <div className="crx-pagerwrap">
-                            <Pager page={page} pages={totalPages} busy={busy} onPage={setPage} />
                         </div>
-                    )}
+                        )}
+                    </div>
                 </Section>
-            </>
-            )}
 
             {/* ── Celebrate drawer ── */}
             <FormDrawer

@@ -111,8 +111,7 @@ export const overview = async ({ user, from, to } = {}) => {
            AND r.rso_emp_code IS NOT NULL
            ${bs.sql}
          GROUP BY r.rso_emp_code, e.full_name
-         ORDER BY reviews_count DESC, r.rso_emp_code
-         LIMIT 100`;
+         ORDER BY reviews_count DESC, r.rso_emp_code`;
 
     const params = [f, t, ...bs.params];
     const [tot, dist, byShow, byRso] = await Promise.all([

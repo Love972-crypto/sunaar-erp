@@ -10,7 +10,9 @@ import { AppInput } from '../../components/shared/AppInput.jsx';
 import { AppPagination } from '../../components/shared/AppPagination.jsx';
 import { PageContainer } from '../../components/shared/PageContainer.jsx';
 import { ResponsiveGrid } from '../../components/shared/ResponsiveGrid.jsx';
+import { SectionCard } from '../../components/shared/SectionCard.jsx';
 import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
     IconArrowR,
     IconBookOpen,
@@ -99,7 +101,7 @@ export default function TrainingLibrary() {
     const [filters, setFilters] = useState({ q: '', type: '', topic: '' });
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const [page, setPage] = useState(1);
-    const [result, setResult] = useState({ data: [], pagination: { page: 1, perPage: 12, total: 0, pages: 1 } });
+    const [result, setResult] = useState({ data: [], pagination: { page: 1, perPage: PAGINATION_PAGE_SIZE, total: 0, pages: 1 } });
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [reloadKey, setReloadKey] = useState(0);
@@ -120,7 +122,7 @@ export default function TrainingLibrary() {
             type: filters.type,
             topic: filters.topic.trim(),
             page,
-            perPage: 12,
+            perPage: PAGINATION_PAGE_SIZE,
         }, controller.signal)
             .then((response) => setResult({
                 ...response,
@@ -138,6 +140,14 @@ export default function TrainingLibrary() {
     }, [debouncedSearch, filters.topic, filters.type, page, reloadKey]);
 
     useEffect(loadResources, [loadResources]);
+
+    useEffect(() => {
+        if (loading || error) return;
+        const responsePage = Math.max(1, Number.parseInt(result.pagination.page, 10) || 1);
+        const lastPage = Math.max(1, Number.parseInt(result.pagination.pages, 10) || 1);
+        const validPage = Math.min(responsePage, lastPage);
+        if (page !== validPage) setPage(validPage);
+    }, [error, loading, page, result.pagination.page, result.pagination.pages]);
 
     const activeFilterCount = useMemo(
         () => [filters.q.trim(), filters.type, filters.topic.trim()].filter(Boolean).length,
@@ -221,20 +231,28 @@ export default function TrainingLibrary() {
                 />
             </AppFilterBar>
 
-            <section className="training-library-catalogue" aria-labelledby="training-library-title">
-                <header className="training-catalogue__head">
-                    <div>
-                        <h2 id="training-library-title">Available Resources</h2>
-                        <p>
-                            {error
-                                ? 'Resource count unavailable'
-                                : loading && result.data.length === 0
-                                ? 'Loading resources…'
-                                : `${result.pagination.total.toLocaleString('en-IN')} ${result.pagination.total === 1 ? 'resource' : 'resources'}`}
-                        </p>
-                    </div>
-                </header>
-
+            <div className="training-library-catalogue">
+                <SectionCard
+                    id="training-library-content"
+                    title="Available Resources"
+                    sub={error
+                        ? 'Resource count unavailable'
+                        : loading && result.data.length === 0
+                            ? 'Loading resources…'
+                            : `${result.pagination.total.toLocaleString('en-IN')} ${result.pagination.total === 1 ? 'resource' : 'resources'}`}
+                    footer={(
+                        <AppPagination
+                            className="training-library-pagination"
+                            page={error ? page : result.pagination.page || page}
+                            pageCount={error ? 0 : result.pagination.pages}
+                            totalRecords={error ? 0 : result.pagination.total}
+                            onChange={setPage}
+                            loading={loading}
+                            ariaControls="training-library-content"
+                            ariaLabel="Training resource pagination"
+                        />
+                    )}
+                >
                 <AsyncContentRegion busy={loading} ready={!loading} skeleton={<GridSkeleton />}>
                     {error ? (
                         <section className="training-state glass" role="alert">
@@ -269,18 +287,8 @@ export default function TrainingLibrary() {
                     )}
                 </AsyncContentRegion>
 
-                {!error && result.pagination.total > 0 && result.pagination.pages > 1 && (
-                    <AppPagination
-                        className="training-library-pagination"
-                        currentPage={result.pagination.page || page}
-                        totalPages={result.pagination.pages}
-                        totalItems={result.pagination.total}
-                        pageSize={result.pagination.perPage}
-                        onPageChange={setPage}
-                        showRowsPerPage={false}
-                    />
-                )}
-            </section>
+                </SectionCard>
+            </div>
         </PageContainer>
     );
 }

@@ -24,11 +24,11 @@ import {
 } from '../../components/ui/Icons.jsx';
 import {
     AppButton,
+    AppPagination,
     AppSearchBar,
     BrandLoader,
     EntityEmptyState,
     KpiCard,
-    Pager,
     SectionCard as Section,
 } from '../../components/shared/index.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
@@ -37,15 +37,13 @@ import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import { compactRs, fullRs, fullN, prettyDate } from '../../utils/numberFormat.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import '../../styles/stock-pages.css';
 
 const todayYMD = () => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-const PAGE_SIZE = 20;
-const ROWS_CHOICES = [10, 20, 50];
-
 const fmtTime = (s) => {
     if (!s) return '-';
     const d = new Date(s);
@@ -162,15 +160,6 @@ const SortSelect = ({ value, onChange, options = SORT_OPTIONS }) => (
     </label>
 );
 
-const RowsSelect = ({ value, onChange }) => (
-    <label className="stx-selectwrap">
-        <span>Rows</span>
-        <select className="stx-select" value={value} onChange={(e) => onChange(Number(e.target.value))} aria-label="Rows per page">
-            {ROWS_CHOICES.map((n) => <option key={n} value={n}>{n}</option>)}
-        </select>
-    </label>
-);
-
 const SkRows = ({ rows = 5 }) => (
     <div className="stx-skel" aria-hidden>
         {Array.from({ length: rows }).map((_, i) => <span key={i} className="sk-cell" />)}
@@ -192,13 +181,11 @@ export const StockDashboard = () => {
     const [date, setDate] = useState(todayYMD());
 
     const [brPage, setBrPage] = useState(1);
-    const [brPerPage, setBrPerPage] = useState(PAGE_SIZE);
     const [brQ, setBrQ] = useState('');
     const [brDebouncedQ, setBrDQ] = useState('');
     const [brSortBy, setBrSortBy] = useState('pieces');
 
     const [vnPage, setVnPage] = useState(1);
-    const [vnPerPage, setVnPerPage] = useState(PAGE_SIZE);
     const [vnQ, setVnQ] = useState('');
     const [vnDebouncedQ, setVnDQ] = useState('');
     const [vnSortBy, setVnSortBy] = useState('pieces');
@@ -221,8 +208,8 @@ export const StockDashboard = () => {
        so each variant caches independently. placeholderData keeps the current
        page visible while the next loads. */
     const brQuery = useApiQuery(
-        ['stock', 'overview-branches', { date, page: brPage, perPage: brPerPage, q: brDebouncedQ, sortBy: brSortBy }],
-        () => stockApi.overviewBranches({ date, page: brPage, perPage: brPerPage, q: brDebouncedQ, sortBy: brSortBy }),
+        ['stock', 'overview-branches', { date, page: brPage, perPage: PAGINATION_PAGE_SIZE, q: brDebouncedQ, sortBy: brSortBy }],
+        () => stockApi.overviewBranches({ date, page: brPage, perPage: PAGINATION_PAGE_SIZE, q: brDebouncedQ, sortBy: brSortBy }),
         { placeholderData: (prev) => prev },
     );
     const br = brQuery.data;
@@ -231,8 +218,8 @@ export const StockDashboard = () => {
     const loadBr = () => brQuery.refetch();
 
     const vnQuery = useApiQuery(
-        ['stock', 'overview-vendors', { date, page: vnPage, perPage: vnPerPage, q: vnDebouncedQ, sortBy: vnSortBy }],
-        () => stockApi.overviewVendors({ date, page: vnPage, perPage: vnPerPage, q: vnDebouncedQ, sortBy: vnSortBy }),
+        ['stock', 'overview-vendors', { date, page: vnPage, perPage: PAGINATION_PAGE_SIZE, q: vnDebouncedQ, sortBy: vnSortBy }],
+        () => stockApi.overviewVendors({ date, page: vnPage, perPage: PAGINATION_PAGE_SIZE, q: vnDebouncedQ, sortBy: vnSortBy }),
         { placeholderData: (prev) => prev },
     );
     const vn = vnQuery.data;
@@ -240,7 +227,7 @@ export const StockDashboard = () => {
     const vnError = vnQuery.error;
     const loadVn = () => vnQuery.refetch();
 
-    /* Pager just moves the page — the key change drives the refetch. */
+    /* Footer navigation just moves the page; the query-key change refetches. */
     const handleBrPage = (nextPage) => setBrPage(nextPage);
     const handleVnPage = (nextPage) => setVnPage(nextPage);
 
@@ -259,16 +246,34 @@ export const StockDashboard = () => {
         return () => clearTimeout(t);
     }, [vnQ]);
 
-    /* New date / filter / page-size → snap the list back to page 1. */
+    /* New date/filter → snap the fixed-size list back to page 1. */
     useEffect(() => {
         setBrPage(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [date, brDebouncedQ, brSortBy, brPerPage]);
+    }, [date, brDebouncedQ, brSortBy]);
 
     useEffect(() => {
         setVnPage(1);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [date, vnDebouncedQ, vnSortBy, vnPerPage]);
+    }, [date, vnDebouncedQ, vnSortBy]);
+
+    useEffect(() => {
+        if (!br || busyBr) return;
+        const validPage = Math.min(
+            Math.max(1, Number.parseInt(br.page, 10) || 1),
+            Math.max(1, Number.parseInt(br.pages, 10) || 1),
+        );
+        if (brPage !== validPage) setBrPage(validPage);
+    }, [br, brPage, busyBr]);
+
+    useEffect(() => {
+        if (!vn || busyVn) return;
+        const validPage = Math.min(
+            Math.max(1, Number.parseInt(vn.page, 10) || 1),
+            Math.max(1, Number.parseInt(vn.pages, 10) || 1),
+        );
+        if (vnPage !== validPage) setVnPage(validPage);
+    }, [busyVn, vn, vnPage]);
 
     const exportSection = async (kind) => {
         if (!allowExport) return;
@@ -282,6 +287,7 @@ export const StockDashboard = () => {
                 const all = await fetchAllPages(
                     (args) => stockApi.overviewBranches(args),
                     { date, q: brDebouncedQ, sortBy: brSortBy },
+                    { perPage: PAGINATION_PAGE_SIZE },
                 );
                 rows = all.rows;
                 cols = [
@@ -308,6 +314,7 @@ export const StockDashboard = () => {
                 const all = await fetchAllPages(
                     (args) => stockApi.overviewVendors(args),
                     { date, q: vnDebouncedQ, sortBy: vnSortBy },
+                    { perPage: PAGINATION_PAGE_SIZE },
                 );
                 rows = all.rows;
                 cols = [
@@ -572,12 +579,21 @@ export const StockDashboard = () => {
                     <div className="stx-tools">
                         <AppSearchBar value={brQ} onChange={setBrQ} placeholder="Search showroom…" ariaLabel="Search showroom" />
                         <SortSelect value={brSortBy} onChange={setBrSortBy} />
-                        <RowsSelect value={brPerPage} onChange={(v) => { setBrPage(1); setBrPerPage(v); }} />
-                        <Pager page={br?.page || 1} pages={br?.pages || 1} busy={busyBr} onPage={handleBrPage} />
                         {reloadBtn(() => loadBr(brPage), busyBr)}
                         {exportBtn('branches')}
                     </div>
                 }
+                footer={(
+                    <AppPagination
+                        page={br ? br.page : brPage}
+                        pageCount={br ? br.pages : 0}
+                        totalRecords={br ? br.total : 0}
+                        onChange={handleBrPage}
+                        loading={busyBr}
+                        ariaControls="stx-showrooms-table"
+                        ariaLabel="Showroom stock pagination"
+                    />
+                )}
             >
                 {brError && br && <div className="stx-alert is-warn">{brError}</div>}
                 {!br ? (
@@ -585,7 +601,7 @@ export const StockDashboard = () => {
                         ? <div className="sov-empty">{brError}</div>
                         : <SkRows rows={6} />
                 ) : (
-                <div className={`sov-table stx-t--branches ${busyBr ? 'is-busy' : ''}`} role="table" aria-label="Showroom stock">
+                <div id="stx-showrooms-table" className={`sov-table stx-t--branches ${busyBr ? 'is-busy' : ''}`} role="table" aria-label="Showroom stock">
                     <div className="sov-tr sov-tr--head" role="row">
                         <span role="columnheader">Showroom</span>
                         <span role="columnheader" className="num">Stock value</span>
@@ -626,12 +642,21 @@ export const StockDashboard = () => {
                     <div className="stx-tools">
                         <AppSearchBar value={vnQ} onChange={setVnQ} placeholder="Search vendor…" ariaLabel="Search vendor" />
                         <SortSelect value={vnSortBy} onChange={setVnSortBy} />
-                        <RowsSelect value={vnPerPage} onChange={(v) => { setVnPage(1); setVnPerPage(v); }} />
-                        <Pager page={vn?.page || 1} pages={vn?.pages || 1} busy={busyVn} onPage={handleVnPage} />
                         {reloadBtn(() => loadVn(vnPage), busyVn)}
                         {exportBtn('vendors')}
                     </div>
                 }
+                footer={(
+                    <AppPagination
+                        page={vn ? vn.page : vnPage}
+                        pageCount={vn ? vn.pages : 0}
+                        totalRecords={vn ? vn.total : 0}
+                        onChange={handleVnPage}
+                        loading={busyVn}
+                        ariaControls="stx-vendors-table"
+                        ariaLabel="Vendor stock pagination"
+                    />
+                )}
             >
                 {vnError && vn && <div className="stx-alert is-warn">{vnError}</div>}
                 {!vn ? (
@@ -639,7 +664,7 @@ export const StockDashboard = () => {
                         ? <div className="sov-empty">{vnError}</div>
                         : <SkRows rows={6} />
                 ) : (
-                <div className={`sov-table stx-t--vendors ${busyVn ? 'is-busy' : ''}`} role="table" aria-label="Vendor stock">
+                <div id="stx-vendors-table" className={`sov-table stx-t--vendors ${busyVn ? 'is-busy' : ''}`} role="table" aria-label="Vendor stock">
                     <div className="sov-tr sov-tr--head" role="row">
                         <span role="columnheader">Vendor</span>
                         <span role="columnheader" className="num">Stock value</span>

@@ -4,8 +4,9 @@ import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { targetsApi } from '../../api/targets.js';
-import { PageContainer, AppButton, KpiCard, SectionCard, Pager, BrandLoader } from '../../components/shared/index.js';
+import { PageContainer, AppButton, AppPagination, KpiCard, SectionCard, BrandLoader } from '../../components/shared/index.js';
 import { IconChevR, IconChevD, IconTarget, IconGem, IconSparkle, IconStore, IconDownload } from '../../components/ui/Icons.jsx';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { compactRs, prettyMonth } from '../../utils/numberFormat.js';
@@ -234,8 +235,8 @@ export default function TargetDashboard() {
 
     const [tab, setTab] = useState('showrooms');   // 'showrooms' | 'rsos'
     const [q, setQ] = useState('');
-    const [page, setPage] = useState(1);
-    const [perPage, setPerPage] = useState(25);
+    const [showroomPage, setShowroomPage] = useState(1);
+    const [rsoPage, setRsoPage] = useState(1);
     const [openKeys, setOpenKeys] = useState(() => new Set());
 
     usePageHeaderSet({
@@ -258,7 +259,10 @@ export default function TargetDashboard() {
     );
     const prevData = prevQ.data;
 
-    useEffect(() => { setPage(1); }, [q, tab, month]);
+    useEffect(() => {
+        setShowroomPage(1);
+        setRsoPage(1);
+    }, [q, tab, month]);
 
     const scheme = data?.scheme;
     const stores = useMemo(() => [...(data?.stores || [])].sort(bySaleDesc), [data]);
@@ -279,18 +283,41 @@ export default function TargetDashboard() {
 
     const toggle = (key) => setOpenKeys((s) => { const n = new Set(s); n.has(key) ? n.delete(key) : n.add(key); return n; });
 
-    const rows = useMemo(() => {
-        const src = tab === 'showrooms' ? stores : allRsos;
+    const filteredRows = useMemo(() => {
         const n = q.trim().toLowerCase();
-        const txt = (r) => tab === 'showrooms'
-            ? `${r.branch_name || ''} ${r.branch_code || ''}`
-            : `${r.rso_name || ''} ${r.emp_code || ''} ${r.branch_code || ''}`;
-        const filtered = n ? src.filter((r) => txt(r).toLowerCase().includes(n)) : src;
-        return [...filtered].sort(bySaleDesc);
-    }, [tab, stores, allRsos, q]);
+        const filter = (source, textOf) => {
+            const rows = n ? source.filter((row) => textOf(row).toLowerCase().includes(n)) : source;
+            return [...rows].sort(bySaleDesc);
+        };
+        return {
+            showrooms: filter(stores, (row) => `${row.branch_name || ''} ${row.branch_code || ''}`),
+            rsos: filter(allRsos, (row) => `${row.rso_name || ''} ${row.emp_code || ''} ${row.branch_code || ''}`),
+        };
+    }, [allRsos, q, stores]);
 
-    const totalPages = Math.max(1, Math.ceil(rows.length / perPage));
-    const pageRows = rows.slice((page - 1) * perPage, (page - 1) * perPage + perPage);
+    const showroomPageCount = filteredRows.showrooms.length > 0
+        ? Math.ceil(filteredRows.showrooms.length / PAGINATION_PAGE_SIZE)
+        : 0;
+    const rsoPageCount = filteredRows.rsos.length > 0
+        ? Math.ceil(filteredRows.rsos.length / PAGINATION_PAGE_SIZE)
+        : 0;
+    const validShowroomPage = Math.min(showroomPage, showroomPageCount || 1);
+    const validRsoPage = Math.min(rsoPage, rsoPageCount || 1);
+
+    useEffect(() => {
+        if (!data || dashQ.isFetching || error) return;
+        if (showroomPage !== validShowroomPage) setShowroomPage(validShowroomPage);
+        if (rsoPage !== validRsoPage) setRsoPage(validRsoPage);
+    }, [dashQ.isFetching, data, error, rsoPage, showroomPage, validRsoPage, validShowroomPage]);
+
+    const rows = tab === 'showrooms' ? filteredRows.showrooms : filteredRows.rsos;
+    const page = tab === 'showrooms' ? validShowroomPage : validRsoPage;
+    const pageCount = tab === 'showrooms' ? showroomPageCount : rsoPageCount;
+    const setPage = tab === 'showrooms' ? setShowroomPage : setRsoPage;
+    const pageRows = rows.slice(
+        (page - 1) * PAGINATION_PAGE_SIZE,
+        page * PAGINATION_PAGE_SIZE,
+    );
     const heads = tab === 'showrooms' ? STORE_HEADS : RSO_HEADS;
     const onTrack = stores.filter((s) => (s.heads?.sale?.achievement_pct ?? 0) >= 100).length;
 
@@ -398,6 +425,19 @@ export default function TargetDashboard() {
                                 </AppButton>
                             </div>
                         }
+                        footer={(
+                            <AppPagination
+                                page={page}
+                                pageCount={pageCount}
+                                totalRecords={rows.length}
+                                onChange={setPage}
+                                loading={dashQ.isFetching}
+                                ariaControls="tgx-perf"
+                                ariaLabel={tab === 'showrooms'
+                                    ? 'Showroom performance pagination'
+                                    : 'RSO performance pagination'}
+                            />
+                        )}
                     >
                         <div className="tgx-tabs" role="tablist" aria-label="Performance view">
                             <button type="button" role="tab" aria-selected={tab === 'showrooms'}
@@ -423,17 +463,6 @@ export default function TargetDashboard() {
                                             heads={heads} open={openKeys.has(key)} onToggle={() => toggle(key)} />;
                                     })}
                                 </div>
-                                {rows.length > perPage && (
-                                    <div className="tgx-pgr">
-                                        <Pager page={page} pages={totalPages} onPage={setPage} />
-                                        <label className="tgx-rows">
-                                            Rows
-                                            <select value={perPage} onChange={(e) => { setPerPage(Number(e.target.value)); setPage(1); }}>
-                                                {[25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
-                                            </select>
-                                        </label>
-                                    </div>
-                                )}
                             </>
                         )}
                     </SectionCard>

@@ -6,6 +6,7 @@
 import multer from 'multer';
 import * as svc from '../services/customerReference.service.js';
 import { parseSheet, rowsToCsv } from '../services/bulkImport.service.js';
+import { operationalPagination } from '../utils/pagination.js';
 
 /* In-memory upload (8 MB cap) for the bulk Excel/CSV — same as org. */
 export const uploader = multer({
@@ -27,16 +28,12 @@ const safeYmd = (v) => {
 };
 const parseRange = (req) => ({ from: safeYmd(req.query.from), to: safeYmd(req.query.to) });
 
-const isAdmin = (req) => ['super_admin', 'admin'].includes(req.user?.role);
-const MAX_PER_PAGE_ADMIN = 100000;
-const MAX_PER_PAGE_USER  = 1000;
-
 const parsePaginated = (req) => {
-    const cap = isAdmin(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER;
+    const { page, perPage } = operationalPagination(req.query);
     return {
-        page:    Math.max(1, Number(req.query.page) || 1),
-        perPage: Math.min(Math.max(1, Number(req.query.perPage) || 50), cap),
-        q:       String(req.query.q || '').trim().slice(0, 100),
+        page,
+        perPage,
+        q: String(req.query.q || '').trim().slice(0, 100),
     };
 };
 

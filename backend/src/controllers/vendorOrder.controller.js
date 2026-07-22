@@ -1,4 +1,4 @@
-import { pagination } from '../utils/pagination.js';
+import { operationalPagination } from '../utils/pagination.js';
 import * as svc from '../services/vendorOrder.service.js';
 
 const ok   = (res, body) => res.json(body);
@@ -35,7 +35,7 @@ export const create = async (req, res) => {
 
 export const list = async (req, res) => {
     try {
-        const { page, perPage, limit, offset } = pagination(req.query);
+        const { page, perPage, limit, offset } = operationalPagination(req.query);
         const { q = '', status = '', vendor_id = '', date_from = '', date_to = '' } = req.query;
         const { rows, total } = await svc.listOrders({
             vendorId: vendor_id ? Number(vendor_id) : null,
@@ -131,7 +131,7 @@ export const timeline = async (req, res) => {
 export const listMine = async (req, res) => {
     try {
         requireVendor(req);
-        const { page, perPage, limit, offset } = pagination(req.query);
+        const { page, perPage, limit, offset } = operationalPagination(req.query);
         const { q = '', status = '', date_from = '', date_to = '' } = req.query;
         const { rows, total } = await svc.listOrders({
             vendorId: req.user.sub,

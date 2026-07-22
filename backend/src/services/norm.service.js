@@ -31,9 +31,34 @@ const normalizeMainCategory = (value = 'gold-plain') => {
  *  MFG-Type rows are children of a Product row (parent_product_id). */
 const normalizeNormType = (t) => (t === 'mfg_type' ? 'mfg_type' : 'product');
 
-const NORM_SHORTAGE_CATEGORIES = new Set(['gold-plain', 'diamond', 'pjws']);
+const NORM_VARIANCE_CATEGORIES = new Set(['gold-plain', 'diamond', 'pjws']);
+const NORM_VARIANCE_PAGE_SIZE = 50;
+const NORM_VARIANCE_CONFIG = Object.freeze({
+    below: Object.freeze({
+        eligiblePredicate: 'v.norm_pcs > 0',
+        comparisonPredicate: 'actual_pcs < norm_pcs',
+        metricExpression: 'norm_pcs - actual_pcs',
+        metricKey: 'shortagePcs',
+        metricLabel: 'Shortage PCS',
+        detailSheet: 'Below Norm',
+        filenamePrefix: 'below-norm',
+        categoryError: 'Unknown norm-shortage category.',
+    }),
+    above: Object.freeze({
+        /* Start from an explicit value row, including zero. A missing
+           stock_norm_values row is intentionally not an implicit zero. */
+        eligiblePredicate: 'v.norm_pcs >= 0',
+        comparisonPredicate: 'actual_pcs > norm_pcs',
+        metricExpression: 'actual_pcs - norm_pcs',
+        metricKey: 'excessPcs',
+        metricLabel: 'Excess PCS',
+        detailSheet: 'Above Norm',
+        filenamePrefix: 'above-norm',
+        categoryError: 'Unknown norm-overage category.',
+    }),
+});
 
-const normShortageError = (status, message, code) =>
+const normVarianceError = (status, message, code) =>
     Object.assign(new Error(message), { status, code });
 
 const todayYMD = () =>
@@ -45,7 +70,7 @@ const validateSnapshotDate = (value) => {
         ? new Date(`${raw}T00:00:00.000Z`)
         : null;
     if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== raw) {
-        throw normShortageError(400, 'date must be a valid YYYY-MM-DD value.', 'INVALID_DATE');
+        throw normVarianceError(400, 'date must be a valid YYYY-MM-DD value.', 'INVALID_DATE');
     }
     return raw;
 };
@@ -1821,23 +1846,27 @@ export const listMfgTypeSuggestions = async (productId) => {
     return { column: mfgColumn, suggestions: rows.map((r) => r.mfg_type) };
 };
 
-/* ─── BELOW PRODUCT NORM REPORT ─────────────────────────────────────
-   One set-based statement produces coverage, totals, and paginated rows.
-   A branch participates only when it has at least one positive product
-   norm cell and at least one snapshot row on the selected date. This is
-   deliberate: a missing showroom snapshot must never look like zero stock. */
-export const getProductNormShortages = async ({
+/* ─── PRODUCT NORM VARIANCE REPORTS ─────────────────────────────────
+   One set-based statement powers both below- and above-norm reports.
+   A branch participates only when it has an eligible explicit norm cell
+   and at least one snapshot row on the selected date. This is deliberate:
+   a missing showroom snapshot must never look like zero stock. */
+const getProductNormVariance = async ({
     user,
     cat,
     date,
     page = 1,
-    perPage = 20,
     q = '',
     allRows = false,
+    variance = 'below',
 } = {}) => {
+    const config = NORM_VARIANCE_CONFIG[variance];
+    if (!config) {
+        throw normVarianceError(500, 'Unknown norm variance mode.', 'INVALID_VARIANCE_MODE');
+    }
     const bucket = String(cat || '').trim().toLowerCase();
-    if (!NORM_SHORTAGE_CATEGORIES.has(bucket)) {
-        throw normShortageError(400, 'Unknown norm-shortage category.', 'INVALID_CATEGORY');
+    if (!NORM_VARIANCE_CATEGORIES.has(bucket)) {
+        throw normVarianceError(400, config.categoryError, 'INVALID_CATEGORY');
     }
 
     const mainCategory = normalizeMainCategory(bucket);
@@ -1846,7 +1875,7 @@ export const getProductNormShortages = async ({
     const unrestricted = ['super_admin', 'admin'].includes(user?.role);
     const branchIds = scopedBranchIds(user);
     if (!unrestricted && !branchIds.length) {
-        throw normShortageError(
+        throw normVarianceError(
             403,
             'No showroom is assigned to this account.',
             'NO_SHOWROOM_SCOPE',
@@ -1854,13 +1883,10 @@ export const getProductNormShortages = async ({
     }
 
     const requestedPage = Number(page);
-    const requestedPerPage = Number(perPage);
     const safePage = Number.isFinite(requestedPage)
         ? Math.min(1_000_000, Math.max(1, Math.trunc(requestedPage)))
         : 1;
-    const safePerPage = Number.isFinite(requestedPerPage)
-        ? Math.min(100, Math.max(1, Math.trunc(requestedPerPage)))
-        : 20;
+    const safePerPage = NORM_VARIANCE_PAGE_SIZE;
     const search = String(q || '').trim().slice(0, 200);
 
     const [productColumn, weightColumn] = await Promise.all([
@@ -1868,7 +1894,7 @@ export const getProductNormShortages = async ({
         detectWeightColumn(mainCategory),
     ]);
     if (!productColumn || !weightColumn) {
-        throw normShortageError(
+        throw normVarianceError(
             503,
             'Stock product or weight columns are not available yet. Run a stock snapshot first.',
             'STOCK_COLUMNS_UNAVAILABLE',
@@ -1925,7 +1951,7 @@ export const getProductNormShortages = async ({
                AND COALESCE(p.norm_type, 'product') = 'product'
                AND p.parent_product_id IS NULL
                AND p.is_active = TRUE
-               AND v.norm_pcs > 0
+               AND ${config.eligiblePredicate}
         ),
         eligible_branches AS (
             SELECT DISTINCT branch_id, branch_code, branch_name
@@ -1990,7 +2016,7 @@ export const getProductNormShortages = async ({
                    ec.product_id, ec.product, ec.slab_id, ec.min_weight,
                    ec.max_weight, ec.avg_weight, ec.norm_pcs
         ),
-        shortages AS (
+        variances AS (
             SELECT CONCAT(branch_id, ':', product_id, ':', slab_id) AS "_key",
                    branch_id AS "branchId",
                    branch_code AS "branchCode",
@@ -2004,18 +2030,18 @@ export const getProductNormShortages = async ({
                        RTRIM(TO_CHAR(max_weight, 'FM999999990.999'), '.') || ' ${unit}' AS "slabLabel",
                    norm_pcs AS "normPcs",
                    actual_pcs AS "actualPcs",
-                   (norm_pcs - actual_pcs)::int AS "shortagePcs",
+                   (${config.metricExpression})::int AS "${config.metricKey}",
                    (actual_pcs - norm_pcs)::int AS "differencePcs",
                    actual_weight::float8 AS "actualWeight",
                    avg_weight::float8 AS "avgWeight",
                    (norm_pcs * avg_weight)::float8 AS "normWeight",
                    '${unit}'::text AS unit
               FROM cell_actuals
-             WHERE actual_pcs < norm_pcs
+             WHERE ${config.comparisonPredicate}
         ),
-        filtered_shortages AS (
+        filtered_variances AS (
             SELECT *
-              FROM shortages s
+              FROM variances s
              WHERE NULLIF($5::text, '') IS NULL
                 OR s."branchCode" ILIKE '%' || $5 || '%'
                 OR s."branchName" ILIKE '%' || $5 || '%'
@@ -2026,12 +2052,12 @@ export const getProductNormShortages = async ({
             SELECT COUNT(*)::int AS affected_cells,
                    COUNT(DISTINCT "branchId")::int AS affected_showrooms,
                    COUNT(DISTINCT "productId")::int AS affected_products,
-                   COALESCE(SUM("shortagePcs"), 0)::int AS shortage_pcs,
+                   COALESCE(SUM("${config.metricKey}"), 0)::int AS variance_pcs,
                    COALESCE(SUM("normPcs"), 0)::int AS norm_pcs,
                    COALESCE(SUM("actualPcs"), 0)::int AS actual_pcs,
                    COALESCE(SUM("normWeight"), 0)::float8 AS norm_weight,
                    COALESCE(SUM("actualWeight"), 0)::float8 AS actual_weight
-              FROM filtered_shortages
+              FROM filtered_variances
         ),
         coverage_stats AS (
             SELECT (SELECT COUNT(*)::int FROM eligible_branches) AS eligible_showrooms,
@@ -2052,8 +2078,8 @@ export const getProductNormShortages = async ({
         ),
         page_rows AS (
             SELECT *
-              FROM filtered_shortages
-          ORDER BY "shortagePcs" DESC, "branchCode", product, "minWeight", "slabId"
+              FROM filtered_variances
+          ORDER BY "${config.metricKey}" DESC, "branchCode", product, "minWeight", "slabId"
               ${paginationSql}
         )
         SELECT JSONB_BUILD_OBJECT(
@@ -2066,7 +2092,7 @@ export const getProductNormShortages = async ({
                    'affectedCells', summary.affected_cells,
                    'affectedShowrooms', summary.affected_showrooms,
                    'affectedProducts', summary.affected_products,
-                   'shortagePcs', summary.shortage_pcs,
+                   '${config.metricKey}', summary.variance_pcs,
                    'normPcs', summary.norm_pcs,
                    'actualPcs', summary.actual_pcs,
                    'normWeight', summary.norm_weight,
@@ -2074,7 +2100,7 @@ export const getProductNormShortages = async ({
                ) AS summary,
                summary.affected_cells AS total,
                COALESCE((
-                   SELECT JSONB_AGG(TO_JSONB(pr) ORDER BY pr."shortagePcs" DESC,
+                   SELECT JSONB_AGG(TO_JSONB(pr) ORDER BY pr."${config.metricKey}" DESC,
                        pr."branchCode", pr.product, pr."minWeight", pr."slabId")
                      FROM page_rows pr
                ), '[]'::jsonb) AS rows
@@ -2093,12 +2119,18 @@ export const getProductNormShortages = async ({
         page: allRows ? 1 : safePage,
         perPage: allRows ? total : safePerPage,
         total,
-        pages: allRows ? (total ? 1 : 0) : Math.max(1, Math.ceil(total / safePerPage)),
+        pages: allRows ? (total ? 1 : 0) : (total ? Math.ceil(total / safePerPage) : 0),
         summary: result.summary,
         coverage: result.coverage,
         rows: result.rows,
     };
 };
+
+export const getProductNormShortages = (options = {}) =>
+    getProductNormVariance({ ...options, variance: 'below' });
+
+export const getProductNormOverages = (options = {}) =>
+    getProductNormVariance({ ...options, variance: 'above' });
 
 const safeExcelText = (value) => {
     const text = String(value ?? '').replace(/\u0000/g, '');
@@ -2115,8 +2147,18 @@ const applyWorksheetLayout = (sheet, widths, rowCount, columnCount) => {
     };
 };
 
-export const buildProductNormShortagesXlsx = async ({ user, cat, date, q = '' } = {}) => {
-    const data = await getProductNormShortages({ user, cat, date, q, allRows: true });
+const buildProductNormVarianceXlsx = async ({
+    user,
+    cat,
+    date,
+    q = '',
+    variance = 'below',
+} = {}) => {
+    const config = NORM_VARIANCE_CONFIG[variance];
+    if (!config) {
+        throw normVarianceError(500, 'Unknown norm variance mode.', 'INVALID_VARIANCE_MODE');
+    }
+    const data = await getProductNormVariance({ user, cat, date, q, allRows: true, variance });
     const workbook = XLSX.utils.book_new();
 
     const summaryRows = [
@@ -2138,7 +2180,7 @@ export const buildProductNormShortagesXlsx = async ({ user, cat, date, q = '' } 
         ['Affected Cells', Number(data.summary.affectedCells) || 0],
         ['Affected Showrooms', Number(data.summary.affectedShowrooms) || 0],
         ['Affected Products', Number(data.summary.affectedProducts) || 0],
-        ['Shortage PCS', Number(data.summary.shortagePcs) || 0],
+        [config.metricLabel, Number(data.summary[config.metricKey]) || 0],
         ['Norm PCS', Number(data.summary.normPcs) || 0],
         ['Actual PCS', Number(data.summary.actualPcs) || 0],
         [`Norm Weight (${data.unit})`, Number(data.summary.normWeight) || 0],
@@ -2151,7 +2193,7 @@ export const buildProductNormShortagesXlsx = async ({ user, cat, date, q = '' } 
     const detailHeaders = [
         'Branch ID', 'Showroom Code', 'Showroom', 'Product ID', 'Product',
         'Slab ID', 'Min Weight', 'Max Weight', 'Weight Slab', 'Norm PCS',
-        'Actual PCS', 'Shortage PCS', 'Difference PCS', `Actual Weight (${data.unit})`,
+        'Actual PCS', config.metricLabel, 'Difference PCS', `Actual Weight (${data.unit})`,
         `Average Weight (${data.unit})`, `Norm Weight (${data.unit})`,
     ];
     const detailRows = data.rows.map((row) => [
@@ -2166,7 +2208,7 @@ export const buildProductNormShortagesXlsx = async ({ user, cat, date, q = '' } 
         safeExcelText(row.slabLabel),
         Number(row.normPcs) || 0,
         Number(row.actualPcs) || 0,
-        Number(row.shortagePcs) || 0,
+        Number(row[config.metricKey]) || 0,
         Number(row.differencePcs) || 0,
         Number(row.actualWeight) || 0,
         Number(row.avgWeight) || 0,
@@ -2180,7 +2222,7 @@ export const buildProductNormShortagesXlsx = async ({ user, cat, date, q = '' } 
         detailAoa.length,
         detailHeaders.length,
     );
-    XLSX.utils.book_append_sheet(workbook, detailSheet, 'Below Norm');
+    XLSX.utils.book_append_sheet(workbook, detailSheet, config.detailSheet);
 
     const showroomMap = new Map();
     for (const row of data.rows) {
@@ -2193,7 +2235,7 @@ export const buildProductNormShortagesXlsx = async ({ user, cat, date, q = '' } 
             productIds: new Set(),
             normPcs: 0,
             actualPcs: 0,
-            shortagePcs: 0,
+            variancePcs: 0,
             actualWeight: 0,
             normWeight: 0,
         };
@@ -2201,18 +2243,18 @@ export const buildProductNormShortagesXlsx = async ({ user, cat, date, q = '' } 
         current.productIds.add(Number(row.productId) || 0);
         current.normPcs += Number(row.normPcs) || 0;
         current.actualPcs += Number(row.actualPcs) || 0;
-        current.shortagePcs += Number(row.shortagePcs) || 0;
+        current.variancePcs += Number(row[config.metricKey]) || 0;
         current.actualWeight += Number(row.actualWeight) || 0;
         current.normWeight += Number(row.normWeight) || 0;
         showroomMap.set(key, current);
     }
     const showroomHeaders = [
         'Branch ID', 'Showroom Code', 'Showroom', 'Affected Cells',
-        'Affected Products', 'Norm PCS', 'Actual PCS', 'Shortage PCS',
+        'Affected Products', 'Norm PCS', 'Actual PCS', config.metricLabel,
         `Actual Weight (${data.unit})`, `Norm Weight (${data.unit})`,
     ];
     const showroomRows = [...showroomMap.values()]
-        .sort((a, b) => b.shortagePcs - a.shortagePcs
+        .sort((a, b) => b.variancePcs - a.variancePcs
             || String(a.branchCode || '').localeCompare(String(b.branchCode || '')))
         .map((row) => [
             row.branchId,
@@ -2222,7 +2264,7 @@ export const buildProductNormShortagesXlsx = async ({ user, cat, date, q = '' } 
             row.productIds.size,
             row.normPcs,
             row.actualPcs,
-            row.shortagePcs,
+            row.variancePcs,
             row.actualWeight,
             row.normWeight,
         ]);
@@ -2238,7 +2280,13 @@ export const buildProductNormShortagesXlsx = async ({ user, cat, date, q = '' } 
 
     return {
         buffer: XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }),
-        filename: `below-norm-${data.category}-${data.date}.xlsx`,
+        filename: `${config.filenamePrefix}-${data.category}-${data.date}.xlsx`,
         data,
     };
 };
+
+export const buildProductNormShortagesXlsx = (options = {}) =>
+    buildProductNormVarianceXlsx({ ...options, variance: 'below' });
+
+export const buildProductNormOveragesXlsx = (options = {}) =>
+    buildProductNormVarianceXlsx({ ...options, variance: 'above' });

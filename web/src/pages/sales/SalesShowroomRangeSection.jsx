@@ -12,7 +12,7 @@
  * Backend feed: salesApi.showroomsByRange({ from, to, page, perPage, q,
  * sortBy }). XLSX export: salesApi.showroomsByRangeExportXlsx(...).
  *
- * Owns purely its own local UI state — page, perPage, q, sortBy,
+ * Owns purely its own local UI state — page, q, sortBy,
  * openShowrooms map. The parent SalesDashboard supplies `from` / `to`
  * and otherwise leaves us alone.
  *
@@ -39,6 +39,7 @@ import { SalesSortControl } from '../../components/sales/SalesSortControl.jsx';
 import { IconChevD, IconDownload, IconSearch } from '../../components/ui/Icons.jsx';
 import { compactRs, fullN, fullRs } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 
 /* ─── Local helpers (kept self-contained so this file has no hard
  *     coupling to SalesDashboard's internals — easier to relocate
@@ -205,15 +206,12 @@ const SORT_OPTIONS = [
     { value: 'ratio_desc',  label: 'Top share %' },
 ];
 
-const PAGE_SIZE_OPTIONS = [20, 50, 100];
-
 /* ─── Component 1: Showroom Performance section ────────────────────── */
 export const SalesShowroomRangeSection = ({ from, to }) => {
     const [data, setData] = useState(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(null);
     const [page, setPage] = useState(1);
-    const [perPage, setPerPage] = useState(20);
     const [q, setQ] = useState('');
     const [sortBy, setSortBy] = useState('value_desc');
     const [openShowrooms, setOpenShowrooms] = useState({});
@@ -244,7 +242,7 @@ export const SalesShowroomRangeSection = ({ from, to }) => {
         setError(null);
 
         salesApi.showroomsByRange({
-            from, to, page, perPage, q: debouncedQ || undefined, sortBy,
+            from, to, page, perPage: PAGINATION_PAGE_SIZE, q: debouncedQ || undefined, sortBy,
         })
             .then((res) => {
                 if (cancelled || controller.signal.aborted) return;
@@ -265,7 +263,7 @@ export const SalesShowroomRangeSection = ({ from, to }) => {
             cancelled = true;
             controller.abort();
         };
-    }, [from, to, page, perPage, debouncedQ, sortBy]);
+    }, [from, to, page, debouncedQ, sortBy]);
 
     const toggleShowroom = useCallback((key) => {
         setOpenShowrooms((m) => ({ ...m, [key]: !m[key] }));
@@ -295,10 +293,19 @@ export const SalesShowroomRangeSection = ({ from, to }) => {
 
     const rows = data?.rows || [];
     const total = Number(data?.total) || 0;
-    const totalPages = Math.max(1, Math.ceil(total / Math.max(1, perPage)));
+    const totalPages = Math.max(1, Number(data?.pages) || Math.ceil(total / PAGINATION_PAGE_SIZE));
     const isEmpty = !busy && !error && rows.length === 0;
     const ready = !!data || !!error;
     const rangeTotal = data?.rangeTotal;
+
+    useEffect(() => {
+        if (!data || busy) return;
+        const validPage = Math.min(
+            Math.max(1, Number.parseInt(data.page, 10) || 1),
+            totalPages,
+        );
+        if (page !== validPage) setPage(validPage);
+    }, [busy, data, page, totalPages]);
 
     return (
         <section
@@ -374,6 +381,7 @@ export const SalesShowroomRangeSection = ({ from, to }) => {
                 </div>
             </div>
 
+            <div id="sales-showroom-range-results">
             <AsyncContentRegion
                 busy={busy}
                 ready={ready}
@@ -409,20 +417,17 @@ export const SalesShowroomRangeSection = ({ from, to }) => {
                         })}
                     </motion.div>
                 )}
-                {!error && total > 0 && (
-                    <div style={{ marginTop: 'var(--space-3)' }}>
-                        <AppPagination
-                            currentPage={page}
-                            totalPages={totalPages}
-                            totalItems={total}
-                            pageSize={perPage}
-                            onPageChange={setPage}
-                            onPageSizeChange={(s) => { setPerPage(s); setPage(1); }}
-                            pageSizeOptions={PAGE_SIZE_OPTIONS}
-                        />
-                    </div>
-                )}
             </AsyncContentRegion>
+            </div>
+            <AppPagination
+                page={data ? (data.page || page) : page}
+                pageCount={data && total ? totalPages : 0}
+                totalRecords={data ? total : 0}
+                onChange={setPage}
+                loading={busy}
+                ariaControls="sales-showroom-range-results"
+                ariaLabel="Showroom performance pagination"
+            />
         </section>
     );
 };

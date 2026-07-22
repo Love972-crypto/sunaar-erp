@@ -19,7 +19,7 @@ import {
     IconX, IconChevD, IconChevR,
 } from '../../components/ui/Icons.jsx';
 import {
-    AnimatedRupee, AppButton, BrandLoader, KpiCard, Pager, SectionCard as Section,
+    AnimatedRupee, AppButton, AppPagination, BrandLoader, KpiCard, SectionCard as Section,
     AppSearchBar,
 } from '../../components/shared/index.js';
 import { AsyncContentRegion, CardGridSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
@@ -41,6 +41,7 @@ import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import { compactRs, fullRs, prettyMonth, prettyDate } from '../../utils/numberFormat.js';
 import { rsoDisplay, withoutAdminRso } from '../../utils/rso.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import '../../styles/sales-drill.css';
 
 /* ─── Date helpers (IST) ──────────────────────────────────────────────── */
@@ -79,7 +80,6 @@ const PRESETS = [
 const presetFor = (from, to) =>
     PRESETS.find((p) => { const r = p.range(); return r.from === from && r.to === to; })?.key || 'custom';
 
-const PAGE_SIZE = 20;
 const fmtN  = (n, digits = 0) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: digits });
 const fmtRs = (n) => compactRs(n);
 const fmtRsFull = (n) => fullRs(n);
@@ -154,23 +154,22 @@ export const SalesCategory = () => {
 
     /* Top-level data, all cat-scoped (date/showroom pickers below) */
     const [dailyDate, setDailyDate] = useState(todayYMD());
+    const [dailyPage, setDailyPage] = useState(1);
+    const [showroomCadencePage, setShowroomCadencePage] = useState(1);
 
     /* Vendor + Product lists (RSO list removed — lives on Sales Overview) */
     const [vnPage, setVnPage]           = useState(1);
-    const [vnPerPage, setVnPerPage]     = useState(PAGE_SIZE);
     const [vnQ, setVnQ]                 = useState('');
     const [vnDQ, setVnDQ]               = useState('');
     const [vnSortBy, setVnSortBy]       = useState('value');
 
     const [prPage, setPrPage]           = useState(1);
-    const [prPerPage, setPrPerPage]     = useState(PAGE_SIZE);
     const [prQ, setPrQ]                 = useState('');
     const [prDQ, setPrDQ]               = useState('');
     const [prSortBy, setPrSortBy]       = useState('value');
 
     /* Tag-level drill */
     const [txPage, setTxPage]           = useState(1);
-    const [txPerPage, setTxPerPage]     = useState(PAGE_SIZE);
     const [txQ, setTxQ]                 = useState('');
     const [txDQ, setTxDQ]               = useState('');
     const [showTx, setShowTx]           = useState(false);
@@ -216,8 +215,16 @@ export const SalesCategory = () => {
             const [selectedDay, previousDay, selectedBranches, previousBranches] = await Promise.all([
                 salesApi.day({ date, cat }),
                 salesApi.day({ date: compareDate, cat }),
-                salesApi.branches({ from: date, to: date, cat, page: 1, perPage: 100000, sortBy: 'value' }),
-                salesApi.branches({ from: compareDate, to: compareDate, cat, page: 1, perPage: 100000, sortBy: 'value' }),
+                fetchAllPages(
+                    (args) => salesApi.branches({ ...args, from: date, to: date, cat, sortBy: 'value' }),
+                    {},
+                    { perPage: PAGINATION_PAGE_SIZE },
+                ),
+                fetchAllPages(
+                    (args) => salesApi.branches({ ...args, from: compareDate, to: compareDate, cat, sortBy: 'value' }),
+                    {},
+                    { perPage: PAGINATION_PAGE_SIZE },
+                ),
             ]);
             const previousMap = new Map((previousBranches.rows || []).map((r) => [String(r.key || r.name), r]));
             const rows = (selectedBranches.rows || []).map((r) => {
@@ -233,16 +240,16 @@ export const SalesCategory = () => {
     const loadDaily = dailyQ.refetch;
 
     const vendorsQ = useApiQuery(
-        ['sales', 'vendors', { from, to, cat, page: vnPage, q: vnDQ, sortBy: vnSortBy, perPage: vnPerPage }],
-        () => salesApi.vendors({ from, to, cat, page: vnPage, perPage: vnPerPage, q: vnDQ, sortBy: vnSortBy }),
+        ['sales', 'vendors', { from, to, cat, page: vnPage, q: vnDQ, sortBy: vnSortBy, perPage: PAGINATION_PAGE_SIZE }],
+        () => salesApi.vendors({ from, to, cat, page: vnPage, perPage: PAGINATION_PAGE_SIZE, q: vnDQ, sortBy: vnSortBy }),
         { placeholderData: (prev) => prev },
     );
     const vn = vendorsQ.data;
     const busyVn = vendorsQ.isFetching;
 
     const productsQ = useApiQuery(
-        ['sales', 'products', { from, to, cat, page: prPage, q: prDQ, sortBy: prSortBy, perPage: prPerPage }],
-        () => salesApi.products({ from, to, cat, page: prPage, perPage: prPerPage, q: prDQ, sortBy: prSortBy }),
+        ['sales', 'products', { from, to, cat, page: prPage, q: prDQ, sortBy: prSortBy, perPage: PAGINATION_PAGE_SIZE }],
+        () => salesApi.products({ from, to, cat, page: prPage, perPage: PAGINATION_PAGE_SIZE, q: prDQ, sortBy: prSortBy }),
         { placeholderData: (prev) => prev },
     );
     const pr = productsQ.data;
@@ -250,8 +257,8 @@ export const SalesCategory = () => {
 
     /* Tag-level drill — lazy: only fetches once the section is opened. */
     const txQuery = useApiQuery(
-        ['sales', 'transactions', { from, to, cat, page: txPage, q: txDQ, perPage: txPerPage }],
-        () => salesApi.transactions({ from, to, cat, page: txPage, perPage: txPerPage, q: txDQ }),
+        ['sales', 'transactions', { from, to, cat, page: txPage, q: txDQ, perPage: PAGINATION_PAGE_SIZE }],
+        () => salesApi.transactions({ from, to, cat, page: txPage, perPage: PAGINATION_PAGE_SIZE, q: txDQ }),
         { enabled: showTx, placeholderData: (prev) => prev },
     );
     const tx = txQuery.data;
@@ -278,9 +285,34 @@ export const SalesCategory = () => {
 
     /* Filter/range/category change → snap each list back to page 1 (the page
        is in the key, so the refetch itself is automatic). */
-    useEffect(() => { setVnPage(1); }, [cat, from, to, vnDQ, vnSortBy, vnPerPage]);
-    useEffect(() => { setPrPage(1); }, [cat, from, to, prDQ, prSortBy, prPerPage]);
-    useEffect(() => { setTxPage(1); }, [showTx, cat, from, to, txDQ, txPerPage]);
+    useEffect(() => { setVnPage(1); }, [cat, from, to, vnDQ, vnSortBy]);
+    useEffect(() => { setPrPage(1); }, [cat, from, to, prDQ, prSortBy]);
+    useEffect(() => { setTxPage(1); }, [showTx, cat, from, to, txDQ]);
+
+    useEffect(() => {
+        if (!vn || busyVn) return;
+        const validPage = Math.min(
+            Math.max(1, Number.parseInt(vn.page, 10) || 1),
+            Math.max(1, Number.parseInt(vn.pages, 10) || 1),
+        );
+        if (vnPage !== validPage) setVnPage(validPage);
+    }, [busyVn, vn, vnPage]);
+    useEffect(() => {
+        if (!pr || busyPr) return;
+        const validPage = Math.min(
+            Math.max(1, Number.parseInt(pr.page, 10) || 1),
+            Math.max(1, Number.parseInt(pr.pages, 10) || 1),
+        );
+        if (prPage !== validPage) setPrPage(validPage);
+    }, [busyPr, pr, prPage]);
+    useEffect(() => {
+        if (!tx || busyTx) return;
+        const validPage = Math.min(
+            Math.max(1, Number.parseInt(tx.page, 10) || 1),
+            Math.max(1, Number.parseInt(tx.pages, 10) || 1),
+        );
+        if (txPage !== validPage) setTxPage(validPage);
+    }, [busyTx, tx, txPage]);
 
     /* Toggles */
     const toggleBranch = (key) => setOpenBranches((s) => ({ ...s, [key]: !s[key] }));
@@ -317,6 +349,27 @@ export const SalesCategory = () => {
         })),
         [grid?.monthlyTotals],
     );
+    const dailyRows = daily?.rows || [];
+    const dailyPages = Math.max(1, Math.ceil(dailyRows.length / PAGINATION_PAGE_SIZE));
+    const visibleDailyRows = dailyRows.slice(
+        (dailyPage - 1) * PAGINATION_PAGE_SIZE,
+        dailyPage * PAGINATION_PAGE_SIZE,
+    );
+    const showroomRows = grid?.rows || [];
+    const showroomCadencePages = Math.max(1, Math.ceil(showroomRows.length / PAGINATION_PAGE_SIZE));
+    const visibleShowroomRows = showroomRows.slice(
+        (showroomCadencePage - 1) * PAGINATION_PAGE_SIZE,
+        showroomCadencePage * PAGINATION_PAGE_SIZE,
+    );
+
+    useEffect(() => { setDailyPage(1); }, [cat, dailyDate]);
+    useEffect(() => { setShowroomCadencePage(1); }, [cat, from, to]);
+    useEffect(() => {
+        if (dailyPage > dailyPages) setDailyPage(dailyPages);
+    }, [dailyPage, dailyPages]);
+    useEffect(() => {
+        if (showroomCadencePage > showroomCadencePages) setShowroomCadencePage(showroomCadencePages);
+    }, [showroomCadencePage, showroomCadencePages]);
 
     /* Grand total avg ticket for the Showroom Cadence summary card. */
     const gridAvgTicket = useMemo(() => {
@@ -348,17 +401,19 @@ export const SalesCategory = () => {
             let rows = [], cols = [], fname = '';
             if (kind === 'vendors') {
                 const all = await fetchAllPages((args) => salesApi.vendors(args),
-                    { from, to, cat, q: vnDQ, sortBy: vnSortBy });
+                    { from, to, cat, q: vnDQ, sortBy: vnSortBy },
+                    { perPage: PAGINATION_PAGE_SIZE });
                 rows = all.rows; cols = baseCols('Vendor');
                 fname = `sales-vendors-${cat}-${from}-to-${to}.csv`;
             } else if (kind === 'products') {
                 const all = await fetchAllPages((args) => salesApi.products(args),
-                    { from, to, cat, q: prDQ, sortBy: prSortBy });
+                    { from, to, cat, q: prDQ, sortBy: prSortBy },
+                    { perPage: PAGINATION_PAGE_SIZE });
                 rows = all.rows; cols = baseCols('Product');
                 fname = `sales-products-${cat}-${from}-to-${to}.csv`;
             } else if (kind === 'transactions') {
                 const all = await fetchAllPages((args) => salesApi.transactions(args),
-                    { from, to, cat, q: txDQ }, { perPage: 5000 });
+                    { from, to, cat, q: txDQ }, { perPage: PAGINATION_PAGE_SIZE });
                 rows = all.rows;
                 cols = Object.keys(rows[0] || {}).map((k) => ({ key: k, label: k }));
                 fname = `sales-transactions-${cat}-${from}-to-${to}.csv`;
@@ -525,6 +580,17 @@ export const SalesCategory = () => {
                         </button>
                     </div>
                 )}
+                footer={(
+                    <AppPagination
+                        page={daily ? dailyPage : 1}
+                        pageCount={daily ? (dailyRows.length ? dailyPages : 0) : 0}
+                        totalRecords={daily ? dailyRows.length : 0}
+                        onChange={setDailyPage}
+                        loading={busyDaily}
+                        ariaControls="sc-day-register"
+                        ariaLabel="Showroom pulse pagination"
+                    />
+                )}
             >
                 <div className="sdx-stack">
                     {!daily ? (
@@ -561,8 +627,8 @@ export const SalesCategory = () => {
                         skeleton={<CardGridSkeleton cards={4} />}
                     >
                         {daily && (
-                            <div className="sales-daily-cards">
-                                {(daily.rows || []).map((r) => (
+                            <div id="sc-day-register" className="sales-daily-cards">
+                                {visibleDailyRows.map((r) => (
                                     <article className="sales-daily-card" key={r.key || r.code || r.name || `row-${r.branchId ?? ''}`}>
                                         <div className="sales-daily-card-top">
                                             <button
@@ -686,6 +752,17 @@ export const SalesCategory = () => {
                         CSV
                     </AppButton>
                 ) : undefined}
+                footer={showShowroomBreakdown ? (
+                    <AppPagination
+                        page={grid ? showroomCadencePage : 1}
+                        pageCount={grid ? (showroomRows.length ? showroomCadencePages : 0) : 0}
+                        totalRecords={grid ? showroomRows.length : 0}
+                        onChange={setShowroomCadencePage}
+                        loading={busy}
+                        ariaControls="sales-category-showroom-list"
+                        ariaLabel="Showroom cadence pagination"
+                    />
+                ) : undefined}
             >
                 <div className="sdx-stack">
                     {grid?.rows?.length > 0 && (
@@ -739,7 +816,7 @@ export const SalesCategory = () => {
                                     animate="show"
                                     variants={DAILY_LIST_VARIANTS}
                                 >
-                                    {grid.rows.map((r) => {
+                                    {visibleShowroomRows.map((r) => {
                                         const key = `${r.branchId ?? 0}::${r.code}`;
                                         const codeShort = String(r.code || r.name || '').split('—')[0].trim() || '—';
                                         const clickable = codeShort && codeShort !== '—';
@@ -835,7 +912,6 @@ export const SalesCategory = () => {
                 sub={`${meta.label} · whose stock moves fastest`}
                 data={vn} busy={busyVn}
                 page={vnPage} setPage={handleListPage('vendors', setVnPage)}
-                setPerPage={setVnPerPage}
                 q={vnQ} setQ={setVnQ}
                 debouncedQ={vnDQ}
                 sortBy={vnSortBy} setSortBy={setVnSortBy}
@@ -853,7 +929,6 @@ export const SalesCategory = () => {
                 sub={`${meta.label} · best-selling product types`}
                 data={pr} busy={busyPr}
                 page={prPage} setPage={handleListPage('products', setPrPage)}
-                setPerPage={setPrPerPage}
                 q={prQ} setQ={setPrQ}
                 debouncedQ={prDQ}
                 sortBy={prSortBy} setSortBy={setPrSortBy}
@@ -974,22 +1049,20 @@ export const SalesCategory = () => {
                                     <div className="sov-empty">No rows.</div>
                                 )}
 
-                                {tx && tx.total > 0 && (
-                                    <div className="sdx-pagerwrap">
-                                        <select
-                                            className="sov-date"
-                                            value={tx.perPage}
-                                            onChange={(e) => { setTxPage(1); setTxPerPage(Number(e.target.value)); }}
-                                            aria-label="Rows per page"
-                                        >
-                                            {[20, 50, 100].map((n) => <option key={n} value={n}>{n} / page</option>)}
-                                        </select>
-                                        <Pager page={tx.page} pages={tx.pages} busy={busyTx} onPage={handleTxPage} />
-                                    </div>
-                                )}
                             </AsyncContentRegion>
                         </div>
                     </div>
+                )}
+                {showTx && (
+                    <AppPagination
+                        page={tx ? tx.page : txPage}
+                        pageCount={tx ? tx.pages : 0}
+                        totalRecords={tx ? tx.total : 0}
+                        onChange={handleTxPage}
+                        loading={busyTx}
+                        ariaControls="sc-tx-body"
+                        ariaLabel="Tag-level sales pagination"
+                    />
                 )}
             </section>
         </div>
@@ -998,7 +1071,7 @@ export const SalesCategory = () => {
 
 /* ─── Reusable paginated leaderboard section ──────────────────────────── */
 const PaginatedSection = ({
-    id, title, sub, data, busy, page, setPage, setPerPage, q, setQ, debouncedQ,
+    id, title, sub, data, busy, page, setPage, q, setQ, debouncedQ,
     sortBy, setSortBy, onReload, onExport, exportBusy, allowExport, groupLabel,
     onRowClick, rowClickableWhen,
     showCurrentBranch = false,
@@ -1045,8 +1118,19 @@ const PaginatedSection = ({
                 )}
             </div>
         )}
+        footer={(
+            <AppPagination
+                page={data ? data.page : page}
+                pageCount={data ? data.pages : 0}
+                totalRecords={data ? data.total : 0}
+                onChange={setPage}
+                loading={busy}
+                ariaControls={`${id}-region`}
+                ariaLabel={`${groupLabel} pagination`}
+            />
+        )}
     >
-        <div className="sdx-stack">
+        <div id={`${id}-region`} className="sdx-stack">
             {data && (
                 <div className="sdx-meta">
                     <span><strong>{fmtN(data.total)}</strong> {groupLabel.toLowerCase()}s</span>
@@ -1100,21 +1184,6 @@ const PaginatedSection = ({
                     <div className="sov-empty">No data.</div>
                 )}
 
-                {data && data.total > 0 && (
-                    <div className="sdx-pagerwrap">
-                        {setPerPage && (
-                            <select
-                                className="sov-date"
-                                value={data.perPage}
-                                onChange={(e) => { setPage(1); setPerPage(Number(e.target.value)); }}
-                                aria-label="Rows per page"
-                            >
-                                {[10, 20, 50].map((n) => <option key={n} value={n}>{n} / page</option>)}
-                            </select>
-                        )}
-                        <Pager page={data.page} pages={data.pages} busy={busy} onPage={setPage} />
-                    </div>
-                )}
             </AsyncContentRegion>
         </div>
     </Section>

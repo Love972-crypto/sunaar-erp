@@ -24,12 +24,13 @@ import { salesApi } from '../../api/sales.js';
 import { useApiQuery, useApiQueries } from '../../hooks/useApiQuery.js';
 import { compactRs, fullRs, fullN, formatPct, prettyDate } from '../../utils/numberFormat.js';
 import { withoutAdminRso } from '../../utils/rso.js';
-import { KpiCard, BrandLoader, SectionCard as Section, Pager, AppSearchBar } from '../../components/shared/index.js';
+import { AppPagination, KpiCard, BrandLoader, SectionCard as Section, AppSearchBar } from '../../components/shared/index.js';
 import { AsyncContentRegion, BarListSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import {
     IconRefresh,
     IconLayers, IconReports, IconRing, IconBox,
 } from '../../components/ui/Icons.jsx';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 
 /* ─── Category palette — one source for every mix bar on this page ──── */
 const CATS = [
@@ -117,8 +118,8 @@ const CatLegend = () => (
     </div>
 );
 
-/* Section + Pager are the shared SectionCard/Pager components — one
-   wrapper everywhere so every report page has identical rhythm. */
+/* Section + AppPagination are shared so every operational register keeps
+   the same attached footer and fixed page contract. */
 
 /* ─── Page ──────────────────────────────────────────────────────────── */
 
@@ -137,8 +138,9 @@ export const SalesDashboard = () => {
     const [to, setTo]     = useState(searchParams.get('to')   || todayYMD());
     const preset = presetFor(from, to);
 
-    const [vendPage, setVendPage] = useState(1);
-    const [rsPage, setRsPage]     = useState(1);
+    const [showroomPage, setShowroomPage] = useState(1);
+    const [vendPage, setVendPage]         = useState(1);
+    const [rsPage, setRsPage]             = useState(1);
     const [rsQ, setRsQ]           = useState('');
     const [rsDQ, setRsDQ]         = useState('');
     const [lastSyncAt, setLastSyncAt] = useState(null);
@@ -150,7 +152,7 @@ export const SalesDashboard = () => {
     /* Debounce the RSO search into rsDQ (part of the query key below). */
     useEffect(() => { const t = setTimeout(() => setRsDQ(rsQ.trim()), 250); return () => clearTimeout(t); }, [rsQ]);
     /* New date range → both paginated lists snap back to page 1. */
-    useEffect(() => { setVendPage(1); setRsPage(1); }, [from, to]);
+    useEffect(() => { setShowroomPage(1); setVendPage(1); setRsPage(1); }, [from, to]);
     useEffect(() => { setRsPage(1); }, [rsDQ]);
 
     /* ── data (React Query: cached 60s, instant on revisit; stale data
@@ -159,22 +161,33 @@ export const SalesDashboard = () => {
     const coreQ = useApiQueries([
         { key: ['sales', 'pulse',     { from, to }], fetcher: () => salesApi.pulse({ from, to }) },
         { key: ['sales', 'overview',  { from, to }], fetcher: () => salesApi.overview({ from, to }) },
-        { key: ['sales', 'showrooms', { from, to }], fetcher: () => salesApi.showroomsByRange({ from, to, page: 1, perPage: 50 }) },
     ], { refetchInterval: 60_000 });   // auto-refresh while viewing
-    const [pulse, overview, showrooms] = coreQ.results;
-    const busyCore = coreQ.isFetching;
+    const [pulse, overview] = coreQ.results;
+    const showroomsQ = useApiQuery(
+        ['sales', 'showrooms', { from, to, page: showroomPage, perPage: PAGINATION_PAGE_SIZE }],
+        () => salesApi.showroomsByRange({
+            from,
+            to,
+            page: showroomPage,
+            perPage: PAGINATION_PAGE_SIZE,
+        }),
+        { placeholderData: (prev) => prev, refetchInterval: 60_000 },
+    );
+    const showrooms = showroomsQ.data;
+    const busyShowrooms = showroomsQ.isFetching;
+    const busyCore = coreQ.isFetching || busyShowrooms;
 
     const vendorsQ = useApiQuery(
-        ['sales', 'vendors', { from, to, page: vendPage }],
-        () => salesApi.vendors({ from, to, page: vendPage, perPage: 8, sortBy: 'value' }),
+        ['sales', 'vendors', { from, to, page: vendPage, perPage: PAGINATION_PAGE_SIZE }],
+        () => salesApi.vendors({ from, to, page: vendPage, perPage: PAGINATION_PAGE_SIZE, sortBy: 'value' }),
         { placeholderData: (prev) => prev },   // keep current page visible while the next loads
     );
     const vend = vendorsQ.data;
     const busyVend = vendorsQ.isFetching;
 
     const rsosQ = useApiQuery(
-        ['sales', 'rsos', { from, to, page: rsPage, q: rsDQ }],
-        () => salesApi.rsos({ from, to, page: rsPage, perPage: 10, q: rsDQ, sortBy: 'value', withMix: 1, withBranch: 1 })
+        ['sales', 'rsos', { from, to, page: rsPage, perPage: PAGINATION_PAGE_SIZE, q: rsDQ }],
+        () => salesApi.rsos({ from, to, page: rsPage, perPage: PAGINATION_PAGE_SIZE, q: rsDQ, sortBy: 'value', withMix: 1, withBranch: 1 })
             /* ADMIN (shared counter login) is not an RSO — guard covers any API
                build that hasn't excluded it server-side yet. */
             .then((r) => ({ ...r, rows: withoutAdminRso(r.rows) })),
@@ -185,13 +198,39 @@ export const SalesDashboard = () => {
 
     /* Surface load failures the way the old loaders did (toast on error). */
     useEffect(() => { if (coreQ.error)    toast.error(coreQ.error); }, [coreQ.error]);
+    useEffect(() => { if (showroomsQ.error) toast.error(showroomsQ.error); }, [showroomsQ.error]);
     useEffect(() => { if (vendorsQ.error) toast.error(vendorsQ.error); }, [vendorsQ.error]);
     useEffect(() => { if (rsosQ.error)    toast.error(rsosQ.error); }, [rsosQ.error]);
+
+    useEffect(() => {
+        if (!showrooms || busyShowrooms) return;
+        const validPage = Math.min(
+            Math.max(1, Number.parseInt(showrooms.page, 10) || 1),
+            Math.max(1, Number.parseInt(showrooms.pages, 10) || 1),
+        );
+        if (showroomPage !== validPage) setShowroomPage(validPage);
+    }, [busyShowrooms, showroomPage, showrooms]);
+    useEffect(() => {
+        if (!vend || busyVend) return;
+        const validPage = Math.min(
+            Math.max(1, Number.parseInt(vend.page, 10) || 1),
+            Math.max(1, Number.parseInt(vend.pages, 10) || 1),
+        );
+        if (vendPage !== validPage) setVendPage(validPage);
+    }, [busyVend, vend, vendPage]);
+    useEffect(() => {
+        if (!rs || busyRs) return;
+        const validPage = Math.min(
+            Math.max(1, Number.parseInt(rs.page, 10) || 1),
+            Math.max(1, Number.parseInt(rs.pages, 10) || 1),
+        );
+        if (rsPage !== validPage) setRsPage(validPage);
+    }, [busyRs, rs, rsPage]);
 
     /* Last refreshed = when the core data last updated. */
     useEffect(() => { if (overview) setLastSyncAt(new Date()); }, [overview]);
 
-    const refreshAll = () => { coreQ.refetchAll(); vendorsQ.refetch(); rsosQ.refetch(); };
+    const refreshAll = () => { coreQ.refetchAll(); showroomsQ.refetch(); vendorsQ.refetch(); rsosQ.refetch(); };
 
     const applyPreset = (p) => { const r = p.range(); setFrom(r.from); setTo(r.to); };
 
@@ -389,8 +428,19 @@ export const SalesDashboard = () => {
                 id="sov-showrooms"
                 title="Showroom Performance"
                 sub={`${showrooms?.total ?? 0} showrooms · ${rangeLabel}`}
+                footer={(
+                    <AppPagination
+                        page={showrooms ? showrooms.page : showroomPage}
+                        pageCount={showrooms ? showrooms.pages : 0}
+                        totalRecords={showrooms ? showrooms.total : 0}
+                        onChange={setShowroomPage}
+                        loading={busyShowrooms}
+                        ariaControls="sov-showrooms-table"
+                        ariaLabel="Showroom performance pagination"
+                    />
+                )}
             >
-                <div className="sov-table sov-table--showrooms" role="table" aria-label="Showroom performance">
+                <div id="sov-showrooms-table" className="sov-table sov-table--showrooms" role="table" aria-label="Showroom performance">
                     <div className="sov-tr sov-tr--head" role="row">
                         <span role="columnheader">Showroom</span>
                         <span role="columnheader" className="num">Sale</span>
@@ -429,7 +479,7 @@ export const SalesDashboard = () => {
                     {showroomTotals && (
                         <div className="sov-tr sov-tr--total" role="row">
                             <span className="sov-entity" role="cell">
-                                <span className="sov-totallabel">Total</span>
+                                <span className="sov-totallabel">Page total</span>
                             </span>
                             <span className="num strong" role="cell" title={fullRs(showroomTotals.value)}>
                                 {compactRs(showroomTotals.value)}
@@ -454,7 +504,17 @@ export const SalesDashboard = () => {
                 id="sov-vendors"
                 title="Vendor Contribution"
                 sub={vend ? `${vend.total} vendors · sold in range` : 'loading…'}
-                right={<Pager page={vend?.page || 1} pages={vend?.pages || 1} busy={busyVend} onPage={setVendPage} />}
+                footer={(
+                    <AppPagination
+                        page={vend ? vend.page : vendPage}
+                        pageCount={vend ? vend.pages : 0}
+                        totalRecords={vend ? vend.total : 0}
+                        onChange={setVendPage}
+                        loading={busyVend}
+                        ariaControls="sov-vendors-table"
+                        ariaLabel="Vendor contribution pagination"
+                    />
+                )}
             >
                 {/* Section-level load → skeleton (page loader may still be
                    the only BrandLoader; never two at once). */}
@@ -465,7 +525,7 @@ export const SalesDashboard = () => {
                     skeleton={<BarListSkeleton rows={8} />}
                 >
                 {vend && (
-                <div className={`sov-table sov-table--vendors ${busyVend ? 'is-busy' : ''}`} role="table" aria-label="Vendor contribution">
+                <div id="sov-vendors-table" className={`sov-table sov-table--vendors ${busyVend ? 'is-busy' : ''}`} role="table" aria-label="Vendor contribution">
                     <div className="sov-tr sov-tr--head" role="row">
                         <span role="columnheader">Vendor</span>
                         <span role="columnheader" className="num">Sale</span>
@@ -510,9 +570,19 @@ export const SalesDashboard = () => {
                             placeholder="Search name / emp code…"
                             ariaLabel="Search RSOs"
                         />
-                        <Pager page={rs?.page || 1} pages={rs?.pages || 1} busy={busyRs} onPage={setRsPage} />
                     </div>
                 }
+                footer={(
+                    <AppPagination
+                        page={rs ? rs.page : rsPage}
+                        pageCount={rs ? rs.pages : 0}
+                        totalRecords={rs ? rs.total : 0}
+                        onChange={setRsPage}
+                        loading={busyRs}
+                        ariaControls="sov-rsos-table"
+                        ariaLabel="RSO performance pagination"
+                    />
+                )}
             >
                 <AsyncContentRegion
                     busy={busyRs}
@@ -521,7 +591,7 @@ export const SalesDashboard = () => {
                     skeleton={<BarListSkeleton rows={10} />}
                 >
                 {rs && (
-                <div className={`sov-table sov-table--rsos ${busyRs ? 'is-busy' : ''}`} role="table" aria-label="RSO performance">
+                <div id="sov-rsos-table" className={`sov-table sov-table--rsos ${busyRs ? 'is-busy' : ''}`} role="table" aria-label="RSO performance">
                     <div className="sov-tr sov-tr--head" role="row">
                         <span role="columnheader">RSO</span>
                         <span role="columnheader" className="hide-md">Showroom (now)</span>

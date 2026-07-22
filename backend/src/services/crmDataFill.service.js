@@ -18,6 +18,7 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import { pool } from '../config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 
 const todayIST = () =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
@@ -93,7 +94,15 @@ const overallPct = (row) => {
     return safePct(num, den);
 };
 
-export const overview = async ({ user, from, to } = {}) => {
+export const overview = async ({
+    user,
+    from,
+    to,
+    showroomPage = 1,
+    showroomPerPage = PAGINATION_PAGE_SIZE,
+    rsoPage = 1,
+    rsoPerPage = PAGINATION_PAGE_SIZE,
+} = {}) => {
     const { from: f, to: t } = dateRangeBounds(from, to);
     const bs = branchScope(user, 3, 'c.branch_id');
     /* ADMIN is not a salesperson (admin-created customers) — exclude it from
@@ -109,11 +118,20 @@ export const overview = async ({ user, from, to } = {}) => {
     const where      = `${baseWhere} AND ${NOT_DUMMY}`;
     const dummyWhere = `${baseWhere} AND NOT (${NOT_DUMMY})`;
     const params = [f, t, ...bs.params];
+    const pageParamIdx = params.length + 1;
+    const showroomOffset = (showroomPage - 1) * showroomPerPage;
+    const rsoOffset = (rsoPage - 1) * rsoPerPage;
 
     const totalsSql = `
         SELECT COUNT(*)::int AS total,
                ${fillCols}
           FROM crm.customers c
+         WHERE ${where}`;
+
+    const byShowroomCountSql = `
+        SELECT COUNT(DISTINCT b.id)::int AS total
+          FROM crm.customers c
+          JOIN core.branches b ON b.id = c.branch_id
          WHERE ${where}`;
 
     const byShowroomSql = `
@@ -125,7 +143,18 @@ export const overview = async ({ user, from, to } = {}) => {
           JOIN core.branches b ON b.id = c.branch_id
          WHERE ${where}
          GROUP BY b.id, b.code, b.name, b.location
-         ORDER BY total DESC, showroom_code`;
+         ORDER BY total DESC, showroom_code, b.id
+         LIMIT $${pageParamIdx} OFFSET $${pageParamIdx + 1}`;
+
+    const byRsoCountSql = `
+        SELECT COUNT(*)::int AS total
+          FROM (
+                SELECT c.rso_emp_code, b.code
+                  FROM crm.customers c
+                  JOIN core.branches b ON b.id = c.branch_id
+                 WHERE ${where}
+                 GROUP BY c.rso_emp_code, b.code
+          ) grouped`;
 
     const byRsoSql = `
         SELECT c.rso_emp_code, MAX(c.rso_name) AS rso_name, b.code AS showroom_code,
@@ -135,25 +164,41 @@ export const overview = async ({ user, from, to } = {}) => {
           JOIN core.branches b ON b.id = c.branch_id
          WHERE ${where}
          GROUP BY c.rso_emp_code, b.code
-         ORDER BY total DESC, c.rso_emp_code
-         LIMIT 500`;
+         ORDER BY total DESC, c.rso_emp_code NULLS LAST, b.code
+         LIMIT $${pageParamIdx} OFFSET $${pageParamIdx + 1}`;
 
     const dummyCountSql = `SELECT COUNT(*)::int AS n FROM crm.customers c WHERE ${dummyWhere}`;
 
-    const [tot, byShow, byRso, dummy] = await Promise.all([
-        pool.query(totalsSql,     params),
-        pool.query(byShowroomSql, params),
-        pool.query(byRsoSql,      params),
-        pool.query(dummyCountSql, params),
+    const [tot, byShowCount, byShow, byRsoCount, byRso, dummy] = await Promise.all([
+        pool.query(totalsSql,          params),
+        pool.query(byShowroomCountSql, params),
+        pool.query(byShowroomSql,      [...params, showroomPerPage, showroomOffset]),
+        pool.query(byRsoCountSql,      params),
+        pool.query(byRsoSql,           [...params, rsoPerPage, rsoOffset]),
+        pool.query(dummyCountSql,      params),
     ]);
 
     const decorate = (row) => ({ ...row, fill_pct: overallPct(row) });
+    const showroomTotal = Number(byShowCount.rows[0]?.total) || 0;
+    const rsoTotal = Number(byRsoCount.rows[0]?.total) || 0;
 
     return {
         range: { from: f, to: t },
         fields: FIELDS.map(({ key, label }) => ({ key, label })),
         totals: { ...tot.rows[0], fill_pct: overallPct(tot.rows[0]), dummy_excluded: dummy.rows[0].n },
         byShowroom: byShow.rows.map(decorate),
+        byShowroomPagination: {
+            page: showroomPage,
+            perPage: showroomPerPage,
+            total: showroomTotal,
+            pages: Math.max(1, Math.ceil(showroomTotal / showroomPerPage)),
+        },
         byRso: byRso.rows.map(decorate),
+        byRsoPagination: {
+            page: rsoPage,
+            perPage: rsoPerPage,
+            total: rsoTotal,
+            pages: Math.max(1, Math.ceil(rsoTotal / rsoPerPage)),
+        },
     };
 };

@@ -6,14 +6,11 @@ import { listSyncLog, listBranchSnapshot } from '../services/advanceOrdersStorag
 import { syncSnapshot } from '../services/advanceOrders.service.js';
 import { listSpecOptions, createSpecOption } from '../services/advanceOrderSpecs.service.js';
 import { getOrderReferencePhoto } from '../services/fulfilment.service.js';
-
-const isAdmin = (req) => ['super_admin', 'admin'].includes(req.user?.role);
-const MAX_PER_PAGE = (req) => (isAdmin(req) ? 5000 : 500);
+import { operationalPagination } from '../utils/pagination.js';
 
 export const list = async (req, res) => {
     try {
-        const page    = Math.max(1, Number(req.query.page) || 1);
-        const perPage = Math.min(Math.max(1, Number(req.query.perPage) || 25), MAX_PER_PAGE(req));
+        const { page, perPage } = operationalPagination(req.query);
         const sourceInput = req.query.sourceStatus ?? req.query.status;
         const sourceStatus = ['open', 'closed', 'all'].includes(sourceInput) ? sourceInput : 'open';
         const queue = ['needs_send', 'awaiting_vendor', 'confirmed', 'in_transit', 'completed', 'all'].includes(req.query.queue)
