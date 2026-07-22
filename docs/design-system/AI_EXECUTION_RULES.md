@@ -89,7 +89,7 @@ Required at the end of every non-trivial task. Format:
 1. `cd web && npm run dev`
 2. Visit http://localhost:5173/sales/dashboard
 3. Resize to 360px — primary CTA should be sticky at bottom
-4. Resize to 1440px — filters inline, table dense, pagination ellipsis
+4. Resize to 1440px — filters inline, table dense, canonical pagination footer attached below it
 5. Run `npm run build` — should complete without errors
 
 ### Completion score: 7 / 10 items

@@ -572,36 +572,6 @@
     box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04) !important;
 }
 
-/* ---------- AppPagination — indigo accents (legacy used gold) ---------- */
-
-.app-pagination__btn {
-    background: #ffffff;
-    border-color: rgba(18, 28, 60, 0.10);
-    color: #3c4357;
-}
-
-.app-pagination__btn:not(:disabled):hover {
-    background: rgba(99, 102, 241, 0.08);
-    border-color: rgba(99, 102, 241, 0.35);
-    color: #4f46e5;
-}
-
-.app-pagination__btn:focus-visible,
-.app-pagination__page:focus-visible {
-    outline: 2px solid #6366f1;
-}
-
-.app-pagination__page:not(.is-current):hover {
-    background: rgba(99, 102, 241, 0.08);
-    color: #101426;
-}
-
-.app-pagination__page.is-current {
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    border-color: transparent;
-    color: #ffffff;
-}
-
 /* ---------- SearchableSelect (.ss) — app-wide dropdown reskin ----------
    The select panel was still on the legacy cream surface. One look now:
    white panel, indigo highlight/selection, Oswald, no heritage tints. */

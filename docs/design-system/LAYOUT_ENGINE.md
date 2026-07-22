@@ -21,7 +21,7 @@ Every authenticated page is composed of these regions, in order:
 │   Section 1    ← KPIs / hero metrics (dashboards)        │
 │   Section 2    ← table / cards / form                    │
 │   …                                                      │
-│   AppPagination  ← list pages only                       │
+│   AppPagination  ← attached below list / table           │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -136,40 +136,44 @@ Never introduce a new z-index value — reuse these.
 
 ---
 
-## Pagination ellipsis strategy
+## Pagination footer strategy
 
 Implemented in [`shared/AppPagination.jsx`](../../web/src/components/shared/AppPagination.jsx).
 
-### Desktop (≥ 768px)
+The screenshot-style footer is the single pagination layout at every
+breakpoint:
 
 ```
-‹  1  …  4  5  [6]  7  8  …  99  ›
+Total pages: 5 | Records: 250        |‹  ‹  Page 1  ›  ›|
 ```
 
 Rules:
-- Always show first and last page.
-- Show 2 pages on each side of current (sibling count = 2).
-- Insert `…` when the gap > 1.
-- Current page is highlighted (gold fill).
-- `‹` / `›` are prev/next, disabled at boundaries.
+- The left region is exactly `Total pages: N | Records: N`.
+- The right region is exactly first, previous, `Page N`, next, last.
+- Attach the footer to the bottom edge of the table / list surface,
+  immediately after its final data, loading, empty, or error region. It
+  never belongs in the page header, section header, or filter toolbar.
+- Operational lists use a fixed page size of **50 records**. Do not add
+  a rows-per-page / page-size selector.
+- Do not render individual page-number buttons, numbered strips,
+  ellipsis, or a go-to-page input.
+- First / previous are disabled on page 1. Next / last are disabled on
+  the final page. All five positions remain present so the footer does
+  not shift between pages.
+- Keep one semantic DOM tree at every breakpoint. Responsive CSS may
+  move the summary above the controls, but must not replace, hide, or
+  reorder the controls.
+- On mobile, each navigation target is at least 44px and the complete
+  footer fits without horizontal overflow.
 
 Edge cases:
-- ≤ 7 total pages: render all numbers, no ellipsis.
-- Current ≤ 4: `1 2 3 4 5 … 99`
-- Current ≥ N−3: `1 … 95 96 97 98 99`
-- Total pages = 1: hide the pagination entirely.
-
-### Mobile (< 768px)
-
-```
-‹  Prev  |  6 / 99  |  Next  ›
-```
-
-- Just prev / next + current/total summary.
-- Tap "6 / 99" → opens a small popover with a "Go to page" input
-  (optional).
-
-**Never** render `[1][2][3]…[99]` with all numbers. That's broken.
+- One-page results still show the footer so the total record count and
+  attached layout remain stable; all navigation controls are disabled.
+- Zero-result operational lists keep their defined empty-state container
+  and attached footer. It reads `Total pages: 0 | Records: 0`, and every
+  navigation control is disabled.
+- Lookup / dropdown results and deliberately bounded top-N analytics
+  widgets are not operational lists and are excluded from this footer.
 
 ---
 

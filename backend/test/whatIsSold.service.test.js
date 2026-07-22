@@ -55,6 +55,8 @@ test('filters default to yesterday IST and Open while Pending remains an alias',
     assert.equal(filters.status, 'open');
     assert.equal(normalizeWhatIsSoldFilters({ status: 'pending' }, fixedNow).status, 'open');
     assert.equal(filters.perPage, 50);
+    assert.equal(normalizeWhatIsSoldFilters({ perPage: 500 }, fixedNow).perPage, 50);
+    assert.equal(normalizeWhatIsSoldFilters({ perPage: 10 }, fixedNow).perPage, 50);
     assert.equal(filters.sortBy, 'vendor');
 });
 

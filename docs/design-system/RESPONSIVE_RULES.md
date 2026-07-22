@@ -135,8 +135,8 @@ The primary user environment. Owners and managers spend hours here.
   visible data, not whitespace.
 - **Multitasking** — side panels, expandable rows, sticky filters at
   top, persistent sidebar.
-- **Visible information > clicking** — show 20 rows, not 5 with a
-  "Load more."
+- **Visible information > clicking** — operational lists show the fixed
+  50-record page, not 5 rows with a "Load more."
 - **Keyboard-first** — every primary flow works without mouse. See
   [UX_RULES.md Law 8](UX_RULES.md#law-8--keyboard-is-a-first-class-input).
 
@@ -151,7 +151,7 @@ The primary user environment. Owners and managers spend hours here.
 │  Reports │  [Table — dense, full width]                 │
 │          │                                              │
 │          │  ────────────────────────────────────────    │
-│          │  [Pagination: 1…4 5 [6] 7 8…99]              │
+│          │  [Total pages: 5 | Records: 250] [|‹ ‹ Page 1 › ›|] │
 └──────────┴──────────────────────────────────────────────┘
 ```
 
@@ -183,6 +183,21 @@ spreadsheet-like editor with side-by-side detail).
 - Icon-only buttons must have a 44px hit zone even if the icon is
   smaller — use padding.
 
+### Pagination footer
+
+- The canonical footer uses the same DOM tree and control order at
+  every breakpoint: left `Total pages: N | Records: N`; right first,
+  previous, `Page N`, next, last.
+- It remains attached directly below its table / list. On compact widths,
+  reflow the summary and controls within that footer instead of moving a
+  pager elsewhere on the page.
+- Every navigation control keeps a minimum 44px hit target on mobile.
+- The footer must fit at 360px without body-level or footer-level
+  horizontal scrolling. It may use two rows when needed, while preserving
+  the same reading and tab order.
+- Operational lists remain fixed at 50 records per page on mobile,
+  tablet, and desktop. Never reveal a page-size selector at a breakpoint.
+
 ---
 
 ## Overflow behavior
@@ -193,7 +208,7 @@ spreadsheet-like editor with side-by-side detail).
 | Long titles | `line-clamp: 2` | `line-clamp: 2` | truncate + tooltip |
 | Form fields | full-width single col | grouped pairs | grouped pairs / wider |
 | Filter bar | drawer | inline (with overflow drawer if >5) | inline |
-| Pagination | Prev \| 6 / 99 \| Next | Full ellipsis | Full ellipsis |
+| Pagination | Same footer; may reflow to 2 rows | Same footer | Same footer |
 | Nav | hamburger drawer | rail OR drawer | persistent sidebar |
 
 ---
@@ -225,7 +240,7 @@ Before claiming a responsive change is done:
 [ ] Touch targets ≥ 44px on mobile
 [ ] Long titles truncate or line-clamp gracefully
 [ ] Tables → MobileDataCard at < 768
-[ ] Pagination simplifies on mobile
+[ ] Pagination uses one DOM tree, 44px mobile targets, and no overflow
 [ ] Sidebar collapses appropriately
 [ ] No layout shift when data loads (skeleton in place)
 ```

@@ -5,6 +5,7 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import { pool } from '../config/db.js';
+import * as XLSX from 'xlsx';
 
 const MAIN_CATEGORY_ALIASES = {
     'gold plain': 'gold-plain',
@@ -29,6 +30,34 @@ const normalizeMainCategory = (value = 'gold-plain') => {
 /** norm_type discriminator: 'product' (default) or 'mfg_type'.
  *  MFG-Type rows are children of a Product row (parent_product_id). */
 const normalizeNormType = (t) => (t === 'mfg_type' ? 'mfg_type' : 'product');
+
+const NORM_SHORTAGE_CATEGORIES = new Set(['gold-plain', 'diamond', 'pjws']);
+
+const normShortageError = (status, message, code) =>
+    Object.assign(new Error(message), { status, code });
+
+const todayYMD = () =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+
+const validateSnapshotDate = (value) => {
+    const raw = String(value || todayYMD()).trim();
+    const parsed = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+        ? new Date(`${raw}T00:00:00.000Z`)
+        : null;
+    if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== raw) {
+        throw normShortageError(400, 'date must be a valid YYYY-MM-DD value.', 'INVALID_DATE');
+    }
+    return raw;
+};
+
+const scopedBranchIds = (user) => {
+    const ids = Array.isArray(user?.branch_ids)
+        ? user.branch_ids.map(Number).filter((id) => Number.isInteger(id) && id > 0)
+        : [];
+    const fallback = Number(user?.branch_id);
+    if (!ids.length && Number.isInteger(fallback) && fallback > 0) ids.push(fallback);
+    return [...new Set(ids)];
+};
 
 /** Idempotent: ensures parent_product_id column + mfg_values table exist
  *  and migrates MFG types to GLOBAL (category-level, no parent). Each MFG
@@ -1790,4 +1819,426 @@ export const listMfgTypeSuggestions = async (productId) => {
         [pr[0].main_category],
     );
     return { column: mfgColumn, suggestions: rows.map((r) => r.mfg_type) };
+};
+
+/* ─── BELOW PRODUCT NORM REPORT ─────────────────────────────────────
+   One set-based statement produces coverage, totals, and paginated rows.
+   A branch participates only when it has at least one positive product
+   norm cell and at least one snapshot row on the selected date. This is
+   deliberate: a missing showroom snapshot must never look like zero stock. */
+export const getProductNormShortages = async ({
+    user,
+    cat,
+    date,
+    page = 1,
+    perPage = 20,
+    q = '',
+    allRows = false,
+} = {}) => {
+    const bucket = String(cat || '').trim().toLowerCase();
+    if (!NORM_SHORTAGE_CATEGORIES.has(bucket)) {
+        throw normShortageError(400, 'Unknown norm-shortage category.', 'INVALID_CATEGORY');
+    }
+
+    const mainCategory = normalizeMainCategory(bucket);
+    const snapshotDate = validateSnapshotDate(date);
+    const unit = mainCategory.includes('diamond') ? 'ct' : 'g';
+    const unrestricted = ['super_admin', 'admin'].includes(user?.role);
+    const branchIds = scopedBranchIds(user);
+    if (!unrestricted && !branchIds.length) {
+        throw normShortageError(
+            403,
+            'No showroom is assigned to this account.',
+            'NO_SHOWROOM_SCOPE',
+        );
+    }
+
+    const requestedPage = Number(page);
+    const requestedPerPage = Number(perPage);
+    const safePage = Number.isFinite(requestedPage)
+        ? Math.min(1_000_000, Math.max(1, Math.trunc(requestedPage)))
+        : 1;
+    const safePerPage = Number.isFinite(requestedPerPage)
+        ? Math.min(100, Math.max(1, Math.trunc(requestedPerPage)))
+        : 20;
+    const search = String(q || '').trim().slice(0, 200);
+
+    const [productColumn, weightColumn] = await Promise.all([
+        detectNameColumn('product'),
+        detectWeightColumn(mainCategory),
+    ]);
+    if (!productColumn || !weightColumn) {
+        throw normShortageError(
+            503,
+            'Stock product or weight columns are not available yet. Run a stock snapshot first.',
+            'STOCK_COLUMNS_UNAVAILABLE',
+        );
+    }
+
+    const productQ = quoteIdent(productColumn);
+    const weightExpr = numericStockExpr('ss', weightColumn);
+    const categoryNorm = (expr) =>
+        `UPPER(REGEXP_REPLACE(COALESCE(${expr}, ''), '[-_ ]+', ' ', 'g'))`;
+    const paginationSql = allRows ? '' : 'LIMIT $6::int OFFSET $7::int';
+    const params = [mainCategory, snapshotDate, unrestricted, branchIds, search];
+    if (!allRows) params.push(safePerPage, (safePage - 1) * safePerPage);
+
+    const sql = `
+        WITH scoped_branches AS (
+            SELECT b.id, b.code, b.name
+              FROM core.branches b
+             WHERE b.is_active = TRUE
+               AND ($3::boolean OR b.id = ANY($4::int[]))
+        ),
+        slabs AS (
+            SELECT s.id,
+                   s.product_id,
+                   s.min_weight,
+                   s.max_weight,
+                   COALESCE(s.avg_weight, 0)::numeric AS avg_weight,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY s.product_id
+                       ORDER BY s.max_weight DESC, s.id DESC
+                   ) AS top_rank
+              FROM inventory.stock_norm_slabs s
+        ),
+        eligible_cells AS (
+            SELECT sb.id AS branch_id,
+                   COALESCE(sb.code, '—')::text AS branch_code,
+                   COALESCE(sb.name, '')::text AS branch_name,
+                   p.id AS product_id,
+                   p.name::text AS product,
+                   s.id AS slab_id,
+                   s.min_weight,
+                   s.max_weight,
+                   s.avg_weight,
+                   s.top_rank,
+                   v.norm_pcs::int AS norm_pcs
+              FROM inventory.stock_norm_values v
+              JOIN slabs s
+                ON s.id = v.slab_id
+              JOIN inventory.stock_norm_products p
+                ON p.id = s.product_id
+              JOIN scoped_branches sb
+                ON sb.id = v.branch_id
+             WHERE p.main_category = $1
+               AND COALESCE(p.norm_type, 'product') = 'product'
+               AND p.parent_product_id IS NULL
+               AND p.is_active = TRUE
+               AND v.norm_pcs > 0
+        ),
+        eligible_branches AS (
+            SELECT DISTINCT branch_id, branch_code, branch_name
+              FROM eligible_cells
+        ),
+        covered_branches AS (
+            SELECT DISTINCT ec.branch_id
+              FROM eligible_cells ec
+             WHERE EXISTS (
+                 SELECT 1
+                   FROM inventory.stock_snapshots ss
+                  WHERE ss.snapshot_date = $2::date
+                    AND ss._branch_id = ec.branch_id
+             )
+        ),
+        stock_scope AS MATERIALIZED (
+            SELECT ss.id,
+                   ss._branch_id AS branch_id,
+                   ss.${productQ} AS product_name,
+                   ${weightExpr} AS item_weight
+              FROM inventory.stock_snapshots ss
+              JOIN covered_branches cb
+                ON cb.branch_id = ss._branch_id
+             WHERE ss.snapshot_date = $2::date
+               AND (
+                    ${categoryNorm('ss._main_category')} = ${categoryNorm('$1::text')}
+                    OR EXISTS (
+                        SELECT 1
+                          FROM core.categories c
+                         WHERE UPPER(c.category_name) = UPPER(ss._category)
+                           AND ${categoryNorm('c.main_category')} = ${categoryNorm('$1::text')}
+                    )
+               )
+        ),
+        cell_actuals AS (
+            SELECT ec.branch_id,
+                   ec.branch_code,
+                   ec.branch_name,
+                   ec.product_id,
+                   ec.product,
+                   ec.slab_id,
+                   ec.min_weight,
+                   ec.max_weight,
+                   ec.avg_weight,
+                   ec.norm_pcs,
+                   COUNT(stock.id)::int AS actual_pcs,
+                   COALESCE(SUM(stock.item_weight), 0)::float8 AS actual_weight
+              FROM eligible_cells ec
+              JOIN covered_branches cb
+                ON cb.branch_id = ec.branch_id
+         LEFT JOIN stock_scope stock
+                ON stock.branch_id = ec.branch_id
+               AND UPPER(COALESCE(NULLIF(TRIM(stock.product_name::text), ''), '(BLANK)'))
+                 = UPPER(TRIM(ec.product))
+               AND stock.item_weight >= ec.min_weight
+               AND (
+                    stock.item_weight < ec.max_weight
+                    OR (ec.top_rank = 1 AND stock.item_weight = ec.max_weight)
+                    OR (ec.min_weight = ec.max_weight AND stock.item_weight = ec.max_weight)
+               )
+          GROUP BY ec.branch_id, ec.branch_code, ec.branch_name,
+                   ec.product_id, ec.product, ec.slab_id, ec.min_weight,
+                   ec.max_weight, ec.avg_weight, ec.norm_pcs
+        ),
+        shortages AS (
+            SELECT CONCAT(branch_id, ':', product_id, ':', slab_id) AS "_key",
+                   branch_id AS "branchId",
+                   branch_code AS "branchCode",
+                   branch_name AS "branchName",
+                   product_id AS "productId",
+                   product,
+                   slab_id AS "slabId",
+                   min_weight::float8 AS "minWeight",
+                   max_weight::float8 AS "maxWeight",
+                   RTRIM(TO_CHAR(min_weight, 'FM999999990.999'), '.') || '–' ||
+                       RTRIM(TO_CHAR(max_weight, 'FM999999990.999'), '.') || ' ${unit}' AS "slabLabel",
+                   norm_pcs AS "normPcs",
+                   actual_pcs AS "actualPcs",
+                   (norm_pcs - actual_pcs)::int AS "shortagePcs",
+                   (actual_pcs - norm_pcs)::int AS "differencePcs",
+                   actual_weight::float8 AS "actualWeight",
+                   avg_weight::float8 AS "avgWeight",
+                   (norm_pcs * avg_weight)::float8 AS "normWeight",
+                   '${unit}'::text AS unit
+              FROM cell_actuals
+             WHERE actual_pcs < norm_pcs
+        ),
+        filtered_shortages AS (
+            SELECT *
+              FROM shortages s
+             WHERE NULLIF($5::text, '') IS NULL
+                OR s."branchCode" ILIKE '%' || $5 || '%'
+                OR s."branchName" ILIKE '%' || $5 || '%'
+                OR s.product ILIKE '%' || $5 || '%'
+                OR s."slabLabel" ILIKE '%' || $5 || '%'
+        ),
+        summary_stats AS (
+            SELECT COUNT(*)::int AS affected_cells,
+                   COUNT(DISTINCT "branchId")::int AS affected_showrooms,
+                   COUNT(DISTINCT "productId")::int AS affected_products,
+                   COALESCE(SUM("shortagePcs"), 0)::int AS shortage_pcs,
+                   COALESCE(SUM("normPcs"), 0)::int AS norm_pcs,
+                   COALESCE(SUM("actualPcs"), 0)::int AS actual_pcs,
+                   COALESCE(SUM("normWeight"), 0)::float8 AS norm_weight,
+                   COALESCE(SUM("actualWeight"), 0)::float8 AS actual_weight
+              FROM filtered_shortages
+        ),
+        coverage_stats AS (
+            SELECT (SELECT COUNT(*)::int FROM eligible_branches) AS eligible_showrooms,
+                   (SELECT COUNT(*)::int FROM covered_branches) AS covered_showrooms,
+                   COALESCE((
+                       SELECT JSONB_AGG(
+                           JSONB_BUILD_OBJECT(
+                               'branchId', eb.branch_id,
+                               'branchCode', eb.branch_code,
+                               'branchName', eb.branch_name
+                           )
+                           ORDER BY eb.branch_code, eb.branch_name, eb.branch_id
+                       )
+                         FROM eligible_branches eb
+                    LEFT JOIN covered_branches cb ON cb.branch_id = eb.branch_id
+                        WHERE cb.branch_id IS NULL
+                   ), '[]'::jsonb) AS missing_showrooms
+        ),
+        page_rows AS (
+            SELECT *
+              FROM filtered_shortages
+          ORDER BY "shortagePcs" DESC, "branchCode", product, "minWeight", "slabId"
+              ${paginationSql}
+        )
+        SELECT JSONB_BUILD_OBJECT(
+                   'eligibleShowrooms', coverage.eligible_showrooms,
+                   'coveredShowrooms', coverage.covered_showrooms,
+                   'missingShowrooms', coverage.missing_showrooms,
+                   'complete', coverage.eligible_showrooms = coverage.covered_showrooms
+               ) AS coverage,
+               JSONB_BUILD_OBJECT(
+                   'affectedCells', summary.affected_cells,
+                   'affectedShowrooms', summary.affected_showrooms,
+                   'affectedProducts', summary.affected_products,
+                   'shortagePcs', summary.shortage_pcs,
+                   'normPcs', summary.norm_pcs,
+                   'actualPcs', summary.actual_pcs,
+                   'normWeight', summary.norm_weight,
+                   'actualWeight', summary.actual_weight
+               ) AS summary,
+               summary.affected_cells AS total,
+               COALESCE((
+                   SELECT JSONB_AGG(TO_JSONB(pr) ORDER BY pr."shortagePcs" DESC,
+                       pr."branchCode", pr.product, pr."minWeight", pr."slabId")
+                     FROM page_rows pr
+               ), '[]'::jsonb) AS rows
+          FROM summary_stats summary
+         CROSS JOIN coverage_stats coverage
+    `;
+
+    const { rows: queryRows } = await pool.query(sql, params);
+    const result = queryRows[0];
+
+    const total = Number(result.total) || 0;
+    return {
+        date: snapshotDate,
+        category: bucket,
+        unit,
+        page: allRows ? 1 : safePage,
+        perPage: allRows ? total : safePerPage,
+        total,
+        pages: allRows ? (total ? 1 : 0) : Math.max(1, Math.ceil(total / safePerPage)),
+        summary: result.summary,
+        coverage: result.coverage,
+        rows: result.rows,
+    };
+};
+
+const safeExcelText = (value) => {
+    const text = String(value ?? '').replace(/\u0000/g, '');
+    return /^[\t\r\n ]*[=+\-@]/.test(text) ? `'${text}` : text;
+};
+
+const applyWorksheetLayout = (sheet, widths, rowCount, columnCount) => {
+    sheet['!cols'] = widths.map((wch) => ({ wch }));
+    sheet['!autofilter'] = {
+        ref: XLSX.utils.encode_range({
+            s: { r: 0, c: 0 },
+            e: { r: Math.max(0, rowCount - 1), c: Math.max(0, columnCount - 1) },
+        }),
+    };
+};
+
+export const buildProductNormShortagesXlsx = async ({ user, cat, date, q = '' } = {}) => {
+    const data = await getProductNormShortages({ user, cat, date, q, allRows: true });
+    const workbook = XLSX.utils.book_new();
+
+    const summaryRows = [
+        ['Metric', 'Value'],
+        ['Date', safeExcelText(data.date)],
+        ['Category', safeExcelText(data.category)],
+        ['Unit', safeExcelText(data.unit)],
+        ['Eligible Showrooms', Number(data.coverage.eligibleShowrooms) || 0],
+        ['Covered Showrooms', Number(data.coverage.coveredShowrooms) || 0],
+        ['Missing Showrooms', Array.isArray(data.coverage.missingShowrooms)
+            ? data.coverage.missingShowrooms.length
+            : 0],
+        ['Missing Showroom List', safeExcelText(
+            (data.coverage.missingShowrooms || [])
+                .map((branch) => `${branch.branchCode} — ${branch.branchName}`)
+                .join(', ') || 'None',
+        )],
+        ['Coverage Complete', data.coverage.complete ? 'Yes' : 'No'],
+        ['Affected Cells', Number(data.summary.affectedCells) || 0],
+        ['Affected Showrooms', Number(data.summary.affectedShowrooms) || 0],
+        ['Affected Products', Number(data.summary.affectedProducts) || 0],
+        ['Shortage PCS', Number(data.summary.shortagePcs) || 0],
+        ['Norm PCS', Number(data.summary.normPcs) || 0],
+        ['Actual PCS', Number(data.summary.actualPcs) || 0],
+        [`Norm Weight (${data.unit})`, Number(data.summary.normWeight) || 0],
+        [`Actual Weight (${data.unit})`, Number(data.summary.actualWeight) || 0],
+    ];
+    const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
+    applyWorksheetLayout(summarySheet, [28, 24], summaryRows.length, 2);
+    XLSX.utils.book_append_sheet(workbook, summarySheet, 'Summary');
+
+    const detailHeaders = [
+        'Branch ID', 'Showroom Code', 'Showroom', 'Product ID', 'Product',
+        'Slab ID', 'Min Weight', 'Max Weight', 'Weight Slab', 'Norm PCS',
+        'Actual PCS', 'Shortage PCS', 'Difference PCS', `Actual Weight (${data.unit})`,
+        `Average Weight (${data.unit})`, `Norm Weight (${data.unit})`,
+    ];
+    const detailRows = data.rows.map((row) => [
+        Number(row.branchId) || 0,
+        safeExcelText(row.branchCode),
+        safeExcelText(row.branchName),
+        Number(row.productId) || 0,
+        safeExcelText(row.product),
+        Number(row.slabId) || 0,
+        Number(row.minWeight) || 0,
+        Number(row.maxWeight) || 0,
+        safeExcelText(row.slabLabel),
+        Number(row.normPcs) || 0,
+        Number(row.actualPcs) || 0,
+        Number(row.shortagePcs) || 0,
+        Number(row.differencePcs) || 0,
+        Number(row.actualWeight) || 0,
+        Number(row.avgWeight) || 0,
+        Number(row.normWeight) || 0,
+    ]);
+    const detailAoa = [detailHeaders, ...detailRows];
+    const detailSheet = XLSX.utils.aoa_to_sheet(detailAoa);
+    applyWorksheetLayout(
+        detailSheet,
+        [12, 16, 24, 12, 28, 10, 14, 14, 20, 12, 12, 14, 15, 19, 20, 18],
+        detailAoa.length,
+        detailHeaders.length,
+    );
+    XLSX.utils.book_append_sheet(workbook, detailSheet, 'Below Norm');
+
+    const showroomMap = new Map();
+    for (const row of data.rows) {
+        const key = Number(row.branchId) || 0;
+        const current = showroomMap.get(key) || {
+            branchId: key,
+            branchCode: row.branchCode,
+            branchName: row.branchName,
+            affectedCells: 0,
+            productIds: new Set(),
+            normPcs: 0,
+            actualPcs: 0,
+            shortagePcs: 0,
+            actualWeight: 0,
+            normWeight: 0,
+        };
+        current.affectedCells += 1;
+        current.productIds.add(Number(row.productId) || 0);
+        current.normPcs += Number(row.normPcs) || 0;
+        current.actualPcs += Number(row.actualPcs) || 0;
+        current.shortagePcs += Number(row.shortagePcs) || 0;
+        current.actualWeight += Number(row.actualWeight) || 0;
+        current.normWeight += Number(row.normWeight) || 0;
+        showroomMap.set(key, current);
+    }
+    const showroomHeaders = [
+        'Branch ID', 'Showroom Code', 'Showroom', 'Affected Cells',
+        'Affected Products', 'Norm PCS', 'Actual PCS', 'Shortage PCS',
+        `Actual Weight (${data.unit})`, `Norm Weight (${data.unit})`,
+    ];
+    const showroomRows = [...showroomMap.values()]
+        .sort((a, b) => b.shortagePcs - a.shortagePcs
+            || String(a.branchCode || '').localeCompare(String(b.branchCode || '')))
+        .map((row) => [
+            row.branchId,
+            safeExcelText(row.branchCode),
+            safeExcelText(row.branchName),
+            row.affectedCells,
+            row.productIds.size,
+            row.normPcs,
+            row.actualPcs,
+            row.shortagePcs,
+            row.actualWeight,
+            row.normWeight,
+        ]);
+    const showroomAoa = [showroomHeaders, ...showroomRows];
+    const showroomSheet = XLSX.utils.aoa_to_sheet(showroomAoa);
+    applyWorksheetLayout(
+        showroomSheet,
+        [12, 16, 24, 16, 18, 12, 12, 14, 20, 18],
+        showroomAoa.length,
+        showroomHeaders.length,
+    );
+    XLSX.utils.book_append_sheet(workbook, showroomSheet, 'By Showroom');
+
+    return {
+        buffer: XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }),
+        filename: `below-norm-${data.category}-${data.date}.xlsx`,
+        data,
+    };
 };

@@ -15,6 +15,7 @@ import {
     listOrders,
     ordersSummary,
 } from '../src/services/advanceOrdersQuery.service.js';
+import { projectFulfilmentDetail } from '../src/services/fulfilment.service.js';
 
 test('vendor brief canonicalizes category aliases and clears hidden category fields', () => {
     const pjws = normalizeAdvanceOrderBrief({
@@ -111,6 +112,55 @@ test('Diamond brief exposes the exact camelCase snapshot contract', () => {
         diamondCaratMin: 0.5,
         diamondCaratMax: 0.75,
     });
+});
+
+test('vendor detail projection exposes the production brief without staff or source internals', () => {
+    const detail = {
+        order: {
+            branch_code: 'CHK', order_no: '120', fy_year: 2026, order_date: '2026-07-20',
+            delivery_date: '2026-08-02', product: 'Edited Ring', source_product_name: 'Original Ring',
+            total_order_wt: 8.125, weight_range: '7-9', size: '14', qty: 1,
+            making_per: 15, goldrate: 70000, rate_freeze: true, src_vendor_name: 'Internal Vendor',
+            src_vendor_tag: 'SV-1', tag_id_no: 'TAG-1', rso_name: 'RSO', emp_code: '101',
+            rso_key: 'E:101', _branch_id: 5, status: 'open',
+        },
+        fulfilment: {
+            id: 9, fy_year: 2026, branch_code: 'CHK', order_id: 120, order_no: '120',
+            stage: 'sent_to_vendor', product_name: 'Edited Ring', category: 'diamond',
+            specifications: { category: 'diamond', goldCarat: '18K' }, vendor_name: 'Assigned Vendor',
+            inventory_remark: 'Follow this brief', notification_error: 'smtp secret', created_by: 99,
+        },
+        stage: 'sent_to_vendor', product_name: 'Edited Ring', source_product_name: 'Original Ring',
+        category: 'diamond', specifications: { category: 'diamond', goldCarat: '18K' },
+        notification_status: 'failed', notification_error: 'smtp secret',
+        photos: [{ id: 3, mime_type: 'image/webp', sort_order: 0, photo_kind: 'reference', file_data: 'secret' }],
+        photo_count: 1, reference_photo_id: 3, tags: [{ id: 2, tag_id: 'TAG-1' }],
+        timeline: [
+            { id: 1, event_type: 'stage_change', from_stage: 'pending_send', to_stage: 'sent_to_vendor', actor_name: 'Admin', actor_role: 'admin', reason: 'Follow this brief', metadata_json: { vendor_id: 7 }, created_at: '2026-07-20' },
+            { id: 2, event_type: 'vendor_email_failed', from_stage: 'sent_to_vendor', to_stage: 'sent_to_vendor', metadata_json: { error: 'secret' }, created_at: '2026-07-20' },
+        ],
+    };
+
+    assert.equal(projectFulfilmentDetail(detail, { role: 'inventory' }), detail);
+    const vendor = projectFulfilmentDetail(detail, { role: 'vendor' });
+    assert.equal(vendor.order.product, 'Edited Ring');
+    assert.equal(vendor.order.size, '14');
+    assert.equal(vendor.order.making_per, undefined);
+    assert.equal(vendor.order.src_vendor_name, undefined);
+    assert.equal(vendor.order.rso_name, undefined);
+    assert.equal(vendor.fulfilment.notification_error, undefined);
+    assert.equal(vendor.notification_error, undefined);
+    assert.equal(vendor.source_product_name, undefined);
+    assert.deepEqual(vendor.tags, []);
+    assert.deepEqual(vendor.timeline, [{
+        id: 1,
+        event_type: 'stage_change',
+        from_stage: 'pending_send',
+        to_stage: 'sent_to_vendor',
+        reason: 'Follow this brief',
+        created_at: '2026-07-20',
+    }]);
+    assert.equal(vendor.photos[0].file_data, undefined);
 });
 
 test('Diamond dropdown selections must exist in active persistent masters', async () => {

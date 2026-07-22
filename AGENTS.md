@@ -83,7 +83,12 @@ flag it to the user — don't pick silently.
 12. **Tables have stable height.** Loading / empty / error render **inside** the same container. No layout jumps. Skeleton rows during loading.
 
 ### Behavior
-13. **Pagination uses ellipsis.** `1 … 4 5 [6] 7 8 … 99`. Never render all page numbers.
+13. **Pagination uses the canonical fixed-50 footer.** Operational
+    lists show `Total pages: N | Records: N` on the left and first /
+    previous / `Page N` / next / last controls on the right, attached
+    below the data. Never render numbered / ellipsis pagination or a
+    page-size selector. Lookup / dropdown results and intentional top-N
+    analytics are excluded.
 14. **Large numbers are abbreviated.** `1.23M` in the cell, full value in tooltip. Use `Intl.NumberFormat` / `toLocaleString()` — never manual string math.
 15. **Predict intent.** Smart defaults, remembered filters, auto-suggest. Every click that can be eliminated, must be.
 
@@ -124,7 +129,9 @@ See [ANTI_PATTERNS.md](docs/design-system/ANTI_PATTERNS.md) for the full list. T
 - "I'll create a Button just for this page" → **STOP**, extend `AppButton`.
 - Hardcoded `#c8a15a` / `padding: 12px` / `font-size: 17px` → **STOP**, use tokens.
 - Vertical filter stack on mobile → **STOP**, move to drawer.
-- Rendering all page numbers `[1][2][3]...[99]` → **STOP**, ellipsis.
+- Numbered / ellipsis pagination, a page-size selector, or a pager
+  detached from its data → **STOP**, use the canonical attached footer
+  with 50 records per page.
 - Claiming "task complete" with no verification steps → **STOP**, fill the report.
 - Inventing a logo / monogram / icon mark → **STOP**, typography only.
 - Adding Italiana / Cormorant / Manrope → **STOP**, Oswald only.
@@ -184,6 +191,7 @@ We are an ERP. Their dashboards are the reference, not their landings.
 [ ] No horizontal scroll on mobile (except scoped table containers)
 [ ] Long titles truncate or line-clamp — no overlap
 [ ] Numbers abbreviate, full value in tooltip
+[ ] Operational lists use the canonical attached pagination footer at 50 records per page
 [ ] Oswald everywhere — no other font family
 [ ] No new npm packages installed without asking
 [ ] Business logic / API calls untouched

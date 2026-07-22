@@ -7,7 +7,13 @@ import {
     useRef,
     useState,
 } from 'react';
-import { IconChevD, IconSearch, IconX, IconCheck } from './Icons.jsx';
+import {
+    IconCheck,
+    IconChevD,
+    IconPlus,
+    IconSearch,
+    IconX,
+} from './Icons.jsx';
 
 const normalizeText = (value) => String(value ?? '').trim().toLocaleLowerCase();
 
@@ -63,6 +69,9 @@ export const SearchableSelect = ({
     loadingLabel = 'Loading options...',
     onCreateOption,
     createOptionLabel = (query) => `Add “${query}”`,
+    createActionLabel = 'Add new option',
+    createInputPlaceholder = 'Enter a new value...',
+    createSubmitLabel = 'Add value',
     createErrorMessage = "Couldn't add this option. Try again.",
     onOpenChange,
 }) => {
@@ -78,6 +87,7 @@ export const SearchableSelect = ({
     const [creating, setCreating] = useState(false);
     const [createError, setCreateError] = useState('');
     const [createdOptions, setCreatedOptions] = useState([]);
+    const [createMode, setCreateMode] = useState(false);
 
     const wrapRef = useRef(null);
     const triggerRef = useRef(null);
@@ -124,8 +134,8 @@ export const SearchableSelect = ({
             || normalizeText(option.value) === queryKey
         ));
     }, [mergedOptions, trimmedQuery]);
-    const canCreate = searchable
-        && typeof onCreateOption === 'function'
+    const supportsCreate = searchable && typeof onCreateOption === 'function';
+    const canCreate = supportsCreate
         && Boolean(trimmedQuery)
         && !hasExactMatch
         && !loading;
@@ -145,6 +155,7 @@ export const SearchableSelect = ({
         if (!nextOpen) {
             setQ('');
             setCreateError('');
+            setCreateMode(false);
             if (returnFocus) {
                 window.requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
             }
@@ -231,6 +242,22 @@ export const SearchableSelect = ({
         setPanelOpen,
         createErrorMessage,
     ]);
+
+    const startCreate = useCallback(() => {
+        setCreateMode(true);
+        setCreateError('');
+        setQ('');
+        setHighlight(0);
+        window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    }, []);
+
+    const cancelCreate = useCallback(() => {
+        setCreateMode(false);
+        setCreateError('');
+        setQ('');
+        setHighlight(0);
+        window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    }, []);
 
     useLayoutEffect(() => {
         if (!open || !wrapRef.current) return undefined;
@@ -323,10 +350,9 @@ export const SearchableSelect = ({
             moveHighlight(event.key === 'ArrowDown' ? 1 : -1);
         } else if (event.key === 'Enter' && event.target === inputRef.current) {
             event.preventDefault();
-            if (filtered[highlight]) choose(filtered[highlight]);
+            if (createMode && canCreate) createOption();
+            else if (filtered[highlight]) choose(filtered[highlight]);
             else if (canCreate) createOption();
-        } else if (event.key === 'Tab') {
-            setPanelOpen(false);
         }
     };
 
@@ -355,6 +381,9 @@ export const SearchableSelect = ({
                 canClear && hasSelection ? 'has-clear' : '',
             ].filter(Boolean).join(' ')}
             ref={wrapRef}
+            onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setPanelOpen(false);
+            }}
         >
             <div className="ss-control">
                 <button
@@ -423,7 +452,7 @@ export const SearchableSelect = ({
                                     setHighlight(0);
                                     setCreateError('');
                                 }}
-                                placeholder={searchPlaceholder}
+                                placeholder={createMode ? createInputPlaceholder : searchPlaceholder}
                                 aria-label={searchAriaLabel || (ariaLabel ? `Search ${ariaLabel}` : 'Search options')}
                                 aria-controls={listboxId}
                                 aria-activedescendant={highlightedOptionId}
@@ -524,20 +553,46 @@ export const SearchableSelect = ({
                         })}
                     </ul>
 
-                    {(canCreate || creating || createError) && (
-                        <div className="ss-create-row" aria-live="polite">
-                            {(canCreate || creating) && (
+                    {(supportsCreate || creating || createError) && (
+                        <div className={`ss-create-row ${createMode ? 'is-active' : ''}`} aria-live="polite">
+                            {createMode && (
+                                <div className="ss-create-copy">
+                                    <strong>{createActionLabel}</strong>
+                                    <span>
+                                        {hasExactMatch
+                                            ? 'This value already exists. Select it from the list.'
+                                            : 'Type the new value in the field above.'}
+                                    </span>
+                                </div>
+                            )}
+                            <div className="ss-create-actions">
+                                {createMode && (
+                                    <button
+                                        type="button"
+                                        className="ss-create-cancel"
+                                        onClick={cancelCreate}
+                                        disabled={creating}
+                                    >
+                                        Cancel
+                                    </button>
+                                )}
                                 <button
                                     type="button"
                                     className="ss-create"
-                                    onClick={createOption}
-                                    disabled={creating}
+                                    onClick={canCreate ? createOption : startCreate}
+                                    disabled={creating || (createMode && !canCreate)}
                                     aria-busy={creating || undefined}
                                 >
-                                    <span aria-hidden>+</span>
-                                    <span>{creating ? 'Adding...' : createOptionLabel(trimmedQuery)}</span>
+                                    <IconPlus size={14} aria-hidden />
+                                    <span>{creating
+                                        ? 'Adding...'
+                                        : createMode
+                                            ? createSubmitLabel
+                                            : canCreate
+                                                ? createOptionLabel(trimmedQuery)
+                                                : createActionLabel}</span>
                                 </button>
-                            )}
+                            </div>
                             {createError && <p className="ss-create-error" role="alert">{createError}</p>}
                         </div>
                     )}

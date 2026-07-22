@@ -13,7 +13,6 @@ import {
     AppDropdown,
     AppFilterBar,
     AppInput,
-    AppPagination,
     AppTextarea,
     BulkActionBar,
     KpiCard,
@@ -21,6 +20,7 @@ import {
     ResponsiveGrid,
     SectionCard,
 } from '../../components/shared/index.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import {
@@ -42,7 +42,6 @@ import {
 import './WhatIsSold.css';
 
 const TIME_ZONE = 'Asia/Kolkata';
-const DEFAULT_PAGE_SIZE = 50;
 const COMPACT_COUNT_FORMATTER = new Intl.NumberFormat('en-US', {
     notation: 'compact',
     maximumFractionDigits: 2,
@@ -82,8 +81,6 @@ const SORT_OPTIONS = [
     { value: 'ho_age_desc', label: 'HO age: highest first' },
     { value: 'ho_age_asc', label: 'HO age: lowest first' },
 ];
-
-const PAGE_SIZE_OPTIONS = [20, 50, 100];
 
 const sourceId = (row) => {
     const key = row?.sourceKey || row || {};
@@ -239,7 +236,7 @@ export const WhatIsSold = () => {
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const [sortBy, setSortBy] = useState('vendor');
     const [page, setPage] = useState(1);
-    const [perPage, setPerPage] = useState(DEFAULT_PAGE_SIZE);
+    const perPage = PAGINATION_PAGE_SIZE;
     const [selected, setSelected] = useState(() => new Set());
     const [exporting, setExporting] = useState(false);
 
@@ -273,7 +270,7 @@ export const WhatIsSold = () => {
     useEffect(() => {
         setPage(1);
         setSelected(new Set());
-    }, [from, to, category, branch, vendor, status, debouncedSearch, sortBy, perPage]);
+    }, [from, to, category, branch, vendor, status, debouncedSearch, sortBy]);
 
     const queryArgs = useMemo(() => ({
         from, to, category, branch, vendor, status,
@@ -295,6 +292,21 @@ export const WhatIsSold = () => {
     const actionsReady = isReady && !listQuery.isFetching;
     const firstLoad = listQuery.loading && !data;
     const summaryFailed = !!listQuery.error && !data;
+
+    /* Mutations can remove the final item on the final page. Wait until the
+     * request for the controlled page has settled, then move to the new last
+     * page and let React Query fetch it. This avoids treating placeholder data
+     * from the previous page as the current response. */
+    useEffect(() => {
+        if (!data || listQuery.isFetching) return;
+        const responsePage = Math.max(1, Number.parseInt(pagination.page, 10) || 1);
+        const lastPage = Math.max(1, Number.parseInt(pagination.pages, 10) || 1);
+        const validPage = Math.min(responsePage, lastPage);
+        if (page !== validPage) {
+            setPage(validPage);
+            setSelected(new Set());
+        }
+    }, [data, listQuery.isFetching, page, pagination.page, pagination.pages]);
 
     useEffect(() => {
         setSelected((current) => {
@@ -330,7 +342,6 @@ export const WhatIsSold = () => {
         setStatus('open');
         setSearch('');
         setSortBy('vendor');
-        setPerPage(DEFAULT_PAGE_SIZE);
     };
 
     const activeFilters = useMemo(() => {
@@ -927,20 +938,16 @@ export const WhatIsSold = () => {
                         showSelectAll
                         actions={rowActions}
                         mobileCard={mobileCard}
+                        pagination={{
+                            page: data ? pagination.page : page,
+                            pageCount: data ? pagination.pages : 0,
+                            totalRecords: data ? pagination.total : 0,
+                            onChange: setPage,
+                            loading: firstLoad || listQuery.isFetching,
+                            ariaLabel: 'Sold pieces pagination',
+                        }}
                         minRows={2}
                     />
-
-                    {data && pagination.total > 0 && (
-                        <AppPagination
-                            currentPage={pagination.page}
-                            totalPages={pagination.pages}
-                            totalItems={pagination.total}
-                            pageSize={pagination.perPage}
-                            pageSizeOptions={PAGE_SIZE_OPTIONS}
-                            onPageChange={setPage}
-                            onPageSizeChange={(size) => { setPage(1); setPerPage(size); }}
-                        />
-                    )}
                 </SectionCard>
             </div>
 

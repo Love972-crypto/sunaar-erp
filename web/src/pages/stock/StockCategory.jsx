@@ -36,6 +36,7 @@ import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import { compactRs, fullRs, fullN, prettyDate } from '../../utils/numberFormat.js';
+import BelowProductNormSection from './components/BelowProductNormSection.jsx';
 import '../../styles/stock-pages.css';
 
 const todayYMD = () => {
@@ -917,6 +918,14 @@ export const StockCategory = () => {
                 </>
                 )}
             </Section>
+
+            {['gold-plain', 'diamond', 'pjws'].includes(cat) && (
+                <BelowProductNormSection
+                    cat={cat}
+                    date={date}
+                    allowExport={allowExport}
+                />
+            )}
 
             {/* ── Dead stock action list ── */}
             <Section

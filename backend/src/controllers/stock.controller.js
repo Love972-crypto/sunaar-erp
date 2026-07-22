@@ -15,6 +15,10 @@ import {
     overviewBranchList, overviewVendorList,
 } from '../services/insights.service.js';
 import { runStockCronNow } from '../cron/stockDaily.js';
+import {
+    buildProductNormShortagesXlsx,
+    getProductNormShortages,
+} from '../services/norm.service.js';
 
 const SYS_COL_SET = new Set([
     'id', 'snapshot_date', 'source', 'created_at',
@@ -616,6 +620,59 @@ export const deadStock = async (req, res) => {
     } catch (err) {
         console.error('stock dead-stock error:', err);
         res.status(500).json({ message: 'Could not load dead stock list.', detail: err.message });
+    }
+};
+
+const sendNormShortageError = (res, err, fallbackMessage) => {
+    const status = Number.isInteger(err?.status) && err.status >= 400 && err.status < 600
+        ? err.status
+        : 500;
+    return res.status(status).json({
+        message: status === 500 ? fallbackMessage : err.message,
+        ...(err?.code ? { code: err.code } : {}),
+    });
+};
+
+// ─── GET /api/stock/norm-shortages/:cat ─────────────────────────────
+//     Product × weight-slab × showroom cells where actual PCS is below
+//     the configured positive norm. Branch coverage is returned alongside
+//     the rows so a missing snapshot is never represented as zero stock.
+export const normShortages = async (req, res) => {
+    try {
+        const data = await getProductNormShortages({
+            user: req.user,
+            cat: req.params.cat,
+            date: req.query.date || todayYMD(),
+            page: req.query.page,
+            perPage: req.query.perPage,
+            q: req.query.q,
+        });
+        return res.json(data);
+    } catch (err) {
+        console.error('stock norm-shortages error:', err);
+        return sendNormShortageError(res, err, 'Could not load below-norm stock.');
+    }
+};
+
+// ─── GET /api/stock/norm-shortages/:cat/export.xlsx ─────────────────
+export const exportNormShortagesXlsx = async (req, res) => {
+    try {
+        const { buffer, filename } = await buildProductNormShortagesXlsx({
+            user: req.user,
+            cat: req.params.cat,
+            date: req.query.date || todayYMD(),
+            q: req.query.q,
+        });
+        res.setHeader(
+            'Content-Type',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        res.setHeader('Content-Length', buffer.length);
+        return res.send(buffer);
+    } catch (err) {
+        console.error('stock norm-shortages export error:', err);
+        return sendNormShortageError(res, err, 'Could not export below-norm stock.');
     }
 };
 

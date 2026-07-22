@@ -148,7 +148,7 @@ export const normalizeWhatIsSoldFilters = (raw = {}, now = new Date()) => {
     const sortByRaw = String(raw.sortBy || 'vendor').trim().toLowerCase();
     const sortBy = Object.hasOwn(SORT_SQL, sortByRaw) ? sortByRaw : 'vendor';
     const page = Math.max(1, Number.parseInt(raw.page, 10) || 1);
-    const perPage = Math.min(500, Math.max(1, Number.parseInt(raw.perPage, 10) || 50));
+    const perPage = 50;
 
     return {
         from,

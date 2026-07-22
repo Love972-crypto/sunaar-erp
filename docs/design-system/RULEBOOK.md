@@ -53,7 +53,7 @@
 |---|---|
 | KPI | `KpiCard` (accent/icon/label/value/title/sub/deltas) |
 | Section wrapper | `SectionCard` (collapsible head, `right` slot) |
-| Pagination | `Pager` (**Prev x/y Next**) + native `select.sov-date` for rows/page — `AppPagination` ko replace karte jao |
+| Pagination | `AppPagination` only — table/list ke niche attached: `Total pages: N \| Records: N` + first / previous / `Page N` / next / last; operational lists fixed 50 |
 | Loading | `BrandLoader` (page-level, max EK per page) / `.sk-cell` skeletons (sections) |
 | Search | `AppSearchBar` (36px, icon, clear, Esc) |
 | Inputs/Buttons | `AppInput` (border shell pattern) / `AppButton` |
@@ -65,6 +65,10 @@
   drawer/form controls **44px**, labels = tiny uppercase letterspaced.
 - Date-range toolbars: preset chips (Today / This Month / Last Month / This FY)
   + compact native date inputs + icon refresh — `.sov-toolbar` pattern.
+- Pagination mein `Pager`, numbered / ellipsis strip, ya rows-per-page selector
+  kabhi nahi. Har breakpoint pe same DOM tree; mobile targets minimum 44px aur
+  horizontal overflow zero. Lookup / dropdown results aur intentionally
+  bounded top-N analytics iss operational-list rule se excluded hain.
 
 ## 4. DATA RULES (owner-locked)
 

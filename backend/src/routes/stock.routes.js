@@ -9,6 +9,7 @@ const router = Router();
 // so branch-scoped roles see only their assigned branches.
 router.use(requireAuth);
 const allow = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'inventory', 'user');
+const allowNormExport = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'inventory');
 
 router.get('/summary',            allow, ctrl.summary);
 router.get('/overview-insights',  allow, ctrl.overview);
@@ -22,6 +23,8 @@ router.get('/products/:cat',      allow, ctrl.products);
 router.get('/vendors/:cat',       allow, ctrl.vendors);
 router.get('/showrooms/:cat',     allow, ctrl.showrooms);
 router.get('/dead-stock/:cat',    allow, ctrl.deadStock);
+router.get('/norm-shortages/:cat/export.xlsx', allowNormExport, ctrl.exportNormShortagesXlsx);
+router.get('/norm-shortages/:cat', allow, ctrl.normShortages);
 router.get('/history/:tagId',     allow, ctrl.tagHistory);
 router.get('/runs',               allow, ctrl.runs);
 

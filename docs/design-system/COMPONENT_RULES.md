@@ -208,24 +208,52 @@ into a drawer; the filter bar shows active filter chips instead.
 
 ## AppPagination
 
-Implements ellipsis logic (see [LAYOUT_ENGINE.md ellipsis](LAYOUT_ENGINE.md#pagination-ellipsis-strategy)).
+The canonical footer for paginated operational lists (see
+[LAYOUT_ENGINE.md pagination footer](LAYOUT_ENGINE.md#pagination-footer-strategy)).
+Attached styling is the default. Render it directly below the table / list
+inside the same surface; `attached={false}` is reserved for an explicitly
+approved non-operational standalone use.
 
 ```jsx
 <AppPagination
-    page={currentPage}
-    pageCount={totalPages}
+    page={page}
+    pageCount={pageCount}
+    totalRecords={totalRecords}
     onChange={setPage}
+    loading={isFetching}
 />
 ```
 
-- Desktop: `‹ 1 … 4 5 [6] 7 8 … 99 ›`
-- Mobile: `‹ Prev  |  6 / 99  |  Next ›`
+Visible contract on every breakpoint:
+
+```
+Total pages: 5 | Records: 250        |‹  ‹  Page 1  ›  ›|
+```
 
 **Rules:**
-- Never render all page numbers — always ellipsis above ~7 pages.
-- Server-side pagination assumed for >10k rows.
-- Page size selector lives **outside** the pagination component, in
-  the filter bar.
+- Left summary copy is exactly `Total pages: N | Records: N`.
+- Right controls are exactly first, previous, `Page N`, next, last.
+- `Page N` is a current-page label, not a numbered-page strip or jump
+  control.
+- Operational lists use a fixed **50 records per page**. There is no
+  page-size selector inside or outside this component.
+- Numbered buttons and ellipsis pagination are forbidden.
+- First / previous disable on page 1; next / last disable on the final
+  page. All navigation disables while a new page is loading.
+- Render the footer below and attached to its table / list; never put it
+  in a section header, toolbar, or detached card.
+- Use one DOM tree at all breakpoints. CSS may reflow the summary and
+  controls, but mobile must retain the same information and five-control
+  sequence.
+- Every mobile navigation target is at least 44px (`--touch-target`),
+  and the footer must fit without body-level or footer-level horizontal
+  scrolling.
+- The wrapper is a `<nav aria-label="Pagination">`; icon-only controls
+  have explicit first / previous / next / last page accessible labels,
+  and the current-page label is announced when it changes.
+- Lookup / dropdown result sets and intentionally bounded top-N analytics
+  widgets are excluded; they do not receive this footer merely to satisfy
+  the 50-record operational-list rule.
 
 ---
 
@@ -242,6 +270,14 @@ The canonical table. Auto-switches to `MobileDataCard` stack below 768px.
     ]}
     rows={data}
     loading={isLoading}
+    pagination={{
+        page,
+        pageCount,
+        totalRecords,
+        onChange: setPage,
+        loading: isFetching,
+        ariaLabel: 'Records pagination',
+    }}
     empty={<EmptyState .../>}
     onRowClick={openDetail}
     stickyHeader

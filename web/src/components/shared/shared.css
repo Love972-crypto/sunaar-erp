@@ -27,6 +27,18 @@
     --vbi-muted-bg:   #f3f4f6;  --vbi-muted-fg:   #4b5563;  /* TEST_ORDER_ONLY */
 }
 
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
 .app-button {
     display: inline-flex;
     align-items: center;
@@ -277,305 +289,170 @@
 }
 
 /* ════════════════════════════════════════════════════════════════════════
-   AppPagination — premium pagination control. See AppPagination.jsx.
+   AppPagination — canonical table/list footer. See AppPagination.jsx.
    ──────────────────────────────────────────────────────────────────── */
 
 .app-pagination {
-    position: relative;
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    gap: 16px;
-    padding: 10px 14px;
-    background: var(--bg-soft);
-    border: 1px solid var(--glass-border);
-    border-radius: var(--r-md);
-    font-family: var(--font);
-    box-shadow: var(--shadow-card);
-    overflow: visible;
-}
-
-.app-pagination:focus-within,
-.app-pagination:has(.ss.is-open) {
-    z-index: calc(var(--z-dropdown) + 2);
-}
-
-.app-pagination__range {
-    flex: 0 1 auto;
+    gap: var(--space-4);
+    width: 100%;
     min-width: 0;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--text-muted);
-    letter-spacing: 0.02em;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-variant-numeric: tabular-nums;
-}
-
-.app-pagination__range strong {
+    padding: var(--space-3) var(--space-5);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-card);
+    background: var(--glass-fill-strong);
+    box-shadow: var(--shadow-card);
     color: var(--text);
-    font-weight: 700;
+    font-family: var(--font);
 }
 
-.app-pagination__range-dash {
-    margin: 0 1px;
-    color: var(--text-faint);
+.app-pagination.is-attached {
+    border: 0;
+    border-top: var(--app-border-width) solid var(--glass-border);
+    border-radius: 0 0 calc(var(--r-card) - var(--app-border-width)) calc(var(--r-card) - var(--app-border-width));
+    box-shadow: none;
 }
 
-.app-pagination__range-of {
-    margin: 0 2px;
+.app-pagination__summary {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-label);
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.app-pagination__summary strong {
+    color: var(--text);
+    font-weight: var(--font-weight-heading);
+}
+
+.app-pagination__summary-separator {
+    padding-inline: var(--space-1);
     color: var(--text-faint);
 }
 
 .app-pagination__cluster {
-    flex: 0 0 auto;
-    display: inline-flex;
+    display: inline-grid;
+    grid-template-columns: repeat(2, var(--control-height-sm)) minmax(max-content, auto) repeat(2, var(--control-height-sm));
     align-items: center;
-    gap: 4px;
-    margin-left: auto;
+    justify-content: end;
+    gap: var(--space-2);
+    min-width: 0;
 }
 
 .app-pagination__btn {
+    appearance: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 32px;
-    height: 32px;
-    padding: 0 7px;
-    background: var(--bg-soft);
-    border: 1px solid var(--glass-border);
-    border-radius: var(--r-sm);
+    width: var(--control-height-sm);
+    min-width: var(--control-height-sm);
+    height: var(--control-height-sm);
+    padding: var(--space-0);
+    border: var(--app-border-width) solid transparent;
+    border-radius: var(--r-control);
+    background: transparent;
     color: var(--text-muted);
     cursor: pointer;
     transition:
-        background 0.18s var(--ease-ios),
-        border-color 0.18s var(--ease-ios),
-        color 0.18s var(--ease-ios),
-        transform 0.18s var(--ease-ios);
+        background var(--duration-fast) var(--ease-ios),
+        border-color var(--duration-fast) var(--ease-ios),
+        color var(--duration-fast) var(--ease-ios),
+        transform var(--duration-fast) var(--ease-ios);
 }
 
 .app-pagination__btn:not(:disabled):hover {
-    background: var(--gold-soft);
-    border-color: var(--glass-border-hi);
-    color: var(--gold-deep);
+    border-color: var(--glass-border);
+    background: var(--bg-deep);
+    color: var(--text);
 }
 
 .app-pagination__btn:not(:disabled):active {
-    transform: scale(0.96);
+    transform: scale(0.98);
 }
 
 .app-pagination__btn:focus-visible {
-    outline: 2px solid var(--gold);
-    outline-offset: 2px;
+    outline: calc(var(--app-border-width) * 2) solid var(--gold);
+    outline-offset: var(--space-1);
+    box-shadow: 0 0 0 calc(var(--app-border-width) * 4) var(--gold-glow);
 }
 
 .app-pagination__btn:disabled {
-    opacity: 0.35;
+    color: var(--text-faint);
     cursor: not-allowed;
-    background: transparent;
 }
 
-.app-pagination__edge {
-    gap: 0;
-    padding: 0 4px;
+.app-pagination__edge-mark {
+    display: block;
+    flex: 0 0 auto;
+    width: var(--app-border-width);
+    height: var(--icon-sm);
+    border-radius: var(--r-pill);
+    background: currentColor;
 }
 
-.app-pagination__edge svg + svg {
-    margin-left: -4px;
+.app-pagination__chev {
+    width: var(--icon-sm);
+    height: var(--icon-sm);
 }
 
 .app-pagination__chev--prev {
     transform: rotate(180deg);
 }
 
-.app-pagination__pages {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    margin: 0 4px;
-    padding: 0;
-    list-style: none;
-}
-
-.app-pagination__page {
+.app-pagination__page-status {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 32px;
-    height: 32px;
-    padding: 0 8px;
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: var(--r-sm);
-    color: var(--text-soft);
-    font-family: var(--font);
-    font-size: 12px;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    letter-spacing: 0;
-    cursor: pointer;
-    transition:
-        background 0.18s var(--ease-ios),
-        border-color 0.18s var(--ease-ios),
-        color 0.18s var(--ease-ios);
-}
-
-.app-pagination__page:not(.is-current):hover {
-    background: var(--bg-deep);
+    min-height: var(--control-height-sm);
+    padding-inline: var(--space-2);
     color: var(--text);
-}
-
-.app-pagination__page:focus-visible {
-    outline: 2px solid var(--gold);
-    outline-offset: 2px;
-}
-
-.app-pagination__page.is-current {
-    background: var(--gold-soft);
-    border-color: var(--gold);
-    color: var(--gold-deep);
-    font-weight: 700;
-    cursor: default;
-}
-
-.app-pagination__ellipsis {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 32px;
-    color: var(--text-faint);
-    font-size: 14px;
-    line-height: 1;
-    user-select: none;
-    letter-spacing: 0.1em;
-}
-
-.app-pagination__compact {
-    display: none; /* Shown only on mobile via the media query below. */
-}
-
-.app-pagination__size {
-    position: relative;
-    z-index: 1;
-    flex: 0 0 auto;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-}
-
-.app-pagination__size-label {
-    font-family: var(--font);
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: var(--text-muted);
-}
-
-.app-pagination__size-control {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-}
-
-.app-pagination__size-control select {
-    appearance: none;
-    -webkit-appearance: none;
-    -moz-appearance: none;
-    height: 32px;
-    padding: 0 28px 0 12px;
-    background: var(--bg-soft);
-    border: 1px solid var(--glass-border);
-    border-radius: var(--r-sm);
-    font-family: var(--font);
-    font-size: 12px;
-    font-weight: 600;
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-heading);
     font-variant-numeric: tabular-nums;
-    color: var(--text);
-    cursor: pointer;
-    outline: 0;
-    transition: border-color 0.18s var(--ease-ios), background 0.18s var(--ease-ios);
+    white-space: nowrap;
 }
 
-.app-pagination__size-control select:hover {
-    border-color: var(--glass-border-hi);
-    background: var(--gold-soft);
-}
-
-.app-pagination__size-control select:focus-visible {
-    outline: 2px solid var(--gold);
-    outline-offset: 2px;
-}
-
-.app-pagination__size-control svg {
-    position: absolute;
-    right: 10px;
-    color: var(--text-muted);
-    pointer-events: none;
-}
-
-/* ─── Mobile (< 720px) — compact stack ─────────────────────────────── */
-
-@media (max-width: 720px) {
+@media (max-width: 767px) {
     .app-pagination {
-        flex-wrap: wrap;
-        gap: 10px;
-        padding: 10px 12px;
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--space-2);
+        padding: var(--space-3);
     }
 
-    .app-pagination__range {
-        order: 1;
-        flex: 1 1 100%;
+    .app-pagination__summary {
         text-align: center;
     }
 
     .app-pagination__cluster {
-        order: 2;
-        flex: 1 1 auto;
-        margin-left: 0;
-        justify-content: space-between;
+        grid-template-columns: repeat(2, var(--touch-target)) minmax(max-content, 1fr) repeat(2, var(--touch-target));
+        justify-content: stretch;
+        width: 100%;
     }
 
-    .app-pagination__size {
-        order: 3;
-        margin-left: auto;
+    .app-pagination__btn {
+        width: var(--touch-target);
+        min-width: var(--touch-target);
+        height: var(--touch-target);
+        min-height: var(--touch-target);
     }
 
-    /* Hide numbered buttons + edge double-chevrons on mobile. Use
-       compact summary instead. */
-    .app-pagination__edge,
-    .app-pagination__pages {
-        display: none;
-    }
-
-    .app-pagination__compact {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 0 12px;
-        font-size: 13px;
-        font-weight: 600;
-        color: var(--text-muted);
-        font-variant-numeric: tabular-nums;
-    }
-
-    .app-pagination__compact strong {
-        color: var(--text);
-        font-weight: 700;
-    }
-
-    .app-pagination__compact-sep {
-        color: var(--text-faint);
+    .app-pagination__page-status {
+        min-height: var(--touch-target);
+        padding-inline: var(--space-1);
     }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .app-pagination__btn,
-    .app-pagination__page,
-    .app-pagination__size-control select {
+    .app-pagination__btn {
         transition: none;
     }
+
     .app-pagination__btn:not(:disabled):active {
         transform: none;
     }
@@ -854,6 +731,13 @@
 
 .app-data-table.is-refreshing {
     opacity: 0.82;
+}
+
+.app-data-table > .app-table-state {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
 }
 
 .app-data-table__desktop {
@@ -3160,140 +3044,6 @@
     gap: var(--space-3);
 }
 
-.app-pagination__dropdown {
-    position: relative;
-    flex: 0 0 auto;
-    width: calc(var(--control-height-lg) * 1.55);
-    min-width: calc(var(--control-height-lg) * 1.55);
-}
-
-.app-pagination__dropdown .app-field__label,
-.app-pagination__dropdown .app-field__hint,
-.app-pagination__dropdown .app-field__error {
-    display: none;
-}
-
-.app-pagination__dropdown .ss-trigger {
-    justify-content: center;
-    gap: var(--space-2);
-    height: var(--control-height-md);
-    min-height: var(--control-height-md);
-    padding-inline: var(--space-3);
-    border-radius: var(--r-control);
-    background: var(--glass-fill-strong);
-    font-size: var(--fs-body-sm);
-    font-weight: var(--fw-button);
-    font-variant-numeric: tabular-nums;
-    box-shadow: inset 0 1px 0 var(--glass-rim-top);
-}
-
-.app-pagination__dropdown .ss {
-    position: relative;
-    width: 100%;
-    min-width: 0 !important;
-}
-
-.app-pagination__dropdown .ss.is-open {
-    z-index: calc(var(--z-dropdown) + 2);
-}
-
-.app-pagination__dropdown .ss-panel {
-    top: auto !important;
-    bottom: calc(100% + var(--space-1)) !important;
-    left: auto !important;
-    right: 0 !important;
-    width: calc(var(--control-height-lg) * 1.65) !important;
-    min-width: calc(var(--control-height-lg) * 1.65) !important;
-    max-width: calc(100vw - (var(--space-4) * 2)) !important;
-    padding: var(--space-1) !important;
-    border-radius: var(--r-card);
-    background: var(--glass-fill-strong);
-    border-color: var(--glass-border) !important;
-    box-shadow: var(--shadow-pop);
-    overflow: hidden;
-    z-index: var(--z-modal) !important;
-    transform-origin: bottom right;
-}
-
-.app-pagination__dropdown .ss.ss-flip-up .ss-panel {
-    top: auto !important;
-    bottom: calc(100% + var(--space-1)) !important;
-    transform-origin: bottom right;
-}
-
-.app-pagination__dropdown .ss-list {
-    display: grid;
-    gap: var(--space-1);
-    max-height: none !important;
-    padding: 0 !important;
-    overflow: visible;
-}
-
-.app-pagination__dropdown .ss-opt {
-    justify-content: space-between;
-    min-height: var(--control-height-md);
-    padding: var(--space-0) var(--space-3);
-    border-radius: var(--r-control);
-    font-size: var(--fs-body-sm);
-    font-weight: var(--fw-button);
-    color: var(--text);
-    font-variant-numeric: tabular-nums;
-}
-
-.app-pagination__dropdown .ss-opt.is-hl,
-.app-pagination__dropdown .ss-opt.is-sel {
-    background: var(--bg-deep);
-}
-
-.app-pagination__dropdown .ss-opt.is-sel {
-    color: var(--gold-deep);
-    font-weight: var(--fw-section-title);
-}
-
-.app-pagination__dropdown .ss-opt svg {
-    color: var(--gold-deep);
-}
-
-.app-pagination__dropdown .ss-opt-label {
-    flex: 0 1 auto;
-}
-
-@media (max-width: 720px) {
-    .app-pagination__dropdown .ss-panel {
-        position: absolute !important;
-        top: auto !important;
-        bottom: calc(100% + var(--space-1)) !important;
-        left: auto !important;
-        right: 0 !important;
-        width: calc(var(--control-height-lg) * 1.65) !important;
-        min-width: calc(var(--control-height-lg) * 1.65) !important;
-        max-width: calc(100vw - (var(--space-4) * 2)) !important;
-        max-height: none !important;
-    }
-
-    .app-pagination__dropdown .ss.ss-flip-up .ss-panel {
-        top: auto !important;
-        bottom: calc(100% + var(--space-1)) !important;
-    }
-}
-
-/* AppPagination sits inside glass cards that create their own stacking
-   contexts. Raise the whole containing section while the rows menu is open
-   so following cards cannot paint over the dropdown. */
-:where(
-    .stock-report-panel,
-    .stock-category-panel,
-    .stock-category-panel-block,
-    .entity-list-wrap,
-    .org-dashboard-region,
-    .app-table-state,
-    .stock-drill-modal
-):has(.app-pagination .ss.is-open) {
-    position: relative;
-    z-index: calc(var(--z-dropdown) + 1);
-    overflow: visible;
-}
-
 .org-dashboard-region {
     width: 100%;
 }
@@ -5049,8 +4799,7 @@
 
     .app-filter-bar__mobile .app-button,
     .app-filter-drawer .app-button,
-    .app-pagination__btn,
-    .app-pagination__page {
+    .app-pagination__btn {
         min-width: var(--touch-target);
         min-height: var(--touch-target);
     }
@@ -6113,7 +5862,7 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
 
 /* Stock matrix compact-screen UX: product/showroom pickers become a clear
    bottom sheet, action controls stop crowding, and filter sheets outrank
-   any open pagination dropdown underneath. */
+   any open table controls underneath. */
 @media (max-width: 47.9375rem) {
     .stock-matrix-page {
         /* clip, not hidden — hidden would re-point the norms sticky
@@ -8994,15 +8743,8 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     font-weight: var(--fw-label);
 }
 
-.sales-page .app-pagination {
+.sales-page .app-pagination:not(.is-attached) {
     margin-top: var(--space-3);
-}
-
-.sales-page .panel:has(.app-pagination .ss.is-open),
-.sales-page .app-table-state:has(.app-pagination .ss.is-open) {
-    position: relative;
-    z-index: calc(var(--z-dropdown) + 1);
-    overflow: visible;
 }
 
 /* CRM pages reuse the Sales Overview visual system: same KPI cards,
@@ -9412,7 +9154,7 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
         text-overflow: ellipsis;
     }
 
-    .sales-page .app-pagination {
+    .sales-page .app-pagination:not(.is-attached) {
         margin-top: var(--space-2);
     }
 }

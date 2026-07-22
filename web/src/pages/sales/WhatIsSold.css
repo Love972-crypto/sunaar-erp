@@ -316,13 +316,6 @@
     background: var(--color-primary-soft);
 }
 
-.wis-results .app-pagination {
-    padding-inline: var(--space-0);
-    border: var(--space-0);
-    background: transparent;
-    box-shadow: none;
-}
-
 .wis-status {
     display: inline-flex;
     align-items: center;

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 
 /* useClientPager — THE client-side search + pagination primitive for
  * breakdown lists whose FULL array is already in memory (CRM overview
@@ -8,10 +9,15 @@ import { useEffect, useMemo, useState } from 'react';
  *
  * Pair the returned bindings with the master components:
  *   <AppSearchBar value={q} onChange={setQ} />   // search
- *   <Pager page={page} pages={pages} onPage={setPage} />  // pagination
- *   {pageRows.map(...)}                            // render only this slice
+ *   <AppPagination
+ *     page={page}
+ *     pageCount={pages}
+ *     totalRecords={filteredTotal}
+ *     onChange={setPage}
+ *   />
+ *   {pageRows.map(...)}                          // render only this slice
  *
- * opts.pageSize   rows per page (default 12)
+ * opts.pageSize   rows per page (default 50)
  * opts.searchKeys row keys to match against (default common label/name/code)
  * opts.search     custom matcher (row, queryLower) => bool — overrides keys
  *
@@ -19,12 +25,14 @@ import { useEffect, useMemo, useState } from 'react';
  * precomputed % (share-of-total stays correct).
  */
 export function useClientPager(rows, opts = {}) {
-    const { pageSize = 12, searchKeys, search } = opts;
+    const { pageSize = PAGINATION_PAGE_SIZE, searchKeys, search } = opts;
+    const safePageSize = Math.max(1, Math.trunc(Number(pageSize) || PAGINATION_PAGE_SIZE));
     const list = rows || [];
 
     const [q, setQ] = useState('');
     const [page, setPage] = useState(1);
     const qx = q.trim().toLowerCase();
+    const previousQueryRef = useRef(qx);
 
     const keysSig = searchKeys ? searchKeys.join('|') : '';
     const filtered = useMemo(() => {
@@ -38,17 +46,32 @@ export function useClientPager(rows, opts = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [list, qx, keysSig, search]);
 
-    const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+    const pages = Math.max(1, Math.ceil(filtered.length / safePageSize));
 
-    /* A new query always restarts at page 1. */
-    useEffect(() => { setPage(1); }, [qx]);
-    /* If the result set shrinks past the current page, snap back into range. */
-    useEffect(() => { if (page > pages) setPage(pages); }, [pages, page]);
+    /* Query reset wins when query and result count change together; otherwise
+     * clamp a page that disappeared as the in-memory result set shrank. */
+    useEffect(() => {
+        const queryChanged = previousQueryRef.current !== qx;
+        previousQueryRef.current = qx;
+        setPage((current) => queryChanged ? 1 : Math.min(current, pages));
+    }, [pages, qx]);
 
-    const start = (page - 1) * pageSize;
-    const pageRows = filtered.slice(start, start + pageSize);
+    const start = (page - 1) * safePageSize;
+    const pageRows = filtered.slice(start, start + safePageSize);
 
-    return { q, setQ, qx, page, setPage, pages, filtered, pageRows, total: list.length };
+    return {
+        q,
+        setQ,
+        qx,
+        page,
+        setPage,
+        pages,
+        pageSize: safePageSize,
+        filtered,
+        filteredTotal: filtered.length,
+        pageRows,
+        total: list.length,
+    };
 }
 
 export default useClientPager;

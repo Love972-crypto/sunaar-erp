@@ -942,7 +942,7 @@
     overflow-wrap: anywhere;
 }
 
-.training-reports-page .app-pagination {
+.training-reports-page .app-pagination:not(.is-attached) {
     margin-top: var(--space-3);
 }
 

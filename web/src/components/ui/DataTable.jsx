@@ -3,6 +3,7 @@ import { IconChevD, IconSearch, IconX } from './Icons.jsx';
 import { Pagination } from './Pagination.jsx';
 import { TableSkeleton } from './TableSkeleton.jsx';
 import { CardGridSkeleton } from './AsyncContentRegion.jsx';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 
 /**
  * Professional table with built-in search + pagination.
@@ -25,7 +26,7 @@ import { CardGridSkeleton } from './AsyncContentRegion.jsx';
  *   emptyText: string
  */
 export const DataTable = ({
-    columns, rows = [], total = 0, page = 1, pages = 1, perPage = 20,
+    columns, rows = [], total = 0, page = 1, pages = 1, perPage = PAGINATION_PAGE_SIZE,
     onPage, onPerPage, onSearch, searchValue = '', loading = false,
     actions, rightSlot, emptyText = 'No records.',
     title, subtitle,
@@ -178,7 +179,7 @@ export const DataTable = ({
             </div>
 
             <Pagination page={page} pages={pages} total={total} perPage={perPage}
-                        onPage={onPage} onPerPage={onPerPage} />
+                        onPage={onPage} onPerPage={onPerPage} loading={loading} attached />
         </div>
     );
 };

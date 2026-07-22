@@ -178,17 +178,18 @@ recompose `backdrop-filter` inline.
 
 ## Spacing
 
-There is no `--space-1`, `--space-2` token system. Instead, the
-**spacing scale is implicit** through layout tokens and Tailwind-free
-manual values that **must** come from this set:
+Use the canonical spacing tokens defined in
+[`theme.css`](../../web/src/styles/theme.css). Components must reference
+these variables instead of typing raw spacing values:
 
-```
-4px, 8px, 12px, 16px, 24px, 32px, 48px, 64px
+```css
+--space-0; --space-1; --space-1-5; --space-2; --space-3; --space-4;
+--space-5; --space-6; --space-7; --space-8; --space-10; --space-12;
+--space-16; --space-20; --space-24;
 ```
 
-**Never use** `5px`, `7px`, `10px`, `13px`, `17px`, `20px`, `22px`, etc.
-If you find yourself wanting to, the layout is wrong — fix the layout,
-not the value.
+Do not invent a new spacing value in page or component CSS. If the scale
+cannot express a required layout, propose a token-system change first.
 
 Layout-level tokens:
 

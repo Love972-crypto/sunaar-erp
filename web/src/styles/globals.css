@@ -3427,8 +3427,16 @@ a:hover { color: var(--gold); }
 }
 .ss.is-err .ss-trigger { border-color: var(--danger); }
 .ss.is-disabled .ss-trigger { opacity: 0.55; cursor: not-allowed; }
-.ss-val          { flex: 1; color: var(--text);       }
-.ss-placeholder  { flex: 1; color: var(--text-muted); font-weight: 300; }
+.ss-val,
+.ss-placeholder {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ss-val { color: var(--text); }
+.ss-placeholder { color: var(--text-muted); font-weight: 300; }
 .ss-trigger svg:last-child {
     color: var(--text-muted);
     transition: transform .2s var(--ease-ios);
@@ -3680,6 +3688,32 @@ a:hover { color: var(--gold); }
     background: var(--color-surface-muted);
 }
 
+.ss-create-copy {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.ss-create-copy strong {
+    color: var(--color-text);
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-heading);
+    line-height: var(--line-height-ui);
+}
+
+.ss-create-copy span {
+    color: var(--color-text-muted);
+    font-size: var(--fs-helper);
+    line-height: var(--line-height-body);
+}
+
+.ss-create-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-2);
+}
+
 .ss-create {
     appearance: none;
     display: flex;
@@ -3700,6 +3734,36 @@ a:hover { color: var(--gold); }
     transition:
         border-color var(--duration-fast) var(--ease-emphasized),
         background var(--duration-fast) var(--ease-emphasized);
+}
+
+.ss-create-actions .ss-create {
+    flex: 1 1 auto;
+    width: auto;
+}
+
+.ss-create-cancel {
+    appearance: none;
+    flex: 0 0 auto;
+    min-height: var(--control-h-sm);
+    padding-inline: var(--space-3);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
+    background: var(--color-surface);
+    color: var(--color-text-soft);
+    font-family: var(--font);
+    font-size: var(--fs-button);
+    font-weight: var(--font-weight-control);
+    cursor: pointer;
+}
+
+.ss-create-cancel:not(:disabled):hover {
+    border-color: var(--color-border-strong);
+    color: var(--color-text);
+}
+
+.ss-create-cancel:disabled {
+    cursor: not-allowed;
+    color: var(--color-text-faint);
 }
 
 .ss-create:not(:disabled):hover {
@@ -3734,7 +3798,8 @@ a:hover { color: var(--gold); }
 
 @media (max-width: 767px) {
     .ss-control .ss-clear,
-    .ss-create {
+    .ss-create,
+    .ss-create-cancel {
         min-height: var(--touch-target);
     }
 

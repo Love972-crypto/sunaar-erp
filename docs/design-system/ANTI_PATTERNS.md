@@ -82,8 +82,8 @@ variant. If the prop doesn't exist, add it to the shared component
 Building pagination logic inside a specific page because "the table
 here is different."
 
-✅ **Correct**: `AppPagination`. The ellipsis logic is implemented
-once.
+✅ **Correct**: `AppPagination`. Its attached status-and-navigation
+footer and fixed 50-record page size are implemented once.
 
 ### ❌ Page-local design tokens
 Defining `const colors = { brand: '#c8a15a' }` in a page file.
@@ -153,11 +153,14 @@ for floating UI.
 
 ## Behavior hallucinations
 
-### ❌ Rendering all page numbers
-`[1][2][3][4]…[97][98][99]` — overflows, looks broken, slows render.
+### ❌ Numbered pagination, ellipsis, or page-size selectors
+`[1][2][3][4]…[97][98][99]`, a shorter numbered strip, and a "Rows per
+page" selector all create a second pagination language and can overflow.
 
-✅ **Correct**: ellipsis logic — `1 … 4 5 [6] 7 8 … 99`. Implemented
-in `AppPagination`.
+✅ **Correct**: the attached `AppPagination` footer — left
+`Total pages: N | Records: N`; right first / previous / `Page N` / next /
+last — with a fixed 50 records per operational-list page. Lookup /
+dropdown results and intentionally bounded top-N analytics are excluded.
 
 ### ❌ Manual currency formatting
 `'₹' + amount.toString()` → produces `₹1234567` instead of `₹12,34,567`.

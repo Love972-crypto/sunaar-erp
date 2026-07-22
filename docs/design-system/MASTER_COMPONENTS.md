@@ -17,8 +17,8 @@ Companion inventory with every legacy version and verdict:
 - **Font:** Oswald only, always via `var(--font)`. Never a literal font stack.
 - **Type scale:** `--fs-2xs … --fs-4xl` fluid scale from `theme.css`. No fixed
   `px` font sizes in new CSS.
-- **Spacing:** 4 / 8 / 12 / 16 / 24 / 32 / 48 / 64 px rhythm (`--space-*`
-  tokens or those exact values in component CSS).
+- **Spacing:** `--space-*` tokens from `theme.css` only. Never type raw
+  spacing values in component CSS.
 - **Radius:** 8 (controls) / 12 (inner cards, popovers) / 16 (cards) / 999
   (pills).
 - **Palette (design v2 — colorful + premium):**
@@ -61,26 +61,36 @@ Companion inventory with every legacy version and verdict:
 ### 2) Section card — `SectionCard` ✅ already master
 - File: `web/src/components/shared/SectionCard.jsx` (+ `section-card.css`,
   class root `.sov-card`).
-- Props: `id`, `title`, `sub` (uppercase note), `right` (actions node —
-  Pager / search / chips), `defaultOpen`, `children`.
+- Props: `id`, `title`, `sub` (uppercase note), `right` (header actions
+  such as search / chips; pagination is forbidden here), `defaultOpen`,
+  `children`.
 - Tokens: white surface, border `rgba(18,28,60,.07)`, radius 16, title
   `--fs-md`/600/`#101426`, sub `--fs-2xs` uppercase `#9aa3b5`, chevron hover
   `#4f46e5`.
 - Replaces: `.panel`, `tva-card`, `stock-report-card`, ad-hoc section divs.
 
-### 3) Compact pager — `Pager` ✅ already master
+### 3) Legacy compact pager — `Pager` (retire)
 - File: `web/src/components/shared/Pager.jsx` (`.sov-pager`).
-- Props: `page`, `pages`, `onPage`, `busy`. Renders null when `pages <= 1`.
-- Use in SectionCard `right` slots and under short lists.
+- Do not add new instances. Migrate every existing instance to
+  `AppPagination`; pagination never belongs in a `SectionCard` `right` slot.
 
-### 4) Full pagination — `AppPagination` (master, needs v2 re-skin)
-- File: `web/src/components/shared/AppPagination.jsx` (CSS in `shared.css`
-  @273 — **debt:** still old emerald/gold tokens; re-skin to indigo/white).
-- Props: `currentPage`, `totalPages`, `totalItems`, `pageSize`,
-  `onPageChange`, `onPageSizeChange`, `pageSizeOptions=[20,50,100]`,
-  `showRange`, `showRowsPerPage`, `className`. Mobile collapses to `x / y`.
-- Replaces: `ui/Pagination` (.pager), `orgx-pp` selects, `tgx-rows` selects.
-- Rule: rows-per-page ONLY via this component — no bare `<select>`.
+### 4) Pagination — `AppPagination` (sole master)
+- File: `web/src/components/shared/AppPagination.jsx` (CSS in `shared.css`).
+- Preferred props: `page`, `pageCount`, `totalRecords`, `onChange`,
+  `loading`, `className`. Legacy aliases (`currentPage`, `totalPages`,
+  `totalItems`, `onPageChange`, `busy`) exist only for phased migration.
+- Visible contract: left `Total pages: N | Records: N`; right first /
+  previous / `Page N` / next / last.
+- Attached styling is the default. Render below the table / list surface
+  inside the same container. Use the same DOM tree at every breakpoint;
+  mobile targets are at least 44px and the
+  footer never scrolls horizontally.
+- Operational lists use a fixed **50 records per page**. Numbered /
+  ellipsis strips and rows-per-page / page-size selectors are forbidden.
+- Replaces: `Pager`, `ui/Pagination` (`.pager`), `orgx-pp` selects, and
+  `tgx-rows` selects.
+- Lookup / dropdown results and intentionally bounded top-N analytics are
+  excluded from the operational-list pagination rule.
 
 ### 5) Loading — `BrandLoader` ✅ already master
 - File: `web/src/components/shared/BrandLoader.jsx` (+ `brand-loader.css`).
@@ -250,7 +260,6 @@ Companion inventory with every legacy version and verdict:
 | Debt | Evidence | Fix window |
 |---|---|---|
 | ConfirmDialog/BulkUpload/ConfirmWithReason still legacy glass + `.btn` | `ui/ConfirmDialog.jsx` @23–40 | next org/vendor polish pass |
-| AppPagination styled with old accent tokens | `shared.css` @273 (`--bg-soft`, `--glass-border`) | with first vendor/crm page redesign |
 | `--accent` undefined app-wide (charts fall back) | `sales-drill.css` @30–33 | one-line token add; verify CRM/VendorTurn charts after |
 | Sticky toolbars dead (`is-sticky` no-ops outside sales) | `CrmShared.jsx` @52 `sales-range-controls is-sticky` | CRM redesign |
 | Duplicate `.t-toast`, `.kpi-card`, `.pager`, `.btn` definitions | `globals.css` (see audit header) | progressive deletion as pages migrate |

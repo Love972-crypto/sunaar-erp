@@ -41,6 +41,18 @@ export const stockApi = {
         paginatedGet(`/stock/showrooms/${cat}`,  { date, page, perPage, q, sortBy }),
     products:  (cat, { date, page, perPage, q, sortBy } = {}) =>
         paginatedGet(`/stock/products/${cat}`,   { date, page, perPage, q, sortBy }),
+    normShortages: (cat, { date, page, perPage, q } = {}) =>
+        paginatedGet(`/stock/norm-shortages/${cat}`, { date, page, perPage, q }),
+    normShortagesExportXlsx: (cat, { date, q } = {}) => {
+        const params = new URLSearchParams();
+        if (date) params.set('date', date);
+        if (q) params.set('q', q);
+        const qs = params.toString();
+        return api.get(
+            `/stock/norm-shortages/${cat}/export.xlsx${qs ? `?${qs}` : ''}`,
+            { responseType: 'blob', timeout: 120_000 },
+        ).then((r) => r.data);
+    },
     karats:    (cat, date) => api.get(`/stock/karats/${cat}${date ? `?date=${date}` : ''}`,
                                       { timeout: 60_000 }).then((r) => r.data),
 };

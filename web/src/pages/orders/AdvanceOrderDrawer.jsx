@@ -75,8 +75,37 @@ const isBranchManager = (user) => BRANCH_MANAGER_ROLES.includes(user?.role);
 const orderNumber = (order) => order.order_no || order.order_id || '—';
 const categoryLabel = (value) => CATEGORY_LABELS[value] || value || 'Not specified';
 const formatWeight = (value, unit = 'g') => value !== undefined && value !== null && value !== ''
-    ? `${fullN(value)} ${unit}`
+    ? `${fullN(value, 3)} ${unit}`
     : '—';
+const hasValue = (value) => value !== undefined && value !== null && value !== '';
+const formatSourceDate = (value) => hasValue(value) ? prettyDate(String(value).slice(0, 10)) : null;
+const formatSourceStatus = (value) => String(value)
+    .replaceAll('_', ' ')
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+
+const sourceOrderRows = (order = {}, sourceProductName) => {
+    const rso = [order.rso_name || order.rso_name_raw, order.emp_code ? `#${order.emp_code}` : null]
+        .filter(Boolean)
+        .join(' · ');
+    const rows = [
+        { label: 'Source Product', value: sourceProductName || order.source_product_name || order.product, wide: true },
+        { label: 'Order Date', value: formatSourceDate(order.order_date) },
+        { label: 'Delivery Date', value: formatSourceDate(order.delivery_date) },
+        { label: 'Total Order Weight', value: hasValue(order.total_order_wt) ? formatWeight(order.total_order_wt) : null },
+        { label: 'Weight Range', value: order.weight_range },
+        { label: 'Size', value: order.size },
+        { label: 'Making', value: hasValue(order.making_per) ? `${fullN(order.making_per, 3)}%` : null },
+        { label: 'Quantity', value: hasValue(order.qty) ? fullN(order.qty, 3) : null },
+        { label: 'Source Vendor', value: order.src_vendor_name, wide: true },
+        { label: 'Vendor Tag', value: order.src_vendor_tag },
+        { label: 'Tag ID', value: order.tag_id_no },
+        { label: 'Gold Rate', value: hasValue(order.goldrate) ? fullN(order.goldrate, 3) : null },
+        { label: 'Rate Frozen', value: hasValue(order.rate_freeze) ? (order.rate_freeze ? 'Yes' : 'No') : null },
+        { label: 'RSO', value: rso || null, wide: true },
+        { label: 'Source Status', value: order.status ? formatSourceStatus(order.status) : null },
+    ];
+    return rows.filter((item) => hasValue(item.value));
+};
 
 const relativeTime = (value) => {
     if (!value) return '';
@@ -567,6 +596,26 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
 
                                 {!form && (
                                     <>
+                                        {!vendorView && (
+                                            <section className="aox-detail-section">
+                                                <div className="aox-section-heading">
+                                                    <h4>Source Order Data</h4>
+                                                    <span>Showroom server snapshot</span>
+                                                </div>
+                                                <dl className="aox-detail-grid">
+                                                    {sourceOrderRows(
+                                                        { ...order, ...(detail?.order || {}) },
+                                                        sourceProductName,
+                                                    ).map((item) => (
+                                                        <div key={item.label} className={item.wide ? 'aox-detail-grid__wide' : undefined}>
+                                                            <dt>{item.label.toUpperCase()}</dt>
+                                                            <dd title={String(item.value)}>{item.value}</dd>
+                                                        </div>
+                                                    ))}
+                                                </dl>
+                                            </section>
+                                        )}
+
                                         <section className="aox-detail-section">
                                             <h4>Vendor Brief</h4>
                                             <dl className="aox-detail-grid">
@@ -574,7 +623,7 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                                                     <dt>PRODUCT NAME</dt>
                                                     <dd title={productName}>{productName}</dd>
                                                 </div>
-                                                {sourceProductName && sourceProductName !== productName && (
+                                                {!vendorView && sourceProductName && sourceProductName !== productName && (
                                                     <div className="aox-detail-grid__wide">
                                                         <dt>SOURCE PRODUCT</dt>
                                                         <dd title={sourceProductName}>{sourceProductName}</dd>

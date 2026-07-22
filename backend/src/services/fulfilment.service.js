@@ -139,6 +139,76 @@ const decorateFulfilment = (ful, order) => {
     };
 };
 
+const VENDOR_TIMELINE_STAGES = new Set([
+    'sent_to_vendor',
+    'confirmed_by_vendor',
+    'rejected_by_vendor',
+    'dispatched',
+]);
+
+/** Prevent vendor-readable detail responses from leaking staff/source/audit data. */
+export const projectFulfilmentDetail = (detail, user) => {
+    if (user?.role !== 'vendor') return detail;
+
+    const order = detail?.order;
+    const fulfilment = detail?.fulfilment;
+    return {
+        order: order ? {
+            branch_code: order.branch_code,
+            order_no: order.order_no,
+            fy_year: order.fy_year,
+            order_date: order.order_date,
+            delivery_date: order.delivery_date,
+            product: order.product,
+            total_order_wt: order.total_order_wt,
+            weight_range: order.weight_range,
+            size: order.size,
+            qty: order.qty,
+        } : null,
+        fulfilment: fulfilment ? {
+            id: fulfilment.id,
+            fy_year: fulfilment.fy_year,
+            branch_code: fulfilment.branch_code,
+            order_id: fulfilment.order_id,
+            order_no: fulfilment.order_no,
+            stage: fulfilment.stage,
+            product_name: fulfilment.product_name,
+            category: fulfilment.category,
+            specifications: fulfilment.specifications,
+            vendor_name: fulfilment.vendor_name,
+            dest_branch_name: fulfilment.dest_branch_name,
+            inventory_remark: fulfilment.inventory_remark,
+            sent_at: fulfilment.sent_at,
+            confirmed_at: fulfilment.confirmed_at,
+            rejected_at: fulfilment.rejected_at,
+            dispatched_at: fulfilment.dispatched_at,
+        } : null,
+        stage: detail?.stage,
+        product_name: detail?.product_name,
+        category: detail?.category,
+        specifications: detail?.specifications || {},
+        photos: (detail?.photos || []).map((photo) => ({
+            id: photo.id,
+            mime_type: photo.mime_type,
+            sort_order: photo.sort_order,
+            photo_kind: photo.photo_kind,
+        })),
+        reference_photo_id: detail?.reference_photo_id || null,
+        photo_count: detail?.photo_count || 0,
+        tags: [],
+        timeline: (detail?.timeline || [])
+            .filter((item) => item.event_type === 'stage_change' && VENDOR_TIMELINE_STAGES.has(item.to_stage))
+            .map((item) => ({
+                id: item.id,
+                event_type: item.event_type,
+                from_stage: item.from_stage,
+                to_stage: item.to_stage,
+                reason: item.reason,
+                created_at: item.created_at,
+            })),
+    };
+};
+
 const optimizeUploads = async (photos) => {
     const out = [];
     for (const photo of photos) {
@@ -704,7 +774,7 @@ export const getFulfilment = async ({ user, key }) => {
     }
     const referencePhoto = photos.find((photo) => photo.photo_kind === 'reference');
     const specifications = specificationsFromRow(fulRaw);
-    return {
+    return projectFulfilmentDetail({
         order: ord,
         fulfilment: ful,
         stage: ful?.stage || 'pending_send',
@@ -720,7 +790,7 @@ export const getFulfilment = async ({ user, key }) => {
         notification_error: fulRaw?.notification_error || null,
         tags,
         timeline,
-    };
+    }, user);
 };
 
 /** Active vendors for the send-to-vendor picker. */
@@ -784,16 +854,14 @@ export const listVendorFulfilments = async ({ user, status = 'active' }) => {
         status === 'history' ? `AND f.stage IN ('rejected_by_vendor','dispatched')` :
                                `AND f.stage IN ('sent_to_vendor','confirmed_by_vendor','rejected_by_vendor','dispatched')`;
     const r = await pool.query(
-        `SELECT f.id, f.fy_year, f.branch_code, f.order_id, f.stage, f.order_no, f.cnno,
+        `SELECT f.id, f.fy_year, f.branch_code, f.order_id, f.stage, f.order_no,
                 f.sent_at, f.confirmed_at, f.rejected_at, f.dispatched_at,
-                f.ho_received_at, f.showroom_sent_at, f.showroom_received_at,
-                f.delivered_at, f.cancelled_at, f.inventory_remark,
+                f.inventory_remark,
                 f.requested_category, f.gross_weight_min, f.gross_weight_max,
                 f.net_weight_min, f.net_weight_max, f.gold_carat, f.diamond_color,
                 f.diamond_clarity, f.gold_color, f.diamond_carat_min, f.diamond_carat_max,
-                f.notification_status, f.notification_sent_at, f.notification_error,
                 COALESCE(f.requested_product_name, o.product_name) AS product,
-                o.product_name AS source_product_name, o.order_date, o.total_order_wt, o.size, o.delivery_date,
+                o.order_date, o.delivery_date, o.total_order_wt, o.weight_range, o.size, o.qty,
                 b.name AS dest_branch_name,
                 (SELECT COUNT(*)::int FROM orders.fulfilment_photos p WHERE p.fulfilment_id = f.id) AS photo_count,
                 (SELECT p.id FROM orders.fulfilment_photos p

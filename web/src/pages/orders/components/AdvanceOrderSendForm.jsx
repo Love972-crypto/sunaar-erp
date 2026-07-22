@@ -421,7 +421,7 @@ export const AdvanceOrderSendForm = ({
     );
 
     const masterHint = typeof onCreateSpecOption === 'function'
-        ? 'Search or add a new value'
+        ? 'Search saved values or use the Add action in the dropdown'
         : undefined;
     const optionLoadMessage = optionsError
         ? `Couldn't load saved specification options.${
@@ -496,6 +496,10 @@ export const AdvanceOrderSendForm = ({
                             onCreateOption={typeof onCreateSpecOption === 'function'
                                 ? handleCreateMaster(ADVANCE_ORDER_SPEC_OPTION_TYPES.goldCarat)
                                 : undefined}
+                            createActionLabel="Add Gold Carat"
+                            createInputPlaceholder="Enter new gold carat"
+                            createSubmitLabel="Add Gold Carat"
+                            searchPlaceholder="Search gold carat"
                             placeholder={loadingOptions ? 'Loading options...' : 'Select gold carat'}
                             hint={masterHint}
                             error={errors.goldCarat}
@@ -513,6 +517,10 @@ export const AdvanceOrderSendForm = ({
                             onCreateOption={typeof onCreateSpecOption === 'function'
                                 ? handleCreateMaster(ADVANCE_ORDER_SPEC_OPTION_TYPES.diamondColor)
                                 : undefined}
+                            createActionLabel="Add Diamond Color"
+                            createInputPlaceholder="Enter new diamond color"
+                            createSubmitLabel="Add Diamond Color"
+                            searchPlaceholder="Search diamond color"
                             placeholder={loadingOptions ? 'Loading options...' : 'Select diamond color'}
                             hint={masterHint}
                             error={errors.diamondColor}
@@ -530,6 +538,10 @@ export const AdvanceOrderSendForm = ({
                             onCreateOption={typeof onCreateSpecOption === 'function'
                                 ? handleCreateMaster(ADVANCE_ORDER_SPEC_OPTION_TYPES.clarity)
                                 : undefined}
+                            createActionLabel="Add Clarity"
+                            createInputPlaceholder="Enter new clarity"
+                            createSubmitLabel="Add Clarity"
+                            searchPlaceholder="Search clarity"
                             placeholder={loadingOptions ? 'Loading options...' : 'Select clarity'}
                             hint={masterHint}
                             error={errors.clarity}
@@ -547,6 +559,10 @@ export const AdvanceOrderSendForm = ({
                             onCreateOption={typeof onCreateSpecOption === 'function'
                                 ? handleCreateMaster(ADVANCE_ORDER_SPEC_OPTION_TYPES.goldColor)
                                 : undefined}
+                            createActionLabel="Add Gold Color"
+                            createInputPlaceholder="Enter new gold color"
+                            createSubmitLabel="Add Gold Color"
+                            searchPlaceholder="Search gold color"
                             placeholder={loadingOptions ? 'Loading options...' : 'Select gold color'}
                             hint={masterHint}
                             error={errors.goldColor}
