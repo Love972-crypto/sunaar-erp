@@ -34,11 +34,11 @@ single source of truth that downstream pages copy from.
 
 ```css
 --font-weight-regular:  400;  /* body text */
---font-weight-body:     450;  /* dense body / table cells */
---font-weight-label:    600;  /* form labels, KPI labels (uppercase) */
---font-weight-control:  650;  /* form controls, buttons */
---font-weight-heading:  700;  /* card / section headings */
---font-weight-display:  760;  /* page title / hero numbers */
+--font-weight-body:     400;  /* dense body / table cells */
+--font-weight-label:    500;  /* form labels, KPI labels (uppercase) */
+--font-weight-control:  600;  /* form controls, buttons */
+--font-weight-heading:  600;  /* card / section headings */
+--font-weight-display:  700;  /* page title / hero numbers */
 ```
 
 Legacy `--fw-*` aliases (still recognised in shared.css for back-compat):
@@ -46,12 +46,12 @@ Legacy `--fw-*` aliases (still recognised in shared.css for back-compat):
 | Alias | Resolves to |
 |---|---|
 | `--fw-regular`        | `--font-weight-regular` (400) |
-| `--fw-body`           | `--font-weight-body` (450) |
-| `--fw-label`          | `--font-weight-label` (600) |
-| `--fw-button`         | `--font-weight-control` (650) |
-| `--fw-card-title`     | `--font-weight-heading` (700) |
-| `--fw-section-title`  | `--font-weight-heading` (700) |
-| `--fw-page-title`     | `--font-weight-display` (760) |
+| `--fw-body`           | `--font-weight-body` (400) |
+| `--fw-label`          | `--font-weight-label` (500) |
+| `--fw-button`         | `--font-weight-control` (600) |
+| `--fw-card-title`     | `--font-weight-heading` (600) |
+| `--fw-section-title`  | `--font-weight-heading` (600) |
+| `--fw-page-title`     | `--font-weight-display` (700) |
 
 ### Size scale (rem-based, scales with root)
 
@@ -66,10 +66,27 @@ Legacy `--fw-*` aliases (still recognised in shared.css for back-compat):
 --fs-label:          0.76rem;   /* form labels, table headers (uppercase) */
 --fs-button:         0.92rem;
 --fs-table:          0.9rem;    /* table cells */
+--fs-table-cell-compact:   0.72rem;   /* AppDataTable desktop cells */
+--fs-table-header-compact: 0.608rem;  /* AppDataTable desktop headers */
 --fs-helper:         0.82rem;   /* helper text under fields */
 --fs-error:          0.82rem;
 --fs-kpi:            2.45rem;   /* KPI big number */
 ```
+
+The compact table tokens are always exactly 20% below the responsive
+`--fs-table` and `--fs-label` values:
+
+| Viewport tier | `--fs-table-cell-compact` | `--fs-table-header-compact` |
+|---|---:|---:|
+| Desktop (> 1024px) | `0.72rem` | `0.608rem` |
+| Tablet (768–1024px) | `0.688rem` | `0.608rem` |
+| Mobile (< 768px) | `0.656rem` | `0.576rem` |
+
+`AppDataTable` consumes these tokens only in its desktop/tablet table
+branch. Cells use `--fw-regular` (400), headers and explicit emphasis
+use `--fw-label` (500), and both use the compact `--lh-ui` line-height.
+Below 768px the table branch is hidden and `MobileDataCard` keeps its
+existing typography and touch-target tokens.
 
 ### Line-height
 

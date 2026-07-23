@@ -47,6 +47,8 @@
     --fs-label: 0.76rem;
     --fs-button: 0.92rem;
     --fs-table: 0.9rem;
+    --fs-table-cell-compact: 0.72rem;
+    --fs-table-header-compact: 0.608rem;
     --fs-helper: 0.82rem;
     --fs-error: 0.82rem;
     --fs-kpi: 2.45rem;
@@ -98,6 +100,8 @@
         --fs-label: 0.76rem;
         --fs-button: 0.9rem;
         --fs-table: 0.86rem;
+        --fs-table-cell-compact: 0.688rem;
+        --fs-table-header-compact: 0.608rem;
         --fs-kpi: 2.05rem;
 
         --page-pad-x: var(--space-5);
@@ -128,6 +132,8 @@
         --fs-label: 0.72rem;
         --fs-button: 0.88rem;
         --fs-table: 0.82rem;
+        --fs-table-cell-compact: 0.656rem;
+        --fs-table-header-compact: 0.576rem;
         --fs-helper: 0.78rem;
         --fs-error: 0.78rem;
         --fs-kpi: clamp(1.9rem, 9vw, 2.35rem);

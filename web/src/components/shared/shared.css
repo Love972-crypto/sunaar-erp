@@ -751,7 +751,9 @@
     width: 100%;
     min-width: var(--table-min-wide);
     border-collapse: collapse;
-    font-size: var(--fs-table);
+    font-size: var(--fs-table-cell-compact);
+    font-weight: var(--fw-regular);
+    line-height: var(--lh-ui);
 }
 
 .app-data-table__table th,
@@ -769,7 +771,7 @@
     z-index: var(--layer-base);
     background: var(--color-surface-muted);
     color: var(--color-text-muted);
-    font-size: var(--fs-label);
+    font-size: var(--fs-table-header-compact);
     font-weight: var(--fw-label);
     letter-spacing: var(--ls-label);
     white-space: nowrap;
@@ -777,6 +779,7 @@
 
 .app-data-table__table td {
     max-width: var(--container-readable);
+    font-weight: var(--fw-regular);
 }
 
 .app-data-table__table td > span:not([class]),
@@ -786,6 +789,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.app-data-table__table td strong,
+.app-data-table__table td b {
+    font-weight: var(--fw-label);
 }
 
 .app-data-table__table tbody tr:last-child td {

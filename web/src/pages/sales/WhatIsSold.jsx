@@ -625,7 +625,10 @@ export const WhatIsSold = () => {
     };
 
     const columns = useMemo(() => [
-        { key: 'saleDate', header: 'SALE DATE', render: (row) => formatDate(row.saleDate) },
+        {
+            key: 'saleDate', header: 'SALE DATE',
+            render: (row) => <span className="wis-date" title={formatDate(row.saleDate)}>{formatDate(row.saleDate)}</span>,
+        },
         { key: 'showroomName', header: 'SHOWROOM', render: (row) => <span title={row.showroomName || row.branchCode}>{row.showroomName || row.branchCode || '-'}</span> },
         {
             key: 'productName', header: 'PRODUCT',
@@ -656,9 +659,26 @@ export const WhatIsSold = () => {
         },
         { key: 'invoiceNo', header: 'INVOICE', render: (row) => <span title={row.invoiceNo}>{row.invoiceNo || '-'}</span> },
         { key: 'tagId', header: 'INTERNAL TAG', render: (row) => <span title="ERP tag — never sent to vendor">{row.tagId || '-'}</span> },
-        { key: 'ages', header: 'AGE / HO', align: 'right', render: (row) => `${formatNumber(row.age, 0)} / ${formatNumber(row.ageInHo, 0)} d` },
-        { key: 'weights', header: 'NET / GROSS', align: 'right', render: (row) => <span title={`${formatMeasurement(row.netWeight, 'g')} / ${formatMeasurement(row.grossWeight, 'g')}`}>{formatNumber(row.netWeight)} / {formatNumber(row.grossWeight)} g</span> },
-        { key: 'diamondCarat', header: 'DIAMOND CT', align: 'right', render: (row) => <span title={formatMeasurement(row.diamondCarat, 'ct')}>{formatMeasurement(row.diamondCarat, 'ct')}</span> },
+        {
+            key: 'age', header: 'AGE (D)', align: 'right',
+            render: (row) => <span title={formatMeasurement(row.age, 'd', 0)}>{formatNumber(row.age, 0)}</span>,
+        },
+        {
+            key: 'ageInHo', header: 'HO AGE (D)', align: 'right',
+            render: (row) => <span title={formatMeasurement(row.ageInHo, 'd', 0)}>{formatNumber(row.ageInHo, 0)}</span>,
+        },
+        {
+            key: 'netWeight', header: 'NET WT (G)', align: 'right',
+            render: (row) => <span title={formatMeasurement(row.netWeight, 'g')}>{formatNumber(row.netWeight)}</span>,
+        },
+        {
+            key: 'grossWeight', header: 'GROSS WT (G)', align: 'right',
+            render: (row) => <span title={formatMeasurement(row.grossWeight, 'g')}>{formatNumber(row.grossWeight)}</span>,
+        },
+        {
+            key: 'diamondCarat', header: 'DIAMOND (CT)', align: 'right',
+            render: (row) => <span title={formatMeasurement(row.diamondCarat, 'ct')}>{formatNumber(row.diamondCarat)}</span>,
+        },
         {
             key: 'portalOrderNo', header: 'PORTAL ORDER',
             render: (row) => (
@@ -721,9 +741,26 @@ export const WhatIsSold = () => {
             }] : []),
             { key: 'internalTag', label: 'INTERNAL TAG', value: row.tagId || '-' },
             { key: 'sale', label: 'SALE', value: `${formatDate(row.saleDate)} · Invoice ${row.invoiceNo || '-'}` },
-            { key: 'ages', label: 'AGE / HO AGE', value: `${formatNumber(row.age, 0)} d / ${formatNumber(row.ageInHo, 0)} d` },
-            { key: 'weights', label: 'NET / GROSS', value: `${formatMeasurement(row.netWeight, 'g')} / ${formatMeasurement(row.grossWeight, 'g')}` },
-            { key: 'diamond', label: 'DIAMOND', value: formatMeasurement(row.diamondCarat, 'ct') },
+            {
+                key: 'age', label: 'AGE (D)',
+                value: <span title={formatMeasurement(row.age, 'd', 0)}>{formatNumber(row.age, 0)}</span>,
+            },
+            {
+                key: 'ageInHo', label: 'HO AGE (D)',
+                value: <span title={formatMeasurement(row.ageInHo, 'd', 0)}>{formatNumber(row.ageInHo, 0)}</span>,
+            },
+            {
+                key: 'netWeight', label: 'NET WT (G)',
+                value: <span title={formatMeasurement(row.netWeight, 'g')}>{formatNumber(row.netWeight)}</span>,
+            },
+            {
+                key: 'grossWeight', label: 'GROSS WT (G)',
+                value: <span title={formatMeasurement(row.grossWeight, 'g')}>{formatNumber(row.grossWeight)}</span>,
+            },
+            {
+                key: 'diamond', label: 'DIAMOND (CT)',
+                value: <span title={formatMeasurement(row.diamondCarat, 'ct')}>{formatNumber(row.diamondCarat)}</span>,
+            },
         ],
         });
     };

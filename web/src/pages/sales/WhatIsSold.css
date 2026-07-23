@@ -160,6 +160,10 @@
 }
 
 /* One canonical report surface; the table is no longer double-carded. */
+.wis-results {
+    min-width: var(--space-0);
+}
+
 .wis-results .sov-card {
     border: var(--app-border-width) solid var(--glass-border);
     border-radius: var(--r-card);
@@ -182,17 +186,14 @@
     color: var(--color-text-muted);
 }
 
-.wis-results .sov-card__title {
-    color: var(--color-text);
-    font-size: var(--fs-section-title);
-    font-weight: var(--fw-section-title);
-    letter-spacing: var(--ls-normal);
-}
-
 .wis-results .sov-card__sub {
     color: var(--color-text-muted);
     font-size: var(--fs-caption);
     letter-spacing: var(--ls-label);
+}
+
+.wis-results .sov-card__title {
+    color: var(--color-text);
 }
 
 .wis-results .sov-card__right,
@@ -270,6 +271,27 @@
     border-radius: var(--space-0);
     background: transparent;
     box-shadow: none;
+}
+
+.wis-table .app-data-table__table {
+    min-width: calc(var(--table-min-wide) + var(--space-24) * 5);
+}
+
+.wis-table .app-data-table__table tbody td {
+    font-weight: var(--fw-body);
+}
+
+.wis-table .app-data-table__table tbody td strong,
+.wis-mobile-card .mobile-data-card__title {
+    font-weight: var(--fw-label);
+}
+
+.wis-mobile-card .mobile-data-card__row dd {
+    font-weight: var(--fw-body);
+}
+
+.wis-table .wis-date {
+    white-space: nowrap;
 }
 
 .wis-table caption.sr-only {
