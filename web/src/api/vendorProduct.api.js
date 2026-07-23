@@ -16,6 +16,8 @@ const qs = (obj) => {
 const PHOTO_UPLOAD_CHUNK_FILES = 6;
 const PHOTO_UPLOAD_TIMEOUT_MS = 300_000;
 const BULK_PHOTO_UPLOAD_TIMEOUT_MS = 300_000;
+const APPROVAL_SELECTION_TIMEOUT_MS = 60_000;
+const BULK_APPROVAL_TIMEOUT_MS = 120_000;
 
 const chunkFiles = (files, maxFiles) => {
     const list = Array.from(files || []);
@@ -107,7 +109,18 @@ export const vendorProductApi = {
 
     /* Approval actions — APPROVAL_ROLES enforced server-side. */
     approve:         (id)          => api.post(`/vendors/products/${id}/approve`, {}).then((r) => r.data),
-    approveBulk:     (productIds)  => api.post(`/vendors/products/approve-bulk`, { productIds }).then((r) => r.data),
+    resolveApprovalSelection: (filters) =>
+        api.post(
+            `/vendors/products/approval-selection`,
+            { filters },
+            { timeout: APPROVAL_SELECTION_TIMEOUT_MS },
+        ).then((r) => r.data),
+    approveBulk:     (productIds, operationId)  =>
+        api.post(
+            `/vendors/products/approve-bulk`,
+            { productIds, operationId },
+            { timeout: BULK_APPROVAL_TIMEOUT_MS },
+        ).then((r) => r.data),
     reject:          (id, reason)  => api.post(`/vendors/products/${id}/reject`, { reason }).then((r) => r.data),
     rejectBulk:      (productIds, reason) =>
         api.post(`/vendors/products/reject-bulk`, { productIds, reason }).then((r) => r.data),

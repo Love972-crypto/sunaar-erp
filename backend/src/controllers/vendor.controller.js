@@ -52,6 +52,24 @@ export const listVendors = async (req, res) => {
     }
 };
 
+export const exportVendors = async (req, res) => {
+    try {
+        const { q = '', is_active = '', main_categories = '' } = req.query;
+        const { buffer, filename, contentType } = await vendorSvc.exportVendorsXlsx({
+            q,
+            is_active,
+            main_categories,
+        });
+        res.setHeader('Content-Type', contentType);
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        res.setHeader('Content-Length', buffer.length);
+        res.end(buffer);
+    } catch (err) {
+        console.error('vendor.controller export error:', err);
+        res.status(500).json({ message: 'Unable to export the vendor list. Please try again.' });
+    }
+};
+
 export const lookupVendors = async (_req, res) => {
     try {
         ok(res, { data: await vendorSvc.listVendorOptions() });

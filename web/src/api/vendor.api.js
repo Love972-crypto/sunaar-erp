@@ -35,6 +35,10 @@ const qs = (obj) => {
 
 export const vendorApi = {
     list:        (params)         => api.get(`/vendors${qs(params)}`).then((r) => r.data),
+    exportList:  (params)         => api.get(`/vendors/export.xlsx${qs(params)}`, {
+        responseType: 'blob',
+        timeout: 120_000,
+    }).then((r) => r.data),
     lookup:      ()               => api.get('/vendors/lookup').then((r) => r.data),
     get:         (id)             => api.get(`/vendors/${id}`).then((r) => r.data),
     create:      (body)           => api.post('/vendors', body).then((r) => r.data),

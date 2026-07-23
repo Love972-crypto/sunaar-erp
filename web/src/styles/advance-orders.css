@@ -97,6 +97,19 @@
     font-size: var(--fs-caption);
 }
 
+.aox-vendor-actions,
+.aox-region-status {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    min-width: var(--space-0);
+}
+
+.aox-vendor-actions {
+    flex: 0 0 auto;
+}
+
 .aox-filter-bar {
     position: sticky;
     top: var(--space-0);
@@ -674,8 +687,58 @@
     background: var(--color-surface-muted);
 }
 
+.aox-vendor-table {
+    min-height: var(--space-0);
+}
+
+.aox-vendor-table .app-data-table__content {
+    min-height: calc(var(--control-h) * 6);
+}
+
 .aox-vendor-table .app-data-table__table {
-    min-width: var(--table-min);
+    min-width: max(100%, var(--table-min));
+}
+
+.aox-reminder {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: var(--space-0);
+}
+
+.aox-reminder__icon {
+    display: inline-flex;
+    flex: 0 0 var(--control-height-sm);
+    align-items: center;
+    justify-content: center;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
+    border-radius: var(--r-control);
+    background: var(--color-primary-soft);
+    color: var(--color-primary);
+}
+
+.aox-reminder__copy {
+    display: flex;
+    min-width: var(--space-0);
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+.aox-reminder__copy span {
+    color: var(--color-text-muted);
+    font-size: var(--fs-caption);
+}
+
+.aox-reminder__copy strong {
+    color: var(--color-text-strong);
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-heading);
+}
+
+.aox-reminder .app-button {
+    flex: 0 0 auto;
 }
 
 @media (max-width: 63.9375rem) {
@@ -740,6 +803,20 @@
         min-height: var(--touch-target);
     }
 
+    .aox-vendor-actions {
+        width: 100%;
+        justify-content: stretch;
+    }
+
+    .aox-vendor-actions .app-button {
+        min-height: var(--touch-target);
+        flex: 1 1 auto;
+    }
+
+    .aox-vendor-actions .aox-count-error {
+        flex: 1 1 100%;
+    }
+
     .aox-filter-bar .app-filter-bar__mobile {
         align-items: stretch;
     }
@@ -789,6 +866,17 @@
 
     .aox-drawer-footer-actions {
         align-items: stretch;
+    }
+
+    .aox-reminder {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .aox-reminder .app-button {
+        grid-column: 1 / -1;
+        width: 100%;
+        min-height: var(--touch-target);
     }
 }
 

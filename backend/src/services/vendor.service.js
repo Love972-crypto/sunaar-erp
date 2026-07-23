@@ -7,6 +7,7 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import bcrypt from 'bcryptjs';
+import * as XLSX from 'xlsx';
 import { pool } from '../config/db.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { MAIN_CATEGORIES } from './masterProductNames.service.js';
@@ -17,6 +18,24 @@ const MOBILE_RE = /^\+?[0-9\s\-()]{8,20}$/;  // permissive: spaces, hyphens, +co
 /* Canonical main-category slugs sourced from masterProductNames.service
    so vendor.service and the rest of the catalog stay in sync. */
 const CANONICAL_MAIN_CATEGORY_SLUGS = new Set(MAIN_CATEGORIES.map((c) => c.slug));
+const MAIN_CATEGORY_LABELS = new Map(MAIN_CATEGORIES.map(({ slug, label }) => [slug, label]));
+const XLSX_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const IST_DATE_TIME_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+});
+const IST_DATE_STAMP_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+});
 
 /**
  * Normalise an incoming main_categories payload to a clean string[].
@@ -99,29 +118,30 @@ const handleUniqueViolation = (err) => {
 };
 
 /**
- * Paginated vendor list.
- * Filters (all optional):
- *   q          — free text on vendor_name / contact_person / email / mobile
- *   is_active  — 'true' | 'false' | both/neither = no filter
- *   main_categories — comma-separated canonical slugs; matches any selected
+ * Keep the operational list and XLSX export on one filter definition.
+ * Params deliberately contain only filter values; callers append paging
+ * values when needed.
  */
-export const listVendors = async ({
-    q = '', is_active = '', main_categories = '',
-    limit = PAGINATION_PAGE_SIZE, offset = 0,
+const buildVendorFilters = ({
+    q = '',
+    is_active = '',
+    main_categories = '',
 } = {}) => {
     const params = [];
-    const where  = [];
+    const where = [];
 
     if (q) {
         params.push(`%${q}%`);
         const p = `$${params.length}`;
         where.push(`(vendor_name ILIKE ${p} OR contact_person ILIKE ${p} OR email ILIKE ${p} OR mobile ILIKE ${p})`);
     }
+
     const actives = String(is_active || '').split(',').map((s) => s.trim()).filter(Boolean);
     if (actives.length === 1) {
         params.push(actives[0] === 'true');
         where.push(`is_active = $${params.length}`);
     }
+
     const categories = String(main_categories || '')
         .split(',')
         .map((value) => value.trim().toLowerCase())
@@ -132,15 +152,33 @@ export const listVendors = async ({
         params.push(categories);
         where.push(`main_categories && $${params.length}::text[]`);
     }
-    const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
-    const countSql = `SELECT COUNT(*)::int AS total FROM vendors.accounts ${w}`;
+    return {
+        params,
+        whereSql: where.length ? `WHERE ${where.join(' AND ')}` : '',
+    };
+};
+
+/**
+ * Paginated vendor list.
+ * Filters (all optional):
+ *   q          — free text on vendor_name / contact_person / email / mobile
+ *   is_active  — 'true' | 'false' | both/neither = no filter
+ *   main_categories — comma-separated canonical slugs; matches any selected
+ */
+export const listVendors = async ({
+    q = '', is_active = '', main_categories = '',
+    limit = PAGINATION_PAGE_SIZE, offset = 0,
+} = {}) => {
+    const { params, whereSql } = buildVendorFilters({ q, is_active, main_categories });
+
+    const countSql = `SELECT COUNT(*)::int AS total FROM vendors.accounts ${whereSql}`;
     const dataSql  = `
         SELECT id, vendor_name, contact_person, email, mobile, is_active,
                main_categories,
                last_login_at, created_at, updated_at
           FROM vendors.accounts
-          ${w}
+          ${whereSql}
          ORDER BY created_at DESC, id DESC
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
 
@@ -150,6 +188,113 @@ export const listVendors = async ({
     ]);
 
     return { rows: r.rows, total: c.rows[0].total };
+};
+
+const safeSheetText = (value) => {
+    const text = String(value ?? '');
+    return /^[\u0000-\u0020]*[=+\-@]/.test(text) ? `'${text}` : text;
+};
+
+const istDateParts = (value) => {
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) return null;
+    return Object.fromEntries(
+        IST_DATE_TIME_FORMATTER.formatToParts(date)
+            .filter(({ type }) => type !== 'literal')
+            .map(({ type, value: partValue }) => [type, partValue]),
+    );
+};
+
+const formatIstDateStamp = (value) => {
+    const date = value instanceof Date ? value : new Date(value);
+    const parts = Object.fromEntries(
+        IST_DATE_STAMP_FORMATTER.formatToParts(date)
+            .filter(({ type }) => type !== 'literal')
+            .map(({ type, value: partValue }) => [type, partValue]),
+    );
+    return `${parts.year}-${parts.month}-${parts.day}`;
+};
+
+const formatIstDateTime = (value) => {
+    if (value === null || value === undefined || value === '') return '';
+    const parts = istDateParts(value);
+    if (!parts) return safeSheetText(value);
+    return `${parts.day}-${parts.month}-${parts.year} ${parts.hour}:${parts.minute}:${parts.second} IST`;
+};
+
+const formatMainCategoryLabels = (categories) => (
+    (Array.isArray(categories) ? categories : [])
+        .map((slug) => MAIN_CATEGORY_LABELS.get(slug) || slug)
+        .filter(Boolean)
+        .join(', ')
+);
+
+/**
+ * Unpaginated XLSX export for the staff-created vendor master list.
+ * Only explicitly selected non-secret columns are written.
+ */
+export const exportVendorsXlsx = async ({
+    q = '',
+    is_active = '',
+    main_categories = '',
+} = {}) => {
+    const { params, whereSql } = buildVendorFilters({ q, is_active, main_categories });
+    const { rows } = await pool.query(
+        `SELECT id, vendor_name, contact_person, email, mobile, is_active,
+                main_categories, last_login_at, created_at, updated_at
+           FROM vendors.accounts
+           ${whereSql}
+          ORDER BY created_at DESC, id DESC`,
+        params,
+    );
+
+    const headers = [
+        'Vendor ID',
+        'Vendor Name',
+        'Contact Person',
+        'Email',
+        'Mobile',
+        'Main Categories',
+        'Status',
+        'Last Login',
+        'Created At',
+        'Updated At',
+    ];
+    const sheetRows = rows.map((row) => [
+        row.id,
+        safeSheetText(row.vendor_name),
+        safeSheetText(row.contact_person),
+        safeSheetText(row.email),
+        safeSheetText(row.mobile),
+        safeSheetText(formatMainCategoryLabels(row.main_categories)),
+        row.is_active ? 'Active' : 'Inactive',
+        formatIstDateTime(row.last_login_at),
+        formatIstDateTime(row.created_at),
+        formatIstDateTime(row.updated_at),
+    ]);
+
+    const workbook = XLSX.utils.book_new();
+    const worksheet = XLSX.utils.aoa_to_sheet([headers, ...sheetRows]);
+    worksheet['!cols'] = [
+        { wch: 12 },
+        { wch: 30 },
+        { wch: 26 },
+        { wch: 34 },
+        { wch: 20 },
+        { wch: 38 },
+        { wch: 12 },
+        { wch: 24 },
+        { wch: 24 },
+        { wch: 24 },
+    ];
+    worksheet['!autofilter'] = { ref: `A1:J${Math.max(1, sheetRows.length + 1)}` };
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Vendor List');
+
+    return {
+        buffer: XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }),
+        filename: `vendor-list-${formatIstDateStamp(new Date())}.xlsx`,
+        contentType: XLSX_CONTENT_TYPE,
+    };
 };
 
 /** Minimal unpaginated vendor records for staff filters and selectors. */

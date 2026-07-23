@@ -29,7 +29,7 @@ import {
     SectionCard,
 } from '../../components/shared/index.js';
 import {
-    IconPlus, IconCheck, IconX,
+    IconPlus, IconCheck, IconDownload, IconX,
     IconEdit, IconPlay, IconStop,
 } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
@@ -68,6 +68,32 @@ const EMPTY = {
 
 const EMAIL_RE  = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MOBILE_RE = /^\+?[0-9\s\-()]{8,20}$/;
+const FILE_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    timeZone: 'Asia/Kolkata',
+});
+
+const saveBlob = (blob, filename) => {
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+};
+
+const fileDateStamp = () => {
+    const parts = Object.fromEntries(
+        FILE_DATE_FORMATTER.formatToParts(new Date())
+            .filter(({ type }) => type !== 'literal')
+            .map(({ type, value }) => [type, value]),
+    );
+    return `${parts.year}-${parts.month}-${parts.day}`;
+};
 
 const validate = (vendor, { isEdit = false } = {}) => {
     const errors = {};
@@ -239,6 +265,7 @@ export const VendorsList = () => {
     const [statusBusy, setStatusBusy] = useState(false);
     const [openIds, setOpenIds] = useState(() => new Set());
     const [emptyCatsConfirm, setEmptyCatsConfirm] = useState({ open: false });
+    const [exporting, setExporting] = useState(false);
 
     /* Vendor list read (React Query). Key carries every param that changes
        the response so each variant caches independently; placeholderData
@@ -440,6 +467,23 @@ export const VendorsList = () => {
         }
     };
 
+    const exportVendors = async () => {
+        setExporting(true);
+        try {
+            const blob = await vendorApi.exportList({
+                q,
+                is_active: statusFilter,
+                main_categories: categoryFilter,
+            });
+            saveBlob(blob, `vendor-list-${fileDateStamp()}.xlsx`);
+            toast.success('Vendor list exported');
+        } catch (error) {
+            toast.error(getApiErrorMessage(error, 'Could not export vendors. Try again.'));
+        } finally {
+            setExporting(false);
+        }
+    };
+
     const rows = data.data || [];
 
     const hasQuery = !!q.trim();
@@ -489,6 +533,16 @@ export const VendorsList = () => {
                             triggerLabel="Filters"
                             sections={filterGroups}
                         />
+                        <AppButton
+                            variant="secondary"
+                            size="sm"
+                            icon={<IconDownload size={13} />}
+                            loading={exporting}
+                            disabled={!listQ.data || data.pagination.total === 0}
+                            onClick={exportVendors}
+                        >
+                            Export Excel
+                        </AppButton>
                         <AppButton
                             variant="primary"
                             size="sm"

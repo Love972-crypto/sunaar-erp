@@ -157,6 +157,18 @@ export const vendorList = async (req, res) => {
     }
     catch (e) { onErr(res, e, 'vendor-list'); }
 };
+export const vendorExport = async (req, res) => {
+    try {
+        const { buffer, filename, contentType } = await svc.exportVendorFulfilmentsXlsx({
+            user: req.user,
+            status: req.query.status || 'confirm',
+        });
+        res.setHeader('Content-Type', contentType);
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        res.setHeader('Content-Length', buffer.length);
+        res.end(buffer);
+    } catch (e) { onErr(res, e, 'vendor-export'); }
+};
 export const vendorCounts = async (req, res) => {
     try { res.json(await svc.vendorPendingCounts({ user: req.user })); } catch (e) { onErr(res, e, 'vendor-counts'); }
 };

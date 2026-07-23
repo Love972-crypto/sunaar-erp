@@ -164,6 +164,21 @@ export const detailMine = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
+export const exportMineXlsx = async (req, res) => {
+    try {
+        requireVendor(req);
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id) || id <= 0)
+            return res.status(400).json({ message: 'Invalid order id.' });
+        const exported = await svc.exportOrderXlsx(id, { vendorId: req.user.sub });
+        if (!exported) return res.status(404).json({ message: 'Order not found.' });
+        res.setHeader('Content-Type', exported.contentType);
+        res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
+        res.setHeader('Content-Length', exported.buffer.length);
+        res.end(exported.buffer);
+    } catch (err) { fail(res, err); }
+};
+
 export const confirmMine = async (req, res) => {
     try {
         requireVendor(req);

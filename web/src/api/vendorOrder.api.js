@@ -28,6 +28,10 @@ export const vendorOrderApi = {
     analyticsMine: (params)        => api.get(`/vendor/orders/analytics${qs(params)}`).then((r) => r.data),
     getMine:      (id)             => api.get(`/vendor/orders/${id}`).then((r) => r.data),
     timelineMine: (id)             => api.get(`/vendor/orders/${id}/timeline`).then((r) => r.data),
+    exportMineXlsx: (id)           => api.get(`/vendor/orders/${id}/export.xlsx`, {
+        responseType: 'blob',
+        timeout: 120000,
+    }).then((r) => r.data),
     confirmMine:  (id, remarks)    => api.post(`/vendor/orders/${id}/confirm`, { remarks }).then((r) => r.data),
     rejectMine:   (id, remarks)    => api.post(`/vendor/orders/${id}/reject`,  { remarks }).then((r) => r.data),
 };

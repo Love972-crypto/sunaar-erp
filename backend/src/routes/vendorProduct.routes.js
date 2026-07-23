@@ -57,6 +57,7 @@ vendorProductReviewRouter.get   ('/',                  staffCatalogScope, c.list
 
 /* Bulk routes — list BEFORE param routes so they don't get swallowed
    by /:id. */
+vendorProductReviewRouter.post  ('/approval-selection', approvalScope,     c.approvalSelection);
 vendorProductReviewRouter.post  ('/approve-bulk',      approvalScope,     c.approveBulk);
 vendorProductReviewRouter.post  ('/reject-bulk',       approvalScope,     c.rejectBulk);
 vendorProductReviewRouter.post  ('/delete-bulk',       deleteScope,       c.deleteBulk);

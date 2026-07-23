@@ -8,6 +8,10 @@ import { useNavigate } from 'react-router-dom';
 
 import { advanceOrdersApi } from '../api/advanceOrders.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import { AppButton } from '../components/shared/index.js';
+import { IconBox } from '../components/ui/Icons.jsx';
+
+import '../styles/advance-orders.css';
 
 const LS_KEY = 'sunaar.vendor.advReminder';
 const today = () => new Date().toISOString().slice(0, 10);   // YYYY-MM-DD (browser date)
@@ -35,18 +39,22 @@ export const VendorAdvanceReminder = () => {
                     : `${toConfirm} new order${toConfirm === 1 ? '' : 's'} to confirm`;
 
             toast((t) => (
-                <span style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <span>📦 Advance orders: <b>{msg}</b></span>
-                    <button
-                        type="button"
+                <div className="aox-reminder">
+                    <span className="aox-reminder__icon" aria-hidden="true">
+                        <IconBox size={16} />
+                    </span>
+                    <span className="aox-reminder__copy">
+                        <span>Advance Orders</span>
+                        <strong>{msg}</strong>
+                    </span>
+                    <AppButton
+                        variant="secondary"
+                        size="sm"
                         onClick={() => { toast.dismiss(t.id); navigate('/vendor/advance-orders'); }}
-                        style={{
-                            border: 'none', borderRadius: 8, padding: '5px 12px', cursor: 'pointer',
-                            background: 'linear-gradient(135deg,#4f46e5,#7c3aed)', color: '#fff',
-                            fontWeight: 600, fontSize: 13, fontFamily: 'inherit',
-                        }}
-                    >View</button>
-                </span>
+                    >
+                        Review orders
+                    </AppButton>
+                </div>
             ), { duration: 9000 });
         }).catch(() => { /* soft — no popup on error */ });
     }, [user, navigate]);

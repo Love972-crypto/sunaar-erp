@@ -128,6 +128,11 @@ export const advanceOrdersApi = {
     },
     vendorCounts: () =>
         api.get('/advance-orders/fulfilment/vendor/counts').then((response) => response.data),
+    vendorExport: ({ status = 'confirm' } = {}) =>
+        api.get(`/advance-orders/fulfilment/vendor/export.xlsx${buildQS({ status })}`, {
+            responseType: 'blob',
+            timeout: 120_000,
+        }).then((response) => response.data),
     vendorConfirm: ({ key }) =>
         api.post('/advance-orders/fulfilment/vendor/confirm', { ...key }).then((response) => response.data),
     vendorReject: ({ key, reason }) =>

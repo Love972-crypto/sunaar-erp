@@ -17,6 +17,7 @@
            vendor (confirm, reject, dispatch), branch_manager (branch-receive).
    ─────────────────────────────────────────────────────────────────── */
 
+import * as XLSX from 'xlsx';
 import { pool } from '../config/db.js';
 import { broadcastEvent } from '../realtime/eventBus.js';
 import { ensureSchema } from './advanceOrdersStorage.service.js';
@@ -844,6 +845,70 @@ export const getOrderReferencePhoto = async ({ detailId, user }) => {
     return { photo_data: row.photo_data, photo_mime: row.photo_mime };
 };
 
+// A vendor's involvement ends when HO receives the goods. This single mapping
+// drives both the on-screen register and its export so their queues cannot drift.
+const VENDOR_STAGES_BY_STATUS = Object.freeze({
+    confirm:  Object.freeze(['sent_to_vendor']),
+    dispatch: Object.freeze(['confirmed_by_vendor']),
+    active:   Object.freeze(['sent_to_vendor', 'confirmed_by_vendor']),
+    history:  Object.freeze(['rejected_by_vendor', 'dispatched']),
+    all:      Object.freeze(['sent_to_vendor', 'confirmed_by_vendor', 'rejected_by_vendor', 'dispatched']),
+});
+const VENDOR_EXPORT_STATUSES = new Set(['confirm', 'dispatch', 'history', 'all']);
+
+const VENDOR_FULFILMENT_SELECT = `
+    SELECT f.id, f.fy_year, f.branch_code, f.order_id, f.stage, f.order_no,
+           f.sent_at, f.confirmed_at, f.rejected_at, f.dispatched_at,
+           f.inventory_remark,
+           f.requested_category, f.gross_weight_min, f.gross_weight_max,
+           f.net_weight_min, f.net_weight_max, f.gold_carat, f.diamond_color,
+           f.diamond_clarity, f.gold_color, f.diamond_carat_min, f.diamond_carat_max,
+           COALESCE(f.requested_product_name, o.product_name) AS product,
+           o.order_date, o.delivery_date, o.total_order_wt, o.weight_range, o.size, o.qty,
+           b.name AS dest_branch_name,
+           (SELECT COUNT(*)::int FROM orders.fulfilment_photos p WHERE p.fulfilment_id = f.id) AS photo_count,
+           (SELECT MIN(p.id) FROM orders.fulfilment_photos p
+             WHERE p.fulfilment_id=f.id AND p.photo_kind='reference') AS reference_photo_id
+      FROM orders.advance_fulfilment f
+      LEFT JOIN orders.advance_order_detail o ON o.branch_code = f.branch_code AND o.order_no = f.order_no
+      LEFT JOIN branches b ON b.id = f.dest_branch_id
+     WHERE f.vendor_id = $1 AND f.stage = ANY($2::text[])
+     ORDER BY (f.stage='sent_to_vendor') DESC,
+              (f.stage='confirmed_by_vendor') DESC,
+              f.sent_at DESC NULLS LAST`;
+
+const vendorIdFromUser = (user) => {
+    if (user?.role !== 'vendor') throw fail(403, 'Vendor only.');
+    const vendorId = Number(user.sub);
+    if (!Number.isSafeInteger(vendorId) || vendorId <= 0) throw fail(403, 'Vendor account is invalid.');
+    return vendorId;
+};
+
+const vendorStages = (status, { exportOnly = false } = {}) => {
+    const normalized = String(status || 'confirm').trim().toLowerCase();
+    if (exportOnly && !VENDOR_EXPORT_STATUSES.has(normalized)) {
+        throw fail(400, 'Select a valid export status.');
+    }
+    return {
+        status: VENDOR_STAGES_BY_STATUS[normalized] ? normalized : 'confirm',
+        stages: VENDOR_STAGES_BY_STATUS[normalized] || VENDOR_STAGES_BY_STATUS.confirm,
+    };
+};
+
+const decorateVendorFulfilment = (row) => ({
+    ...row,
+    category: row.requested_category || null,
+    specifications: specificationsFromRow(row),
+});
+
+const queryVendorFulfilmentRows = async ({ vendorId, stages, limit = null, offset = null }) => {
+    const paged = Number.isSafeInteger(limit) && limit > 0;
+    const sql = paged ? `${VENDOR_FULFILMENT_SELECT}\n     LIMIT $3 OFFSET $4` : VENDOR_FULFILMENT_SELECT;
+    const params = paged ? [vendorId, stages, limit, Math.max(0, Number(offset) || 0)] : [vendorId, stages];
+    const result = await pool.query(sql, params);
+    return result.rows.map(decorateVendorFulfilment);
+};
+
 /** A vendor's own fulfilments (assigned to them), paged at the controller boundary. */
 export const listVendorFulfilments = async ({
     user,
@@ -851,54 +916,21 @@ export const listVendorFulfilments = async ({
     page = 1,
     perPage = PAGINATION_PAGE_SIZE,
 }) => {
+    const vendorId = vendorIdFromUser(user);
     await ensureSchema();
-    if (user?.role !== 'vendor') throw fail(403, 'Vendor only.');
-    // A vendor's involvement ends when HO receives the goods — never surface
-    // received_at_ho / showroom / delivered stages to them.
-    const stagesByStatus = {
-        confirm:  ['sent_to_vendor'],
-        dispatch: ['confirmed_by_vendor'],
-        active:   ['sent_to_vendor', 'confirmed_by_vendor'],
-        history:  ['rejected_by_vendor', 'dispatched'],
-        all:      ['sent_to_vendor', 'confirmed_by_vendor', 'rejected_by_vendor', 'dispatched'],
-    };
-    const stages = stagesByStatus[status] || stagesByStatus.confirm;
+    const { stages } = vendorStages(status);
     const safePage = Math.max(1, Number(page) || 1);
     const safePerPage = Math.max(1, Number(perPage) || PAGINATION_PAGE_SIZE);
     const offset = (safePage - 1) * safePerPage;
-    const [countResult, rowsResult] = await Promise.all([
+    const [countResult, rows] = await Promise.all([
         pool.query(
             `SELECT COUNT(*)::int AS total
                FROM orders.advance_fulfilment f
               WHERE f.vendor_id = $1 AND f.stage = ANY($2::text[])`,
-            [Number(user.sub), stages],
+            [vendorId, stages],
         ),
-        pool.query(
-        `SELECT f.id, f.fy_year, f.branch_code, f.order_id, f.stage, f.order_no,
-                f.sent_at, f.confirmed_at, f.rejected_at, f.dispatched_at,
-                f.inventory_remark,
-                f.requested_category, f.gross_weight_min, f.gross_weight_max,
-                f.net_weight_min, f.net_weight_max, f.gold_carat, f.diamond_color,
-                f.diamond_clarity, f.gold_color, f.diamond_carat_min, f.diamond_carat_max,
-                COALESCE(f.requested_product_name, o.product_name) AS product,
-                o.order_date, o.delivery_date, o.total_order_wt, o.weight_range, o.size, o.qty,
-                b.name AS dest_branch_name,
-                (SELECT COUNT(*)::int FROM orders.fulfilment_photos p WHERE p.fulfilment_id = f.id) AS photo_count,
-                (SELECT p.id FROM orders.fulfilment_photos p
-                  WHERE p.fulfilment_id=f.id AND p.photo_kind='reference' LIMIT 1) AS reference_photo_id
-           FROM orders.advance_fulfilment f
-            LEFT JOIN orders.advance_order_detail o ON o.branch_code = f.branch_code AND o.order_no = f.order_no
-            LEFT JOIN branches b ON b.id = f.dest_branch_id
-          WHERE f.vendor_id = $1 AND f.stage = ANY($2::text[])
-          ORDER BY (f.stage='sent_to_vendor') DESC, (f.stage='confirmed_by_vendor') DESC, f.sent_at DESC NULLS LAST
-          LIMIT $3 OFFSET $4`,
-        [Number(user.sub), stages, safePerPage, offset]),
+        queryVendorFulfilmentRows({ vendorId, stages, limit: safePerPage, offset }),
     ]);
-    const rows = rowsResult.rows.map((row) => ({
-        ...row,
-        category: row.requested_category || null,
-        specifications: specificationsFromRow(row),
-    }));
     const total = Number(countResult.rows[0]?.total) || 0;
     return {
         rows,
@@ -906,6 +938,149 @@ export const listVendorFulfilments = async ({
         page: safePage,
         perPage: safePerPage,
         pages: Math.max(1, Math.ceil(total / safePerPage)),
+    };
+};
+
+const safeExcelText = (value) => {
+    const text = String(value ?? '').replace(/\u0000/g, '');
+    return /^[\u0001-\u0020\u00a0]*[=+\-@]/u.test(text) ? `'${text}` : text;
+};
+
+const formatIstDate = (value) => {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return new Intl.DateTimeFormat('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+    }).format(date);
+};
+
+const formatIstDateTime = (value) => {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return new Intl.DateTimeFormat('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+    }).format(date);
+};
+
+const categoryDisplay = (category) => ({
+    pjws: 'PJWS Jewellery',
+    antique: 'PJWS Jewellery',
+    gold_plain: 'Gold Plain',
+    diamond: 'Diamond',
+}[category] || category || '');
+
+const rangeText = (label, min, max, unit) => (
+    min != null && max != null ? `${label} ${Number(min)}-${Number(max)} ${unit}` : ''
+);
+
+const specificationText = (row) => {
+    const specs = row.specifications || {};
+    if (row.category === 'pjws' || row.category === 'antique') {
+        return [
+            rangeText('Gross', specs.grossWeightMin, specs.grossWeightMax, 'g'),
+            rangeText('Net', specs.netWeightMin, specs.netWeightMax, 'g'),
+        ].filter(Boolean).join('; ');
+    }
+    if (row.category === 'gold_plain') {
+        return rangeText('Net', specs.netWeightMin, specs.netWeightMax, 'g');
+    }
+    if (row.category === 'diamond') {
+        return [
+            specs.goldCarat ? `Gold ${specs.goldCarat}` : '',
+            [specs.diamondColor, specs.clarity].filter(Boolean).length
+                ? `Diamond ${[specs.diamondColor, specs.clarity].filter(Boolean).join('/')}`
+                : '',
+            specs.goldColor ? `Gold colour ${specs.goldColor}` : '',
+            rangeText('Diamond', specs.diamondCaratMin, specs.diamondCaratMax, 'ct'),
+        ].filter(Boolean).join('; ');
+    }
+    return '';
+};
+
+const financialYearText = (value) => {
+    const year = Number(value);
+    return Number.isSafeInteger(year) && year > 0
+        ? `${year}-${String(year + 1).slice(-2)}`
+        : safeExcelText(value);
+};
+
+const istDateStamp = (value = new Date()) => {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).formatToParts(value);
+    const byType = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    return `${byType.year}-${byType.month}-${byType.day}`;
+};
+
+/** Full, unpaged XLSX register containing only the signed-in vendor's safe fields. */
+export const exportVendorFulfilmentsXlsx = async ({ user, status = 'confirm' } = {}) => {
+    const vendorId = vendorIdFromUser(user);
+    const filter = vendorStages(status, { exportOnly: true });
+    await ensureSchema();
+    const rows = await queryVendorFulfilmentRows({ vendorId, stages: filter.stages });
+
+    const headers = [
+        'Order No', 'FY', 'Branch Code', 'Showroom', 'Product', 'Category', 'Specifications',
+        'Order Date', 'Delivery Date', 'Order Weight (g)', 'Weight Range', 'Size', 'Quantity',
+        'Stage', 'Sent (IST)', 'Confirmed (IST)', 'Rejected (IST)', 'Dispatched (IST)',
+        'Instructions / Remark', 'Photos',
+    ];
+    const dataRows = rows.map((row) => [
+        safeExcelText(row.order_no ?? row.order_id),
+        financialYearText(row.fy_year),
+        safeExcelText(row.branch_code),
+        safeExcelText(row.dest_branch_name),
+        safeExcelText(row.product),
+        safeExcelText(categoryDisplay(row.category)),
+        safeExcelText(specificationText(row)),
+        formatIstDate(row.order_date),
+        formatIstDate(row.delivery_date),
+        row.total_order_wt == null ? '' : Number(row.total_order_wt),
+        safeExcelText(row.weight_range),
+        safeExcelText(row.size),
+        row.qty == null ? '' : Number(row.qty),
+        safeExcelText(STAGE_DISPLAY[row.stage] || row.stage),
+        formatIstDateTime(row.sent_at),
+        formatIstDateTime(row.confirmed_at),
+        formatIstDateTime(row.rejected_at),
+        formatIstDateTime(row.dispatched_at),
+        safeExcelText(row.inventory_remark),
+        Number(row.photo_count) || 0,
+    ]);
+
+    const workbook = XLSX.utils.book_new();
+    const worksheet = XLSX.utils.aoa_to_sheet([headers, ...dataRows]);
+    worksheet['!cols'] = [
+        14, 12, 14, 24, 28, 18, 44, 16, 16, 18, 18, 12, 10, 24,
+        22, 22, 22, 22, 40, 10,
+    ].map((wch) => ({ wch }));
+    worksheet['!autofilter'] = {
+        ref: XLSX.utils.encode_range({
+            s: { r: 0, c: 0 },
+            e: { r: Math.max(0, dataRows.length), c: headers.length - 1 },
+        }),
+    };
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Advance Orders');
+
+    const stamp = istDateStamp();
+    return {
+        buffer: XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }),
+        filename: `vendor-advance-orders-${filter.status}-${stamp}.xlsx`,
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     };
 };
 

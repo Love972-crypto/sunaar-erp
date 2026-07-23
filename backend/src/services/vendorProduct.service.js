@@ -86,6 +86,111 @@ const APPROVAL_ROLES = new Set(['super_admin', 'admin', 'inventory']);
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
+export const APPROVAL_BULK_LIMIT = 5000;
+
+const splitFilterValues = (value) => (
+    Array.isArray(value)
+        ? value
+        : String(value || '').split(',')
+).map((item) => String(item).trim()).filter(Boolean);
+
+const resolveStaffStatusScope = ({ status = '', actorRole = null } = {}) => {
+    const role = String(actorRole || '').toLowerCase();
+    const whitelist = STATUS_WHITELIST_BY_ROLE[role] || STATUS_WHITELIST_BY_ROLE.manager;
+    const isApprover = APPROVAL_ROLES.has(role);
+    const requested = splitFilterValues(status);
+
+    if (!requested.length) return isApprover ? ['submitted'] : whitelist;
+
+    const permitted = requested.filter((item) => whitelist.includes(item));
+    return permitted.length ? permitted : (isApprover ? ['submitted'] : whitelist);
+};
+
+/**
+ * Build the shared SQL predicate used by the staff catalog and the
+ * approval-selection resolver. Callers normalize/validate the values for
+ * their transport first; this helper keeps the actual database filtering
+ * identical between the paginated list and a frozen bulk selection.
+ */
+export const buildStaffProductFilter = ({
+    q = '',
+    vendorIds = [],
+    statuses = [],
+    masterCategories = [],
+} = {}) => {
+    const params = [];
+    const where = [];
+    const search = String(q || '');
+
+    if (search) {
+        params.push(`%${search}%`);
+        const i = params.length;
+        where.push(`(p.name ILIKE $${i} OR p.vendor_tag_id ILIKE $${i} OR v.vendor_name ILIKE $${i})`);
+    }
+    if (vendorIds.length) {
+        params.push(vendorIds);
+        where.push(`p.vendor_id = ANY($${params.length})`);
+    }
+
+    params.push(statuses);
+    where.push(`p.status = ANY($${params.length})`);
+
+    if (masterCategories.length) {
+        params.push(masterCategories);
+        where.push(`p.master_category = ANY($${params.length})`);
+    }
+
+    return {
+        params,
+        whereSql: `WHERE ${where.join(' AND ')}`,
+    };
+};
+
+const normalizeApprovalSelectionFilters = (filters = {}) => {
+    if (filters == null) filters = {};
+    if (typeof filters !== 'object' || Array.isArray(filters)) {
+        throw fail(400, 'filters must be an object.');
+    }
+
+    const qValue = filters.q ?? '';
+    if (typeof qValue !== 'string') throw fail(400, 'filters.q must be a string.');
+
+    const normalizeIds = (value) => {
+        if (value == null) return [];
+        if (!Array.isArray(value)) throw fail(400, 'filters.vendorIds must be an array.');
+
+        const ids = value.map((item) => Number(item));
+        if (ids.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
+            throw fail(400, 'filters.vendorIds must contain positive integer ids.');
+        }
+        return [...new Set(ids)];
+    };
+
+    const normalizeCategories = (value) => {
+        if (value == null) return [];
+        if (!Array.isArray(value)) {
+            throw fail(400, 'filters.masterCategories must be an array.');
+        }
+
+        const categories = value.map((item) => (
+            typeof item === 'string' ? item.trim() : ''
+        ));
+        if (categories.some((category) => !MASTER_CATEGORIES.has(category))) {
+            throw fail(
+                400,
+                `filters.masterCategories must use: ${[...MASTER_CATEGORIES].join(', ')}.`,
+            );
+        }
+        return [...new Set(categories)];
+    };
+
+    return {
+        q: qValue.trim(),
+        vendorIds: normalizeIds(filters.vendorIds),
+        masterCategories: normalizeCategories(filters.masterCategories),
+    };
+};
+
 /* Build a URL for a vendor product photo.
 
    Photos-to-DB migration (2026-05-26): new photos are stored as BYTEA
@@ -370,47 +475,15 @@ export const listAllVendorProducts = async ({
     q = '', vendor_id = '', status = '', master_category = '',
     limit = PAGINATION_PAGE_SIZE, offset = 0, actorRole = null,
 }) => {
-    const role = String(actorRole || '').toLowerCase();
-    const whitelist = STATUS_WHITELIST_BY_ROLE[role] || STATUS_WHITELIST_BY_ROLE.manager;
-    const isApprover = APPROVAL_ROLES.has(role);
-
-    const requested = String(status || '').split(',').map((s) => s.trim()).filter(Boolean);
-    let statuses;
-    if (requested.length) {
-        statuses = requested.filter((s) => whitelist.includes(s));
-        if (!statuses.length) {
-            /* User asked for something they can't see — fall back to
-               their default scope instead of returning an error. */
-            statuses = isApprover ? ['submitted'] : whitelist;
-        }
-    } else {
-        /* No filter: approvers default to the pending queue; managers
-           default to the full approved catalog. */
-        statuses = isApprover ? ['submitted'] : whitelist;
-    }
-
-    const params = [];
-    const where  = [];
-
-    if (q) {
-        params.push(`%${q}%`);
-        const i = params.length;
-        where.push(`(p.name ILIKE $${i} OR p.vendor_tag_id ILIKE $${i} OR v.vendor_name ILIKE $${i})`);
-    }
-    const vendorIds = String(vendor_id || '').split(',').map((s) => Number(s.trim())).filter(Boolean);
-    if (vendorIds.length) {
-        params.push(vendorIds);
-        where.push(`p.vendor_id = ANY($${params.length})`);
-    }
-    params.push(statuses);
-    where.push(`p.status = ANY($${params.length})`);
-
-    const cats = String(master_category || '').split(',').map((s) => s.trim()).filter(Boolean);
-    if (cats.length) {
-        params.push(cats);
-        where.push(`p.master_category = ANY($${params.length})`);
-    }
-    const w = `WHERE ${where.join(' AND ')}`;
+    const statuses = resolveStaffStatusScope({ status, actorRole });
+    const vendorIds = splitFilterValues(vendor_id).map(Number).filter(Boolean);
+    const masterCategories = splitFilterValues(master_category);
+    const { params, whereSql: w } = buildStaffProductFilter({
+        q,
+        vendorIds,
+        statuses,
+        masterCategories,
+    });
 
     const dataSql = `
         SELECT p.id, p.vendor_id, p.vendor_tag_id, p.name, p.master_category,
@@ -445,6 +518,43 @@ export const listAllVendorProducts = async ({
         primary_photo_url: photoUrlForRow({ id: row.primary_photo_id, file_path: row.primary_photo }),
     }));
     return { rows, total: c.rows[0].total, applied_statuses: statuses };
+};
+
+/**
+ * Resolve an exact, frozen set of products for "select all matching".
+ * Status is deliberately hard-coded to submitted; a client-supplied
+ * status can never broaden this approval-only scope.
+ */
+export const resolveApprovalSelection = async (filters = {}) => {
+    const normalized = normalizeApprovalSelectionFilters(filters);
+    const { params, whereSql } = buildStaffProductFilter({
+        ...normalized,
+        statuses: ['submitted'],
+    });
+    const selectionLimit = APPROVAL_BULK_LIMIT + 1;
+    const result = await pool.query(
+        `SELECT p.id
+           FROM vendors.products p
+           JOIN vendors.accounts v ON v.id = p.vendor_id
+           ${whereSql}
+          ORDER BY p.created_at DESC, p.id DESC
+          LIMIT $${params.length + 1}`,
+        [...params, selectionLimit],
+    );
+
+    if (result.rows.length > APPROVAL_BULK_LIMIT) {
+        throw fail(
+            422,
+            `Selection exceeds the ${APPROVAL_BULK_LIMIT}-product limit. Narrow the filters and try again.`,
+        );
+    }
+
+    const productIds = result.rows.map((row) => Number(row.id));
+    return {
+        productIds,
+        count: productIds.length,
+        resolvedAt: new Date().toISOString(),
+    };
 };
 
 /** Fetch single product + all photos. `vendorId` enforces vendor-scope when set. */
@@ -879,51 +989,114 @@ export const approveVendorProduct = async (productId, { actor }) => {
     }
 };
 
-/** Bulk approve. Per-id atomic update; one bulk broadcast at the end. */
-export const bulkApproveVendorProducts = async (productIds, { actor }) => {
-    const ids = [...new Set((productIds || []).map(Number).filter((n) => Number.isFinite(n) && n > 0))];
+/**
+ * Bulk approve with a bounded number of database queries, regardless of
+ * selection size. The status predicate lives in the set-based UPDATE so
+ * concurrent reviewers cannot approve the same product twice.
+ */
+export const bulkApproveVendorProducts = async (
+    productIds,
+    { actor, operationId = null } = {},
+) => {
+    if (Array.isArray(productIds) && productIds.length > APPROVAL_BULK_LIMIT) {
+        throw fail(422, `Cannot approve more than ${APPROVAL_BULK_LIMIT} products at once.`);
+    }
+
+    const ids = [...new Set(
+        (productIds || [])
+            .map(Number)
+            .filter((id) => Number.isSafeInteger(id) && id > 0),
+    )];
     if (!ids.length) throw fail(422, 'At least one product id is required.');
 
-    const reviewerType = actor?.account_type === 'admin' ? 'admin' : 'employee';
-    const { rows: fetched } = await pool.query(
-        `SELECT id, vendor_id, status FROM vendors.products WHERE id = ANY($1::int[])`,
-        [ids],
-    );
-    const byId = new Map(fetched.map((r) => [r.id, r]));
+    let normalizedOperationId = null;
+    if (operationId != null && operationId !== '') {
+        if (typeof operationId !== 'string' || operationId.trim().length > 128) {
+            throw fail(400, 'operationId must be a string of at most 128 characters.');
+        }
+        normalizedOperationId = operationId.trim() || null;
+    }
 
+    const reviewerType = actor?.account_type === 'admin' ? 'admin' : 'employee';
     const approved = [];
     const skipped  = [];
+    const metadata = {
+        bulk: true,
+        ...(normalizedOperationId ? { operationId: normalizedOperationId } : {}),
+    };
     const byVendor = new Map(); // vendor_id → [product_id]
 
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
-        for (const id of ids) {
-            const row = byId.get(id);
-            if (!row)                       { skipped.push({ id, reason: 'not_found' });      continue; }
-            if (row.status !== 'submitted') { skipped.push({ id, reason: 'invalid_status' }); continue; }
-            const upd = await client.query(
-                `UPDATE vendors.products SET
-                     status='approved', review_reason=NULL, status_reason=NULL,
-                     reviewed_at=NOW(), reviewed_by_type=$2, reviewed_by_id=$3, updated_at=NOW()
-                  WHERE id=$1 AND status='submitted'
-              RETURNING id, vendor_id`,
-                [id, reviewerType, actor?.sub || null],
-            );
-            if (!upd.rowCount) { skipped.push({ id, reason: 'invalid_status' }); continue; }
-            await insertProductHistory(client, {
-                productId: id,
-                eventType: 'approved',
-                fromStatus: 'submitted',
-                toStatus:   'approved',
-                actor,
-                metadata:   { bulk: true },
-            });
+
+        const { rows: outcomes } = await client.query(
+            `WITH requested AS (
+                 SELECT id, ord
+                   FROM unnest($1::int[]) WITH ORDINALITY AS input(id, ord)
+             ),
+             updated AS (
+                 UPDATE vendors.products p SET
+                        status='approved',
+                        review_reason=NULL,
+                        status_reason=NULL,
+                        reviewed_at=NOW(),
+                        reviewed_by_type=$2,
+                        reviewed_by_id=$3,
+                        updated_at=NOW()
+                   FROM requested r
+                  WHERE p.id = r.id
+                    AND p.status = 'submitted'
+              RETURNING p.id, p.vendor_id
+             )
+             SELECT r.id,
+                    u.vendor_id,
+                    CASE
+                        WHEN u.id IS NOT NULL THEN 'approved'
+                        WHEN existing.id IS NULL THEN 'not_found'
+                        ELSE 'invalid_status'
+                    END AS outcome
+               FROM requested r
+               LEFT JOIN updated u ON u.id = r.id
+               LEFT JOIN vendors.products existing ON existing.id = r.id
+              ORDER BY r.ord`,
+            [ids, reviewerType, actor?.sub || null],
+        );
+
+        for (const row of outcomes) {
+            const id = Number(row.id);
+            if (row.outcome !== 'approved') {
+                skipped.push({ id, reason: row.outcome });
+                continue;
+            }
+
             approved.push(id);
-            const list = byVendor.get(row.vendor_id) || [];
+            const vendorId = Number(row.vendor_id);
+            const list = byVendor.get(vendorId) || [];
             list.push(id);
-            byVendor.set(row.vendor_id, list);
+            byVendor.set(vendorId, list);
         }
+
+        if (approved.length) {
+            await client.query(
+                `INSERT INTO vendors.product_status_history
+                     (product_id, event_type, from_status, to_status,
+                      actor_type, actor_id, actor_name, actor_role,
+                      reason, metadata_json)
+                 SELECT input.id, 'approved', 'submitted', 'approved',
+                        $2, $3, $4, $5, NULL, $6::jsonb
+                   FROM unnest($1::int[]) AS input(id)`,
+                [
+                    approved,
+                    actor?.account_type || 'system',
+                    actor?.sub          || null,
+                    actor?.full_name    || null,
+                    actor?.role         || null,
+                    JSON.stringify(metadata),
+                ],
+            );
+        }
+
         await client.query('COMMIT');
     } catch (err) {
         try { await client.query('ROLLBACK'); } catch (_) {}
@@ -943,7 +1116,12 @@ export const bulkApproveVendorProducts = async (productIds, { actor }) => {
             },
         });
     }
-    return { approved, skipped };
+    return {
+        ...(normalizedOperationId ? { operationId: normalizedOperationId } : {}),
+        requested: ids.length,
+        approved,
+        skipped,
+    };
 };
 
 /* ─── REJECT (staff) ────────────────────────────────────────────────── */

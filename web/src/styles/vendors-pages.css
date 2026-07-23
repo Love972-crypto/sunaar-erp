@@ -937,6 +937,72 @@
     line-height: 1.4;
 }
 
+.vnx .vaq-page-select {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--touch-target);
+    padding-inline: var(--space-3);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-control);
+    background: var(--surface);
+    color: var(--text-soft);
+    font-family: var(--font);
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-control);
+    line-height: var(--line-height-ui);
+    cursor: pointer;
+    user-select: none;
+    transition:
+        background var(--duration-fast) var(--ease-ios),
+        border-color var(--duration-fast) var(--ease-ios),
+        color var(--duration-fast) var(--ease-ios);
+}
+
+.vnx .vaq-page-select:hover {
+    background: var(--surface-2);
+    border-color: var(--glass-border-hi);
+    color: var(--text);
+}
+
+.vnx .vaq-page-select:focus-within {
+    outline: var(--app-border-width) solid var(--gold);
+    outline-offset: var(--space-1);
+    box-shadow: 0 0 0 var(--space-1) var(--gold-glow);
+}
+
+.vnx .vaq-page-select input {
+    inline-size: var(--space-4);
+    block-size: var(--space-4);
+    margin: var(--space-0);
+    accent-color: var(--gold-deep);
+    cursor: pointer;
+}
+
+.vnx .vaq-page-select:has(input:disabled) {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.vnx .vaq-page-select input:disabled {
+    cursor: not-allowed;
+}
+
+.vnx .vaq-bulk-scope {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    font-size: var(--fs-body-sm);
+    color: var(--text-soft);
+}
+
+.vnx .vaq-bulk-scope > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .vnx .vaq-list { contain: layout; display: flex; flex-direction: column; gap: 10px; }
 .vnx .vaq-list.is-busy { opacity: 0.55; pointer-events: none; }
 
@@ -982,7 +1048,27 @@
     cursor: pointer;
 }
 
-.vnx .vaq-checkbox input { width: 16px; height: 16px; cursor: pointer; accent-color: #4f46e5; }
+.vnx .vaq-checkbox input {
+    width: var(--space-4);
+    height: var(--space-4);
+    cursor: pointer;
+    accent-color: var(--gold-deep);
+}
+
+.vnx .vaq-checkbox input:focus-visible {
+    outline: var(--app-border-width) solid var(--gold);
+    outline-offset: var(--space-1);
+    box-shadow: 0 0 0 var(--space-1) var(--gold-glow);
+}
+
+.vnx .vaq-checkbox:has(input:disabled) {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.vnx .vaq-checkbox input:disabled {
+    cursor: not-allowed;
+}
 
 .vnx .vaq-card__thumb {
     width: 56px;
@@ -1897,6 +1983,22 @@
     .vnx .order-detail-body { grid-template-columns: 1fr; }
 }
 
+@media (max-width: 767px) {
+    .vnx .order-detail-header .app-button {
+        min-height: var(--touch-target);
+    }
+
+    .vnx .order-detail-header__actions:not(:empty) {
+        width: 100%;
+        margin-left: var(--space-0);
+        gap: var(--control-gap);
+    }
+
+    .vnx .order-detail-header__actions .app-button {
+        flex: 1 1 auto;
+    }
+}
+
 @media (max-width: 760px) {
     .vnx .vnx-tr .hide-sm { display: none; }
     .vnx-table--orders   .vnx-tr { grid-template-columns: 44px minmax(120px, 1.6fr) 96px; }
@@ -1911,6 +2013,26 @@
         grid-template-columns: auto 48px 1fr;
         grid-template-rows: auto auto;
         gap: 10px;
+    }
+    .vnx .vaq-checkbox {
+        width: var(--touch-target);
+        height: var(--touch-target);
+    }
+    .vnx .vaq-bulk-scope {
+        align-items: stretch;
+        flex-direction: column;
+    }
+    .vnx .vaq-bulk-scope > span {
+        white-space: normal;
+    }
+    .vnx .vaq-bulk-scope .app-button {
+        width: 100%;
+        min-height: var(--touch-target);
+        justify-content: center;
+    }
+    .vnx .bulk-action-bar__btn,
+    .vnx .bulk-action-bar__clear {
+        min-height: var(--touch-target);
     }
     .vnx .vaq-card__thumb { width: 48px; height: 48px; }
     .vnx .vaq-card__actions {

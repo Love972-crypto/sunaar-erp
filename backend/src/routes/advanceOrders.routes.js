@@ -48,6 +48,7 @@ router.post('/sync',     allowAdmin, ctrl.syncNow);
 /* ── fulfilment reads ── */
 router.get ('/fulfilment/vendors',      allowInv,    ful.vendors);
 router.get ('/fulfilment/vendor/list',  allowVendor, ful.vendorList);
+router.get ('/fulfilment/vendor/export.xlsx', allowVendor, ful.vendorExport);
 router.get ('/fulfilment/vendor/counts', allowVendor, ful.vendorCounts);
 router.get ('/fulfilment/photo/:id',    allowReadV,  ful.photo);
 router.get ('/fulfilment',              allowReadV,  ful.detail);

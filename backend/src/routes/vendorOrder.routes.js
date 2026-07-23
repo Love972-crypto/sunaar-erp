@@ -25,6 +25,7 @@ const vendorOnly = requireRole('vendor');
 vendorOrdersRouter.get   ('/',                vendorOnly, c.listMine);
 vendorOrdersRouter.get   ('/stats',           vendorOnly, c.statsMine);
 vendorOrdersRouter.get   ('/analytics',       vendorOnly, c.analyticsMine);
+vendorOrdersRouter.get   ('/:id/export.xlsx', vendorOnly, c.exportMineXlsx);
 vendorOrdersRouter.get   ('/:id',             vendorOnly, c.detailMine);
 vendorOrdersRouter.get   ('/:id/timeline',    vendorOnly, c.timelineMine);
 vendorOrdersRouter.post  ('/:id/confirm',     vendorOnly, c.confirmMine);

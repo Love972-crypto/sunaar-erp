@@ -65,7 +65,7 @@ export const PhotoLightbox = ({
             aria-label={current.alt || 'Image preview'}
             onClick={onClose}
             style={{
-                position: 'fixed', inset: 0, zIndex: 1000,
+                position: 'fixed', inset: 0, zIndex: 'var(--z-modal)',
                 background: 'rgba(10, 9, 8, 0.86)',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                 padding: 'clamp(12px, 4vw, 32px)',

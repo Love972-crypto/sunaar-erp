@@ -279,6 +279,13 @@ export const listAll = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
+export const approvalSelection = async (req, res) => {
+    try {
+        const out = await svc.resolveApprovalSelection(req.body?.filters);
+        ok(res, out);
+    } catch (err) { fail(res, err); }
+};
+
 export const getOne = async (req, res) => {
     try {
         const id = Number(req.params.id);
@@ -305,7 +312,10 @@ export const approveOne = async (req, res) => {
 export const approveBulk = async (req, res) => {
     try {
         const ids = Array.isArray(req.body?.productIds) ? req.body.productIds : [];
-        const out = await svc.bulkApproveVendorProducts(ids, { actor: req.user });
+        const out = await svc.bulkApproveVendorProducts(ids, {
+            actor: req.user,
+            operationId: req.body?.operationId,
+        });
         ok(res, out);
     } catch (err) { fail(res, err); }
 };

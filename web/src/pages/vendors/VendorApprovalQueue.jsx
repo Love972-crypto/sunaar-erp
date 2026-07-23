@@ -31,6 +31,10 @@ import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { compactN, fullN } from '../../utils/numberFormat.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
+import {
+    CATEGORY_OPTIONS,
+    catLabel,
+} from '../../constants/categories.js';
 
 import {
     AppButton, AppSearchBar, BrandLoader, BulkActionBar,
@@ -38,6 +42,7 @@ import {
 } from '../../components/shared/index.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { ConfirmWithReasonDialog } from '../../components/ui/ConfirmWithReasonDialog.jsx';
 import ProductActivityTimeline from '../../components/vendor/ProductActivityTimeline.jsx';
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
@@ -52,13 +57,6 @@ import '../../styles/vendors-pages.css';
 
 const APPROVAL_ROLES_FE = ['super_admin', 'admin', 'inventory'];
 const DELETE_ROLES_FE = ['super_admin', 'admin'];
-
-const CATEGORY_OPTIONS = [
-    { value: 'gold-plain', label: 'Gold Plain' },
-    { value: 'diamond',    label: 'Diamond' },
-    { value: 'antique',    label: 'PJWS Jewellery' },
-];
-const catLabel = (v) => CATEGORY_OPTIONS.find((c) => c.value === v)?.label || v;
 
 const SORT_OPTIONS = [
     { value: 'oldest',  label: 'Oldest first (FIFO)' },
@@ -115,6 +113,8 @@ const isTodayYMD = (iso) => {
         && d.getDate() === n.getDate();
 };
 
+const createBulkOperationId = () => globalThis.crypto?.randomUUID?.() || null;
+
 /* Compute summary KPIs from the rows we currently know about. When the
    queue spans multiple pages this only reflects the visible page — KPIs
    are deliberately marked "(this page)" so the user understands. The
@@ -155,6 +155,7 @@ const computeKpis = (rows, total) => {
 
 const ApprovalCard = ({
     row, isOpen, onToggle, isSelected, onSelect,
+    selectionDisabled,
     canDelete, busyAction, lastReason,
     onApprove, onReject, onDelete, onOpenTimeline,
     onOpenPhoto,
@@ -197,6 +198,7 @@ const ApprovalCard = ({
                         type="checkbox"
                         checked={isSelected}
                         onChange={(e) => onSelect(e.target.checked)}
+                        disabled={selectionDisabled}
                         aria-label={`Select ${row.name}`}
                     />
                     <span aria-hidden />
@@ -235,7 +237,7 @@ const ApprovalCard = ({
                         <span>{pcs} pcs</span>
                         <span>·</span>
                         <span>{wt} g</span>
-                        {row.master_category === 'diamond' && row.diamond_carat != null && (
+                        {row.master_category === 'diamond-jewellery' && row.diamond_carat != null && (
                             <>
                                 <span>·</span>
                                 <span>{Number(row.diamond_carat).toFixed(2)} ct</span>
@@ -376,16 +378,16 @@ const ExpandedDetails = ({ row, onOpenPhoto }) => {
                 <dl>
                     <Spec k="Gross weight" v={`${Number(row.gross_weight || 0).toFixed(3)} g`} />
                     <Spec k="Net weight"   v={`${Number(row.net_weight   || 0).toFixed(3)} g`} />
-                    {row.master_category === 'diamond' && row.diamond_carat != null && (
+                    {row.master_category === 'diamond-jewellery' && row.diamond_carat != null && (
                         <Spec k="Diamond carat" v={`${Number(row.diamond_carat).toFixed(3)} ct`} />
                     )}
-                    {row.master_category === 'diamond' && row.diamond_color && (
+                    {row.master_category === 'diamond-jewellery' && row.diamond_color && (
                         <Spec k="Diamond color" v={row.diamond_color} />
                     )}
-                    {row.master_category === 'diamond' && row.diamond_clarity && (
+                    {row.master_category === 'diamond-jewellery' && row.diamond_clarity && (
                         <Spec k="Diamond clarity" v={row.diamond_clarity} />
                     )}
-                    {row.master_category === 'antique' && row.stone_weight != null && (
+                    {row.master_category === 'pjws' && row.stone_weight != null && (
                         <Spec k="Stone weight" v={`${Number(row.stone_weight).toFixed(3)} g`} />
                     )}
                     <Spec k="Stock pieces" v={`${row.stock_pcs ?? 1}`} />
@@ -438,6 +440,9 @@ export const VendorApprovalQueue = () => {
 
     const [openCards, setOpenCards] = useState(() => new Set());
     const [selected, setSelected] = useState(() => new Set());
+    const [selectionSnapshot, setSelectionSnapshot] = useState(null);
+    const [selectingAll, setSelectingAll] = useState(false);
+    const [bulkApproving, setBulkApproving] = useState(false);
     const [busyAction, setBusyAction] = useState({});   // { [id]: 'approve'|'reject'|'delete' }
     const [lastReason, setLastReason] = useState({});   // { [id]: 'reason text' }
     const [exitingIds, setExitingIds] = useState(() => new Set());
@@ -445,7 +450,8 @@ export const VendorApprovalQueue = () => {
     /* Modal state */
     const [rejectOne, setRejectOne] = useState(null);     // product object
     const [deleteOne, setDeleteOne] = useState(null);
-    const [bulkConfirm, setBulkConfirm] = useState(null); // { kind: 'approve'|'reject'|'delete', ids: [...] }
+    const [approveConfirm, setApproveConfirm] = useState(null); // { ids, operationId }
+    const [bulkConfirm, setBulkConfirm] = useState(null); // { kind: 'reject'|'delete', ids: [...] }
     const [timelineFor, setTimelineFor] = useState(null); // product id
     const [photoView, setPhotoView] = useState(null);     // { url, alt }
 
@@ -494,9 +500,33 @@ export const VendorApprovalQueue = () => {
        call load() to revalidate — React Query keeps the cached rows on
        screen meanwhile, so the old `{ silent: true }` behaviour is implicit. */
     const load = () => queueQ.refetch();
+    const approvalSelectionFilters = useMemo(() => ({
+        q: dQ,
+        vendorIds: vendorF.map(Number).filter((id) => Number.isFinite(id) && id > 0),
+        masterCategories: [...catF],
+    }), [dQ, vendorF, catF]);
+    const approvalSelectionKey = useMemo(() => JSON.stringify({
+        q: q.trim(),
+        resolvedQ: dQ,
+        vendorIds: [...approvalSelectionFilters.vendorIds].sort((a, b) => a - b),
+        masterCategories: [...catF].sort(),
+    }), [approvalSelectionFilters.vendorIds, catF, dQ, q]);
+    const approvalSelectionKeyRef = useRef(approvalSelectionKey);
+    const searchSettling = q.trim() !== dQ;
+
+    useEffect(() => {
+        approvalSelectionKeyRef.current = approvalSelectionKey;
+    }, [approvalSelectionKey]);
 
     /* Surface load failures the way the old loader did (toast on error). */
     useEffect(() => { if (queueQ.error) toast.error(queueQ.error); }, [queueQ.error]);
+
+    /* A search/filter edit changes the meaning of "all matching". Clear
+       immediately so hidden selections cannot survive under new filter copy. */
+    useEffect(() => {
+        setSelected(new Set());
+        setSelectionSnapshot(null);
+    }, [q, dQ, vendorF, catF]);
 
     /* Filter change → snap back to page 1 (page is in the key,
        so the refetch itself is automatic). */
@@ -559,14 +589,96 @@ export const VendorApprovalQueue = () => {
     const kpis = useMemo(() => computeKpis(data.data || [], total), [data.data, total]);
 
     /* ─── Selection helpers ─── */
+    const pageSelectRef = useRef(null);
+    const visiblePageIds = useMemo(
+        () => sortedRows
+            .filter((row) => !exitingIds.has(row.id))
+            .map((row) => row.id),
+        [sortedRows, exitingIds],
+    );
+    const selectablePageIds = useMemo(
+        () => selectionSnapshot
+            ? visiblePageIds.filter((id) => selectionSnapshot.ids.has(id))
+            : visiblePageIds,
+        [selectionSnapshot, visiblePageIds],
+    );
+    const selectedOnPage = useMemo(
+        () => selectablePageIds.filter((id) => selected.has(id)).length,
+        [selectablePageIds, selected],
+    );
+    const allOnPageSelected = selectablePageIds.length > 0
+        && selectedOnPage === selectablePageIds.length;
+    const someOnPageSelected = selectedOnPage > 0 && !allOnPageSelected;
+
+    useEffect(() => {
+        if (pageSelectRef.current) {
+            pageSelectRef.current.indeterminate = someOnPageSelected;
+        }
+    }, [someOnPageSelected]);
+
     const toggleSelect = (id, checked) => {
+        if (checked && selectionSnapshot && !selectionSnapshot.ids.has(id)) return;
         setSelected((cur) => {
             const next = new Set(cur);
             if (checked) next.add(id); else next.delete(id);
             return next;
         });
     };
-    const clearSelection = () => setSelected(new Set());
+    const togglePageSelection = (checked) => {
+        setSelected((cur) => {
+            const next = new Set(cur);
+            for (const id of selectablePageIds) {
+                if (checked) next.add(id);
+                else next.delete(id);
+            }
+            return next;
+        });
+    };
+    const clearSelection = () => {
+        setSelected(new Set());
+        setSelectionSnapshot(null);
+    };
+
+    useEffect(() => {
+        if (selected.size === 0 && selectionSnapshot) {
+            setSelectionSnapshot(null);
+        }
+    }, [selected.size, selectionSnapshot]);
+
+    const selectAllMatching = async () => {
+        if (!total || searchSettling || selectingAll || bulkApproving) return;
+        const requestedKey = approvalSelectionKey;
+        setSelectingAll(true);
+        try {
+            const res = await vendorProductApi.resolveApprovalSelection(
+                approvalSelectionFilters,
+            );
+            if (approvalSelectionKeyRef.current !== requestedKey) return;
+            const ids = (res?.productIds || [])
+                .map(Number)
+                .filter((id) => Number.isFinite(id) && id > 0);
+            const frozenIds = new Set(ids);
+            if (!frozenIds.size) {
+                clearSelection();
+                toast.error('No matching approvals remain. Reload the queue.');
+                return;
+            }
+            setSelected(frozenIds);
+            setSelectionSnapshot({
+                count: frozenIds.size,
+                resolvedAt: res?.resolvedAt || null,
+                ids: frozenIds,
+            });
+            toast.success(`${fullN(frozenIds.size)} matching approvals selected`);
+        } catch (err) {
+            toast.error(getApiErrorMessage(
+                err,
+                'Could not select all matching approvals. Try again.',
+            ));
+        } finally {
+            setSelectingAll(false);
+        }
+    };
 
     const toggleCard = (id) => {
         setOpenCards((cur) => {
@@ -586,6 +698,12 @@ export const VendorApprovalQueue = () => {
 
     const animateRemove = (id) => {
         setExitingIds((cur) => new Set(cur).add(id));
+        setSelected((cur) => {
+            if (!cur.has(id)) return cur;
+            const next = new Set(cur);
+            next.delete(id);
+            return next;
+        });
         setTimeout(() => {
             setExitingIds((cur) => { const next = new Set(cur); next.delete(id); return next; });
             /* Approve/reject/delete removed an item — refresh the queue and
@@ -636,18 +754,26 @@ export const VendorApprovalQueue = () => {
     };
 
     /* ─── Bulk mutations ─── */
-    const doBulkApprove = async (ids) => {
+    const doBulkApprove = async (ids, operationId) => {
+        if (!ids.length || bulkApproving) return;
+        setBulkApproving(true);
         const t = toast.loading(`Approving ${ids.length}…`);
         try {
-            const res = await vendorProductApi.approveBulk(ids);
+            const res = await vendorProductApi.approveBulk(ids, operationId);
             const ok = res?.approved?.length ?? ids.length;
             const skipped = res?.skipped?.length ?? 0;
             toast.success(`${ok} approved${skipped ? ` · ${skipped} skipped` : ''}.`, { id: t });
+            setApproveConfirm(null);
             clearSelection();
             queryClient.invalidateQueries({ queryKey: ['vendors', 'approval-queue'] });
             queryClient.invalidateQueries({ queryKey: ['vendors', 'products'] });
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Bulk approve failed.'), { id: t });
+            toast.error(
+                getApiErrorMessage(err, 'Could not approve selected products. Try again.'),
+                { id: t },
+            );
+        } finally {
+            setBulkApproving(false);
         }
     };
 
@@ -743,36 +869,47 @@ export const VendorApprovalQueue = () => {
     const showError = !!loadError && rows.length === 0;
     const showEmpty = !!queueQ.data && !busy && !showError && rows.length === 0;
 
-    /* Bulk-bar actions */
-    const bulkActions = useMemo(() => {
-        const acts = [
-            {
-                key: 'approve',
-                label: 'Approve all',
-                icon: <IconCheck size={13} />,
-                variant: 'primary',
-                onClick: (ids) => doBulkApprove(ids),
-            },
-            {
-                key: 'reject',
-                label: 'Reject all',
-                icon: <IconX size={13} />,
-                variant: 'secondary',
-                onClick: (ids) => setBulkConfirm({ kind: 'reject', ids }),
-            },
-        ];
+    const canOfferAllMatching = !selectionSnapshot
+        && allOnPageSelected
+        && !searchSettling
+        && selected.size < total;
+    const bulkActions = [
+        {
+            key: 'approve',
+            label: 'Approve selected',
+            icon: <IconCheck size={13} />,
+            variant: 'primary',
+            loading: bulkApproving,
+            disabled: selectingAll,
+            onClick: (ids) => setApproveConfirm({
+                ids: [...ids],
+                operationId: createBulkOperationId(),
+            }),
+        },
+    ];
+    /* All-matching selection is intentionally approval-only. Existing
+       reject/delete services are per-record loops and are not safe for a
+       900-row queue operation. Page-sized manual selections keep them. */
+    if (!selectionSnapshot) {
+        bulkActions.push({
+            key: 'reject',
+            label: 'Reject selected',
+            icon: <IconX size={13} />,
+            variant: 'secondary',
+            disabled: bulkApproving || selectingAll,
+            onClick: (ids) => setBulkConfirm({ kind: 'reject', ids }),
+        });
         if (canDelete) {
-            acts.push({
+            bulkActions.push({
                 key: 'delete',
-                label: 'Delete all',
+                label: 'Delete selected',
                 icon: <IconTrash size={13} />,
                 variant: 'danger',
+                disabled: bulkApproving || selectingAll,
                 onClick: (ids) => setBulkConfirm({ kind: 'delete', ids }),
             });
         }
-        return acts;
-        /* eslint-disable-next-line react-hooks/exhaustive-deps */
-    }, [canDelete]);
+    }
 
     /* Defensive role guard — <ProtectedRoute> already gates the route,
        but redirecting from here too means a vendor who somehow lands
@@ -888,6 +1025,22 @@ export const VendorApprovalQueue = () => {
             <SectionCard
                 id="vnx-approval-queue"
                 title="Queue"
+                right={rows.length > 0 ? (
+                    <label className="vaq-page-select">
+                        <input
+                            ref={pageSelectRef}
+                            type="checkbox"
+                            checked={allOnPageSelected}
+                            onChange={(event) => togglePageSelection(event.target.checked)}
+                            disabled={busy || selectingAll || bulkApproving || !selectablePageIds.length}
+                            aria-label={`Select all ${selectablePageIds.length} eligible approvals on this page`}
+                        />
+                        <span>
+                            {allOnPageSelected ? 'Page selected' : 'Select page'}
+                            {' '}({fullN(selectablePageIds.length)})
+                        </span>
+                    </label>
+                ) : null}
                 sub={showLoader ? 'loading…' : `${fullN(total)} waiting${dQ ? ` · matching “${dQ}”` : ''}`}
                 footer={(
                     <AppPagination
@@ -936,6 +1089,8 @@ export const VendorApprovalQueue = () => {
                                         onToggle={() => toggleCard(row.id)}
                                         isSelected={selected.has(row.id)}
                                         onSelect={(checked) => toggleSelect(row.id, checked)}
+                                        selectionDisabled={!!selectionSnapshot
+                                            && !selectionSnapshot.ids.has(row.id)}
                                         canDelete={canDelete}
                                         busyAction={busyAction[row.id]}
                                         lastReason={lastReason[row.id]}
@@ -956,12 +1111,56 @@ export const VendorApprovalQueue = () => {
             {/* Bulk action bar */}
             <BulkActionBar
                 selected={selected}
-                totalAvailable={total}
+                totalAvailable={selectionSnapshot?.count ?? total}
                 onClear={clearSelection}
                 actions={bulkActions}
-            />
+            >
+                {(canOfferAllMatching || selectionSnapshot) && (
+                    <div className="vaq-bulk-scope" aria-live="polite">
+                        {canOfferAllMatching && (
+                            <>
+                                <span>
+                                    {fullN(selected.size)} selected across visible pages
+                                </span>
+                                <AppButton
+                                    variant="text"
+                                    size="sm"
+                                    loading={selectingAll}
+                                    disabled={bulkApproving}
+                                    onClick={selectAllMatching}
+                                >
+                                    Select all {fullN(total)} matching approvals
+                                </AppButton>
+                            </>
+                        )}
+                        {selectionSnapshot && (
+                            <span>
+                                {selected.size === selectionSnapshot.count
+                                    ? `All ${fullN(selectionSnapshot.count)} matching approvals selected`
+                                    : `${fullN(selected.size)} from the ${fullN(selectionSnapshot.count)}-approval snapshot selected`}
+                            </span>
+                        )}
+                    </div>
+                )}
+            </BulkActionBar>
 
             {/* ─── Single-item reject dialog ─── */}
+            <ConfirmDialog
+                open={!!approveConfirm}
+                title={`Approve ${fullN(approveConfirm?.ids?.length || 0)} products?`}
+                message={selectionSnapshot
+                    ? 'This approves the frozen matching selection. Products submitted after it was selected are not included.'
+                    : 'This approves every selected product that is still waiting in the queue.'}
+                confirmLabel="Approve products"
+                tone="primary"
+                busy={bulkApproving}
+                onCancel={() => setApproveConfirm(null)}
+                onConfirm={() => doBulkApprove(
+                    approveConfirm?.ids || [],
+                    approveConfirm?.operationId,
+                )}
+            />
+
             <ConfirmWithReasonDialog
                 open={!!rejectOne}
                 title={`Reject "${rejectOne?.name || ''}"?`}

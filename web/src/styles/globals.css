@@ -4274,6 +4274,25 @@ textarea {
     padding: var(--space-3) var(--space-4) !important;
 }
 
+.app-event-toast {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+    width: 100%;
+}
+
+.app-event-toast__message {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    line-height: var(--line-height-ui);
+}
+
+.app-event-toast__action {
+    justify-self: end;
+}
+
 .shell-main {
     min-height: 100dvh;
 }

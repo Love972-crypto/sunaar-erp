@@ -22,26 +22,130 @@
    confirmation dialog locally. Cross-tab the count badge already moves.
    ─────────────────────────────────────────────────────────────────── */
 
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
+import AppButton from '../components/shared/AppButton.jsx';
+import { IconInfo } from '../components/ui/Icons.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useRealTimeEvents } from './useRealTimeEvents.js';
 
 const APPROVAL_ROLES = ['super_admin', 'admin', 'inventory'];
 const APPROVAL_QUEUE_PATH = '/vendors/approval-queue';
+const APPROVAL_SUBMISSIONS_TOAST_ID = 'vendor-approval-submissions';
 const TOAST_DURATION_MS = 6_000;
+
+export const createEmptySubmissionBurst = () => ({
+    count: 0,
+    vendorKey: null,
+    vendorName: '',
+    hasMultipleVendors: false,
+    productName: '',
+    lastReceivedAt: 0,
+});
+
+export const addToSubmissionBurst = (current, {
+    count,
+    vendorId,
+    vendorName,
+    productName = '',
+}) => {
+    const now = Date.now();
+    const isActive = current.lastReceivedAt > 0
+        && now - current.lastReceivedAt <= TOAST_DURATION_MS;
+    const burst = isActive ? current : createEmptySubmissionBurst();
+    const vendorKey = vendorId != null
+        ? `id:${String(vendorId)}`
+        : `name:${vendorName}`;
+    const hasDifferentVendor = burst.count > 0 && burst.vendorKey !== vendorKey;
+    const nextCount = burst.count + count;
+
+    return {
+        count: nextCount,
+        vendorKey: burst.vendorKey || vendorKey,
+        vendorName: burst.vendorName || vendorName,
+        hasMultipleVendors: burst.hasMultipleVendors || hasDifferentVendor,
+        productName: nextCount === 1 ? productName : '',
+        lastReceivedAt: now,
+    };
+};
+
+export const getSubmissionMessage = (burst) => {
+    if (burst.count === 1 && burst.productName && !burst.hasMultipleVendors) {
+        return `New "${burst.productName}" from ${burst.vendorName} is awaiting approval`;
+    }
+
+    const vendor = burst.hasMultipleVendors ? '' : ` from ${burst.vendorName}`;
+    const subject = `${burst.count} new product${burst.count === 1 ? '' : 's'}${vendor}`;
+    return `${subject} ${burst.count === 1 ? 'is' : 'are'} awaiting approval`;
+};
+
+export const ApprovalSubmissionToast = ({ message, onView }) => (
+    <div className="app-event-toast">
+        <span className="app-event-toast__message">{message}</span>
+        <AppButton
+            type="button"
+            variant="secondary"
+            className="app-event-toast__action"
+            onClick={onView}
+            aria-label="View pending vendor product approvals"
+        >
+            View queue
+        </AppButton>
+    </div>
+);
+
+export const presentApprovalSubmissionToast = ({ burst, onView }) => toast(
+    (t) => (
+        <ApprovalSubmissionToast
+            message={getSubmissionMessage(burst)}
+            onView={() => onView(t)}
+        />
+    ),
+    {
+        id: APPROVAL_SUBMISSIONS_TOAST_ID,
+        position: 'top-right',
+        duration: TOAST_DURATION_MS,
+        icon: <IconInfo />,
+        style: { marginTop: 'var(--space-16)' },
+    },
+);
 
 export const GlobalEventNotifier = () => {
     const { user } = useAuth();
     const navigate = useNavigate();
     const location = useLocation();
+    const submissionBurstRef = useRef(createEmptySubmissionBurst());
 
     const role = user?.role;
     const isApprover = APPROVAL_ROLES.includes(role);
     const isVendor   = role === 'vendor';
     const userId     = user?.id;
+
+    const showApprovalSubmissionToast = useCallback(({
+        count,
+        vendorId,
+        vendorName,
+        productName,
+    }) => {
+        const nextBurst = addToSubmissionBurst(submissionBurstRef.current, {
+            count,
+            vendorId,
+            vendorName,
+            productName,
+        });
+        submissionBurstRef.current = nextBurst;
+
+        presentApprovalSubmissionToast({
+            burst: nextBurst,
+            onView: (t) => {
+                submissionBurstRef.current = createEmptySubmissionBurst();
+                toast.dismiss(t.id);
+                navigate(APPROVAL_QUEUE_PATH);
+            },
+        });
+    }, [navigate]);
 
     /* Memoised handler so refs inside useRealTimeEvents stay stable. */
     const onSubmitted = useCallback((env) => {
@@ -49,35 +153,13 @@ export const GlobalEventNotifier = () => {
         /* Already on the queue page — skip toast (de-dupe). */
         if (location.pathname.startsWith(APPROVAL_QUEUE_PATH)) return;
         const p = env?.payload || {};
-        const who = p.vendor_name || 'a vendor';
-        const what = p.name ? `"${p.name}"` : 'a new product';
-        toast(
-            (t) => (
-                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span>New {what} from {who} awaiting approval</span>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            toast.dismiss(t.id);
-                            navigate(APPROVAL_QUEUE_PATH);
-                        }}
-                        style={{
-                            background: 'var(--accent, #b88a4a)',
-                            color: '#fff',
-                            border: 'none',
-                            padding: '4px 10px',
-                            borderRadius: 6,
-                            fontSize: 12,
-                            cursor: 'pointer',
-                        }}
-                    >
-                        View
-                    </button>
-                </span>
-            ),
-            { duration: TOAST_DURATION_MS, icon: '🔔' },
-        );
-    }, [isApprover, location.pathname, navigate]);
+        showApprovalSubmissionToast({
+            count: 1,
+            vendorId: p.vendor_id,
+            vendorName: p.vendor_name || 'a vendor',
+            productName: p.name || '',
+        });
+    }, [isApprover, location.pathname, showApprovalSubmissionToast]);
 
     const onBulkSubmitted = useCallback((env) => {
         if (!isApprover) return;
@@ -85,34 +167,13 @@ export const GlobalEventNotifier = () => {
         const p = env?.payload || {};
         const n = Number(p.count) || 0;
         if (n <= 0) return;
-        const who = p.vendor_name || 'a vendor';
-        toast(
-            (t) => (
-                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span>{n} new products from {who} awaiting approval</span>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            toast.dismiss(t.id);
-                            navigate(APPROVAL_QUEUE_PATH);
-                        }}
-                        style={{
-                            background: 'var(--accent, #b88a4a)',
-                            color: '#fff',
-                            border: 'none',
-                            padding: '4px 10px',
-                            borderRadius: 6,
-                            fontSize: 12,
-                            cursor: 'pointer',
-                        }}
-                    >
-                        View
-                    </button>
-                </span>
-            ),
-            { duration: TOAST_DURATION_MS, icon: '🔔' },
-        );
-    }, [isApprover, location.pathname, navigate]);
+        showApprovalSubmissionToast({
+            count: n,
+            vendorId: p.vendor_id,
+            vendorName: p.vendor_name || 'a vendor',
+            productName: '',
+        });
+    }, [isApprover, location.pathname, showApprovalSubmissionToast]);
 
     const onApproved = useCallback((env) => {
         if (!isVendor) return;

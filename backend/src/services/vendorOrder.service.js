@@ -12,6 +12,7 @@
    for the timeline view (Phase 7).
    ─────────────────────────────────────────────────────────────────── */
 
+import * as XLSX from 'xlsx';
 import { pool } from '../config/db.js';
 import { uploadUrlFor } from '../utils/imagePipeline.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
@@ -54,6 +55,62 @@ const STATUS_DISPLAY = {
     rejected_by_vendor:   'Rejected by Vendor',
     cancelled_by_manager: 'Cancelled',
     completed:            'Completed',
+};
+
+const ORDER_TYPE_DISPLAY = {
+    catalog:     'Catalog',
+    replacement: 'Replacement',
+};
+
+const CATEGORY_DISPLAY = {
+    'gold-plain':        'Gold Plain',
+    'diamond-jewellery': 'Diamond Jewellery',
+    pjws:                'PJWS Jewellery',
+    others:              'Others',
+    /* Backward-compatible labels for historical category values. */
+    gold_plain:          'Gold Plain',
+    diamond:             'Diamond Jewellery',
+    antique:             'PJWS Jewellery',
+};
+
+const XLSX_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const IST_DATE_TIME_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+});
+
+const safeXlsxText = (value) => {
+    const text = String(value ?? '').replace(/\u0000/g, '');
+    return /^\s*[=+\-@]/u.test(text) ? `'${text}` : text;
+};
+
+const formatIstDateTime = (value) => {
+    if (value === null || value === undefined || value === '') return '';
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) return safeXlsxText(value);
+    const parts = Object.fromEntries(
+        IST_DATE_TIME_FORMATTER.formatToParts(date)
+            .filter(({ type }) => type !== 'literal')
+            .map(({ type, value: partValue }) => [type, partValue]),
+    );
+    return `${parts.day}-${parts.month}-${parts.year} ${parts.hour}:${parts.minute}:${parts.second} IST`;
+};
+
+const numberOrBlank = (value) => {
+    if (value === null || value === undefined || value === '') return '';
+    const number = Number(value);
+    return Number.isFinite(number) ? number : '';
+};
+
+const itemQuantity = (value) => {
+    const quantity = Number(value);
+    return Number.isInteger(quantity) && quantity > 0 ? quantity : 1;
 };
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -829,6 +886,126 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
 
     const order = decorate(o.rows[0], items.rows);
     return vendorId ? withoutInternalOrderFields(order) : order;
+};
+
+/**
+ * Build a vendor-safe order workbook from an already authorised order.
+ * Only explicit operational fields are exported; IDs, photos and internal
+ * actor/correlation fields are deliberately excluded.
+ */
+export const buildVendorOrderXlsx = (order) => {
+    const items = Array.isArray(order?.items) ? order.items : [];
+    const quantities = items.map((item) => itemQuantity(item?.quantity));
+    const totalPieces = quantities.reduce((sum, quantity) => sum + quantity, 0);
+
+    const orderType = ORDER_TYPE_DISPLAY[order?.order_type] || order?.order_type;
+    const status = order?.status_display || STATUS_DISPLAY[order?.status] || order?.status;
+    const instructions = order?.order_type === 'replacement'
+        ? (order?.vendor_instructions || order?.manager_remarks)
+        : order?.manager_remarks;
+    const summaryRows = [
+        ['Field', 'Value'],
+        ['Order Number', safeXlsxText(order?.order_no)],
+        ['Order Type', safeXlsxText(orderType)],
+        ['Status', safeXlsxText(status)],
+        ['Vendor', safeXlsxText(order?.vendor_name)],
+        ['Contact Person', safeXlsxText(order?.contact_person)],
+        ['Email', safeXlsxText(order?.vendor_email)],
+        ['Mobile', safeXlsxText(order?.vendor_mobile)],
+        ['Branch Code', safeXlsxText(order?.branch_code)],
+        ['Branch', safeXlsxText(order?.branch_name)],
+        ['Created (IST)', formatIstDateTime(order?.created_at)],
+        ['Sent (IST)', formatIstDateTime(order?.sent_at)],
+        ['Confirmed (IST)', formatIstDateTime(order?.confirmed_at)],
+        ['Rejected (IST)', formatIstDateTime(order?.rejected_at)],
+        ['Cancelled (IST)', formatIstDateTime(order?.cancelled_at)],
+        ['Completed (IST)', formatIstDateTime(order?.completed_at)],
+        ['Instructions', safeXlsxText(instructions)],
+        ['Vendor Reply', safeXlsxText(order?.vendor_remarks)],
+        ['Item Lines', items.length],
+        ['Total Pieces', totalPieces],
+    ];
+
+    const itemHeaders = [
+        'Line',
+        'Product',
+        'Vendor Product Code',
+        'Category',
+        'Quantity (PCS)',
+        'Net Weight / Piece (g)',
+        'Total Net Weight (g)',
+        'Gross Weight / Piece (g)',
+        'Total Gross Weight (g)',
+        'Diamond / Piece (ct)',
+        'Total Diamond (ct)',
+    ];
+    const itemRows = items.map((item, index) => {
+        const quantity = quantities[index];
+        const netWeight = numberOrBlank(item?.snapshot_net_weight);
+        const grossWeight = numberOrBlank(item?.snapshot_gross_weight);
+        const diamondCarat = numberOrBlank(item?.snapshot_diamond_carat);
+        const categoryKey = String(item?.snapshot_master_category ?? '').trim().toLowerCase();
+        const category = CATEGORY_DISPLAY[categoryKey] || item?.snapshot_master_category;
+        return [
+            index + 1,
+            safeXlsxText(item?.snapshot_name),
+            safeXlsxText(item?.snapshot_vendor_tag_id),
+            safeXlsxText(category),
+            quantity,
+            netWeight,
+            netWeight === '' ? '' : netWeight * quantity,
+            grossWeight,
+            grossWeight === '' ? '' : grossWeight * quantity,
+            diamondCarat,
+            diamondCarat === '' ? '' : diamondCarat * quantity,
+        ];
+    });
+
+    const workbook = XLSX.utils.book_new();
+    const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
+    summarySheet['!cols'] = [{ wch: 24 }, { wch: 48 }];
+    XLSX.utils.book_append_sheet(workbook, summarySheet, 'Order Summary');
+
+    const itemsSheet = XLSX.utils.aoa_to_sheet([itemHeaders, ...itemRows]);
+    itemsSheet['!freeze'] = { xSplit: 0, ySplit: 1 };
+    itemsSheet['!cols'] = [
+        { wch: 8 },
+        { wch: 28 },
+        { wch: 24 },
+        { wch: 22 },
+        { wch: 16 },
+        { wch: 24 },
+        { wch: 24 },
+        { wch: 26 },
+        { wch: 25 },
+        { wch: 22 },
+        { wch: 21 },
+    ];
+    itemsSheet['!autofilter'] = {
+        ref: XLSX.utils.encode_range({
+            s: { r: 0, c: 0 },
+            e: { r: Math.max(0, itemRows.length), c: itemHeaders.length - 1 },
+        }),
+    };
+    XLSX.utils.book_append_sheet(workbook, itemsSheet, 'Items');
+
+    const orderNumber = String(order?.order_no ?? '')
+        .replace(/\u0000/g, '')
+        .trim()
+        .replace(/[^A-Za-z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 80) || 'order';
+
+    return {
+        buffer: XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }),
+        filename: `vendor-order-${orderNumber}.xlsx`,
+        contentType: XLSX_CONTENT_TYPE,
+    };
+};
+
+export const exportOrderXlsx = async (id, { vendorId, actor } = {}) => {
+    const order = await getOrder(id, { vendorId, actor });
+    return order ? buildVendorOrderXlsx(order) : null;
 };
 
 export const listOrders = async ({

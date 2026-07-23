@@ -20,7 +20,7 @@ import { useClientPager } from '../../components/shared/useClientPager.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
-import { IconRefresh, IconCheck, IconX, IconArrowL } from '../../components/ui/Icons.jsx';
+import { IconRefresh, IconCheck, IconX, IconArrowL, IconDownload } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 
@@ -72,6 +72,7 @@ export const VendorOrderDetail = () => {
     const [actionModal, setActionModal] = useState({ open: false, kind: null });
     const [actionRemarks, setActionRemarks] = useState('');
     const [actionBusy, setActionBusy] = useState(false);
+    const [exportBusy, setExportBusy] = useState(false);
     const [lightboxIdx, setLightboxIdx] = useState(null);
 
     /* Order + timeline read (React Query). Keyed by :id + role so a route
@@ -148,6 +149,34 @@ export const VendorOrderDetail = () => {
         } finally { setActionBusy(false); }
     };
 
+    const downloadExcel = async () => {
+        setExportBusy(true);
+        try {
+            const blob = await vendorOrderApi.exportMineXlsx(id);
+            if (!blob || (typeof blob.size === 'number' && blob.size === 0)) {
+                toast.error('The order Excel is empty. Try again.');
+                return;
+            }
+
+            const objectUrl = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = objectUrl;
+            link.download = `vendor-order-${order.order_no}.xlsx`;
+            document.body.appendChild(link);
+            try {
+                link.click();
+            } finally {
+                link.remove();
+                window.setTimeout(() => URL.revokeObjectURL(objectUrl), 100);
+            }
+            toast.success('Order Excel downloaded.');
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Could not download the order Excel. Try again.'));
+        } finally {
+            setExportBusy(false);
+        }
+    };
+
     if (loadError && !order) {
         return (
             <div className="page vnx">
@@ -207,6 +236,17 @@ export const VendorOrderDetail = () => {
                         )}
                     </div>
                     <div className="order-detail-header__actions">
+                        {isVendor && (
+                            <AppButton
+                                variant="secondary"
+                                size="sm"
+                                icon={<IconDownload size="var(--icon-sm)" />}
+                                loading={exportBusy}
+                                onClick={downloadExcel}
+                            >
+                                {exportBusy ? 'Downloading…' : 'Download Excel'}
+                            </AppButton>
+                        )}
                         {canSend     && <AppButton variant="primary" size="sm" icon={<IconCheck size={13} />} onClick={() => openAction('send')}>Send to vendor</AppButton>}
                         {canComplete && <AppButton variant="primary" size="sm" icon={<IconCheck size={13} />} onClick={() => openAction('complete')}>Mark completed</AppButton>}
                         {canConfirm  && <AppButton variant="primary" size="sm" icon={<IconCheck size={13} />} onClick={() => openAction('confirm')}>Confirm order</AppButton>}
