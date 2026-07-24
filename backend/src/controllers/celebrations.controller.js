@@ -22,9 +22,19 @@ export const list = async (req, res) => {
             to:       req.query.to,
             branchId: req.query.branchId ? Number(req.query.branchId) : null,
             q:        req.query.q,
+            rso:      req.query.rso,
+            callStatus: req.query.callStatus,
+            photoSubmitted: req.query.photoSubmitted,
             page,
             perPage,
         }));
+    } catch (err) { fail(res, err); }
+};
+
+// ─── GET /api/crm/celebrations/filter-options — complete role-scoped filters ──
+export const filterOptions = async (req, res) => {
+    try {
+        res.json(await celeb.filterOptions({ user: req.user }));
     } catch (err) { fail(res, err); }
 };
 

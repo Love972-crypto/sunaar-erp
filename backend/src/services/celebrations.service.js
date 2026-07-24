@@ -24,6 +24,42 @@ const STATUSES = new Set(['pending', 'wished', 'no_answer', 'wrong_number', 'wro
 const YMD_RE   = /^\d{4}-\d{2}-\d{2}$/;
 const safeYmd  = (v, fallback = null) => (YMD_RE.test(String(v || '')) ? String(v) : fallback);
 
+const badFilter = (message) => {
+    const error = new Error(message);
+    error.status = 400;
+    throw error;
+};
+
+const parseRsoFilter = (value) => {
+    const raw = value == null ? '' : String(value).trim();
+    if (!raw) return null;
+    if (raw === 'unassigned') return raw;
+    if (!/^[1-9]\d*$/.test(raw)) {
+        return badFilter('rso must be a positive numeric employee code or "unassigned".');
+    }
+    const code = Number(raw);
+    if (!Number.isSafeInteger(code)) {
+        return badFilter('rso must be a positive numeric employee code or "unassigned".');
+    }
+    return code;
+};
+
+const parseCallStatusFilter = (value) => {
+    const status = value == null ? '' : String(value).trim();
+    if (!status) return null;
+    if (!STATUSES.has(status)) return badFilter('Invalid callStatus.');
+    return status;
+};
+
+const parsePhotoFilter = (value) => {
+    const submitted = value == null ? '' : String(value).trim();
+    if (!submitted) return null;
+    if (!['yes', 'no'].includes(submitted)) {
+        return badFilter('photoSubmitted must be "yes" or "no".');
+    }
+    return submitted;
+};
+
 /* Month lock: call status / celebrated / photo can only be changed during the
    celebration's OWN calendar month (IST). Once the month rolls over the record
    is frozen — e.g. in July a June celebration can no longer be touched. */
@@ -66,13 +102,59 @@ const assertCustomerInScope = async (user, branchId, custId) => {
     if (!rowCount) { const e = new Error('Customer not found or outside your access.'); e.status = 403; throw e; }
 };
 
+export const filterOptions = async ({ user } = {}) => {
+    const scope = scopeFor(user, 1);
+    const params = scope.params;
+    const [showroomResult, rsoResult] = await Promise.all([
+        pool.query(`
+            SELECT c.branch_id, b.code AS showroom_code,
+                   bool_or(c.rso_emp_code IS NULL) AS has_unassigned
+              FROM crm.customers c
+              JOIN core.branches b ON b.id = c.branch_id
+             WHERE TRUE ${scope.sql}
+             GROUP BY c.branch_id, b.code
+             ORDER BY b.code, c.branch_id`, params),
+        pool.query(`
+            SELECT c.branch_id, b.code AS showroom_code,
+                   c.rso_emp_code, MAX(c.rso_name) AS rso_name
+              FROM crm.customers c
+              JOIN core.branches b ON b.id = c.branch_id
+             WHERE c.rso_emp_code IS NOT NULL ${scope.sql}
+             GROUP BY c.branch_id, b.code, c.rso_emp_code
+             ORDER BY MAX(c.rso_name) NULLS LAST, c.rso_emp_code, b.code`, params),
+    ]);
+
+    return {
+        showrooms: showroomResult.rows.map(({ branch_id, showroom_code }) => ({
+            branch_id,
+            showroom_code,
+        })),
+        rsos: rsoResult.rows,
+        hasUnassigned: showroomResult.rows.some((row) => row.has_unassigned === true),
+    };
+};
+
 /* ─── LIST (combined birthday + anniversary, grouped per celebration day) ─ */
-export const list = async ({ user, from, to, branchId, q, page = 1, perPage = PAGINATION_PAGE_SIZE } = {}) => {
+export const list = async ({
+    user,
+    from,
+    to,
+    branchId,
+    q,
+    rso,
+    callStatus,
+    photoSubmitted,
+    page = 1,
+    perPage = PAGINATION_PAGE_SIZE,
+} = {}) => {
     const lo = safeYmd(from);
     if (!lo) { const e = new Error('from date required (YYYY-MM-DD).'); e.status = 400; throw e; }
     const t  = safeYmd(to, lo);
     const hi = t && t >= lo ? t : lo;
     const year = Number(hi.slice(0, 4));
+    const selectedRso = parseRsoFilter(rso);
+    const selectedCallStatus = parseCallStatusFilter(callStatus);
+    const selectedPhoto = parsePhotoFilter(photoSubmitted);
 
     const params = [lo, hi, year];           // $1 from, $2 to, $3 year
     let idx = 4;
@@ -84,6 +166,21 @@ export const list = async ({ user, from, to, branchId, q, page = 1, perPage = PA
         searchSql = `AND (c.name ILIKE $${idx} OR c.mobile ILIKE $${idx} OR c.cust_id ILIKE $${idx})`;
         params.push(`%${String(q).trim()}%`); idx += 1;
     }
+
+    const statePredicates = [];
+    if (selectedRso === 'unassigned') {
+        statePredicates.push('g.rso_emp_code IS NULL');
+    } else if (selectedRso != null) {
+        statePredicates.push(`g.rso_emp_code = $${idx}`);
+        params.push(selectedRso); idx += 1;
+    }
+    if (selectedCallStatus) {
+        statePredicates.push(`COALESCE(ce.call_status, 'pending') = $${idx}`);
+        params.push(selectedCallStatus); idx += 1;
+    }
+    if (selectedPhoto === 'yes') statePredicates.push('ce.photo_data IS NOT NULL');
+    if (selectedPhoto === 'no') statePredicates.push('ce.photo_data IS NULL');
+    const stateSql = statePredicates.length ? `WHERE ${statePredicates.join(' AND ')}` : '';
 
     const arm = (occ, effCol, spCol, corrCol) => `
         SELECT c.branch_id, c.cust_id, c.name, c.mobile, c.rso_emp_code, c.rso_name, c.rso_name_raw,
@@ -136,7 +233,8 @@ export const list = async ({ user, from, to, branchId, q, page = 1, perPage = PA
           FROM grp g
           LEFT JOIN crm.celebrations ce
                  ON ce.branch_id = g.branch_id AND ce.cust_id = g.cust_id
-                AND ce.celebration_date = g.celebration_date`, params)).rows[0]
+                AND ce.celebration_date = g.celebration_date
+          ${stateSql}`, params)).rows[0]
         || { total: 0, wished: 0, celebrated: 0, pending: 0 };
 
     const safePage = Math.max(1, Number(page) || 1);
@@ -166,6 +264,7 @@ export const list = async ({ user, from, to, branchId, q, page = 1, perPage = PA
           LEFT JOIN crm.celebrations ce
                  ON ce.branch_id = g.branch_id AND ce.cust_id = g.cust_id
                 AND ce.celebration_date = g.celebration_date
+          ${stateSql}
          ORDER BY g.celebration_date ASC, g.customer_name ASC
          LIMIT $${limIdx} OFFSET $${offIdx}`,
         [...params, cap, offset])).rows;

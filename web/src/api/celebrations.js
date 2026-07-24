@@ -12,9 +12,15 @@ const buildQS = (params = {}) => {
 export const celebrationsApi = {
     /* Combined birthday + anniversary in the window (matched by month-day,
        grouped per celebration day). */
-    list: ({ from, to, branchId, q, page, perPage } = {}) =>
-        api.get(`/crm/celebrations${buildQS({ from, to, branchId, q, page, perPage })}`,
+    list: ({ from, to, branchId, rso, callStatus, photoSubmitted, q, page, perPage } = {}) =>
+        api.get(`/crm/celebrations${buildQS({
+            from, to, branchId, rso, callStatus, photoSubmitted, q, page, perPage,
+        })}`,
                 { timeout: 60_000 }).then((r) => r.data),
+
+    /* Complete auth-scoped showroom + RSO choices for the register filters. */
+    filterOptions: () =>
+        api.get('/crm/celebrations/filter-options', { timeout: 60_000 }).then((r) => r.data),
 
     /* Wrong / corrected DOB-DOA analysis (showroom + RSO breakdown + rows). */
     issues: ({ page, perPage } = {}) =>

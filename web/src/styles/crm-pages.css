@@ -435,6 +435,71 @@
     gap: 8px;
 }
 
+/* Celebrations register filters: one dense desktop row, an adaptive tablet
+   grid, and AppFilterBar's canonical drawer below the mobile breakpoint. */
+.crx .celeb-list-filters {
+    min-width: 0;
+    margin-block-end: var(--space-3);
+    padding-block: var(--space-2) var(--space-3);
+    border-bottom: var(--app-border-width) solid var(--line);
+}
+
+/* Searchable dropdown panels may flip above or below the trigger. Keep the
+   attached pagination footer clipped, but let this card's filters escape. */
+.crx .sov-card.has-footer:has(> .sov-card__body#celeb-list) {
+    overflow: visible;
+}
+
+.crx .celeb-list-filters .app-filter-bar__desktop,
+.crx .celeb-list-filters .app-filter-bar__fields {
+    min-width: 0;
+    width: 100%;
+}
+
+.crx .celeb-list-filters .app-filter-bar__fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) repeat(4, minmax(0, 1fr));
+    gap: var(--control-gap);
+}
+
+.crx .celeb-list-filters .app-searchbar,
+.crx .celeb-list-filters .app-dropdown-field,
+.crx .celeb-list-filters .ss {
+    min-width: 0;
+    width: 100%;
+}
+
+.crx .celeb-list-filters .app-searchbar input,
+.crx .celeb-list-filters .ss-trigger {
+    min-height: var(--control-height-md) !important;
+    height: var(--control-height-md) !important;
+}
+
+@media (min-width: 48rem) and (max-width: 64rem) {
+    .crx .celeb-list-filters .app-filter-bar__fields {
+        grid-template-columns: repeat(
+            auto-fit,
+            minmax(min(100%, var(--cols-kpi-min)), 1fr)
+        );
+    }
+}
+
+@media (max-width: 47.9375rem) {
+    .crx .celeb-list-filters .app-filter-bar__mobile > .app-button {
+        width: 100%;
+    }
+
+    .crx .celeb-list-filters .app-searchbar input {
+        padding-inline-end: calc(var(--touch-target) + var(--space-2));
+    }
+
+    .crx .celeb-list-filters .app-searchbar__clear {
+        inset-inline-end: var(--space-0);
+        width: var(--touch-target);
+        height: var(--touch-target);
+    }
+}
+
 /* pagination strip below long lists */
 .crx .crx-pagerwrap {
     display: flex;

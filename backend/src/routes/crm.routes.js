@@ -28,6 +28,7 @@ const allowCeleb       = requireRole('super_admin', 'admin', 'branch_manager', '
 const allowCelebManage = requireRole('super_admin', 'admin', 'branch_manager', 'manager');
 
 router.get('/celebrations',                allowCeleb,       celeb.list);
+router.get('/celebrations/filter-options', allowCeleb,       celeb.filterOptions);
 router.get('/celebrations/issues',         allowCelebManage, celeb.issues);
 router.get('/celebrations/report',         allowCeleb,       celeb.report);
 router.patch('/celebrations',              allowCeleb,       celeb.update);

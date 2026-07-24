@@ -23,10 +23,10 @@ import { getApiErrorMessage } from '../../utils/errorText.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import {
     BrandLoader, SectionCard as Section, AppPagination, AppSearchBar, AppButton,
+    AppDropdown, AppFilterBar,
 } from '../../components/shared/index.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
-import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
 import {
     IconCake, IconHeart, IconPhone, IconImage, IconUpload, IconCheck, IconX,
     IconCheckCircle, IconRefresh, IconEdit, IconDownload, IconLock,
@@ -55,6 +55,17 @@ const STATUS_OPTS = [
     { value: 'wrong_number', label: 'Wrong number' },
     { value: 'wrong_date',   label: 'Wrong DOB/DOA' },
     { value: 'skip',         label: 'Skip' },
+];
+
+const CALL_STATUS_FILTER_OPTS = [
+    { value: '', label: 'All call statuses' },
+    ...STATUS_OPTS,
+];
+
+const PHOTO_FILTER_OPTS = [
+    { value: '',    label: 'All photo statuses' },
+    { value: 'yes', label: 'Photo submitted' },
+    { value: 'no',  label: 'Photo not submitted' },
 ];
 
 const ageText = (o) =>
@@ -93,30 +104,49 @@ export default function Celebrations() {
     const [q, setQ] = useState(sp.get('q') || '');
     const [qDeb, setQDeb] = useState(q.trim());
     const [branchId, setBranchId] = useState(sp.get('branchId') || '');
+    const [rso, setRso] = useState(() => {
+        const value = sp.get('rso') || '';
+        return value === 'unassigned' || /^[1-9]\d*$/.test(value) ? value : '';
+    });
+    const [callStatus, setCallStatus] = useState(() => {
+        const value = sp.get('callStatus') || '';
+        return STATUS_OPTS.some((item) => item.value === value) ? value : '';
+    });
+    const [photoSubmitted, setPhotoSubmitted] = useState(() => {
+        const value = sp.get('photoSubmitted') || '';
+        return PHOTO_FILTER_OPTS.some((item) => item.value === value) ? value : '';
+    });
     const [page, setPage] = useState(() => Math.max(1, Math.trunc(Number(sp.get('page')) || 1)));
 
-    const [seenShops, setSeenShops] = useState({});
-
     useEffect(() => { const id = setTimeout(() => setQDeb(q.trim()), 300); return () => clearTimeout(id); }, [q]);
-    useEffect(() => { setPage(1); }, [from, to, qDeb, branchId]);
+    useEffect(() => { setPage(1); }, [from, to, qDeb, branchId, rso, callStatus, photoSubmitted]);
 
     useEffect(() => {
         const next = new URLSearchParams(sp);
         next.set('from', from); next.set('to', to);
         if (qDeb) next.set('q', qDeb); else next.delete('q');
         if (branchId) next.set('branchId', branchId); else next.delete('branchId');
+        if (rso) next.set('rso', rso); else next.delete('rso');
+        if (callStatus) next.set('callStatus', callStatus); else next.delete('callStatus');
+        if (photoSubmitted) next.set('photoSubmitted', photoSubmitted); else next.delete('photoSubmitted');
         next.set('page', String(page));
         setSp(next, { replace: true });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [from, to, qDeb, branchId, page]);
+    }, [from, to, qDeb, branchId, rso, callStatus, photoSubmitted, page]);
 
     /* Paged register — every filter that changes the response is in the key so
        each variant caches independently; the current page stays visible while
        the next loads (placeholderData). */
-    const listKey = ['crm', 'celebrations', { from, to, branchId, q: qDeb, page, perPage: PAGINATION_PAGE_SIZE }];
+    const listKey = ['crm', 'celebrations', {
+        from, to, branchId, rso, callStatus, photoSubmitted,
+        q: qDeb, page, perPage: PAGINATION_PAGE_SIZE,
+    }];
     const listQ = useApiQuery(
         listKey,
-        () => celebrationsApi.list({ from, to, branchId, q: qDeb, page, perPage: PAGINATION_PAGE_SIZE }),
+        () => celebrationsApi.list({
+            from, to, branchId, rso, callStatus, photoSubmitted,
+            q: qDeb, page, perPage: PAGINATION_PAGE_SIZE,
+        }),
         { placeholderData: (prev) => prev },
     );
     const data = listQ.data;
@@ -124,17 +154,13 @@ export default function Celebrations() {
     const err  = listQ.error;
     const load = listQ.refetch;
 
-    /* Accumulate the showroom filter options seen across loaded pages (only
-       when the list isn't already branch-filtered) — preserves the old
-       load()-time side effect now that fetching is in React Query. */
-    useEffect(() => {
-        if (branchId || !data?.rows) return;
-        setSeenShops((prev) => {
-            const nextShops = { ...prev };
-            for (const r of data.rows) if (r.branch_id && r.showroom_code) nextShops[r.branch_id] = r.showroom_code;
-            return nextShops;
-        });
-    }, [data, branchId]);
+    /* Complete, auth-scoped filter choices come from the server rather than
+       whichever showrooms / RSOs happen to be present on the loaded page. */
+    const filterOptionsQ = useApiQuery(
+        ['crm', 'celebrations-filter-options', {}],
+        () => celebrationsApi.filterOptions(),
+        { retry: 0 },
+    );
 
     /* Wrong / corrected DOB-DOA analysis (all-time) — manager+ only. */
     const issuesQ = useApiQuery(
@@ -175,10 +201,90 @@ export default function Celebrations() {
 
     const shopOptions = useMemo(() => ([
         { value: '', label: 'All showrooms' },
-        ...Object.entries(seenShops)
-            .sort((a, b) => String(a[1]).localeCompare(String(b[1])))
-            .map(([id, code]) => ({ value: id, label: code })),
-    ]), [seenShops]);
+        ...(filterOptionsQ.data?.showrooms || [])
+            .map((shop) => ({
+                value: String(shop.branch_id),
+                label: shop.showroom_code || String(shop.branch_id),
+            }))
+            .sort((a, b) => a.label.localeCompare(b.label)),
+    ]), [filterOptionsQ.data?.showrooms]);
+
+    const rsoOptions = useMemo(() => {
+        const all = (filterOptionsQ.data?.rsos || []).map((item) => ({
+            value: String(item.rso_emp_code),
+            name: item.rso_name || 'Unnamed RSO',
+            showroomCode: item.showroom_code || '',
+            branchId: String(item.branch_id),
+        }));
+        const scopedRows = branchId
+            ? all.filter((item) => item.branchId === String(branchId))
+            : all;
+        const deduped = [...new Map(scopedRows.map((item) => [item.value, item])).values()]
+            .map((item) => ({
+                ...item,
+                label: `${item.value} — ${item.name}${branchId && item.showroomCode ? ` (${item.showroomCode})` : ''}`,
+            }));
+        const selected = rso && !deduped.some((item) => item.value === rso)
+            ? all.find((item) => item.value === rso)
+            : null;
+        const selectedOption = selected ? {
+            ...selected,
+            label: `${selected.value} — ${selected.name}${selected.showroomCode ? ` (${selected.showroomCode})` : ''}`,
+        } : null;
+        const available = [...deduped, ...(selectedOption ? [selectedOption] : [])]
+            .sort((a, b) => a.label.localeCompare(b.label));
+
+        return [
+            { value: '', label: 'All RSOs' },
+            ...available,
+            ...(filterOptionsQ.data?.hasUnassigned
+                ? [{ value: 'unassigned', label: 'Unassigned' }]
+                : []),
+        ];
+    }, [filterOptionsQ.data?.rsos, filterOptionsQ.data?.hasUnassigned, branchId, rso]);
+
+    const changeBranch = (nextBranchId) => {
+        setBranchId(nextBranchId);
+        setRso('');
+    };
+
+    const resetListFilters = () => {
+        setQ('');
+        setQDeb('');
+        setBranchId('');
+        setRso('');
+        setCallStatus('');
+        setPhotoSubmitted('');
+        setPage(1);
+    };
+
+    const activeFilters = [
+        qDeb ? {
+            key: 'search',
+            label: `Search: ${qDeb}`,
+            onRemove: () => { setQ(''); setQDeb(''); },
+        } : null,
+        branchId ? {
+            key: 'showroom',
+            label: `Showroom: ${shopOptions.find((item) => item.value === branchId)?.label || branchId}`,
+            onRemove: () => changeBranch(''),
+        } : null,
+        rso ? {
+            key: 'rso',
+            label: `RSO: ${rsoOptions.find((item) => item.value === rso)?.label || rso}`,
+            onRemove: () => setRso(''),
+        } : null,
+        callStatus ? {
+            key: 'call-status',
+            label: `Call: ${STATUS_OPTS.find((item) => item.value === callStatus)?.label || callStatus}`,
+            onRemove: () => setCallStatus(''),
+        } : null,
+        photoSubmitted ? {
+            key: 'photo',
+            label: PHOTO_FILTER_OPTS.find((item) => item.value === photoSubmitted)?.label || photoSubmitted,
+            onRemove: () => setPhotoSubmitted(''),
+        } : null,
+    ].filter(Boolean);
 
     /* ── Wrong / corrected DOB-DOA analysis (showroom + RSO) ── */
     const issueShopBars = useMemo(() => {
@@ -271,7 +377,7 @@ export default function Celebrations() {
                             || Math.max(1, Math.ceil((Number(response.total) || 0) / PAGINATION_PAGE_SIZE)),
                     };
                 },
-                { from, to, branchId, q: qDeb },
+                { from, to, branchId, rso, callStatus, photoSubmitted, q: qDeb },
                 { perPage: PAGINATION_PAGE_SIZE },
             );
             const flat = (r) => ({
@@ -282,7 +388,9 @@ export default function Celebrations() {
                 birthday: r.birthday || '', anniversary: r.anniversary || '',
                 bday_corr: r.birthday_corrected ? 'YES' : '', bday_orig: r.birthday_corrected ? (r.birthday_sp || '') : '',
                 anniv_corr: r.anniversary_corrected ? 'YES' : '', anniv_orig: r.anniversary_corrected ? (r.anniversary_sp || '') : '',
-                status: r.call_status, celebrated: r.celebrated ? 'YES' : '',
+                status: r.call_status,
+                celebrated: r.celebrated ? 'YES' : 'NO',
+                photo_submitted: r.has_photo ? 'YES' : 'NO',
             });
             const cols = [
                 { key: 'showroom',   label: 'Showroom' },
@@ -300,7 +408,8 @@ export default function Celebrations() {
                 { key: 'anniv_corr', label: 'Anniversary Corrected?' },
                 { key: 'anniv_orig', label: 'Original Anniversary (server)' },
                 { key: 'status',     label: 'Call Status' },
-                { key: 'celebrated', label: 'Celebrated' },
+                { key: 'celebrated', label: 'Celebrated?' },
+                { key: 'photo_submitted', label: 'Photo Submitted?' },
             ];
             downloadCsv(`celebrations-${from}-to-${to}.csv`, toCsv((all.rows || []).map(flat), cols));
             toast.success(`${all.rows?.length || 0} rows downloaded.`, { id: tid });
@@ -537,18 +646,6 @@ export default function Celebrations() {
                     title="Celebrations"
                     sub={`${fmtN(total)} to wish${qDeb ? ` · matching “${qDeb}”` : ''}`}
                     defaultOpen
-                    right={
-                        <div className="crx-tools">
-                            <AppSearchBar value={q} onChange={setQ}
-                                placeholder="Search name, mobile or ID…" ariaLabel="Search customers" />
-                            {shopOptions.length > 2 && (
-                                <span className="crx-shopfilter" aria-label="Filter by showroom">
-                                    <SearchableSelect value={branchId} onChange={setBranchId}
-                                        options={shopOptions} placeholder="All showrooms" allowClear={false} />
-                                </span>
-                            )}
-                        </div>
-                    }
                     footer={(
                         <AppPagination
                             page={page}
@@ -561,6 +658,69 @@ export default function Celebrations() {
                         />
                     )}
                 >
+                    <AppFilterBar
+                        className="celeb-list-filters"
+                        activeFilters={activeFilters}
+                        activeCount={activeFilters.length}
+                        onReset={resetListFilters}
+                        onApply={() => setPage(1)}
+                        mobileTitle="Celebration filters"
+                        keyboardShortcut="/"
+                        shortcutFocusSelector=".celeb-list-search input"
+                        actions={filterOptionsQ.error ? (
+                            <AppButton
+                                variant="ghost"
+                                size="sm"
+                                loading={filterOptionsQ.isFetching}
+                                onClick={filterOptionsQ.refetch}
+                            >
+                                Reload filters
+                            </AppButton>
+                        ) : null}
+                    >
+                        <AppSearchBar value={q} onChange={setQ}
+                            className="celeb-list-search"
+                            placeholder="Search name, mobile or ID…"
+                            ariaLabel="Search celebration customers" />
+                        <AppDropdown
+                            value={branchId}
+                            onChange={changeBranch}
+                            options={shopOptions}
+                            placeholder={filterOptionsQ.loading ? 'Loading showrooms…' : 'All showrooms'}
+                            allowClear={false}
+                            loading={filterOptionsQ.loading}
+                            error={filterOptionsQ.error ? 'Could not load showroom filters.' : undefined}
+                            aria-label="Filter celebrations by showroom"
+                        />
+                        <AppDropdown
+                            value={rso}
+                            onChange={setRso}
+                            options={rsoOptions}
+                            placeholder={filterOptionsQ.loading ? 'Loading RSOs…' : 'All RSOs'}
+                            allowClear={false}
+                            loading={filterOptionsQ.loading}
+                            error={filterOptionsQ.error ? 'Could not load RSO filters.' : undefined}
+                            aria-label="Filter celebrations by RSO"
+                        />
+                        <AppDropdown
+                            value={callStatus}
+                            onChange={setCallStatus}
+                            options={CALL_STATUS_FILTER_OPTS}
+                            placeholder="All call statuses"
+                            allowClear={false}
+                            searchable={false}
+                            aria-label="Filter celebrations by call status"
+                        />
+                        <AppDropdown
+                            value={photoSubmitted}
+                            onChange={setPhotoSubmitted}
+                            options={PHOTO_FILTER_OPTS}
+                            placeholder="All photo statuses"
+                            allowClear={false}
+                            searchable={false}
+                            aria-label="Filter celebrations by photo submission"
+                        />
+                    </AppFilterBar>
                     <div id="celeb-list-rows">
                         {err && <CrmErrorBanner message={err} onRetry={load} />}
                         {!data ? (

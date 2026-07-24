@@ -11,6 +11,7 @@
        - a peer branches (>= MIN_PEERS) got >= MIN_PEER_CUSTOMERS in that
          month
        - this branch's customer_count for the same month is 0
+       - the month is not earlier than that branch's first known activity
 
      Heal action = syncMonth(yyyyMM), which re-fetches the month from
      MSSQL and UPSERTs into crm.customers. branch_day_sync is refreshed
@@ -21,6 +22,7 @@
      month as the marker.
 
    Backoff: 10m → 30m → 1h → 2h → 6h → 12h → 24h → stuck.
+   Terminal rows stay terminal; they are never reopened on a timer.
    ─────────────────────────────────────────────────────────────────── */
 
 import { pool } from '../config/db.js';
@@ -41,13 +43,21 @@ const MAX_HEALS_PER_CYCLE     = Number(process.env.CRM_HEAL_MAX_PER_CYCLE       
 export const detectAndQueueMissing = async () => {
     const sql = `
         WITH active_branches AS (
-            /* branch was active in the recent window */
-            SELECT DISTINCT branch_id
+            /* Branch was active in the recent window. Keep its first known
+               activity month so a newly-opened showroom is never projected
+               backwards into months when it did not exist. */
+            SELECT branch_id,
+                   DATE_TRUNC('month', MIN(created_date))::date AS first_active_month
               FROM crm.branch_day_sync
-             WHERE created_date >= (DATE_TRUNC('month', CURRENT_DATE)
-                                    - ($2 || ' months')::interval)::date
-               AND customer_count > 0
-               AND branch_id IS NOT NULL
+             WHERE branch_id IS NOT NULL
+             GROUP BY branch_id
+            HAVING BOOL_OR(
+                created_date >= (
+                    DATE_TRUNC('month', CURRENT_DATE)
+                    - ($2 || ' months')::interval
+                )::date
+                AND customer_count > 0
+            )
         ),
         peer_months AS (
             /* months where >= MIN_PEERS branches each got >= MIN_PEER_CUSTOMERS */
@@ -71,6 +81,7 @@ export const detectAndQueueMissing = async () => {
             SELECT pm.month_start, ab.branch_id
               FROM active_peer_months pm
              CROSS JOIN active_branches ab
+             WHERE pm.month_start >= ab.first_active_month
         ),
         branch_month_totals AS (
             SELECT TO_CHAR(created_date, 'YYYY-MM-01')::date AS month_start,
@@ -89,13 +100,10 @@ export const detectAndQueueMissing = async () => {
         )
         INSERT INTO crm.branch_heal_queue (created_date, branch_id)
         SELECT month_start, branch_id FROM missing
-            ON CONFLICT (created_date, branch_id) DO UPDATE
-               SET status = 'pending', attempt_count = 0,
-                   next_attempt_at = NOW(), last_error = NULL
-             WHERE branch_heal_queue.status IN ('healed', 'stuck')
-               AND COALESCE(branch_heal_queue.last_attempt_at,
-                            branch_heal_queue.healed_at,
-                            branch_heal_queue.first_detected_at) < NOW() - INTERVAL '6 hours'
+            /* Existing pending/healed/stuck rows keep their state. Reopening
+               legitimate zero-customer months every six hours caused an
+               endless loop of expensive historical SP pulls. */
+            ON CONFLICT (created_date, branch_id) DO NOTHING
         RETURNING created_date, branch_id
     `;
     const r = await pool.query(sql, [
@@ -105,6 +113,28 @@ export const detectAndQueueMissing = async () => {
         MIN_PEER_CUSTOMERS,
     ]);
     return { queued: r.rowCount || 0 };
+};
+
+/** Remove queue rows that predate the branch's first known CRM activity.
+ *  These are derived diagnostics, not customer data, and can never heal:
+ *  the showroom had no customer stream yet. If older data is later
+ *  backfilled, first_active_month moves and normal detection can recreate
+ *  any then-valid gap. */
+export const prunePreActivityQueueRows = async () => {
+    const r = await pool.query(`
+        WITH first_activity AS (
+            SELECT branch_id,
+                   DATE_TRUNC('month', MIN(created_date))::date AS first_active_month
+              FROM crm.branch_day_sync
+             WHERE branch_id IS NOT NULL
+             GROUP BY branch_id
+        )
+        DELETE FROM crm.branch_heal_queue q
+              USING first_activity f
+         WHERE q.branch_id = f.branch_id
+           AND q.created_date < f.first_active_month
+    `);
+    return r.rowCount || 0;
 };
 
 /** Mark already-healed cells (manual fix or prior cycle) as healed. */
@@ -130,10 +160,13 @@ const reapHealedRows = async () => {
 };
 
 export const processHealQueue = async () => {
+    const pruned = await prunePreActivityQueueRows();
     const reaped = await reapHealedRows();
 
     const dueRes = await pool.query(`
-        SELECT created_date, branch_id, attempt_count
+        SELECT TO_CHAR(created_date, 'YYYY-MM-DD') AS created_date,
+               branch_id,
+               attempt_count
           FROM crm.branch_heal_queue
          WHERE status = 'pending'
            AND next_attempt_at <= NOW()
@@ -142,15 +175,20 @@ export const processHealQueue = async () => {
     `, [MAX_HEALS_PER_CYCLE]);
 
     if (dueRes.rowCount === 0) {
-        return { reaped, attempts: 0, healed: 0, stillPending: 0, stuck: 0 };
+        return {
+            pruned,
+            reaped,
+            attempts: 0,
+            healed: 0,
+            stillPending: 0,
+            stuck: 0,
+        };
     }
 
     /* Group by month — one syncMonth() covers all branches for that month. */
     const byMonth = new Map();
     for (const row of dueRes.rows) {
-        const monthKey = (row.created_date instanceof Date
-            ? row.created_date.toISOString().slice(0, 7)
-            : String(row.created_date).slice(0, 7));
+        const monthKey = String(row.created_date).slice(0, 7);
         if (!byMonth.has(monthKey)) byMonth.set(monthKey, []);
         byMonth.get(monthKey).push({
             branch_id:    row.branch_id,
@@ -221,7 +259,7 @@ export const processHealQueue = async () => {
             }
         }
     }
-    return { reaped, attempts, healed, stillPending, stuck };
+    return { pruned, reaped, attempts, healed, stillPending, stuck };
 };
 
 /** List queue for admin diagnostics — mirrors sales/payments listHealQueue. */

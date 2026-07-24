@@ -26,8 +26,8 @@ const runOnce = async () => {
             console.log(`[crm-heal ${stamp()}] queued ${detect.queued} new missing (month, branch) cell(s)`);
         }
         const proc = await processHealQueue();
-        if (proc.reaped > 0 || proc.attempts > 0) {
-            console.log(`[crm-heal ${stamp()}] reaped=${proc.reaped} attempts=${proc.attempts} ` +
+        if (proc.pruned > 0 || proc.reaped > 0 || proc.attempts > 0) {
+            console.log(`[crm-heal ${stamp()}] pruned=${proc.pruned} reaped=${proc.reaped} attempts=${proc.attempts} ` +
                         `healed=${proc.healed} pending=${proc.stillPending} stuck=${proc.stuck}`);
         }
     } catch (err) {
