@@ -28,6 +28,7 @@ import {
     BrandLoader,
     EntityEmptyState,
     KpiCard,
+    MetricSplit,
     SectionCard as Section,
 } from '../../components/shared/index.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
@@ -35,7 +36,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
-import { compactRs, fullRs, fullN, prettyDate } from '../../utils/numberFormat.js';
+import { compactRs, fullRs, fullN, formatPct, prettyDate } from '../../utils/numberFormat.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import BelowProductNormSection from './components/BelowProductNormSection.jsx';
 import '../../styles/stock-pages.css';
@@ -86,6 +87,8 @@ const riskTone = (pct = 0) => {
     return 'good';
 };
 
+const visiblePct = (pct) => Number(pct) === 0 ? '0%' : formatPct(pct);
+
 const ageOf = (sortBy, row) => sortBy === 'age_ho' ? (row?.avgAgeHo || 0) : (row?.avgAge || 0);
 
 const fmtCellValue = (v, column) => {
@@ -133,21 +136,33 @@ const RiskChip = ({ pct }) => (
     <span className={`stx-risk is-${riskTone(pct)}`}>{fullN(pct, 1)}% dead</span>
 );
 
-/* Fresh / Aging / Dead health strip (rows that carry the three pcts). */
-const HealthMix = ({ row }) => {
+/* Fresh / Aging / Dead split with visible percentages. */
+const HealthMixValues = ({ row }) => {
     const parts = [
-        { key: 'fresh', label: 'Fresh', pct: Number(row?.freshPct || 0), value: row?.freshValue },
-        { key: 'aging', label: 'Aging', pct: Number(row?.agingPct || 0), value: row?.agingValue },
-        { key: 'dead',  label: 'Dead',  pct: Number(row?.deadPct  || 0), value: row?.deadValue },
-    ].filter((p) => p.pct > 0);
-    if (!parts.length) return <span className="stx-agemix" aria-hidden />;
-    const title = parts
-        .map((p) => `${p.label} ${fullN(p.pct, 1)}%${p.value != null ? ` (${compactRs(p.value)})` : ''}`)
-        .join(' · ');
+        { key: 'fresh', label: 'Fresh', pct: Number(row?.freshPct || 0), value: row?.freshValue, color: 'var(--stx-normal)' },
+        { key: 'aging', label: 'Aging', pct: Number(row?.agingPct || 0), value: row?.agingValue, color: 'var(--stx-push)' },
+        { key: 'dead',  label: 'Dead',  pct: Number(row?.deadPct  || 0), value: row?.deadValue, color: 'var(--stx-dead)' },
+    ];
+    const hasData = [
+        row?.freshPct, row?.agingPct, row?.deadPct,
+        row?.freshValue, row?.agingValue, row?.deadValue,
+    ].some((value) => value !== null && value !== undefined);
+    if (!hasData) {
+        return <MetricSplit items={[]} ariaLabel="Stock health percentages" />;
+    }
+
     return (
-        <span className="stx-agemix" title={title} aria-hidden>
-            {parts.map((p) => <span key={p.key} className={`seg-${p.key}`} style={{ width: `${p.pct}%` }} />)}
-        </span>
+        <MetricSplit
+            items={parts.map((part) => ({
+                key: part.key,
+                label: part.label,
+                value: visiblePct(part.pct),
+                color: part.color,
+                title: `${part.label}: ${visiblePct(part.pct)}${part.value != null ? ` (${fullRs(part.value)})` : ''}`,
+            }))}
+            className="stx-health-values"
+            ariaLabel="Stock health percentages"
+        />
     );
 };
 
@@ -697,7 +712,6 @@ export const StockCategory = () => {
                 title="Inventory Age Profile"
                 sub={`normal under 90 d · dead beyond ${DEAD_LO_DAYS} d`}
             >
-                <AgeOverviewStrip rows={ageRows} />
                 <div className="sov-table stx-t--buckets" role="table" aria-label="Age buckets">
                     <div className="sov-tr sov-tr--head" role="row">
                         <span role="columnheader">Bucket</span>
@@ -829,7 +843,7 @@ export const StockCategory = () => {
                             <span className="num hide-sm" role="cell">{fullN(r.pieces, 0)}</span>
                             <span className="num hide-sm" role="cell">{fullN(r.weight, 2)} {unit}</span>
                             <span className="num" role="cell"><RiskChip pct={r.deadPct} /></span>
-                            <span className="hide-sm" role="cell"><HealthMix row={r} /></span>
+                            <span className="hide-sm" role="cell"><HealthMixValues row={r} /></span>
                             <span className="num hide-md" role="cell" title={`Showroom ${fullN(r.avgAge, 0)} d · HO ${fullN(r.avgAgeHo, 0)} d`}>
                                 {fullN(ageOf(szSortBy, r), 0)} d
                             </span>
@@ -958,7 +972,7 @@ export const StockCategory = () => {
                             <span className="num hide-sm" role="cell">{fullN(r.pieces, 0)}</span>
                             <span className="num hide-sm" role="cell">{fullN(r.weight, 2)} {unit}</span>
                             <span className="num" role="cell"><RiskChip pct={r.deadPct} /></span>
-                            <span className="hide-sm" role="cell"><HealthMix row={r} /></span>
+                            <span className="hide-sm" role="cell"><HealthMixValues row={r} /></span>
                             <span className="num hide-md" role="cell" title={`Showroom ${fullN(r.avgAge, 0)} d · HO ${fullN(r.avgAgeHo, 0)} d`}>
                                 {fullN(ageOf(shSortBy, r), 0)} d
                             </span>
@@ -1119,33 +1133,6 @@ export const StockCategory = () => {
             </>
             )}
         </div>
-    );
-};
-
-/* Overall age strip above the bucket table — one wide stacked bar. */
-const AgeOverviewStrip = ({ rows }) => {
-    const parts = rows.filter((b) => Number(b.data?.pct || 0) > 0);
-    return (
-        <>
-            <span className="stx-agemix stx-agemix--lg" style={{ marginBottom: 12, display: 'flex' }} aria-hidden>
-                {parts.map((b) => (
-                    <span
-                        key={b.key}
-                        className={`seg-${b.key}`}
-                        style={{ width: `${Number(b.data?.pct || 0)}%` }}
-                        title={`${b.label} ${fullN(b.data?.pct, 1)}%`}
-                    />
-                ))}
-            </span>
-            <div className="sov-legend" style={{ marginTop: 0, marginBottom: 10 }} aria-hidden>
-                {rows.map((b) => (
-                    <span key={b.key} className="sov-legend__item">
-                        <span className="sov-legend__dot" style={{ background: b.color }} />
-                        {b.label} {b.range}
-                    </span>
-                ))}
-            </div>
-        </>
     );
 };
 

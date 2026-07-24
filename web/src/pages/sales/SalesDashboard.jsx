@@ -25,6 +25,7 @@ import { useApiQuery, useApiQueries } from '../../hooks/useApiQuery.js';
 import { compactRs, fullRs, fullN, formatPct, prettyDate } from '../../utils/numberFormat.js';
 import { withoutAdminRso } from '../../utils/rso.js';
 import { AppPagination, KpiCard, BrandLoader, SectionCard as Section, AppSearchBar } from '../../components/shared/index.js';
+import { SalesCategoryMixValues } from '../../components/sales/SalesCadenceParts.jsx';
 import { AsyncContentRegion, BarListSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import {
     IconRefresh,
@@ -32,7 +33,7 @@ import {
 } from '../../components/ui/Icons.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 
-/* ─── Category palette — one source for every mix bar on this page ──── */
+/* ─── Category palette — one source for category cues on this page ─── */
 const CATS = [
     { slug: 'gold-plain',        label: 'Gold Plain', color: '#f59e0b' },
     { slug: 'diamond-jewellery', label: 'Diamond',    color: '#06b6d4' },
@@ -82,40 +83,6 @@ const ShareBar = ({ pct }) => (
     <span className="sov-sharebar" aria-hidden>
         <span className="sov-sharebar__fill" style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
     </span>
-);
-
-/* Stacked category-mix strip (uses byCategory rows from the API). */
-const MixStrip = ({ mix, title }) => {
-    const parts = (mix || []).filter((m) => Number(m.value) > 0);
-    if (!parts.length) return <span className="sov-mix sov-mix--empty" aria-hidden />;
-    return (
-        <span className="sov-mix" title={title} aria-hidden>
-            {parts.map((m) => (
-                <span
-                    key={m.slug}
-                    className="sov-mix__seg"
-                    style={{ width: `${m.pct}%`, background: CAT_BY_SLUG[m.slug]?.color || '#94a3b8' }}
-                />
-            ))}
-        </span>
-    );
-};
-
-const mixTitle = (mix) =>
-    (mix || [])
-        .filter((m) => Number(m.value) > 0)
-        .map((m) => `${CAT_BY_SLUG[m.slug]?.label || m.slug} ${compactRs(m.value)} (${m.pct}%)`)
-        .join(' · ');
-
-/* Category colour legend — shown under EVERY table that renders MixStrips. */
-const CatLegend = () => (
-    <div className="sov-legend" aria-hidden>
-        {CATS.map((c) => (
-            <span key={c.slug} className="sov-legend__item">
-                <span className="sov-legend__dot" style={{ background: c.color }} />{c.label}
-            </span>
-        ))}
-    </div>
 );
 
 /* Section + AppPagination are shared so every operational register keeps
@@ -472,7 +439,7 @@ export const SalesDashboard = () => {
                             <span className="num hide-md" role="cell">{fullN(r.bills)}</span>
                             <span className="num hide-sm" role="cell">{compactRs(r.avg_ticket)}</span>
                             <span className="hide-sm" role="cell">
-                                <MixStrip mix={r.by_category} title={mixTitle(r.by_category)} />
+                                <SalesCategoryMixValues byCategory={r.by_category} />
                             </span>
                         </button>
                     ))}
@@ -491,12 +458,11 @@ export const SalesDashboard = () => {
                                 {compactRs(showroomTotals.avgTicket)}
                             </span>
                             <span className="hide-sm" role="cell">
-                                <MixStrip mix={showroomTotals.mix} title={mixTitle(showroomTotals.mix)} />
+                                <SalesCategoryMixValues byCategory={showroomTotals.mix} />
                             </span>
                         </div>
                     )}
                 </div>
-                <CatLegend />
             </Section>
 
             {/* ── Vendor contribution ── */}
@@ -627,7 +593,7 @@ export const SalesDashboard = () => {
                             <span className="num hide-md" role="cell">{fullN(r.bills)}</span>
                             <span className="num hide-sm" role="cell">{compactRs(r.avgTicket)}</span>
                             <span className="hide-sm" role="cell">
-                                <MixStrip mix={r.byCategory} title={mixTitle(r.byCategory)} />
+                                <SalesCategoryMixValues byCategory={r.byCategory} />
                             </span>
                         </button>
                     ))}
@@ -637,7 +603,6 @@ export const SalesDashboard = () => {
                 </div>
                 )}
                 </AsyncContentRegion>
-                <CatLegend />
             </Section>
 
             {/* ── Daily trend ── */}

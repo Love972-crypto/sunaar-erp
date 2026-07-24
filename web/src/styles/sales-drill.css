@@ -239,7 +239,6 @@
 /* Mix strips painted with heritage vars inside kept components —
    redirect those vars ONLY on the empty colour spans (no text inside),
    so Gold/Diamond/PJWS/Others land on the canonical palette. */
-.sales-page.sdx .sales-summary-mixbar > span,
 .sales-page.sdx .sales-trend-line-chart__tooltip-ratio > span,
 .sales-page.sdx .sales-trend-line-chart__tooltip-cat-dot {
     --gold-deep: #f59e0b;
@@ -278,12 +277,6 @@
 }
 
 .sales-page.sdx .sales-trend-summary__stats strong { color: #101426; font-weight: 600; }
-
-.sales-page.sdx .sales-summary-mixbar {
-    height: 9px;
-    border-radius: 5px;
-    background: rgba(18, 28, 60, 0.05);
-}
 
 /* ---------- "Show breakdown" toggle bar -------------------------- */
 

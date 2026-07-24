@@ -90,7 +90,8 @@ Required dashboard patterns (especially CEO sales dashboard):
   (emerald positive, ruby negative).
 - **Anomaly highlighting** — auto-surface things that changed by ≥X% so
   the user doesn't have to scan.
-- **Category mix bars** on every showroom row — instant visual.
+- **Category mix digits** on every showroom row — show each labelled
+  percentage directly. A bar may supplement the digits, never replace them.
 - **TOTAL footers** on every multi-row table — never make the user add
   rows mentally.
 - **Drill-down on click** — expand a row inline, not navigate to a new
@@ -101,6 +102,8 @@ Forbidden dashboard patterns:
 - A grid of identical-looking KPI cards with no comparison.
 - Pie charts with >5 slices (use bars).
 - Charts without axis labels.
+- Colour- or length-only data summaries with exact values hidden in a
+  tooltip.
 - Numbers without context (`₹12,34,567` is meaningless without "vs last
   month").
 - "Loading..." with no skeleton (jumps layout).

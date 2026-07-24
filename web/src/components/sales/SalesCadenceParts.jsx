@@ -7,10 +7,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 
-import { AnimatedRupee } from '../shared/index.js';
+import { AnimatedRupee, MetricSplit } from '../shared/index.js';
 import { IconChevD } from '../ui/Icons.jsx';
 import {
-    compactRs, fullRs, fullN,
+    compactRs, fullRs, fullN, formatPct,
     prettyDate, prettyMonth,
 } from '../../utils/numberFormat.js';
 
@@ -18,10 +18,10 @@ import {
  * each consumer can render without poking into SalesDashboard. */
 export const CAT_ORDER = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
 const CAT_META = {
-    'gold-plain':        { label: 'Gold Plain', color: 'var(--gold-deep)' },
-    'diamond-jewellery': { label: 'Diamond',    color: 'var(--sapphire)'  },
-    'pjws':              { label: 'PJWS',       color: 'var(--ruby)'      },
-    'others':            { label: 'Others',     color: 'var(--text)'      },
+    'gold-plain':        { label: 'Gold Plain', shortLabel: 'Gold',  color: 'var(--gold-deep)' },
+    'diamond-jewellery': { label: 'Diamond',    shortLabel: 'Dia',   color: 'var(--sapphire)'  },
+    'pjws':              { label: 'PJWS',       shortLabel: 'PJWS',  color: 'var(--ruby)'      },
+    'others':            { label: 'Others',     shortLabel: 'Other', color: 'color-mix(in srgb, var(--sapphire) 55%, var(--ruby))' },
 };
 export const CAT_LABEL = (slug) => CAT_META[slug]?.label || slug;
 export const CAT_COLOR = (slug) => CAT_META[slug]?.color || 'var(--text-muted)';
@@ -29,6 +29,55 @@ export const CAT_COLOR = (slug) => CAT_META[slug]?.color || 'var(--text-muted)';
 const fmtRs     = (n) => compactRs(n);
 const fmtRsFull = (n) => fullRs(n);
 const fmtN      = (n) => fullN(n, 0);
+const fmtMixPct = (n) => Number(n) === 0 ? '0%' : formatPct(n);
+
+const canonicalCategorySlug = (slug) => (
+    slug === 'diamond' ? 'diamond-jewellery'
+        : slug === 'other' ? 'others'
+            : slug
+);
+
+/**
+ * Visible category percentages for dense dashboard rows and summary cards.
+ * Colour is retained as a secondary cue, but never carries the data alone.
+ */
+export const SalesCategoryMixValues = ({ byCategory = [], className = '' }) => {
+    const normalised = (byCategory || []).map((row) => ({
+        ...row,
+        slug: canonicalCategorySlug(row?.slug),
+        value: Number(row?.value) || 0,
+    }));
+    if (!normalised.length) return null;
+
+    const total = normalised.reduce((sum, row) => sum + row.value, 0);
+    const items = CAT_ORDER.map((slug) => {
+        const row = normalised.find((entry) => entry.slug === slug);
+        const suppliedPct = Number(row?.pct);
+        const hasSuppliedPct = row?.pct !== null
+            && row?.pct !== undefined
+            && Number.isFinite(suppliedPct);
+        const pct = hasSuppliedPct
+            ? suppliedPct
+            : total > 0 ? ((row?.value || 0) / total) * 100 : 0;
+        const meta = CAT_META[slug];
+
+        return {
+            key: slug,
+            label: meta.shortLabel,
+            value: fmtMixPct(pct),
+            color: meta.color,
+            title: `${meta.label}: ${fmtRsFull(row?.value || 0)} · ${fmtMixPct(pct)}`,
+        };
+    });
+
+    return (
+        <MetricSplit
+            items={items}
+            className={className}
+            ariaLabel="Category mix percentages"
+        />
+    );
+};
 
 export const STAGGER_EASE = [0.32, 0.72, 0, 1];
 export const PULSE_PARENT_VARIANTS = {
@@ -587,9 +636,8 @@ export const SalesEntityRow = ({
 };
 
 /* ─── Section summary card ─────────────────────────────────────────
- * Glass card with TOTAL value, bills/pcs/avg meta, and a coloured
- * category-mix bar + legend. Used at the top of every cadence/pulse
- * section across all sales pages. */
+ * Glass card with TOTAL value, bills/pcs/avg meta, and visible
+ * category-mix percentages. Used at the top of cadence/pulse sections. */
 export const SalesSummaryCard = ({
     label,
     totalValue = 0,
@@ -598,26 +646,7 @@ export const SalesSummaryCard = ({
     avgTicket = 0,
     byCategory = [],
     children,
-}) => {
-    const CategoryMixBarLocal = ({ cats }) => {
-        const total = cats.reduce((a, c) => a + (c.value || 0), 0);
-        if (!total) return null;
-        return (
-            <div className="sales-summary-mixbar" aria-hidden>
-                {CAT_ORDER.map((slug) => {
-                    const c = cats.find((x) => x.slug === slug);
-                    const pct = Number(c?.pct) || 0;
-                    if (pct <= 0) return null;
-                    return (
-                        <span key={slug}
-                            style={{ width: `${pct}%`, background: CAT_COLOR(slug) }}
-                            title={`${CAT_LABEL(slug)} ${pct.toFixed(1)}%`} />
-                    );
-                })}
-            </div>
-        );
-    };
-    return (
+}) => (
         <article className="sales-trend-summary">
             <div className="sales-trend-summary__top">
                 <div>
@@ -632,11 +661,13 @@ export const SalesSummaryCard = ({
                     <span>avg <strong title={fmtRsFull(avgTicket)}>{fmtRs(avgTicket)}</strong></span>
                 </div>
             </div>
-            <CategoryMixBarLocal cats={byCategory} />
+            <SalesCategoryMixValues
+                byCategory={byCategory}
+                className="sales-summary-mixvalues"
+            />
             {children}
         </article>
-    );
-};
+);
 
 /* ─── Toggle bar (chevron rotates on expand) ──────────────────────── */
 export const SalesCadenceToggle = ({ open, onToggle, label, count, unit, id }) => (

@@ -154,28 +154,11 @@
 .stx .stx-risk.is-warn { color: #92400e; background: rgba(245, 158, 11, 0.14); }
 .stx .stx-risk.is-bad  { color: #be123c; background: rgba(244, 63, 94, 0.12); }
 
-/* ---------- Aging mix strip (5 buckets) + health strip (F/A/D) ----- */
-
-.stx .stx-agemix {
-    display: flex;
-    height: 9px;
-    border-radius: 5px;
-    overflow: hidden;
-    background: rgba(18, 28, 60, 0.05);
-    min-width: 70px;
+/* Aging and health proportions use the shared digit-first breakdown. */
+.stx .stx-age-values,
+.stx .stx-health-values {
+    width: 100%;
 }
-
-.stx .stx-agemix--lg { height: 14px; border-radius: 7px; }
-
-.stx .stx-agemix > span { display: block; height: 100%; }
-
-.stx .seg-normal    { background: var(--stx-normal); }
-.stx .seg-monitor   { background: var(--stx-monitor); }
-.stx .seg-push      { background: var(--stx-push); }
-.stx .seg-clearance { background: var(--stx-clearance); }
-.stx .seg-dead      { background: var(--stx-dead); }
-.stx .seg-fresh     { background: var(--stx-normal); }
-.stx .seg-aging     { background: var(--stx-push); }
 
 /* bucket dot in age-profile rows */
 .stx .stx-bdot {
@@ -188,8 +171,11 @@
 
 /* dead-by-category chip cluster (overview rows) */
 .stx .stx-deadcats {
-    display: inline-flex;
+    display: flex;
     flex-wrap: wrap;
+    justify-content: space-between;
+    width: 100%;
+    min-width: 0;
     gap: 4px 6px;
 }
 

@@ -14,5 +14,7 @@ Use these wrappers for new and migrated pages before creating page-specific cont
 - `AppPagination`: canonical attached fixed-page-size footer with total-pages,
   records, first, previous, current-page, next, and last controls.
 - `AppFilterBar`: desktop inline filters and mobile drawer filters.
+- `MetricSplit`: compact labelled values for proportions; colour may support
+  the digits but never replace them.
 - `MobileDataCard`: mobile card representation for data rows.
 - `PageContainer` and `ResponsiveGrid`: page shell and responsive layout primitives.

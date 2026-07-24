@@ -41,7 +41,7 @@ urgency, category mix. Not 20 charts the user has to interpret.
 
 See [feedback_sales_dashboard.md](../../memory/feedback_sales_dashboard.md)
 in user memory for CEO dashboard requirements — MoM/YoY growth,
-expandable showroom grid, category-mix bars, TOTAL footers.
+expandable showroom grid, digit-first category mix, TOTAL footers.
 
 ## Design direction
 

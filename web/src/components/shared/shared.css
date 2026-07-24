@@ -39,6 +39,50 @@
     border: 0;
 }
 
+/* Digit-first replacement for colour-only mix/proportion bars. */
+.metric-split {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    min-width: 0;
+    font-family: var(--font);
+    font-size: var(--fs-2xs);
+    font-variant-numeric: tabular-nums;
+    line-height: var(--line-height-ui);
+}
+
+.metric-split__item {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--space-1);
+    min-width: 0;
+    white-space: nowrap;
+}
+
+.metric-split__dot {
+    align-self: center;
+    flex: 0 0 auto;
+    width: var(--space-1-5);
+    height: var(--space-1-5);
+    border-radius: var(--radius-pill);
+    background: var(--metric-split-color, var(--color-text-muted));
+}
+
+.metric-split__label {
+    color: var(--color-text-muted);
+    font-weight: var(--font-weight-label);
+}
+
+.metric-split__value {
+    color: var(--color-text);
+    font-weight: var(--font-weight-heading);
+}
+
+.metric-split--empty {
+    color: var(--color-text-faint);
+}
+
 .app-button {
     display: inline-flex;
     align-items: center;
@@ -7986,20 +8030,9 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     font-weight: 700;
 }
 
-/* Summary card's coloured mix bar — used in the shared SalesSummaryCard
- * helper from SalesCadenceParts. */
-.sales-page .sales-summary-mixbar {
-    display: flex;
-    width: 100%;
-    height: 8px;
-    border-radius: var(--r-pill);
-    overflow: hidden;
-    background: var(--bg-deep);
+/* Summary-card category percentages stay visible without colour decoding. */
+.sales-page .sales-summary-mixvalues {
     margin-top: var(--space-2);
-}
-
-.sales-page .sales-summary-mixbar > span {
-    height: 100%;
 }
 
 .sales-page .sales-trend-summary {

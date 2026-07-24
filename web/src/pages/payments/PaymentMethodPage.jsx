@@ -18,7 +18,7 @@
  *
  * Method colour discipline: METHOD_HUES maps every mode to ONE of the
  * six soft tints (indigo/cyan/amber/rose/emerald/violet) so the same
- * method wears the same colour on every view, bar, chip and legend.
+ * method wears the same colour in every numeric chip.
  *
  * Styles: styles/payments-pages.css (.pmx) on top of the global .sov-*
  * primitives (toolbar / chips / grid rows / pager / legend).
@@ -215,77 +215,53 @@ const ShareBar = ({ pct, color }) => (
     </span>
 );
 
-const mixTitle = (mix = []) =>
-    normaliseMix(mix)
-        .map((m) => `${m.label} ${compactRs(m.value)}`)
-        .join(' · ');
-
-/* Stacked method-mix strip — colours from METHOD_HUES, always. */
-const MixBar = ({ mix = [], row = false, title }) => {
-    const active = normaliseMix(mix);
-    const total = active.reduce((sum, m) => sum + Math.abs(m.value), 0);
-    if (!active.length || total <= 0) {
-        return <span className={`pmx-mixbar ${row ? 'pmx-mixbar--row' : ''}`} aria-hidden />;
-    }
+/* Clean numeric chips: dot · label · value · local share of THIS mix.
+ * Compact table cells keep every method visible as label + percentage;
+ * expanded/summary rows additionally show the compact rupee value. */
+const MethodChipRow = ({ mix = [], compact = false, ariaLabel = 'Payment method mix' }) => {
+    const allMethods = normaliseMix(mix);
+    if (!allMethods.length) return <span className="pmx-health-note">No method split</span>;
+    const total = allMethods.reduce((sum, method) => sum + Math.abs(method.value), 0);
+    const active = compact ? allMethods.slice(0, 3) : allMethods;
+    const hidden = compact ? allMethods.slice(3) : [];
+    const hiddenValue = hidden.reduce((sum, method) => sum + Math.abs(method.value), 0);
+    const hiddenShare = total > 0 ? (hiddenValue / total) * 100 : 0;
     return (
-        <span className={`pmx-mixbar ${row ? 'pmx-mixbar--row' : ''}`} title={title} aria-label="Payment method share">
-            {active.map((m) => {
-                const pct = (Math.abs(m.value) / total) * 100;
-                if (pct < 0.25) return null;
-                return (
-                    <span
-                        key={m.mode}
-                        className="pmx-mixbar__seg"
-                        title={`${m.label}: ${fullRs(m.value)} (${formatPct(pct)})`}
-                        style={{ width: `${pct}%`, background: methodColor(m.mode) }}
-                    />
-                );
-            })}
-        </span>
-    );
-};
-
-/* Method colour legend — under every table that paints method colours.
- * Dedupes by mode so callers can feed concatenated per-row mixes. */
-const MethodLegend = ({ modes = [] }) => {
-    const seen = new Set();
-    const active = normaliseMix(modes).filter((m) => {
-        if (seen.has(m.mode)) return false;
-        seen.add(m.mode);
-        return true;
-    });
-    if (!active.length) return null;
-    return (
-        <div className="sov-legend" aria-hidden>
-            {active.map((m) => (
-                <span key={m.mode} className="sov-legend__item">
-                    <span className="sov-legend__dot" style={{ background: methodColor(m.mode) }} />
-                    {m.label}
-                </span>
-            ))}
-        </div>
-    );
-};
-
-/* Clean chips: dot · label · value · local share of THIS row's mix. */
-const MethodChipRow = ({ mix = [], limit = 6 }) => {
-    const active = normaliseMix(mix).slice(0, limit);
-    if (!active.length) return <div className="pmx-health-note">No method split</div>;
-    const total = active.reduce((s, m) => s + Math.abs(m.value), 0);
-    return (
-        <div className="pmx-chips">
+        <span
+            className={`pmx-chips ${compact ? 'pmx-chips--compact' : ''}`.trim()}
+            role="list"
+            aria-label={ariaLabel}
+        >
             {active.map((m) => {
                 const share = total > 0 ? (Math.abs(m.value) / total) * 100 : 0;
                 return (
-                    <span key={m.mode} className="pmx-chip" title={`${m.label}: ${fullRs(m.value)} · ${share.toFixed(1)}% of row`}>
+                    <span
+                        key={m.mode}
+                        className={`pmx-chip ${compact ? 'pmx-chip--compact' : ''}`.trim()}
+                        role="listitem"
+                        title={`${m.label}: ${fullRs(m.value)} · ${formatPct(share)} of row`}
+                        aria-label={`${m.label}: ${fullRs(m.value)}, ${formatPct(share)} of row`}
+                    >
                         <span className="pmx-chip__dot" style={{ background: methodColor(m.mode) }} aria-hidden />
-                        <b>{m.label}</b>
-                        {compactRs(m.value)}
-                        {share >= 0.1 && <em>{share >= 10 ? share.toFixed(0) : share.toFixed(1)}%</em>}
+                        <b className="pmx-chip__label">{m.label}</b>
+                        {!compact && <span className="pmx-chip__value">{compactRs(m.value)}</span>}
+                        <em className="pmx-chip__share">{formatPct(share)}</em>
                     </span>
                 );
             })}
-        </div>
+            {hidden.length > 0 && (
+                <span
+                    className="pmx-chip pmx-chip--compact pmx-chip--remainder"
+                    role="listitem"
+                    title={`${hidden.map((method) => method.label).join(', ')} · ${formatPct(hiddenShare)} combined`}
+                    aria-label={`${hidden.length} other payment methods: ${formatPct(hiddenShare)} combined`}
+                >
+                    <span className="pmx-chip__dot" aria-hidden />
+                    <b className="pmx-chip__label">Other {hidden.length}</b>
+                    <em className="pmx-chip__share">{formatPct(hiddenShare)}</em>
+                </span>
+            )}
+        </span>
     );
 };
 
@@ -723,8 +699,7 @@ const MethodsSection = ({ modes, branches, totals, methodTotal, rangeLabel, busy
                 <div className="sov-empty">No payment collections in this range.</div>
             ) : (
                 <div className={busy ? 'pmx-dim' : undefined}>
-                    <MixBar mix={active} title={mixTitle(active)} />
-                    <MethodLegend modes={active} />
+                    <MethodChipRow mix={active} ariaLabel="Payment method totals" />
                     <div className="sov-table pmx-table--methods" role="table" aria-label="Payment method mix">
                         <div className="sov-tr sov-tr--head" role="row">
                             <span role="columnheader">Method</span>
@@ -985,8 +960,12 @@ const ShowroomSection = ({
                                 </span>
                                 <span className="num hide-md" role="cell">{fullN(billsCount)}</span>
                                 <span className="num hide-md" role="cell">{row.customers !== undefined ? fullN(row.customers || 0) : '—'}</span>
-                                <span className="hide-sm" role="cell">
-                                    <MixBar mix={mix} row title={mixTitle(mix)} />
+                                <span className="hide-sm pmx-method-cell" role="cell">
+                                    <MethodChipRow
+                                        mix={mix}
+                                        compact
+                                        ariaLabel={`${row.name || row.code} payment method mix`}
+                                    />
                                 </span>
                                 <span role="cell">
                                     <span className={`pmx-pill pmx-pill--${status.pill}`}>{status.label}</span>
@@ -1008,10 +987,10 @@ const ShowroomSection = ({
                                         ]}
                                     />
                                     {mix.length > 0 && (
-                                        <>
-                                            <MixBar mix={mix} title={mixTitle(mix)} />
-                                            <MethodChipRow mix={mix} limit={8} />
-                                        </>
+                                        <MethodChipRow
+                                            mix={mix}
+                                            ariaLabel={`${row.name || row.code} payment method values`}
+                                        />
                                     )}
                                     <ShowroomHealthDrilldown row={row} from={from} to={to} />
                                 </div>
@@ -1020,7 +999,6 @@ const ShowroomSection = ({
                     );
                 })}
             </div>
-            <MethodLegend modes={visible.flatMap((r) => r.method_mix || [])} />
         </Section>
     );
 };
@@ -1125,8 +1103,12 @@ const RsoSection = ({
                                 </span>
                                 <span className="num hide-md" role="cell">{fullN(row.bills || 0)}</span>
                                 <span className="num hide-md" role="cell">{row.customers !== undefined ? fullN(row.customers || 0) : '—'}</span>
-                                <span className="hide-sm" role="cell">
-                                    <MixBar mix={mix} row title={mixTitle(mix)} />
+                                <span className="hide-sm pmx-method-cell" role="cell">
+                                    <MethodChipRow
+                                        mix={mix}
+                                        compact
+                                        ariaLabel={`${row.name || 'Unassigned RSO'} payment method mix`}
+                                    />
                                 </span>
                                 <span className="pmx-chev" role="cell" aria-hidden><IconChevD size={14} /></span>
                             </button>
@@ -1140,15 +1122,16 @@ const RsoSection = ({
                                             row.last_date ? { label: 'Last Payment', value: prettyDate(row.last_date) } : null,
                                         ]}
                                     />
-                                    <MixBar mix={mix} title={mixTitle(mix)} />
-                                    <MethodChipRow mix={mix} limit={6} />
+                                    <MethodChipRow
+                                        mix={mix}
+                                        ariaLabel={`${row.name || 'Unassigned RSO'} payment method values`}
+                                    />
                                 </div>
                             )}
                         </div>
                     );
                 })}
             </div>
-            <MethodLegend modes={visible.flatMap((r) => r.method_mix || [])} />
         </Section>
     );
 };

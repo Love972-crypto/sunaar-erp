@@ -3,10 +3,10 @@
    Extends the global .sov-* primitives (toolbar / chips / dates /
    grid rows / legend / pager ship app-wide from sales-overview.css
    + section-card.css). This file only adds what payments needs:
-   method-mix bar, expandable row panels, reconciliation bill rows,
+   method-mix digits, expandable row panels, reconciliation bill rows,
    raw bill dumps (inner scroll) and the reports runner.
    Method colour discipline lives in PaymentMethodPage.jsx
-   (METHOD_HUES) — one mode = one colour on every view + legend.
+   (METHOD_HUES) — one mode = one colour in every numeric chip.
    ============================================================ */
 
 .pmx {
@@ -16,20 +16,6 @@
     padding-top: clamp(12px, 1.6vw, 18px);
     padding-bottom: 28px;
 }
-
-/* ---------- Method mix bar (stacked shares) ---------- */
-
-.pmx-mixbar {
-    display: flex;
-    height: 14px;
-    border-radius: 7px;
-    overflow: hidden;
-    background: rgba(18, 28, 60, 0.06);
-}
-
-.pmx-mixbar--row { height: 9px; border-radius: 5px; min-width: 70px; }
-
-.pmx-mixbar__seg { display: block; height: 100%; }
 
 /* ---------- Expandable grid tables (extend .sov-tr) ---------- */
 
@@ -49,8 +35,8 @@
 
 /* column templates */
 .pmx-table--methods   .sov-tr { grid-template-columns: minmax(180px, 1.6fr) 110px minmax(110px, 1fr) 96px 30px; }
-.pmx-table--showrooms .sov-tr { grid-template-columns: minmax(170px, 1.5fr) 104px minmax(96px, 1fr) 64px 70px minmax(90px, 0.9fr) 96px 30px; }
-.pmx-table--rsos      .sov-tr { grid-template-columns: minmax(170px, 1.5fr) 104px minmax(96px, 1fr) 64px 70px minmax(90px, 0.9fr) 30px; }
+.pmx-table--showrooms .sov-tr { grid-template-columns: minmax(170px, 1.5fr) 104px minmax(96px, 1fr) 64px 70px minmax(var(--cols-kpi-min), 1.2fr) 96px 30px; }
+.pmx-table--rsos      .sov-tr { grid-template-columns: minmax(170px, 1.5fr) 104px minmax(96px, 1fr) 64px 70px minmax(var(--cols-kpi-min), 1.2fr) 30px; }
 .pmx-table--gep       .sov-tr { grid-template-columns: minmax(110px, 1fr) 84px 112px 112px 112px 84px; }
 
 /* method cell: colour dot + label */
@@ -121,26 +107,76 @@
     white-space: nowrap;
 }
 
-/* ---------- Method chips (dot · label · value · share) ---------- */
+/* ---------- Method digits (dot · label · value · share) ---------- */
 
-.pmx-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pmx-method-cell { min-width: 0; }
+
+.pmx-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.pmx-chips--compact {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+}
 
 .pmx-chip {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 3px 9px;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    border-radius: 999px;
-    background: #ffffff;
+    gap: var(--space-1);
+    min-width: 0;
+    max-width: 100%;
+    padding: var(--space-1) var(--space-2);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-pill);
+    background: var(--surface);
     font-size: var(--fs-2xs);
-    color: #3c4357;
+    line-height: var(--lh-ui);
+    color: var(--text-soft);
     white-space: nowrap;
 }
 
-.pmx-chip__dot { width: 8px; height: 8px; border-radius: 2.5px; flex: 0 0 auto; }
-.pmx-chip b    { font-weight: 600; color: #101426; }
-.pmx-chip em   { font-style: normal; color: #7a8398; font-variant-numeric: tabular-nums; }
+.pmx-chip--compact {
+    width: 100%;
+    padding: var(--space-1);
+    background: var(--surface-2);
+}
+
+.pmx-chip__dot {
+    width: var(--space-2);
+    height: var(--space-2);
+    border-radius: var(--r-pill);
+    flex: 0 0 auto;
+}
+
+.pmx-chip--remainder .pmx-chip__dot {
+    background: var(--text-faint);
+}
+
+.pmx-chip__label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: var(--font-weight-label);
+    color: var(--text);
+}
+
+.pmx-chip__value,
+.pmx-chip__share {
+    flex: 0 0 auto;
+    color: var(--text-soft);
+    font-variant-numeric: tabular-nums;
+}
+
+.pmx-chip__share {
+    margin-inline-start: auto;
+    font-style: normal;
+}
 
 /* ---------- Status / severity pills ---------- */
 
@@ -657,8 +693,8 @@
 
 @media (max-width: 1100px) {
     .pmx-table--methods   .sov-tr { grid-template-columns: minmax(160px, 1.5fr) 100px minmax(96px, 1fr) 28px; }
-    .pmx-table--showrooms .sov-tr { grid-template-columns: minmax(150px, 1.4fr) 96px minmax(90px, 1fr) minmax(80px, 0.9fr) 88px 28px; }
-    .pmx-table--rsos      .sov-tr { grid-template-columns: minmax(150px, 1.4fr) 96px minmax(90px, 1fr) minmax(80px, 0.9fr) 28px; }
+    .pmx-table--showrooms .sov-tr { grid-template-columns: minmax(150px, 1.4fr) 96px minmax(90px, 1fr) minmax(calc(var(--cols-kpi-min) - var(--space-4)), 1.1fr) 88px 28px; }
+    .pmx-table--rsos      .sov-tr { grid-template-columns: minmax(150px, 1.4fr) 96px minmax(90px, 1fr) minmax(calc(var(--cols-kpi-min) - var(--space-4)), 1.1fr) 28px; }
     .pmx-table--gep       .sov-tr { grid-template-columns: minmax(96px, 1fr) 104px 104px 104px 72px; }
 }
 

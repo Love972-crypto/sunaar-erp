@@ -953,13 +953,8 @@ export const VendorApprovalQueue = () => {
                     accent="violet"
                     icon={<IconBox size={16} />}
                     label="Top vendor by pending"
-                    value={(
-                        <span title={kpis.topVendor || ''}>
-                            {kpis.topVendor
-                                ? `${(kpis.topVendor || '').slice(0, 14)}${kpis.topVendor.length > 14 ? '…' : ''}`
-                                : '—'}
-                        </span>
-                    )}
+                    value={kpis.topVendor || '—'}
+                    title={kpis.topVendor || undefined}
                     sub={kpis.topVendor ? `${fullN(kpis.topCount)} pending on this page` : 'No submissions yet'}
                 />
             </div>

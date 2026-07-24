@@ -29,6 +29,7 @@ import {
     BrandLoader,
     EntityEmptyState,
     KpiCard,
+    MetricSplit,
     SectionCard as Section,
 } from '../../components/shared/index.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
@@ -36,7 +37,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
-import { compactRs, fullRs, fullN, prettyDate } from '../../utils/numberFormat.js';
+import { compactRs, fullRs, fullN, formatPct, prettyDate } from '../../utils/numberFormat.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import '../../styles/stock-pages.css';
 
@@ -82,6 +83,8 @@ const riskTone = (pct = 0) => {
     return 'good';
 };
 
+const visiblePct = (pct) => Number(pct) === 0 ? '0%' : formatPct(pct);
+
 const deadValueOf = (category) =>
     Number(category?.deadValue ?? category?.buckets?.dead?.value ?? 0) || 0;
 
@@ -104,18 +107,32 @@ const RiskChip = ({ pct }) => (
     <span className={`stx-risk is-${riskTone(pct)}`}>{fullN(pct, 1)}% dead</span>
 );
 
-/* Stacked 5-bucket aging strip — value-share per bucket. */
-const AgeMix = ({ buckets }) => {
+/* Five-bucket aging split with percentages visible in every row. */
+const AgeMixValues = ({ buckets }) => {
     const safe = buckets || {};
-    const parts = AGE_BUCKETS_UI
-        .map((b) => ({ ...b, pct: Number(safe[b.key]?.pct || 0), value: Number(safe[b.key]?.value || 0) }))
-        .filter((b) => b.pct > 0);
-    const title = parts.map((b) => `${b.label} ${fullN(b.pct, 1)}% (${compactRs(b.value)})`).join(' · ');
-    if (!parts.length) return <span className="stx-agemix" aria-hidden />;
+    const hasData = AGE_BUCKETS_UI.some((bucket) => safe[bucket.key]);
+    if (!hasData) {
+        return <MetricSplit items={[]} ariaLabel="Age mix percentages" />;
+    }
+
+    const items = AGE_BUCKETS_UI.map((bucket) => {
+        const pct = Number(safe[bucket.key]?.pct || 0);
+        const value = Number(safe[bucket.key]?.value || 0);
+        return {
+            key: bucket.key,
+            label: bucket.key === 'clearance' ? 'Clear' : bucket.label,
+            value: visiblePct(pct),
+            color: bucket.color,
+            title: `${bucket.label} ${bucket.range}: ${visiblePct(pct)} (${fullRs(value)})`,
+        };
+    });
+
     return (
-        <span className="stx-agemix" title={title} aria-hidden>
-            {parts.map((b) => <span key={b.key} className={`seg-${b.key}`} style={{ width: `${b.pct}%` }} />)}
-        </span>
+        <MetricSplit
+            items={items}
+            className="stx-age-values"
+            ariaLabel="Age mix percentages"
+        />
     );
 };
 
@@ -549,7 +566,7 @@ export const StockDashboard = () => {
                             <span className="num hide-md" role="cell">{fullN(c.weight, 1)} {c.unit}</span>
                             <span className="num hide-md" role="cell">{fullN(c.avgAge)} d</span>
                             <span className="num" role="cell"><RiskChip pct={c.deadPct} /></span>
-                            <span className="hide-sm" role="cell"><AgeMix buckets={c.buckets} /></span>
+                            <span className="hide-sm" role="cell"><AgeMixValues buckets={c.buckets} /></span>
                         </div>
                     ))}
                     {categories.length > 0 && (
@@ -560,7 +577,7 @@ export const StockDashboard = () => {
                             <span className="num hide-md" role="cell">—</span>
                             <span className="num hide-md" role="cell">{fullN(totals?.avgAge)} d</span>
                             <span className="num" role="cell"><RiskChip pct={deadHouse.pct} /></span>
-                            <span className="hide-sm" role="cell"><AgeMix buckets={houseBuckets} /></span>
+                            <span className="hide-sm" role="cell"><AgeMixValues buckets={houseBuckets} /></span>
                         </div>
                     )}
                     {categories.length === 0 && (

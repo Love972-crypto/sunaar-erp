@@ -15,6 +15,7 @@ export { AppFilterBar } from './AppFilterBar.jsx';
 export { MobileDataCard } from './MobileDataCard.jsx';
 export { PageContainer } from './PageContainer.jsx';
 export { ResponsiveGrid } from './ResponsiveGrid.jsx';
+export { MetricSplit } from './MetricSplit.jsx';
 export {
     EntityActiveFilters,
     EntityCard,

@@ -22,7 +22,7 @@ import { vendorApi } from '../../api/vendor.api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
-    AppButton, AppDropdown, BrandLoader, KpiCard, SectionCard,
+    AppButton, AppDropdown, AppPagination, BrandLoader, KpiCard, SectionCard,
 } from '../../components/shared/index.js';
 import {
     IconBox, IconCheck, IconClock, IconDownload, IconLayers,
@@ -61,6 +61,25 @@ const WINDOW_PRESETS = [
     { value: '180', label: 'Last 180 days'},
     { value: '365', label: 'Last 365 days'},
 ];
+
+const DAILY_STATUS_COLUMNS = [
+    { key: 'day',       label: 'Day' },
+    { key: 'orders',    label: 'Created', numeric: true },
+    { key: 'sent',      label: 'Sent', numeric: true },
+    { key: 'confirmed', label: 'Confirmed', numeric: true },
+    { key: 'completed', label: 'Completed', numeric: true },
+    { key: 'dropped',   label: 'Dropped', numeric: true },
+];
+
+const formatDailyStatusDay = (value) => {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value || '—';
+    return date.toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+    });
+};
 
 const escapeCsv = (v) => {
     const s = v == null ? '' : String(v);
@@ -317,13 +336,7 @@ export const VendorOrdersDashboard = () => {
             </div>
 
             {/* ── Daily activity ── */}
-            <SectionCard
-                id="vnx-daily"
-                title="Daily Activity"
-                sub={`${(data?.daily || []).length} days · created vs completed`}
-            >
-                <DailyChart rows={data?.daily || []} />
-            </SectionCard>
+            <DailyStatusSection rows={data?.daily || []} />
 
             {/* ── Contribution lists ── */}
             {!isVendor && (
@@ -372,30 +385,82 @@ export const VendorOrdersDashboard = () => {
 
 /* ─── Subviews ─────────────────────────────────────────────────────── */
 
-const DailyChart = ({ rows }) => {
-    if (!rows.length) return <div className="vnx-empty">No orders in this window.</div>;
-    const max = Math.max(1, ...rows.map((r) => r.orders || 0));
+const DailyStatusSection = ({ rows }) => {
+    const [page, setPage] = useState(1);
+    const pageCount = Math.ceil(rows.length / PAGINATION_PAGE_SIZE);
+    const safePage = Math.min(page, Math.max(1, pageCount));
+    const rangeKey = `${rows[0]?.day || ''}:${rows[rows.length - 1]?.day || ''}`;
+    const pageRows = rows.slice(
+        (safePage - 1) * PAGINATION_PAGE_SIZE,
+        safePage * PAGINATION_PAGE_SIZE,
+    );
+
+    useEffect(() => {
+        setPage(1);
+    }, [rangeKey]);
+
+    useEffect(() => {
+        if (page !== safePage) setPage(safePage);
+    }, [page, safePage]);
+
     return (
-        <div className="vnx-chart">
-            <div className="vnx-chart__grid">
-                {rows.map((d) => {
-                    const h = Math.round((d.orders / max) * 100);
-                    /* Stacked completed segment grows from the bottom. */
-                    const ch = d.orders ? Math.round(((d.completed || 0) / d.orders) * 100) : 0;
-                    const title = `${d.day} · ${d.orders} created (sent: ${d.sent || 0}, confirmed: ${d.confirmed || 0}, completed: ${d.completed || 0}${d.dropped ? `, dropped: ${d.dropped}` : ''})`;
-                    return (
-                        <div key={d.day} className="vnx-chart__col" title={title}>
-                            <div className="vnx-chart__bar" style={{ height: `${Math.max(3, h)}%` }}>
-                                <div className="vnx-chart__bar-done" style={{ height: `${ch}%` }} />
-                            </div>
-                        </div>
-                    );
-                })}
+        <SectionCard
+            id="vnx-daily"
+            title="Daily Activity"
+            sub={`${rows.length} days · order status counts`}
+            footer={rows.length > 0 ? (
+                <AppPagination
+                    page={safePage}
+                    pageCount={pageCount}
+                    totalRecords={rows.length}
+                    onChange={setPage}
+                    ariaControls="vnx-daily-table"
+                    ariaLabel="Daily order status pagination"
+                />
+            ) : undefined}
+        >
+            <DailyStatusTable id="vnx-daily-table" rows={pageRows} />
+        </SectionCard>
+    );
+};
+
+const DailyStatusTable = ({ id, rows }) => {
+    if (!rows.length) return <div className="vnx-empty">No orders in this window.</div>;
+    return (
+        <div id={id} className="vnx-daily" role="table" aria-label="Daily vendor order status counts">
+            <div className="vnx-daily__row vnx-daily__head" role="row">
+                {DAILY_STATUS_COLUMNS.map((column) => (
+                    <span
+                        key={column.key}
+                        role="columnheader"
+                        className={column.numeric ? 'is-number' : undefined}
+                    >
+                        {column.label}
+                    </span>
+                ))}
             </div>
-            <div className="vnx-chart__legend">
-                <span><i className="vnx-dot vnx-dot--all" />Created</span>
-                <span><i className="vnx-dot vnx-dot--done" />Completed</span>
-            </div>
+            {rows.map((day) => (
+                <div key={day.day} className="vnx-daily__row" role="row">
+                    {DAILY_STATUS_COLUMNS.map((column, index) => (
+                        <span
+                            key={column.key}
+                            role={index === 0 ? 'rowheader' : 'cell'}
+                            className={[
+                                'vnx-daily__cell',
+                                index === 0 ? 'vnx-daily__day' : '',
+                                column.numeric ? 'is-number' : '',
+                            ].filter(Boolean).join(' ')}
+                        >
+                            <span className="vnx-daily__mobile-label">{column.label}</span>
+                            <strong>
+                                {column.numeric
+                                    ? fullN(day[column.key] || 0)
+                                    : formatDailyStatusDay(day[column.key])}
+                            </strong>
+                        </span>
+                    ))}
+                </div>
+            ))}
         </div>
     );
 };

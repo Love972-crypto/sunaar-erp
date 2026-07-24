@@ -869,58 +869,65 @@
 
 .vnx-bar__sub { margin-top: 2px; font-size: var(--fs-2xs); color: #9aa3b5; }
 
-/* ---------- Daily activity chart (orders dashboard) ---------- */
+/* ---------- Daily activity status counts (orders dashboard) ---------- */
 
-.vnx-chart { display: flex; flex-direction: column; gap: 10px; }
-
-.vnx-chart__grid {
+.vnx-daily {
     display: flex;
-    align-items: flex-end;
-    gap: clamp(2px, 0.5vw, 6px);
-    height: 150px;
-}
-
-.vnx-chart__col {
-    flex: 1;
-    display: flex;
-    align-items: flex-end;
-    height: 100%;
+    flex-direction: column;
     min-width: 0;
 }
 
-.vnx-chart__bar {
-    position: relative;
-    width: 100%;
-    min-height: 3px;
-    border-radius: 5px 5px 2px 2px;
-    background: rgba(99, 102, 241, 0.25);
-    overflow: hidden;
-    display: flex;
-    align-items: flex-end;
+.vnx-daily__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) repeat(5, minmax(0, 1fr));
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-bottom: var(--app-border-width) solid var(--glass-border);
 }
 
-.vnx-chart__bar-done {
-    width: 100%;
-    background: linear-gradient(180deg, #8b5cf6 0%, #4f46e5 100%);
-    border-radius: 0 0 2px 2px;
+.vnx-daily__row:last-child {
+    border-bottom-width: var(--space-0);
 }
 
-.vnx-chart__legend {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 16px;
-    font-size: var(--fs-2xs);
-    font-weight: 400;
-    letter-spacing: 0.06em;
+.vnx-daily__head {
+    color: var(--text-muted);
+    font-size: var(--fs-table-header-compact);
+    font-weight: var(--fw-label);
+    line-height: var(--lh-ui);
+    letter-spacing: var(--ls-label);
     text-transform: uppercase;
-    color: #8a93a8;
 }
 
-.vnx-chart__legend span { display: inline-flex; align-items: center; gap: 6px; }
+.vnx-daily__head .is-number {
+    text-align: right;
+}
 
-.vnx-dot { width: 8px; height: 8px; border-radius: 2.5px; display: inline-block; }
-.vnx-dot--all  { background: rgba(99, 102, 241, 0.30); }
-.vnx-dot--done { background: #4f46e5; }
+.vnx-daily__cell {
+    min-width: 0;
+    color: var(--text);
+    font-size: var(--fs-table-cell-compact);
+    font-weight: var(--fw-regular);
+    line-height: var(--lh-ui);
+}
+
+.vnx-daily__cell strong {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    font-weight: var(--fw-label);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vnx-daily__cell.is-number {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.vnx-daily__mobile-label {
+    display: none;
+}
 
 /* ---------- Approval queue cards (.vaq) ---------- */
 
@@ -1984,6 +1991,56 @@
 }
 
 @media (max-width: 767px) {
+    .vnx-daily {
+        gap: var(--space-2);
+    }
+
+    .vnx-daily__head {
+        display: none;
+    }
+
+    .vnx-daily__row:not(.vnx-daily__head) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: stretch;
+        gap: var(--space-2) var(--space-3);
+        padding: var(--space-3);
+        border: var(--app-border-width) solid var(--glass-border);
+        border-radius: var(--r-card);
+        background: var(--surface-2);
+    }
+
+    .vnx-daily__cell {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: var(--space-2);
+    }
+
+    .vnx-daily__cell.is-number {
+        text-align: left;
+    }
+
+    .vnx-daily__cell strong {
+        margin-left: auto;
+        text-align: right;
+    }
+
+    .vnx-daily__day {
+        grid-column: 1 / -1;
+        padding-bottom: var(--space-2);
+        border-bottom: var(--app-border-width) solid var(--glass-border);
+    }
+
+    .vnx-daily__mobile-label {
+        display: block;
+        color: var(--text-muted);
+        font-size: var(--fs-table-header-compact);
+        font-weight: var(--fw-label);
+        line-height: var(--lh-ui);
+        letter-spacing: var(--ls-label);
+        text-transform: uppercase;
+    }
+
     .vnx .order-detail-header .app-button {
         min-height: var(--touch-target);
     }

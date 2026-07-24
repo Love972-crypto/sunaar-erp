@@ -309,18 +309,6 @@
     background: linear-gradient(90deg, #6366f1, #8b5cf6);
 }
 
-/* category mix strip */
-.sov-mix {
-    display: flex;
-    height: 9px;
-    border-radius: 5px;
-    overflow: hidden;
-    background: rgba(18, 28, 60, 0.05);
-    min-width: 70px;
-}
-
-.sov-mix__seg { display: block; height: 100%; }
-
 .sov-legend {
     display: flex;
     flex-wrap: wrap;

@@ -104,6 +104,9 @@ const buildWhere = (user, from, to, cat = null) => {
 export const overviewInsights = async ({ user, from, to } = {}) => {
     const range = dateRangeBounds(from, to);
     const { sql: whereSql, params } = buildWhere(user, range.from, range.to);
+    const scopedBranchIds = !user || ['super_admin', 'admin'].includes(user.role)
+        ? null
+        : (Array.isArray(user.branch_ids) ? user.branch_ids.map(Number).filter(Boolean) : []);
 
     /* Headline totals + customer mix */
     const totalsSql = `
@@ -242,10 +245,21 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
            ${dailyTrendScope.sql}
          GROUP BY 1, 2`;
 
-    const [totals, cats, branches, rsos, trend, trendCat, dailyTrend, dailyTrendCat] = await Promise.all([
+    /* The showroom grid is master-driven, not transaction-driven. This keeps
+     * newly added active showrooms visible with zero values until their first
+     * sale arrives, while still respecting the signed-in user's branch scope. */
+    const activeBranchesSql = `
+        SELECT id, code, name
+          FROM core.branches
+         WHERE is_active = TRUE
+           AND ($1::int[] IS NULL OR id = ANY($1::int[]))
+         ORDER BY code`;
+
+    const [totals, cats, branches, activeBranches, rsos, trend, trendCat, dailyTrend, dailyTrendCat] = await Promise.all([
         pool.query(totalsSql, params),
         pool.query(catSql,    params),
         pool.query(branchSql, params),
+        pool.query(activeBranchesSql, [scopedBranchIds]),
         pool.query(rsoSql,    params),
         pool.query(trendSql,  [range.from, range.to, ...trendScope.params]),
         pool.query(trendCatSql, [range.from, range.to, ...trendScope.params]),
@@ -275,6 +289,25 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
 
     const t = totals.rows[0] || {};
     const grandValue = Number(t.value) || 0;
+    const branchRowsById = new Map(
+        branches.rows
+            .filter((branch) => branch.branch_id != null)
+            .map((branch) => [Number(branch.branch_id), branch]),
+    );
+    const stableBranchRows = activeBranches.rows.map((branch) =>
+        branchRowsById.get(Number(branch.id)) || {
+            branch_id: branch.id,
+            code: branch.code,
+            name: branch.name,
+            pieces: 0,
+            value: 0,
+            avg_ticket: 0,
+        });
+    /* Preserve any legacy/unresolved source codes for admins so data is never
+     * hidden while a branch mapping is being repaired. */
+    if (scopedBranchIds === null) {
+        stableBranchRows.push(...branches.rows.filter((branch) => branch.branch_id == null));
+    }
 
     const pct = (val) => grandValue > 0 ? Number(((val / grandValue) * 100).toFixed(1)) : 0;
 
@@ -320,7 +353,7 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
             existingCustRows: Number(t.existing_cust_rows) || 0,
         },
         categories,
-        branches: branches.rows.map((b) => {
+        branches: stableBranchRows.map((b) => {
             const value = Number(b.value) || 0;
             return {
                 branchId:  Number(b.branch_id) || null,

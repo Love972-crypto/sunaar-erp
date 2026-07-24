@@ -137,18 +137,10 @@
     margin-top: var(--space-0);
 }
 
-.wis-summary .kpi__value {
-    font-size: var(--fs-page-title);
-}
-
 .wis-summary .kpi__icon {
     width: var(--control-height-sm);
     height: var(--control-height-sm);
     border-radius: var(--r-md);
-}
-
-.wis-summary .kpi__sub {
-    font-size: var(--fs-caption);
 }
 
 .wis-summary__skeleton {
