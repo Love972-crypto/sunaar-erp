@@ -5,12 +5,21 @@ import toast from 'react-hot-toast';
 
 import { targetsApi } from '../../api/targets.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
-import { PageContainer, AppButton, AppPagination, SectionCard, KpiCard, BrandLoader } from '../../components/shared/index.js';
+import {
+    PageContainer,
+    AppButton,
+    AppDataTable,
+    AppPagination,
+    BrandLoader,
+    KpiCard,
+    ResponsiveGrid,
+    SectionCard,
+} from '../../components/shared/index.js';
 import { IconChevR, IconChevD, IconRupee, IconUsers, IconCoins, IconAward, IconGem, IconStore } from '../../components/ui/Icons.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { compactRs, prettyMonth } from '../../utils/numberFormat.js';
+import { compactRs, fullN, fullRs, prettyMonth } from '../../utils/numberFormat.js';
 import { toCsv, downloadCsv } from '../../utils/csv.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import '../../styles/targets.css';
@@ -135,61 +144,256 @@ const HeadLine = ({ label, h }) => {
     );
 };
 
-const PayRow = ({ row, open, onToggle, headDefs }) => (
-    <div className={`tva-rso-card ${open ? 'is-open' : ''}`}>
-        <button type="button" className="tva-perf-head" onClick={onToggle} aria-expanded={open}>
-            <span className="tva-perf-id tgx-code tgx-code--emp">{row.emp_code || '—'}</span>
-            <span className="tva-perf-name">
-                <span className="tva-rso-name__text">{row.name}</span>
-                {row.branch_code && <span className="tva-perf-branch">{row.branch_code}</span>}
+const PERCENT_ACTUAL_PARAMS = new Set([
+    'bill_vs_bandhan',
+    'gap_ratio',
+    'kitty_upsell',
+    'mystery_audit',
+    'data_fill_rate',
+]);
+
+const scoreNumber = (value, maximumFractionDigits = 1) => {
+    if (value == null || value === '') return '—';
+    const number = Number(value);
+    if (!Number.isFinite(number)) return '—';
+    return number.toLocaleString('en-IN', { maximumFractionDigits });
+};
+
+const scorePct = (value, preserveHighPrecision = false) => {
+    const number = Number(value);
+    if (value == null || !Number.isFinite(number)) return '—';
+    const maximumFractionDigits = preserveHighPrecision || Math.abs(number) < 100 ? 1 : 0;
+    return `${scoreNumber(number, maximumFractionDigits)}%`;
+};
+
+const isPercentageActual = (param) =>
+    Number(param.section) === 1
+    && (param.source === 'manual' || PERCENT_ACTUAL_PARAMS.has(param.param_key));
+
+const scoringMetricDetail = (param) => {
+    if (Number(param.section) === 2) {
+        return {
+            display: `Actual ${scoreNumber(param.actual)} · Target ${scoreNumber(param.target)}`,
+            title: `Actual ${fullN(param.actual, 1)}; target ${fullN(param.target, 1)}`,
+        };
+    }
+
+    if (isPercentageActual(param)) {
+        return {
+            display: `Actual ${scorePct(param.actual, true)} · Target ${scorePct(param.target_pct, true)}`,
+            title: `Actual ${scorePct(param.actual, true)}; target ${scorePct(param.target_pct, true)}`,
+        };
+    }
+
+    const targetValue = Number(param.base || 0) * Number(param.target_pct || 0) / 100;
+    return {
+        display: `Actual ${compactRs(param.actual)} · Target ${compactRs(targetValue)}`,
+        title: `Actual ${fullRs(param.actual)}; target ${fullRs(targetValue)} (${scorePct(param.target_pct, true)} of ${fullRs(param.base)})`,
+    };
+};
+
+const scoringState = (value) => {
+    const achievement = Number(value);
+    if (value == null || !Number.isFinite(achievement)) {
+        return { className: 'is-na', label: 'Not scored' };
+    }
+    if (achievement >= 100) {
+        return { className: 'is-good', label: 'Target met' };
+    }
+    return { className: 'is-bad', label: 'Below target' };
+};
+
+const ScoreMetric = ({ param }) => {
+    const detail = scoringMetricDetail(param);
+    const state = scoringState(param.ach_pct);
+    const rawAchievement = Number(param.ach_pct);
+    const progress = Number.isFinite(rawAchievement)
+        ? Math.min(100, Math.max(0, rawAchievement))
+        : 0;
+
+    return (
+        <div className={`tgx-score-metric ${state.className}`}>
+            <strong title={param.label}>{param.label}</strong>
+            <span className="tgx-score-metric__detail" title={detail.title}>{detail.display}</span>
+            <span
+                className="tgx-score-progress"
+                role="progressbar"
+                aria-label={`${param.label} target achievement`}
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow={progress}
+                aria-valuetext={param.ach_pct == null ? 'Not scored' : `${scorePct(param.ach_pct, true)} of target`}
+            >
+                <span style={{ '--score-progress': `${progress}%` }} />
             </span>
-            <span className="tva-perf-metric">
-                <span className="tva-pill tva-pill--good">{rs(row.total)}</span>
-            </span>
-            <span className="tva-rso-chev">{open ? <IconChevD size={16} /> : <IconChevR size={16} />}</span>
-        </button>
-        <AnimatePresence initial={false}>
-            {open && (
-                <motion.div key="body" className="tva-rso-body"
-                    initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
-                    transition={{ duration: 0.22, ease: [0.4, 0, 0.2, 1] }}>
-                    <div className="tva-perf-grid">
-                        {headDefs.map((hd) => <HeadLine key={hd.key} label={hd.label} h={row.heads?.[hd.key]} />)}
-                    </div>
-                    {row.scoring?.params?.length > 0 && (
-                        <div className="tgx-score-block">
-                            <div className="tgx-score-block__head">
-                                <span className="tva-mini__label"><strong>Scoring</strong></span>
-                                <span className="tva-pill tva-pill--good">Score {row.scoring.total_score_pct}% → payout {row.scoring.payout_pct}%</span>
-                            </div>
-                            <div className="tva-perf-grid">
-                                {row.scoring.params.map((p) => (
-                                    <div className="tva-mini" key={p.param_key}>
-                                        <div className="tva-mini__top">
-                                            <span className="tva-mini__label">{p.label}</span>
-                                            <span className="tva-pill">{p.score}</span>
-                                        </div>
-                                        <div className="tva-mini__sub">
-                                            ach {p.ach_pct == null ? '—' : `${p.ach_pct}%`} · w {p.weightage}
-                                            {p.section === 2
-                                                ? ` · ${p.actual} / ${p.target}`
-                                                : ` · actual ${compactRs(p.actual)} vs ${p.target_pct}%${p.base != null ? ` of ${compactRs(p.base)}` : ''}`}
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                            {row.base_incentive != null && (
-                                <div className="tgx-score-block__foot">
-                                    Base incentive {rs(row.base_incentive)} × payout {row.scoring.payout_pct}% = <strong>{rs(row.total)}</strong>
-                                </div>
-                            )}
-                        </div>
-                    )}
-                </motion.div>
-            )}
-        </AnimatePresence>
+        </div>
+    );
+};
+
+const ScoreAchievement = ({ param }) => {
+    const state = scoringState(param.ach_pct);
+    return (
+        <div className={`tgx-score-achievement ${state.className}`}>
+            <strong>{scorePct(param.ach_pct)}</strong>
+            <span>{state.label}</span>
+        </div>
+    );
+};
+
+const SCORE_COLUMNS = [
+    {
+        key: 'metric',
+        header: 'Metric',
+        render: (param) => <ScoreMetric param={param} />,
+    },
+    {
+        key: 'achievement',
+        header: 'Achievement',
+        align: 'right',
+        render: (param) => <ScoreAchievement param={param} />,
+    },
+    {
+        key: 'weightage',
+        header: 'Weight',
+        align: 'right',
+        render: (param) => scoreNumber(param.weightage),
+    },
+    {
+        key: 'score',
+        header: 'Score',
+        align: 'right',
+        render: (param) => <strong className="tgx-score-points">{scoreNumber(param.score)}</strong>,
+    },
+];
+
+const scoringMobileCard = (param) => {
+    const detail = scoringMetricDetail(param);
+    return {
+        title: param.label,
+        meta: <ScoreAchievement param={param} />,
+        fields: [
+            { key: 'actual-target', label: 'ACTUAL / TARGET', value: <span title={detail.title}>{detail.display}</span> },
+            { key: 'weightage', label: 'WEIGHT', value: scoreNumber(param.weightage) },
+            { key: 'score', label: 'SCORE', value: <strong>{scoreNumber(param.score)}</strong> },
+        ],
+    };
+};
+
+const ScoreGroup = ({ title, params }) => {
+    if (!params.length) return null;
+    return (
+        <section className="tgx-score-group" aria-label={title}>
+            <header className="tgx-score-group__head">
+                <h4>{title}</h4>
+                <span>{params.length} parameter{params.length === 1 ? '' : 's'}</span>
+            </header>
+            <AppDataTable
+                className="tgx-score-table"
+                caption={`${title} scoring parameters`}
+                columns={SCORE_COLUMNS}
+                rows={params}
+                getRowId={(param) => param.param_key}
+                mobileCard={scoringMobileCard}
+                minRows={params.length}
+            />
+        </section>
+    );
+};
+
+const ScoringBreakdown = ({ row }) => {
+    const params = row.scoring?.params || [];
+    const percentageParams = params.filter((param) => Number(param.section) === 1);
+    const valueParams = params.filter((param) => Number(param.section) === 2);
+
+    return (
+        <section className="tgx-score-block" aria-label={`Scoring breakdown for ${row.name || row.emp_code || 'record'}`}>
+            <div className="tgx-score-summary">
+                <div className="tgx-score-summary__intro">
+                    <span>SCORING RESULT</span>
+                    <strong>{scorePct(row.scoring.total_score_pct, true)}</strong>
+                    <small>Weighted score across {params.length} active parameters</small>
+                </div>
+                <div className="tgx-score-summary__metric">
+                    <span>PAYOUT RATE</span>
+                    <strong>{scorePct(row.scoring.payout_pct, true)}</strong>
+                    <small>Applied to base incentive</small>
+                </div>
+                <div className="tgx-score-summary__metric">
+                    <span>FINAL INCENTIVE</span>
+                    <strong>{rs(row.total)}</strong>
+                    <small>
+                        {row.base_incentive == null
+                            ? 'Scored monthly payout'
+                            : `${rs(row.base_incentive)} × ${scorePct(row.scoring.payout_pct, true)}`}
+                    </small>
+                </div>
+            </div>
+
+            <ResponsiveGrid mobile={1} tablet={1} desktop={1} className="tgx-score-groups">
+                <ScoreGroup title="Rate-Based Metrics" params={percentageParams} />
+                <ScoreGroup title="Count-Based Metrics" params={valueParams} />
+            </ResponsiveGrid>
+        </section>
+    );
+};
+
+const ScoringUnavailable = () => (
+    <div className="tgx-score-empty" role="status">
+        <strong>Scoring unavailable</strong>
+        <span>No active scoring parameters were returned for this payout.</span>
     </div>
 );
+
+const PayRow = ({ row, open, onToggle, headDefs }) => {
+    const panelId = `payout-${String(row.rso_key || row.emp_code || 'row').replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+
+    return (
+        <div className={`tva-rso-card ${open ? 'is-open' : ''}`}>
+            <button
+                type="button"
+                className="tva-perf-head tva-perf-head--rso"
+                onClick={onToggle}
+                aria-expanded={open}
+                aria-controls={panelId}
+            >
+                <span className="tva-perf-id tgx-code tgx-code--emp">{row.emp_code || '—'}</span>
+                <span className="tva-perf-name">
+                    <span className="tva-rso-name__text">{row.name}</span>
+                </span>
+                <span className="tva-perf-showroom">
+                    <span className="tva-perf-showroom__label">Showroom</span>
+                    <span className="tva-perf-branch">{row.branch_code || '—'}</span>
+                </span>
+                <span className="tva-perf-metric">
+                    <span className="tva-pill tva-pill--good">{rs(row.total)}</span>
+                </span>
+                <span className="tva-rso-chev">{open ? <IconChevD size={16} /> : <IconChevR size={16} />}</span>
+            </button>
+            <AnimatePresence initial={false}>
+                {open && (
+                    <motion.div
+                        key="body"
+                        id={panelId}
+                        role="region"
+                        aria-label={`Payout details for ${row.name || row.emp_code || 'record'}`}
+                        className="tva-rso-body"
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.22, ease: [0.4, 0, 0.2, 1] }}
+                    >
+                        <div className="tva-perf-grid">
+                            {headDefs.map((hd) => <HeadLine key={hd.key} label={hd.label} h={row.heads?.[hd.key]} />)}
+                        </div>
+                        {row.scoring?.params?.length > 0
+                            ? <ScoringBreakdown row={row} />
+                            : <ScoringUnavailable />}
+                    </motion.div>
+                )}
+            </AnimatePresence>
+        </div>
+    );
+};
 
 /* One breakdown line — label · share-bar · ₹ · % of total · optional meta. */
 const BreakdownBar = ({ label, value, total, tone, meta }) => {
@@ -569,7 +773,7 @@ export default function RsoIncentivePayout() {
                         title={`Payout by ${tabDef.label}`}
                         sub={`${rows.length} ${tabDef.unit}${rows.length === 1 ? '' : 's'} · ${prettyMonth(month)}`}
                         right={
-                            <input type="search" className="tva-input tva-search" placeholder="Search name / emp code…"
+                            <input type="search" className="tva-input tva-search" placeholder="Search name / emp code / showroom…"
                                 value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
                         }
                     >
@@ -581,6 +785,13 @@ export default function RsoIncentivePayout() {
                             </div>
                         ) : (
                             <>
+                                <div className="tva-perf-columns tva-perf-columns--payout" aria-hidden="true">
+                                    <span>Emp code</span>
+                                    <span>Name</span>
+                                    <span>Showroom</span>
+                                    <span className="tva-perf-columns__right">Incentive</span>
+                                    <span />
+                                </div>
                                 <div className="tva-rso-list">
                                     {pageRows.map((r) => (
                                         <PayRow key={r.rso_key} row={r} headDefs={headDefs} open={openKeys.has(r.rso_key)} onToggle={() => toggle(r.rso_key)} />

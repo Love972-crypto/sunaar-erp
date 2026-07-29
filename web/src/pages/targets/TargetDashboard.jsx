@@ -120,12 +120,22 @@ const PerfRow = ({ row, kind, heads, open, onToggle }) => {
     const name = kind === 'store' ? (row.branch_name || row.branch_code) : row.rso_name;
     return (
         <div className={`tva-rso-card ${open ? 'is-open' : ''}`}>
-            <button type="button" className="tva-perf-head" onClick={onToggle} aria-expanded={open}>
+            <button
+                type="button"
+                className={`tva-perf-head tva-perf-head--${kind}`}
+                onClick={onToggle}
+                aria-expanded={open}
+            >
                 <span className={`tva-perf-id tgx-code${kind === 'rso' ? ' tgx-code--emp' : ''}`}>{id}</span>
                 <span className="tva-perf-name">
                     <span className="tva-rso-name__text">{name}</span>
-                    {kind === 'rso' && row.branch_code && <span className="tva-perf-branch">{row.branch_code}</span>}
                 </span>
+                {kind === 'rso' && (
+                    <span className="tva-perf-showroom">
+                        <span className="tva-perf-showroom__label">Showroom</span>
+                        <span className="tva-perf-branch">{row.branch_code || '—'}</span>
+                    </span>
+                )}
                 <span className="tva-perf-metric">
                     {salePct == null ? (
                         <span className="tva-perf-metric__val">
@@ -456,6 +466,17 @@ export default function TargetDashboard() {
                             <div className="tva-empty">{q ? `No match for “${q}”.` : 'No targets for this month.'}</div>
                         ) : (
                             <>
+                                <div
+                                    className={`tva-perf-columns tva-perf-columns--${tab === 'showrooms' ? 'store' : 'rso'}`}
+                                    aria-hidden="true"
+                                >
+                                    <span>{tab === 'showrooms' ? 'Code' : 'Emp code'}</span>
+                                    <span>{tab === 'showrooms' ? 'Showroom' : 'Name'}</span>
+                                    {tab === 'rsos' && <span>Showroom</span>}
+                                    <span className="tva-perf-columns__right">Achievement</span>
+                                    <span className="tva-perf-columns__right tva-perf-columns__progress">Progress</span>
+                                    <span />
+                                </div>
                                 <div className="tva-rso-list">
                                     {pageRows.map((r) => {
                                         const key = tab === 'showrooms' ? `s:${r.branch_id}` : `r:${r.rso_key}`;

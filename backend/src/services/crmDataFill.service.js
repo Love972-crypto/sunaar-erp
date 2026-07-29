@@ -94,6 +94,32 @@ const overallPct = (row) => {
     return safePct(num, den);
 };
 
+/* One population contract for both the paginated review page and the complete
+   scoring aggregates. Keeping it here prevents the financial score from
+   drifting away from the page's date, scope, ADMIN and dummy-mobile rules. */
+const scoringPopulation = ({ user, from, to } = {}) => {
+    const { from: f, to: t } = dateRangeBounds(from, to);
+    const bs = branchScope(user, 3, 'c.branch_id');
+    /* ADMIN is not a salesperson (admin-created customers) — exclude it from
+       EVERY breakdown. NULL rso is kept in the population; the employee scoring
+       query below excludes it because there is no score subject to attach it to. */
+    const baseWhere = `c.created_date BETWEEN $1::date AND $2::date
+           AND (c.rso_name IS NULL OR UPPER(btrim(c.rso_name)) <> 'ADMIN')
+           ${bs.sql}`;
+    /* Dummy/placeholder mobiles (all 10 digits the same — 9999999999,
+       8888888888, 0000000000 …) are fake entries, not real customers. Owner
+       rule (2026-06-13): drop them from the population entirely, so every %
+       is "of REAL customers". A real number / blank / partial is NOT a dummy. */
+    const NOT_DUMMY = `regexp_replace(COALESCE(c.mobile,''), '\\D', '', 'g') !~ '^(\\d)\\1{9}$'`;
+    return {
+        f,
+        t,
+        where: `${baseWhere} AND ${NOT_DUMMY}`,
+        dummyWhere: `${baseWhere} AND NOT (${NOT_DUMMY})`,
+        params: [f, t, ...bs.params],
+    };
+};
+
 export const overview = async ({
     user,
     from,
@@ -103,21 +129,7 @@ export const overview = async ({
     rsoPage = 1,
     rsoPerPage = PAGINATION_PAGE_SIZE,
 } = {}) => {
-    const { from: f, to: t } = dateRangeBounds(from, to);
-    const bs = branchScope(user, 3, 'c.branch_id');
-    /* ADMIN is not a salesperson (admin-created customers) — exclude it from
-       EVERY breakdown. NULL rso is kept (un-tagged, not admin). */
-    const baseWhere = `c.created_date BETWEEN $1::date AND $2::date
-           AND (c.rso_name IS NULL OR UPPER(btrim(c.rso_name)) <> 'ADMIN')
-           ${bs.sql}`;
-    /* Dummy/placeholder mobiles (all 10 digits the same — 9999999999,
-       8888888888, 0000000000 …) are fake entries, not real customers. Owner
-       rule (2026-06-13): drop them from the population entirely, so every %
-       is "of REAL customers". A real number / blank / partial is NOT a dummy. */
-    const NOT_DUMMY = `regexp_replace(COALESCE(c.mobile,''), '\\D', '', 'g') !~ '^(\\d)\\1{9}$'`;
-    const where      = `${baseWhere} AND ${NOT_DUMMY}`;
-    const dummyWhere = `${baseWhere} AND NOT (${NOT_DUMMY})`;
-    const params = [f, t, ...bs.params];
+    const { f, t, where, dummyWhere, params } = scoringPopulation({ user, from, to });
     const pageParamIdx = params.length + 1;
     const showroomOffset = (showroomPage - 1) * showroomPerPage;
     const rsoOffset = (rsoPage - 1) * rsoPerPage;
@@ -200,5 +212,49 @@ export const overview = async ({
             total: rsoTotal,
             pages: Math.max(1, Math.ceil(rsoTotal / rsoPerPage)),
         },
+    };
+};
+
+/** Complete CRM data-fill actuals for financial scoring.
+ *
+ * This is deliberately separate from `overview`: the review page is an
+ * operational list fixed at 15 rows, while scoring must see every subject.
+ * RSO rows aggregate by employee code across every showroom worked in during
+ * the month; showroom rows aggregate by branch. There is no LIMIT/OFFSET.
+ */
+export const scoringActuals = async ({ user, from, to } = {}) => {
+    const { f, t, where, params } = scoringPopulation({ user, from, to });
+
+    const byShowroomSql = `
+        SELECT b.id AS branch_id, b.code AS showroom_code,
+               COALESCE(b.name, b.location) AS showroom_name,
+               COUNT(*)::int AS total,
+               ${fillCols}
+          FROM crm.customers c
+          JOIN core.branches b ON b.id = c.branch_id
+         WHERE ${where}
+         GROUP BY b.id, b.code, b.name, b.location
+         ORDER BY b.code, b.id`;
+
+    const byRsoSql = `
+        SELECT c.rso_emp_code, MAX(c.rso_name) AS rso_name,
+               COUNT(*)::int AS total,
+               ${fillCols}
+          FROM crm.customers c
+         WHERE ${where}
+           AND c.rso_emp_code IS NOT NULL
+         GROUP BY c.rso_emp_code
+         ORDER BY c.rso_emp_code`;
+
+    const [byShowroom, byRso] = await Promise.all([
+        pool.query(byShowroomSql, params),
+        pool.query(byRsoSql, params),
+    ]);
+    const decorate = (row) => ({ ...row, fill_pct: overallPct(row) });
+
+    return {
+        range: { from: f, to: t },
+        byShowroom: byShowroom.rows.map(decorate),
+        byRso: byRso.rows.map(decorate),
     };
 };
