@@ -91,6 +91,7 @@ export const Reports = () => {
     const [from, setFrom]           = useState('');
     const [to,   setTo]             = useState('');
     const [instNo, setInstNo]       = useState(6);
+    const [boid, setBoid]           = useState('');     // optional @BOID (branch-office id); '' = SP default
     const [busy, setBusy]           = useState(false);
     const [elapsed, setElapsed]     = useState(0);
     const [result, setResult]       = useState(null);
@@ -122,6 +123,7 @@ export const Reports = () => {
         else if (active.needsDates) { setFrom(todayYMD()); setTo(todayYMD()); }
         else { setFrom(''); setTo(''); }
         if (active.needsPrematuredInstNo) setInstNo(active.prematuredInstNoDefault ?? 6);
+        setBoid('');                       // always start on the SP's own default
         setResult(null);
         setError(null);
     }, [activeKey, active?.datesOptional, active?.needsDates, active?.needsPrematuredInstNo]);
@@ -176,6 +178,7 @@ export const Reports = () => {
                 fromDate: from || null,
                 toDate:   to   || null,
                 prematuredInstNo: active.needsPrematuredInstNo ? instNo : undefined,
+                boid:     active.needsBoid ? (boid === '' ? null : boid) : undefined,
                 signal:   controller.signal,
                 ...opts,
             });
@@ -283,7 +286,7 @@ export const Reports = () => {
                     </div>
 
                     {/* Run controls — 36px rhythm */}
-                    {(active.needsDates || active.needsPrematuredInstNo || active.cached) && (
+                    {(active.needsDates || active.needsPrematuredInstNo || active.needsBoid || active.cached) && (
                         <div className="pmx-runbar">
                             {active.needsDates && (
                                 <>
@@ -326,6 +329,22 @@ export const Reports = () => {
                                     />
                                 </div>
                             )}
+                            {active.needsBoid && (
+                                <div className="pmx-field">
+                                    <label htmlFor="pmx-rpt-boid">BOID (optional)</label>
+                                    <input
+                                        id="pmx-rpt-boid"
+                                        type="number"
+                                        className="sov-date pmx-numinput"
+                                        step={1}
+                                        placeholder="all"
+                                        value={boid}
+                                        disabled={busy}
+                                        onChange={(e) => setBoid(e.target.value)}
+                                        aria-label="Branch office id (BOID)"
+                                    />
+                                </div>
+                            )}
                             {active.cached && !busy && (
                                 <div className="pmx-runbar__actions">
                                     <AppButton variant="ghost" size="sm" onClick={() => onRun({ fresh: true })} icon={<IconRefresh size={13} />}>
@@ -345,6 +364,17 @@ export const Reports = () => {
                             {(from || to) && (
                                 <button type="button" onClick={clearDates}>
                                     Clear - use current FY
+                                </button>
+                            )}
+                        </div>
+                    )}
+
+                    {active.needsBoid && active.boidHint && !busy && (
+                        <div className="pmx-hint">
+                            <span><strong>Tip:</strong> {active.boidHint}</span>
+                            {boid !== '' && (
+                                <button type="button" onClick={() => setBoid('')}>
+                                    Clear - use SP default
                                 </button>
                             )}
                         </div>

@@ -128,8 +128,8 @@ const HeadLine = ({ label, h }) => {
                                 <span className="tva-mini__pmid">
                                     target {compactRs(p.target)} · achieved {compactRs(p.actual)} ({p.achievement_pct}%)
                                     {pNetDiffers && <> · net {compactRs(p.net_value)}</>}
-                                    {p.negative_cut > 0
-                                        ? <> · cut −{rs(p.negative_cut)}</>
+                                    {(p.negative_cut > 0 || Number(p.net_value) < 0)
+                                        ? <> · cut −{rs(p.negative_cut)}{p.cut_rate != null && <> @{p.cut_rate}%{p.cut_from_period ? ` (P${p.cut_from_period} slab)` : ''}</>}</>
                                         : (p.slab_rate != null && <> → slab {p.slab_rate}%</>)}
                                 </span>
                                 <span className="tva-pill">{rs(p.total)}</span>

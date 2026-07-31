@@ -22,6 +22,7 @@ router.post('/tag-wise-sale-details-ho',    allowReports, ctrl.tagWiseSaleDetail
 router.post('/sale-summary-prev-fy',        allowReports, ctrl.saleSummaryPrevFY);
 router.post('/new-customer-create-datewise', allowReports, ctrl.newCustomerCreateDateWise);
 router.post('/rso-wise-new-prematured',      allowReports, ctrl.rsoWiseNewPrematured);
+router.post('/scheme-customer-active-group', allowReports, ctrl.schemeCustomerActiveGroupHo);
 
 // Legacy stub kept for backwards compat with the dashboard call.
 router.get('/overview', requireAuth, (req, res) => {

@@ -380,7 +380,63 @@ export const rsoWiseNewPrematured = ({ fromDate, toDate, prematuredInstNo = 6 })
         PreMaturedINSTNO: { type: sql.Int,         value: prematuredInstNo },
     });
 
-// ─── 8) temp_sp — old-gold purchase ledger (GEP issued vouchers) ──
+// ─── 8) SP_SchemeCustomerActiveGroupReport_AllBranchsInHo  @BOID int ──
+/* Active scheme (kitty) customers grouped, across branches at HO.
+ * Signature confirmed on JewelDB (INFORMATION_SCHEMA.PARAMETERS,
+ * 2026-07-31): exactly ONE parameter, @BOID int. Created 2026-07-14,
+ * last altered 2026-07-21 — brand new upstream, so nothing here assumes
+ * its shape; it is a pure live viewer (no PostgreSQL persistence, no
+ * cache) until the owner has seen the columns and decides what to build.
+ *
+ * BOID = the legacy ERP branch-office id. Mapping already confirmed
+ * empirically elsewhere in this codebase (paymentsInsights.service.js):
+ *     2 → CHK · 3 → MMK · 4 → DLK · 5 → PRA · 6 → DRG
+ * Newer showrooms may have ids beyond that list, hence a free numeric
+ * input rather than a hard-coded dropdown.
+ *
+ * boid == null → run the SP with NO parameter at all, exactly like
+ * `EXEC SP_SchemeCustomerActiveGroupReport_AllBranchsInHo` in SSMS.
+ * VERIFIED live 2026-07-31: @BOID HAS a default and the bare EXEC returns
+ * every branch — 40,185 rows × 24 columns in ~16 s. Columns: Branch_ID,
+ * Branch_Name, Customer_Name, Mobile_Number, SchemeGroupId, SCHEMEACNO,
+ * Scheme_Type, Scheme_Amount, Enrollment_Date, Maturity_Date,
+ * Acc_CloseDate, Maturity_Type, RSO_ID, RSO_Name, Customer_ID,
+ * Installment_Amount, Total_Installments, Paid_Installments,
+ * Maturity_Amount, DRAWNO, DRAWDATE, Drawstatus, GroupStatus,
+ * LastpaymentDate.
+ *
+ * The "expects parameter" retry below is insurance only — upstream has
+ * already altered this proc once (created 14 Jul, altered 21 Jul), so if
+ * a future edit drops the default we fall back to an explicit NULL
+ * instead of failing the report.
+ *
+ * String cells are trimmed — the SP right-pads RSO_Name (and friends)
+ * with spaces, same as the product-order report. */
+const EXPECTS_PARAM_RE = /expects parameter/i;
+
+export const schemeCustomerActiveGroupHo = async ({ boid = null } = {}) => {
+    const proc = 'SP_SchemeCustomerActiveGroupReport_AllBranchsInHo';
+    let result;
+    if (boid != null) {
+        result = await exec(proc, { BOID: { type: sql.Int, value: boid } });
+    } else {
+        try {
+            result = await exec(proc, {});
+        } catch (err) {
+            if (!EXPECTS_PARAM_RE.test(errText(err))) throw err;
+            console.warn('  · SP scheme-customer-active-group: no default for @BOID — retrying with explicit NULL');
+            result = await exec(proc, { BOID: { type: sql.Int, value: null } });
+        }
+    }
+    const rows = (result.recordset || []).map((r) => {
+        const out = {};
+        for (const [k, v] of Object.entries(r)) out[k] = trimCell(v);
+        return out;
+    });
+    return { ...result, recordset: rows };
+};
+
+// ─── 9) temp_sp — old-gold purchase ledger (GEP issued vouchers) ──
 /* This is the source the legacy Revenue Report uses for its
  * "GEP Exempted Purchase through C/N" deduction line. Each row =
  * one old-gold receipt (showroom bought old gold from a customer

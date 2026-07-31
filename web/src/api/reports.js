@@ -21,9 +21,10 @@ export const reportsApi = {
     saleSummaryPrevFY:         (body, signal) => api.post('/reports/sale-summary-prev-fy',         body, cfg(signal)).then(r => r.data),
     newCustomerCreateDateWise: (body, signal) => api.post('/reports/new-customer-create-datewise', body, cfg(signal)).then(r => r.data),
     rsoWiseNewPrematured:      (body, signal) => api.post('/reports/rso-wise-new-prematured',      body, cfg(signal)).then(r => r.data),
+    schemeCustomerActiveGroup: (body, signal) => api.post('/reports/scheme-customer-active-group', body, cfg(signal)).then(r => r.data),
 };
 
-export const runReport = (key, { fromDate, toDate, fresh, prematuredInstNo, signal } = {}) => {
+export const runReport = (key, { fromDate, toDate, fresh, prematuredInstNo, boid, signal } = {}) => {
     switch (key) {
         case 'stock-all-branches':           return reportsApi.stockAllBranches(fresh, signal);
         case 'product-order-status-ho':      return reportsApi.productOrderStatusHo(fresh, signal);
@@ -33,6 +34,7 @@ export const runReport = (key, { fromDate, toDate, fresh, prematuredInstNo, sign
         case 'sale-summary-prev-fy':         return reportsApi.saleSummaryPrevFY({ fromDate, toDate }, signal);
         case 'new-customer-create-datewise': return reportsApi.newCustomerCreateDateWise({ fromDate, toDate }, signal);
         case 'rso-wise-new-prematured':      return reportsApi.rsoWiseNewPrematured({ fromDate, toDate, prematuredInstNo }, signal);
+        case 'scheme-customer-active-group': return reportsApi.schemeCustomerActiveGroup({ boid }, signal);
         default: return Promise.reject(new Error(`Unknown report: ${key}`));
     }
 };

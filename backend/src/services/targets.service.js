@@ -606,7 +606,7 @@ const prevMonthKey = (month) => {
    template when a month has no saved config yet (and no previous month to
    copy). It is never silently written; the admin reviews + Saves it. */
 const DEFAULT_INCENTIVE = {
-    settings: { kitty_basis: 'net_after_refund', kitty_from_instalment: 6, premature_on_net: true, kitty_negative_deduct_pct: 10, kitty_periods_count: 1 },
+    settings: { kitty_basis: 'net_after_refund', kitty_from_instalment: 6, premature_on_net: true, kitty_negative_deduct_pct: 10, kitty_periods_count: 1, kitty_negative_basis: 'fixed_pct' },
     slabs: {
         kitty:      [{ threshold_pct: 0, rate: 3, rate_type: 'pct' }, { threshold_pct: 100, rate: 5, rate_type: 'pct' }, { threshold_pct: 150, rate: 8, rate_type: 'pct' }, { threshold_pct: 350, rate: 9, rate_type: 'pct' }, { threshold_pct: 500, rate: 10, rate_type: 'pct' }],
         diamond:    [{ threshold_pct: 0, rate: 0.25, rate_type: 'pct' }, { threshold_pct: 50, rate: 0.5, rate_type: 'pct' }, { threshold_pct: 100, rate: 1, rate_type: 'pct' }],
@@ -665,6 +665,7 @@ const ensureIncentive = async () => {
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_by TEXT);
             ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_negative_deduct_pct NUMERIC(8,4) NOT NULL DEFAULT 0;
             ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_periods_count SMALLINT NOT NULL DEFAULT 1;
+            ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_negative_basis TEXT NOT NULL DEFAULT 'fixed_pct';
             CREATE TABLE IF NOT EXISTS targets.incentive_special_tags (
                 id SERIAL PRIMARY KEY,
                 scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
@@ -703,7 +704,7 @@ const loadIncentiveFor = async (schemeId) => {
         pool.query(`SELECT head_slug, tier, threshold_pct, rate, rate_type FROM targets.incentive_slabs WHERE scheme_id=$1 AND staff_class='rso' ORDER BY head_slug, tier`, [schemeId]),
         pool.query(`SELECT head_slug, main_category, tag_threshold, bonus_pct, min_tier FROM targets.incentive_tag_bonuses WHERE scheme_id=$1 ORDER BY head_slug`, [schemeId]),
         pool.query(`SELECT head_slug, gate_metric, gate_category, threshold_pct, slabs_down, direction FROM targets.incentive_gates WHERE scheme_id=$1 ORDER BY head_slug`, [schemeId]),
-        pool.query(`SELECT kitty_basis, kitty_from_instalment, premature_on_net, kitty_negative_deduct_pct, kitty_periods_count FROM targets.incentive_settings WHERE scheme_id=$1`, [schemeId]),
+        pool.query(`SELECT kitty_basis, kitty_from_instalment, premature_on_net, kitty_negative_deduct_pct, kitty_periods_count, kitty_negative_basis FROM targets.incentive_settings WHERE scheme_id=$1`, [schemeId]),
         pool.query(`SELECT main_category, tag_id, rate, rate_type FROM targets.incentive_special_tags WHERE scheme_id=$1 ORDER BY main_category, tag_id`, [schemeId]),
     ]);
     const slabsByHead = {};
@@ -807,14 +808,16 @@ export const saveIncentiveConfig = async ({ month, payload = {}, user }) => {
         /* K clamp 1..10: 1 = monthly (legacy); a fat-fingered 31/999 would
            multiply SP sync calls — 10 is already far beyond the owner's 1-4. */
         const kPeriods = Math.min(10, Math.max(1, Math.trunc(Number(s.kitty_periods_count) || 1)));
+        const negBasis = s.kitty_negative_basis === 'prev_period_slab' ? 'prev_period_slab' : 'fixed_pct';
         await client.query(
-            `INSERT INTO targets.incentive_settings (scheme_id, kitty_basis, kitty_from_instalment, premature_on_net, kitty_negative_deduct_pct, kitty_periods_count, updated_by)
-             VALUES ($1,$2,$3,$4,$5,$6,$7)
+            `INSERT INTO targets.incentive_settings (scheme_id, kitty_basis, kitty_from_instalment, premature_on_net, kitty_negative_deduct_pct, kitty_periods_count, kitty_negative_basis, updated_by)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
              ON CONFLICT (scheme_id) DO UPDATE
                 SET kitty_basis=EXCLUDED.kitty_basis, kitty_from_instalment=EXCLUDED.kitty_from_instalment,
                     premature_on_net=EXCLUDED.premature_on_net, kitty_negative_deduct_pct=EXCLUDED.kitty_negative_deduct_pct,
-                    kitty_periods_count=EXCLUDED.kitty_periods_count, updated_by=EXCLUDED.updated_by, updated_at=NOW()`,
-            [scheme.id, s.kitty_basis === 'gross' ? 'gross' : 'net_after_refund', Number(s.kitty_from_instalment) || 6, s.premature_on_net !== false, Number(s.kitty_negative_deduct_pct) || 0, kPeriods, user?.email || user?.id || null]);
+                    kitty_periods_count=EXCLUDED.kitty_periods_count, kitty_negative_basis=EXCLUDED.kitty_negative_basis,
+                    updated_by=EXCLUDED.updated_by, updated_at=NOW()`,
+            [scheme.id, s.kitty_basis === 'gross' ? 'gross' : 'net_after_refund', Number(s.kitty_from_instalment) || 6, s.premature_on_net !== false, Number(s.kitty_negative_deduct_pct) || 0, kPeriods, negBasis, user?.email || user?.id || null]);
 
         await client.query('COMMIT');
     } catch (e) {
@@ -2325,24 +2328,41 @@ export const computeIncentive = async ({ month, user }) => {
                     : storeMetric(branchId, g.gate_metric, 'kitty'));
                 const perRso = periodData.get(rk);
                 const baseTarget = r2(target / kPeriods);
+                /* Negative-window cut basis (owner 2026-07-31, per month on Set RSO
+                   Incentive). 'fixed_pct' = legacy flat %; 'prev_period_slab' = cut
+                   at the rate of the nearest EARLIER window that actually PAID —
+                   i.e. the slab he already earned gets taken back on the negative.
+                   Rules he locked: the paid (gate-shifted) rate, not the raw ladder
+                   one · a window that paid ₹0 (zero business / net 0) is NOT an
+                   achieved slab, so keep walking back · nothing found (P1 negative,
+                   or every earlier window zero/negative) → the admin-set fixed %
+                   below · same month only, no carry from the previous month. */
+                const fallbackCutPct = Number(cfg.settings?.kitty_negative_deduct_pct || 0);
+                const cutOnPrevSlab = cfg.settings?.kitty_negative_basis === 'prev_period_slab';
+                let lastPaid = null;   // { no, rate } — windows run in order, so one carry is enough
                 let sumGross = 0, sumNet = 0, sumPay = 0, sumCut = 0;
                 const periods = periodWindows.map((w, i) => {
                     const pTarget = i === periodWindows.length - 1 ? r2(target - baseTarget * (kPeriods - 1)) : baseTarget;
                     const d = perRso?.get(w.no) || { gross: 0, net: 0 };
                     const pAch = pctOf(d.gross, pTarget);
-                    let pPay = 0, pCut = 0, pRate = null;
+                    let pPay = 0, pCut = 0, pRate = null, cutRate = null, cutFrom = null;
                     if (d.net < 0) {
-                        pCut = Math.abs(d.net) * Number(cfg.settings?.kitty_negative_deduct_pct || 0) / 100;
+                        const usePrev = cutOnPrevSlab && lastPaid;
+                        cutRate = usePrev ? lastPaid.rate : fallbackCutPct;
+                        if (usePrev) cutFrom = lastPaid.no;
+                        pCut = Math.abs(d.net) * cutRate / 100;
                     } else {
                         const idx = pickIdx(slabsSorted.kitty, pAch);
                         const slab = slabsSorted.kitty[Math.min(slabsSorted.kitty.length - 1, Math.max(0, idx - down + up))] || slabsSorted.kitty[0];
                         pRate = Math.max(0, Number(slab?.rate || 0));   // floored — a slab can never pay negative
                         pPay = d.net * pRate / 100;
+                        if (pPay > 0) lastPaid = { no: w.no, rate: pRate };   // ₹0 window carries no slab forward
                     }
                     sumGross += d.gross; sumNet += d.net; sumPay += pPay; sumCut += pCut;
                     return { no: w.no, from: w.start, to: w.end, days: w.days, target: pTarget, actual: r2(d.gross),
                         net_value: r2(d.net), achievement_pct: round1(pAch), slab_rate: pRate, pay: r2(pPay),
-                        negative_cut: r2(pCut), total: r2(pPay - pCut) };
+                        negative_cut: r2(pCut), ...(d.net < 0 ? { cut_rate: cutRate, ...(cutFrom ? { cut_from_period: cutFrom } : {}) } : {}),
+                        total: r2(pPay - pCut) };
                 });
                 total += sumPay - sumCut;
                 heads.kitty = { target, actual: r2(sumGross), net_value: r2(sumNet), achievement_pct: round1(pctOf(sumGross, target)),

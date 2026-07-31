@@ -260,10 +260,16 @@ CREATE TABLE IF NOT EXISTS targets.incentive_settings (
     premature_on_net      BOOLEAN NOT NULL DEFAULT TRUE,
     kitty_negative_deduct_pct NUMERIC(8,4) NOT NULL DEFAULT 0,  -- if net (new−pre) < 0, deduct this % of |net| from incentive
     kitty_periods_count   SMALLINT NOT NULL DEFAULT 1,          -- RSO kitty: 1 = monthly (legacy); K≥2 = month split into K day-windows, target = monthly ÷ K each
+    -- How a negative kitty WINDOW is cut (K≥2 only; owner 2026-07-31):
+    --   'fixed_pct'        = kitty_negative_deduct_pct on |net|                       (legacy, default)
+    --   'prev_period_slab' = the rate of the nearest EARLIER window that actually paid (gate-shifted rate);
+    --                        none found → kitty_negative_deduct_pct is the fallback
+    kitty_negative_basis  TEXT NOT NULL DEFAULT 'fixed_pct' CHECK (kitty_negative_basis IN ('fixed_pct','prev_period_slab')),
     updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_by            TEXT
 );
 ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_periods_count SMALLINT NOT NULL DEFAULT 1;
+ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_negative_basis TEXT NOT NULL DEFAULT 'fixed_pct';
 
 -- Special-tag incentives: specific (main_category, tag_id) line items that
 -- earn their OWN rate INSTEAD of the head slab (CSV-uploaded; change monthly).

@@ -53,6 +53,13 @@ const GATE_DIRECTIONS = [
     { v: 'down', label: 'Down — if below %' },
     { v: 'up',   label: 'Up — if ≥ %' },
 ];
+/* Negative kitty WINDOW ka cut kis rate par kate (owner 2026-07-31; periods ≥ 2
+   par hi lagta hai). Fixed = purana flat %; Previous = jis pichle window me
+   actually paisa bana tha uska slab rate. */
+const NEG_BASIS = [
+    { v: 'fixed_pct',        label: 'Fixed % (below)' },
+    { v: 'prev_period_slab', label: "Previous period's slab %" },
+];
 
 export default function SetRsoIncentive() {
     const { user } = useAuth();
@@ -95,6 +102,8 @@ export default function SetRsoIncentive() {
             const n = Number(settings.kitty_periods_count);
             settings.kitty_periods_count = Number.isFinite(n) && n >= 1 ? Math.trunc(n) : 1;
         }
+        // negative-window cut basis — anything unknown/absent falls back to the legacy flat %
+        settings.kitty_negative_basis = settings.kitty_negative_basis === 'prev_period_slab' ? 'prev_period_slab' : 'fixed_pct';
         return {
             settings,
             slabs: SLAB_HEADS.reduce((acc, h) => { acc[h.slug] = (d.slabs?.[h.slug] || []).map((r) => ({ ...r })); return acc; }, {}),
@@ -177,6 +186,7 @@ export default function SetRsoIncentive() {
     };
 
     const ro = !editing;   // read-only unless editing
+    const isPrevSlabBasis = cfg?.settings?.kitty_negative_basis === 'prev_period_slab';
     const sourceLabel = source === 'saved' ? null
         : source === 'last_month' ? `Pre-filled from ${prettyMonth(month)}'s previous month — review & Save`
             : 'Default template (owner spec) — review & Save';
@@ -216,7 +226,16 @@ export default function SetRsoIncentive() {
                     <SectionCard id="tgx-inc-negcut" title="Kitty — negative cut & periods" sub={prettyMonth(month)}>
                         <div className="tva-store-grid">
                             <label className="tva-head-box">
-                                <div className="tva-head-box__title">Deduct % of negative (new − pre-matured)</div>
+                                <div className="tva-head-box__title">Negative cut basis</div>
+                                <select className="tva-input" value={cfg.settings.kitty_negative_basis || 'fixed_pct'} disabled={ro}
+                                    onChange={(e) => setSetting({ kitty_negative_basis: e.target.value })}>
+                                    {NEG_BASIS.map((b) => <option key={b.v} value={b.v}>{b.label}</option>)}
+                                </select>
+                            </label>
+                            <label className="tva-head-box">
+                                <div className="tva-head-box__title">
+                                    Deduct % of negative (new − pre-matured){isPrevSlabBasis ? ' · fallback only' : ''}
+                                </div>
                                 <input type="number" step="0.01" min={0} className="tva-input" value={cfg.settings.kitty_negative_deduct_pct ?? 0} disabled={ro}
                                     onChange={(e) => setSetting({ kitty_negative_deduct_pct: e.target.value })} />
                             </label>
@@ -233,6 +252,12 @@ export default function SetRsoIncentive() {
                             (e.g. July with 3 → 1–10, 11–20, 21–31), each with target = monthly kitty target ÷ periods. Each window picks its own slab
                             from its GROSS ach% and pays out on its NET; month-end gates (collection / showroom kitty) shift every window together.
                             RSO only — SM/FM/Other stay monthly.
+                            <br />
+                            <strong>Negative cut basis:</strong> <em>Fixed %</em> = every negative window is cut at the % above (old behaviour).
+                            <em> Previous period's slab %</em> = a negative window is cut at the rate of the nearest <strong>earlier window that
+                            actually paid</strong> — e.g. 1–10 earned 8%, then 11–20 goes ₹−84,000 → cut = 8% (not the fixed %). A window that
+                            paid ₹0 (no business) is skipped, and if no earlier window paid at all (e.g. 1–10 itself is negative) the fixed % above
+                            is used. Same month only — no carry-over from the previous month. Needs periods ≥ 2.
                         </p>
                     </SectionCard>
 

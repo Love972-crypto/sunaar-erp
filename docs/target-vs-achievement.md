@@ -177,7 +177,7 @@ behaviour above, exactly). For K ≥ 2:
   and Set Targets are untouched by K;
 - each window picks its OWN slab from the SAME ladder on its own **GROSS**
   ach%; payout = window **NET** × rate; a negative window pays 0 and takes
-  the negative-cut% deduction (per window);
+  the negative-cut deduction (per window — see the basis rule below);
 - the month-level gates above (collection <75% only when the RSO has a
   collection target; showroom kitty <80%) are evaluated **once** and demote
   **every** window's slab together;
@@ -186,6 +186,30 @@ behaviour above, exactly). For K ≥ 2:
   stored windows don't match the configured K yet, the engine falls back to
   the monthly path with a `periods_stale` flag until the sync catches up);
 - **RSO only** — SM/FM/Other staff kitty stays monthly.
+
+**Kitty — negative-window cut basis (owner 2026-07-31, K ≥ 2 only):**
+`targets.incentive_settings.kitty_negative_basis`, per month, on Set RSO
+Incentive → "Negative cut basis":
+- `fixed_pct` (**default**, the old behaviour) — every negative window is cut
+  at `kitty_negative_deduct_pct` × |net|;
+- `prev_period_slab` — a negative window is cut at the rate of the nearest
+  **earlier window that actually paid**, i.e. the slab he had already earned
+  is what gets taken back. Example (Jul 2026, K=3): 1–10 earns 8%, 11–20 goes
+  net ₹−84,000 → cut = 8% × 84,000 = **₹6,720** (not 10% = ₹8,400).
+  - the rate used is the one **actually paid** — i.e. after any gate shift.
+    If a gate demoted that window 8% → 5%, the cut is at 5%;
+  - a window that paid **₹0** (no business, or net exactly 0) is **not** an
+    achieved slab — keep walking back. "0 ka 3% 0 hi hota hai";
+  - nothing found (the first window itself is negative, or every earlier
+    window was zero/negative) → `kitty_negative_deduct_pct` is the fallback.
+    That field stays admin/super-admin editable per month for exactly this;
+  - **same month only** — no carry-over from the previous month's last window;
+  - no cap: the cut can exceed the month's kitty pay and leave the head
+    negative, exactly as before.
+- K = 1 (monthly) and SM/FM/Other are **unchanged** — no "previous period"
+  exists there, so they always use `kitty_negative_deduct_pct`.
+- Payout rows carry `cut_rate` and `cut_from_period` per window so the
+  Incentive Payout screen can show `cut −₹6,720 @8% (P1 slab)`.
 
 **Diamond (% of diamond sale value):** < target→0.25% · 50%→0.50% · 100%→1%
 - **+0.50%** extra if tag < 40000

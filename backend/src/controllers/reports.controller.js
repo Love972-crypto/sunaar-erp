@@ -145,6 +145,22 @@ export const rsoWiseNewPrematured = handle(async (req) => {
     return svc.rsoWiseNewPrematured({ fromDate, toDate, prematuredInstNo });
 });
 
+// ─── 8) /scheme-customer-active-group  (POST { boid }) ────────────────
+/* Only param is @BOID int. Blank/absent → null, which makes the service
+   run the SP with no parameter at all (SP's own default decides). */
+export const schemeCustomerActiveGroupHo = handle(async (req) => {
+    const raw = req.body?.boid;
+    let boid = null;
+    if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+        boid = Number.parseInt(raw, 10);
+        if (!Number.isFinite(boid)) {
+            const e = new Error('boid must be a whole number (or left empty).');
+            e.status = 400; throw e;
+        }
+    }
+    return svc.schemeCustomerActiveGroupHo({ boid });
+});
+
 // ─── /catalog  — frontend reads this to render the report list ────────
 export const catalog = (req, res) => {
     res.json({
@@ -217,6 +233,16 @@ export const catalog = (req, res) => {
                 needsDates: true,
                 needsPrematuredInstNo: true,
                 prematuredInstNoDefault: 6,
+            },
+            {
+                key:    'scheme-customer-active-group',
+                name:   'Scheme Customers — Active Group (HO)',
+                desc:   'Scheme-wise customer + group status across every branch — enrollment, maturity, instalments paid, draw no/date, RSO. No dates. Leave BOID empty for all branches (~40k rows, takes ~15-20s), or enter a branch-office id to narrow it.',
+                method: 'POST',
+                path:   '/api/reports/scheme-customer-active-group',
+                needsDates: false,
+                needsBoid: true,
+                boidHint: 'Leave empty for ALL branches. To narrow: 2 = CHK · 3 = MMK · 4 = DLK · 5 = PRA · 6 = DRG (newer showrooms may use other ids).',
             },
         ],
     });
