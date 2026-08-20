@@ -1738,6 +1738,64 @@ export const getDashboard = async ({ month, user }) => {
         storeByBranch.set(t.branch_id, b);
     }
 
+    /* ── Showrooms that traded but have NO target row ──────────────────
+       storeByBranch is built purely from targets.store_targets, so a
+       showroom nobody has set a target for simply does not exist here —
+       and its actuals, which THIS function already computed a few lines
+       up, are silently discarded. Live example 2026-08: N18 booked
+       Rs 51,78,084 and the Aug scheme has rows for 6 branches, so that
+       revenue counted towards nothing and never appeared in the roll-up.
+
+       They are added back with target 0 and state 'not-set', so the
+       screen shows the real money alongside an explicit "no target set"
+       rather than pretending the showroom does not exist. Deliberately
+       NOT auto-seeded with a copied target — a copied number silently
+       becomes the baseline every variance report is measured against.
+       Roster-driven and floored at active_since, so a showroom that had
+       not opened during the scheme month is not listed either. */
+    try {
+        const allowIds = allowedBranchIds(user);
+        /* Month end computed in SQL so a 30-day month never yields an
+           invalid date. $1 is the 1st of the scheme month. */
+        const { rows: rosterRows } = await pool.query(
+            `SELECT v.id, v.code, v.name
+               FROM core.v_active_branches v
+              WHERE v.is_active = TRUE
+                AND v.active_since IS NOT NULL
+                AND v.active_since < (date_trunc('month', $1::date) + INTERVAL '1 month')
+                ${allowIds !== null ? 'AND v.id = ANY($2::int[])' : ''}`,
+            /* normMonth already returns the 1st of the month as YYYY-MM-DD. */
+            allowIds !== null
+                ? [normMonth(month), allowIds]
+                : [normMonth(month)],
+        );
+        if (allowIds !== null && !allowIds.length) rosterRows.length = 0;
+        for (const r of rosterRows) {
+            if (storeByBranch.has(r.id)) continue;
+            const act = storeAct.get(Number(r.id)) || {};
+            const kitty = Number(kittyAct.byBranch.get(Number(r.id)) ?? 0);
+            const anyActual = Number(act.sale || 0) > 0 || kitty > 0;
+            const heads = {};
+            for (const slug of ['sale', 'diamond', 'antique', 'kitty']) {
+                const actual = slug === 'kitty' ? kitty : Number(act[slug] ?? 0);
+                if (!actual) continue;
+                heads[slug] = {
+                    method: null, param: 0, is_ratio: false,
+                    target: 0, actual, actual_ratio: null,
+                    achievement_pct: null,       // null, never 0% — there is no target to be 0% of
+                    pending: false, state: 'not-set', tiers: [],
+                };
+            }
+            storeByBranch.set(r.id, {
+                branch_id: r.id, branch_code: r.code, branch_name: r.name,
+                state: 'not-set', has_actuals: anyActual, heads,
+            });
+        }
+    } catch (err) {
+        /* Never fail the whole dashboard over the extra rows. */
+        console.warn('[targets] could not add target-less showrooms:', err.message);
+    }
+
     /* ── Multi-tier heads → show the ACTIVE tier ──
        Diamond (9/10/11/12.5%), Antique (27/28.5/30/33%), and any future
        multi-tier head (e.g. Sale): the tile should chase the LOWEST target

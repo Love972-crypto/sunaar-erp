@@ -160,11 +160,18 @@ export default function App() {
                 <Route path="/sales/branch/:code" element={
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><SalesBranchDetail /></ProtectedRoute>
                 }/>
-                {/* Vendor Turn must come BEFORE /sales/:cat or it gets eaten by the catchall.
-                   (Vendor Turn 2 / VBI page removed 2026-06-12 per owner.) */}
+                {/* Vendor Turn must come BEFORE /sales/:cat or it gets eaten by the catchall. */}
                 <Route path="/sales/vendor-turn" element={
                     <ProtectedRoute roles={PRIV_ROLES}><VendorTurnDashboard /></ProtectedRoute>
                 }/>
+                {/* Vendor Turn 2 (VBI) retired 2026-08-19 per owner: page removed
+                   2026-06-12, service + API endpoints + client methods removed now.
+                   Vendor Turn is the only vendor rotation surface.
+                   The redirect STAYS — without it an old bookmark falls through to
+                   the /sales/:cat catchall, which renders SalesCategory with
+                   cat="vendor-turn-2" and calls /sales/insights/vendor-turn-2,
+                   giving a broken page titled "vendor-turn-2" plus a 400 toast
+                   instead of a clean landing. */}
                 <Route path="/sales/vendor-turn-2" element={<Navigate to="/sales/vendor-turn" replace />} />
                 <Route path="/advance-orders" element={
                     <ProtectedRoute roles={STAFF_ROLES}><AdvanceOrdersList /></ProtectedRoute>

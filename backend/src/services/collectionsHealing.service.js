@@ -18,8 +18,27 @@ const MAX_HEALS_PER_CYCLE = Number(process.env.COLL_HEAL_MAX_PER_CYCLE || 4);
 export const detectAndQueueMissing = async () => {
     const r = await pool.query(`
         WITH active_branches AS (
-            SELECT DISTINCT branch_code FROM collections.branch_day_sync
-             WHERE sale_date >= CURRENT_DATE - ($2 || ' days')::interval AND value_total > 0
+            /* FIX 2026-08-19 — roster from core.v_active_branches, liveness
+               from the FACT table, and an opening-date floor. Same shape as
+               salesHealing.service.js; see the full note there.
+               EXTRA REASON HERE: liveness used to test value_total > 0, but
+               collectionsStorage computes collection_value = COLLECTION -
+               NEW_ENROLLMENT, which is 0 for a brand-new showroom. N18 had
+               5 branch_day_sync cells all sitting at value_total = 0, so
+               this healer could not see it at all while thrashing on JMI.
+               Presence of a daily_performance row is the honest signal. */
+            SELECT v.code AS branch_code,
+                   GREATEST(
+                       v.active_since,
+                       (SELECT MIN(d.collection_date) FROM collections.daily_performance d
+                         WHERE d._branch_id = v.id)
+                   ) AS floor_date
+              FROM core.v_active_branches v
+             WHERE v.is_active
+               AND v.active_since IS NOT NULL
+               AND EXISTS (SELECT 1 FROM collections.daily_performance d
+                            WHERE d._branch_id = v.id
+                              AND d.collection_date >= CURRENT_DATE - ($2 || ' days')::interval)
         ),
         peer_dates AS (
             SELECT sale_date FROM collections.branch_day_sync
@@ -27,7 +46,11 @@ export const detectAndQueueMissing = async () => {
                AND value_total > 0
              GROUP BY sale_date HAVING COUNT(DISTINCT branch_code) >= $3
         ),
-        expected AS (SELECT pd.sale_date, ab.branch_code FROM peer_dates pd CROSS JOIN active_branches ab),
+        expected AS (
+            SELECT pd.sale_date, ab.branch_code
+              FROM peer_dates pd CROSS JOIN active_branches ab
+             WHERE ab.floor_date IS NOT NULL AND pd.sale_date >= ab.floor_date
+        ),
         missing AS (
             SELECT e.sale_date, e.branch_code FROM expected e
             LEFT JOIN collections.branch_day_sync s ON s.sale_date=e.sale_date AND s.branch_code=e.branch_code

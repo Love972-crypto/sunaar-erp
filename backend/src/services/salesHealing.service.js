@@ -42,8 +42,11 @@ const MAX_HEALS_PER_CYCLE = Number(process.env.HEAL_MAX_PER_CYCLE || 5);
 /** Find (date, branch) cells that look missing and upsert into the queue.
  *  A cell is missing if ALL hold:
  *    - date < today (today's data is allowed to be in flight)
- *    - branch had value > 0 on some date in the trailing ACTIVITY_WINDOW
- *      days (so it's normally active — not a closed showroom)
+ *    - branch is is_active in core.v_active_branches AND has booked a sale
+ *      in the trailing ACTIVITY_WINDOW days (so it's a live selling
+ *      showroom — not closed, and not a warehouse like KHO that never sells)
+ *    - the date is on/after the branch's floor_date, so a showroom is never
+ *      blamed for dates before it opened
  *    - that date has at least MIN_PEERS_ON_DATE OTHER branches with value > 0
  *      (so it's a real sales day, not a Sunday/holiday/full outage)
  *    - this cell either has no row in branch_day_sync, or value_total = 0
@@ -58,10 +61,39 @@ const MAX_HEALS_PER_CYCLE = Number(process.env.HEAL_MAX_PER_CYCLE || 5);
 export const detectAndQueueMissing = async () => {
     const sql = `
         WITH active_branches AS (
-            SELECT DISTINCT branch_code
-              FROM sales.branch_day_sync
-             WHERE sale_date >= CURRENT_DATE - ($2 || ' days')::interval
-               AND value_total > 0
+            /* FIX 2026-08-19 — two bugs, one CTE.
+               (1) This used to read DISTINCT branch_code FROM branch_day_sync,
+                   i.e. it derived "which branches exist" from the very table
+                   whose gaps it is supposed to find. A branch that never
+                   synced could never be detected as missing — the one case
+                   the healer exists for was the one case it was blind to.
+                   The roster now comes from core.v_active_branches, and the
+                   liveness signal comes from sales.transactions (the FACT
+                   table, filled by an ingest path we verified is automatic)
+                   rather than from branch_day_sync (the derived table under
+                   audit). KHO, which is a warehouse and has never sold
+                   anything, is correctly excluded by that EXISTS.
+               (2) There was no opening-date floor, so every branch was
+                   expected on every peer date — including dates before it
+                   existed. N18 (opened 2026-08-15) and JMI (2026-07-19)
+                   accumulated un-healable cells stretching back weeks, and
+                   the 6-hourly ON CONFLICT ... DO UPDATE below re-armed them
+                   forever. floor_date fixes that, and is deliberately the
+                   LATER of the branch's opening date and its first sale, so
+                   a branch that opened before this pipeline started
+                   receiving its data is not blamed for the difference. */
+            SELECT v.code AS branch_code,
+                   GREATEST(
+                       v.active_since,
+                       (SELECT MIN(t.sale_date) FROM sales.transactions t
+                         WHERE t._branch_id = v.id)
+                   ) AS floor_date
+              FROM core.v_active_branches v
+             WHERE v.is_active
+               AND v.active_since IS NOT NULL
+               AND EXISTS (SELECT 1 FROM sales.transactions t
+                            WHERE t._branch_id = v.id
+                              AND t.sale_date >= CURRENT_DATE - ($2 || ' days')::interval)
         ),
         peer_dates AS (
             SELECT sale_date
@@ -76,6 +108,9 @@ export const detectAndQueueMissing = async () => {
             SELECT pd.sale_date, ab.branch_code
               FROM peer_dates pd
              CROSS JOIN active_branches ab
+             /* Never expect a branch on a date before it opened. */
+             WHERE ab.floor_date IS NOT NULL
+               AND pd.sale_date >= ab.floor_date
         ),
         missing AS (
             SELECT e.sale_date, e.branch_code

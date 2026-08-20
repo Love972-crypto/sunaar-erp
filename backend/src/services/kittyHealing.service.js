@@ -18,8 +18,25 @@ const MAX_HEALS_PER_CYCLE = Number(process.env.KITTY_HEAL_MAX_PER_CYCLE || 4);
 export const detectAndQueueMissing = async () => {
     const r = await pool.query(`
         WITH active_branches AS (
-            SELECT DISTINCT branch_code FROM kitty.branch_day_sync
-             WHERE sale_date >= CURRENT_DATE - ($2 || ' days')::interval AND value_total > 0
+            /* FIX 2026-08-19 — roster from core.v_active_branches, liveness
+               from the FACT table, and an opening-date floor. Same shape as
+               salesHealing.service.js; see the full note there.
+               Kitty rows are MONTHLY (period_month), and the lookback here
+               is ~400 days, so an unfloored expected set reached furthest
+               back of all the healers — N18 was queued for 2026-06 and
+               2026-07, months before the showroom existed. */
+            SELECT v.code AS branch_code,
+                   GREATEST(
+                       v.active_since,
+                       (SELECT MIN(k.period_month) FROM kitty.monthly_performance k
+                         WHERE k._branch_id = v.id)
+                   ) AS floor_date
+              FROM core.v_active_branches v
+             WHERE v.is_active
+               AND v.active_since IS NOT NULL
+               AND EXISTS (SELECT 1 FROM kitty.monthly_performance k
+                            WHERE k._branch_id = v.id
+                              AND k.period_month >= CURRENT_DATE - ($2 || ' days')::interval)
         ),
         peer_dates AS (
             SELECT sale_date FROM kitty.branch_day_sync
@@ -27,7 +44,14 @@ export const detectAndQueueMissing = async () => {
                AND value_total > 0
              GROUP BY sale_date HAVING COUNT(DISTINCT branch_code) >= $3
         ),
-        expected AS (SELECT pd.sale_date, ab.branch_code FROM peer_dates pd CROSS JOIN active_branches ab),
+        expected AS (
+            SELECT pd.sale_date, ab.branch_code
+              FROM peer_dates pd CROSS JOIN active_branches ab
+             /* Month granularity: compare against the month the branch
+                opened in, not the exact day, or the opening month is lost. */
+             WHERE ab.floor_date IS NOT NULL
+               AND pd.sale_date >= DATE_TRUNC('month', ab.floor_date)
+        ),
         missing AS (
             SELECT e.sale_date, e.branch_code FROM expected e
             LEFT JOIN kitty.branch_day_sync s ON s.sale_date=e.sale_date AND s.branch_code=e.branch_code

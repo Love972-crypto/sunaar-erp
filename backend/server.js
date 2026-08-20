@@ -33,6 +33,7 @@ import path from 'node:path';
 import { UPLOAD_ROOT, normalizeUploadPath } from './src/utils/imagePipeline.js';
 import { startStockCron }        from './src/cron/stockDaily.js';
 import { startStockHealingCron } from './src/cron/stockHealing.js';
+import { startBranchRelinkCron } from './src/cron/branchRelinkDaily.js';
 import { startSalesCron }        from './src/cron/salesDaily.js';
 import { startSalesHealingCron } from './src/cron/salesHealing.js';
 import { startPaymentsCron }        from './src/cron/paymentsDaily.js';
@@ -330,6 +331,12 @@ const startBackgroundJobs = async () => {
     // Historical cells go straight to 'stuck' because SP_StockReportsAllBranchsInHo
     // has no date param.
     if (process.env.DISABLE_STOCK_HEAL_CRON !== '1') startStockHealingCron();
+
+    /* Adopts rows whose branch was registered after their data arrived.
+       Idempotent; a night with nothing to fix does nothing. This — not the
+       createBranch hook — is what makes a new showroom appear without any
+       manual step, including one added straight through SQL. */
+    if (process.env.DISABLE_BRANCH_RELINK_CRON !== '1') startBranchRelinkCron();
     // Start sales sync: midnight month refresh + 10-minute intraday refresh.
     startSalesCron();
     // Start auto-heal: every 5 min, detect + retry missing per-branch cells.

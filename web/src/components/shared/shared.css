@@ -17,14 +17,9 @@
     --app-page-max: var(--container-page-max);
     --app-drawer-z: var(--layer-drawer);
     --app-motion-fast: var(--duration-fast);
-
-    /* VBI action-label badge palette (Phase 5 lock; Phase 6 contrast verified ≥ 4.5:1 on white) */
-    --vbi-success-bg: #dcfce7;  --vbi-success-fg: #166534;  /* BUY_MORE */
-    --vbi-sky-bg:     #e0f2fe;  --vbi-sky-fg:     #075985;  /* SELECTIVE_BUY */
-    --vbi-amber-bg:   #fef3c7;  --vbi-amber-fg:   #92400e;  /* HOLD */
-    --vbi-warning-bg: #ffedd5;  --vbi-warning-fg: #9a3412;  /* ROTATE_OR_RETURN */
-    --vbi-danger-bg:  #fee2e2;  --vbi-danger-fg:  #991b1b;  /* STOP_BUYING */
-    --vbi-muted-bg:   #f3f4f6;  --vbi-muted-fg:   #4b5563;  /* TEST_ORDER_ONLY */
+    /* --vbi-* action-label badge palette removed 2026-08-19 with Vendor
+       Turn 2. Nothing referenced these tokens — the page that used them
+       was deleted 2026-06-12. */
 }
 
 .sr-only {

@@ -732,8 +732,11 @@ export const getProductGrid = async (productId, requestedDate) => {
             [productId],
         ),
         pool.query(
-            `SELECT id, code, name, city
-               FROM branches
+            /* Canonical roster — active_since rides along so the grid can
+               refuse to judge a showroom against a sales window that
+               predates it. See the Branch Roster Contract in AGENTS.md. */
+            `SELECT id, code, name, city, active_since
+               FROM core.v_active_branches
               WHERE is_active = TRUE
            ORDER BY code`,
         ),
@@ -1013,9 +1016,45 @@ export const getProductGrid = async (productId, requestedDate) => {
         }
     }
 
+    /* ── Snapshot coverage per branch ────────────────────────────────
+       WITHOUT this the grid cannot tell "this showroom holds 0 pieces in
+       this slab" apart from "this showroom has no stock snapshot at all",
+       and the frontend's `?? 0` turns the second into the first. That is
+       what made N18 render a norm of 4,421 against an actual of 0 and a
+       shortage of -4,421 for 16-18 Aug 2026 — a number with no measurement
+       behind it, on a screen used to decide purchasing. KHO, which has no
+       norms set, showed the mirror image: a fabricated +971 excess.
+
+       covered[branchId] = the branch HAS rows in the resolved snapshot,
+       so a 0 there is measured. Anything else must render as "no data".
+       Same contract as coverage_stats further down this file (:2063). */
+    const coverage = {};
+    try {
+        const { rows: covRows } = await pool.query(
+            `SELECT b.id,
+                    EXISTS (SELECT 1 FROM stock_snapshots ss
+                             WHERE ss._branch_id = b.id
+                               AND ($1::date IS NULL
+                                    OR ss.snapshot_date = $1::date)) AS covered
+               FROM branches b
+              WHERE b.is_active = TRUE`,
+            [snapshotDate],
+        );
+        for (const r of covRows) coverage[r.id] = !!r.covered;
+    } catch (err) {
+        /* Non-fatal: an empty map means the UI shows the grid without
+           coverage marks rather than failing the whole page. */
+        console.warn('[norm] coverage probe failed:', err.message);
+    }
+
     return {
         product: productRows[0],
         branches,
+        /* branchId -> bool. false = no stock snapshot for this branch on
+           snapshotDate; its actuals are UNKNOWN, not zero. */
+        coverage,
+        coverageComplete: Object.values(coverage).every(Boolean),
+        snapshotDate,
         slabs,
         values: valuesBySlabBranch,
         actuals: actualsBySlabBranch,

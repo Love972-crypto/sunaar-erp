@@ -1,4 +1,5 @@
 import * as svc from '../services/reports.service.js';
+import { pool } from '../config/db.js';
 
 const shape = (result, extras = {}) => ({
     rowCount:    result.recordset?.length ?? 0,
@@ -162,7 +163,31 @@ export const schemeCustomerActiveGroupHo = handle(async (req) => {
 });
 
 // ─── /catalog  — frontend reads this to render the report list ────────
-export const catalog = (req, res) => {
+/* The BOID hint used to be a hard-coded 5-branch string that went stale the
+   moment a showroom opened — JMI and N18 were missing from it, on the very
+   screen that tells a user which id to type. Built from data instead, so it
+   is right for every future showroom with no edit. Best-effort: on a DB
+   error the hint degrades to generic text rather than failing the catalog. */
+const boidHintText = async () => {
+    try {
+        const { rows } = await pool.query(
+            `SELECT DISTINCT split_part(dp.store_code, '-', 1)::int AS boid,
+                    UPPER(b.code) AS code
+               FROM collections.daily_performance dp
+               JOIN core.branches b ON b.id = dp._branch_id
+              WHERE dp.store_code ~ '^[0-9]+-' AND b.is_active = TRUE
+              ORDER BY 1`,
+        );
+        if (!rows.length) return 'Leave empty for ALL branches.';
+        return 'Leave empty for ALL branches. To narrow: '
+             + rows.map((r) => `${r.boid} = ${r.code}`).join(' · ') + '.';
+    } catch {
+        return 'Leave empty for ALL branches, or enter a branch-office id to narrow.';
+    }
+};
+
+export const catalog = async (req, res) => {
+    const boidHint = await boidHintText();
     res.json({
         reports: [
             {
@@ -242,7 +267,7 @@ export const catalog = (req, res) => {
                 path:   '/api/reports/scheme-customer-active-group',
                 needsDates: false,
                 needsBoid: true,
-                boidHint: 'Leave empty for ALL branches. To narrow: 2 = CHK · 3 = MMK · 4 = DLK · 5 = PRA · 6 = DRG (newer showrooms may use other ids).',
+                boidHint,
             },
         ],
     });

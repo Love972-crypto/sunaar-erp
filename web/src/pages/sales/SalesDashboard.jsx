@@ -24,7 +24,7 @@ import { salesApi } from '../../api/sales.js';
 import { useApiQuery, useApiQueries } from '../../hooks/useApiQuery.js';
 import { compactRs, fullRs, fullN, formatPct, prettyDate } from '../../utils/numberFormat.js';
 import { withoutAdminRso } from '../../utils/rso.js';
-import { AppPagination, KpiCard, BrandLoader, SectionCard as Section, AppSearchBar } from '../../components/shared/index.js';
+import { AppPagination, KpiCard, BrandLoader, SectionCard as Section, AppSearchBar, AppDropdown } from '../../components/shared/index.js';
 import { SalesCategoryMixValues } from '../../components/sales/SalesCadenceParts.jsx';
 import { AsyncContentRegion, BarListSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import {
@@ -105,6 +105,10 @@ export const SalesDashboard = () => {
     const [to, setTo]     = useState(searchParams.get('to')   || todayYMD());
     const preset = presetFor(from, to);
 
+    /* Showroom filter. Uppercase branch code, '' = all showrooms.
+       Seeded from the URL so a shared link and Back-from-a-drill restore it. */
+    const [branch, setBranch] = useState((searchParams.get('branch') || '').toUpperCase());
+
     const [showroomPage, setShowroomPage] = useState(1);
     const [vendPage, setVendPage]         = useState(1);
     const [rsPage, setRsPage]             = useState(1);
@@ -113,30 +117,34 @@ export const SalesDashboard = () => {
     const [lastSyncAt, setLastSyncAt] = useState(null);
 
     useEffect(() => {
-        setSearchParams({ from, to }, { replace: true });
-    }, [from, to, setSearchParams]);
+        setSearchParams({ from, to, ...(branch ? { branch } : {}) }, { replace: true });
+    }, [from, to, branch, setSearchParams]);
 
     /* Debounce the RSO search into rsDQ (part of the query key below). */
     useEffect(() => { const t = setTimeout(() => setRsDQ(rsQ.trim()), 250); return () => clearTimeout(t); }, [rsQ]);
     /* New date range → both paginated lists snap back to page 1. */
-    useEffect(() => { setShowroomPage(1); setVendPage(1); setRsPage(1); }, [from, to]);
+    useEffect(() => { setShowroomPage(1); setVendPage(1); setRsPage(1); }, [from, to, branch]);
     useEffect(() => { setRsPage(1); }, [rsDQ]);
 
     /* ── data (React Query: cached 60s, instant on revisit; stale data
        revalidates in the background). Keys vary by range/page/search so each
        variant caches independently. ── */
+    /* `branch` is in EVERY key. Miss one and React Query serves the previous
+       showroom's payload from its own cache — no request, no error. */
+    const branchCode = branch || undefined;
     const coreQ = useApiQueries([
-        { key: ['sales', 'pulse',     { from, to }], fetcher: () => salesApi.pulse({ from, to }) },
-        { key: ['sales', 'overview',  { from, to }], fetcher: () => salesApi.overview({ from, to }) },
+        { key: ['sales', 'pulse',     { from, to, branch }], fetcher: () => salesApi.pulse({ from, to, branchCode }) },
+        { key: ['sales', 'overview',  { from, to, branch }], fetcher: () => salesApi.overview({ from, to, branchCode }) },
     ], { refetchInterval: 60_000 });   // auto-refresh while viewing
     const [pulse, overview] = coreQ.results;
     const showroomsQ = useApiQuery(
-        ['sales', 'showrooms', { from, to, page: showroomPage, perPage: PAGINATION_PAGE_SIZE }],
+        ['sales', 'showrooms', { from, to, branch, page: showroomPage, perPage: PAGINATION_PAGE_SIZE }],
         () => salesApi.showroomsByRange({
             from,
             to,
             page: showroomPage,
             perPage: PAGINATION_PAGE_SIZE,
+            branchCode,
         }),
         { placeholderData: (prev) => prev, refetchInterval: 60_000 },
     );
@@ -145,16 +153,16 @@ export const SalesDashboard = () => {
     const busyCore = coreQ.isFetching || busyShowrooms;
 
     const vendorsQ = useApiQuery(
-        ['sales', 'vendors', { from, to, page: vendPage, perPage: PAGINATION_PAGE_SIZE }],
-        () => salesApi.vendors({ from, to, page: vendPage, perPage: PAGINATION_PAGE_SIZE, sortBy: 'value' }),
+        ['sales', 'vendors', { from, to, branch, page: vendPage, perPage: PAGINATION_PAGE_SIZE }],
+        () => salesApi.vendors({ from, to, page: vendPage, perPage: PAGINATION_PAGE_SIZE, sortBy: 'value', branchCode }),
         { placeholderData: (prev) => prev },   // keep current page visible while the next loads
     );
     const vend = vendorsQ.data;
     const busyVend = vendorsQ.isFetching;
 
     const rsosQ = useApiQuery(
-        ['sales', 'rsos', { from, to, page: rsPage, perPage: PAGINATION_PAGE_SIZE, q: rsDQ }],
-        () => salesApi.rsos({ from, to, page: rsPage, perPage: PAGINATION_PAGE_SIZE, q: rsDQ, sortBy: 'value', withMix: 1, withBranch: 1 })
+        ['sales', 'rsos', { from, to, branch, page: rsPage, perPage: PAGINATION_PAGE_SIZE, q: rsDQ }],
+        () => salesApi.rsos({ from, to, page: rsPage, perPage: PAGINATION_PAGE_SIZE, q: rsDQ, sortBy: 'value', withMix: 1, withBranch: 1, branchCode })
             /* ADMIN (shared counter login) is not an RSO — guard covers any API
                build that hasn't excluded it server-side yet. */
             .then((r) => ({ ...r, rows: withoutAdminRso(r.rows) })),
@@ -205,7 +213,40 @@ export const SalesDashboard = () => {
     const totals = overview?.totals;
     const g      = pulse?.growth;
 
+    /* Showroom picker options come from overview.branches, which the API
+       builds from core.v_active_branches — the master roster, not from
+       transaction data. So a showroom that has not sold yet still appears,
+       a newly registered one appears the moment it is added, and nothing
+       here is hardcoded. The list stays complete while one is selected. */
+    const showroomOptions = useMemo(() => [
+        { value: '', label: 'All showrooms' },
+        ...(overview?.branches || [])
+            .filter((b) => b.code && b.code !== '—')
+            .map((b) => ({
+                value: String(b.code).toUpperCase(),
+                label: b.name ? `${b.code} · ${b.name}` : b.code,
+            })),
+    ], [overview?.branches]);
+
+    const branchRow   = (overview?.branches || []).find((b) => b.code === branch) || null;
+    const branchLabel = branchRow ? (branchRow.name ? `${branch} · ${branchRow.name}` : branch) : branch;
+
+    /* A selected showroom with zero sales is one of two very different
+       things, and the roster tells us which. */
+    const branchNotOpenYet = !!(branch && branchRow && !branchRow.activeSince);
+    const branchNoSales    = !!(branch && branchRow && branchRow.activeSince && !branchRow.traded);
+
+    /* Growth pills: the API nulls these out and sets basis='new-showroom'
+       when the comparison window predates the showroom, so a branch that
+       opened mid-window never renders a +209,401% arrow. */
+    const momNew = g?.momBasis === 'new-showroom';
+    const yoyNew = g?.yoyBasis === 'new-showroom';
+
     const avgTicketMoM = useMemo(() => {
+        /* Same new-showroom guard as the value/pieces/bills deltas — this
+           one is computed client-side, so it needs the check explicitly or
+           it would be the last place a degenerate base still shows up. */
+        if (pulse?.growth?.momBasis === 'new-showroom') return null;
         const a = pulse?.thisMtd?.totals?.avgTicket, b = pulse?.lmMtd?.totals?.avgTicket;
         if (!a || !b) return null;
         return ((a - b) / b) * 100;
@@ -292,6 +333,18 @@ export const SalesDashboard = () => {
                     />
                 </div>
 
+                <div className="sov-toolbar__shop">
+                    <AppDropdown
+                        value={branch}
+                        onChange={setBranch}
+                        options={showroomOptions}
+                        allowClear={false}
+                        searchable
+                        placeholder="All showrooms"
+                        aria-label="Filter by showroom"
+                    />
+                </div>
+
                 <div className="sov-toolbar__end">
                     {lastSyncAt && (
                         <span className="sov-toolbar__sync" title="Last refreshed">
@@ -327,9 +380,13 @@ export const SalesDashboard = () => {
                     value={compactRs(totals?.value)}
                     title={fullRs(totals?.value)}
                     sub={`${fullN(totals?.bills)} bills · ${fullN(totals?.pieces)} pcs`}
+                    /* A new showroom gets NO growth pill rather than a
+                       meaningless one — the API already nulls the value, and
+                       DeltaPill drops non-finite input, so this is belt and
+                       braces. The reason is carried on the LM / LY cards. */
                     deltas={[
-                        { value: g?.mom?.value, label: 'vs LM' },
-                        { value: g?.yoy?.value, label: 'vs LY' },
+                        ...(momNew ? [] : [{ value: g?.mom?.value, label: 'vs LM' }]),
+                        ...(yoyNew ? [] : [{ value: g?.yoy?.value, label: 'vs LY' }]),
                     ]}
                 />
                 <KpiCard
@@ -338,7 +395,12 @@ export const SalesDashboard = () => {
                     label="Avg Ticket"
                     value={compactRs(totals?.avgTicket)}
                     title={fullRs(totals?.avgTicket)}
-                    sub={`${fullN(totals?.rsos)} RSOs · ${fullN(totals?.branches)} showrooms`}
+                    /* totals.branches counts showrooms that SOLD in the window,
+                       which read "7 showrooms" directly above an 8-row grid
+                       because KHO never sells. Report both, honestly. */
+                    sub={branch
+                        ? `${fullN(totals?.rsos)} RSOs · ${branchLabel}`
+                        : `${fullN(totals?.rsos)} RSOs · ${fullN(totals?.showroomsTrading ?? totals?.branches)} of ${fullN(totals?.showrooms ?? totals?.branches)} showrooms traded`}
                     deltas={avgTicketMoM == null ? [] : [{ value: avgTicketMoM, label: 'vs LM' }]}
                 />
                 <KpiCard
@@ -347,9 +409,19 @@ export const SalesDashboard = () => {
                     label="Last Month · same dates"
                     value={compactRs(pulse?.lmMtd?.totals?.value)}
                     title={fullRs(pulse?.lmMtd?.totals?.value)}
-                    sub={pulse?.lmMtd?.totals
-                        ? `${fullN(pulse.lmMtd.totals.bills)} bills · ${fullN(pulse.lmMtd.totals.pieces)} pcs`
-                        : ''}
+                    /* Headline MoM compares a changing branch set (7 branches
+                       vs 5 in Aug-2026 = +37.6%); like-for-like over the
+                       branches present in BOTH windows is +34.2%. Show the
+                       honest one whenever it exists. */
+                    sub={pulse?.comparable?.mom?.branchCount > 0
+                            && pulse.comparable.mom.basis !== 'new-showroom'
+                            && pulse.comparable.mom.growth?.value != null
+                        ? `like-for-like ${formatPct(pulse.comparable.mom.growth.value)} (${pulse.comparable.mom.branchCount} showroom${pulse.comparable.mom.branchCount === 1 ? '' : 's'})`
+                        : momNew
+                            ? 'No comparable period — showroom opened later'
+                            : pulse?.lmMtd?.totals
+                                ? `${fullN(pulse.lmMtd.totals.bills)} bills · ${fullN(pulse.lmMtd.totals.pieces)} pcs`
+                                : ''}
                 />
                 <KpiCard
                     accent="emerald"
@@ -357,11 +429,19 @@ export const SalesDashboard = () => {
                     label="Last Year · same dates"
                     value={compactRs(pulse?.lyMtd?.totals?.value)}
                     title={fullRs(pulse?.lyMtd?.totals?.value)}
-                    sub={pulse?.comparable?.yoy
-                        ? `like-for-like ${formatPct(pulse.comparable.yoy.growth?.value)} (${pulse.comparable.yoy.branchCount} showrooms)`
-                        : pulse?.lyMtd?.totals
-                            ? `${fullN(pulse.lyMtd.totals.bills)} bills · ${fullN(pulse.lyMtd.totals.pieces)} pcs`
-                            : ''}
+                    /* comparable.yoy is an unconditional object, so the old
+                       truthiness test always passed and a brand-new showroom
+                       printed "like-for-like — (0 showrooms)". Require a real
+                       branch overlap AND a base that is not new. */
+                    sub={pulse?.comparable?.yoy?.branchCount > 0
+                            && pulse.comparable.yoy.basis !== 'new-showroom'
+                            && pulse.comparable.yoy.growth?.value != null
+                        ? `like-for-like ${formatPct(pulse.comparable.yoy.growth.value)} (${pulse.comparable.yoy.branchCount} showroom${pulse.comparable.yoy.branchCount === 1 ? '' : 's'})`
+                        : yoyNew
+                            ? 'No comparable period — showroom opened later'
+                            : pulse?.lyMtd?.totals
+                                ? `${fullN(pulse.lyMtd.totals.bills)} bills · ${fullN(pulse.lyMtd.totals.pieces)} pcs`
+                                : ''}
                 />
             </div>
 
@@ -394,7 +474,9 @@ export const SalesDashboard = () => {
             <Section
                 id="sov-showrooms"
                 title="Showroom Performance"
-                sub={`${showrooms?.total ?? 0} showrooms · ${rangeLabel}`}
+                sub={branch
+                    ? `${branchLabel} · ${rangeLabel}`
+                    : `${showrooms?.total ?? 0} showrooms · ${rangeLabel}`}
                 footer={(
                     <AppPagination
                         page={showrooms ? showrooms.page : showroomPage}
@@ -443,7 +525,18 @@ export const SalesDashboard = () => {
                             </span>
                         </button>
                     ))}
-                    {showroomTotals && (
+                    {!busyShowrooms && (showrooms?.rows?.length ?? 0) === 0 && (
+                        <div className="sov-empty">
+                            {branchNotOpenYet
+                                ? `${branchLabel} is registered but has not started trading yet.`
+                                : branchNoSales || branch
+                                    ? `No sales for ${branchLabel} in this range.`
+                                    : 'No showroom sales in this range.'}
+                        </div>
+                    )}
+                    {/* A "Page total" row that duplicates the single row above
+                        it is noise, and its Share cell is hardcoded to 100%. */}
+                    {showroomTotals && (showrooms?.rows?.length ?? 0) > 1 && (
                         <div className="sov-tr sov-tr--total" role="row">
                             <span className="sov-entity" role="cell">
                                 <span className="sov-totallabel">Page total</span>

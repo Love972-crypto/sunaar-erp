@@ -113,6 +113,24 @@ flag it to the user — don't pick silently.
 24. **Schema additions go in [`backend/db/00-schemas.sql`](backend/db/00-schemas.sql)** (the move/create script that runs first), with a matching entry in the `search_path` in [`backend/src/config/db.js`](backend/src/config/db.js).
 25. **`information_schema` / `pg_*` lookups must hardcode the schema** (`table_schema = 'inventory'`, not `current_schema()`). `current_schema()` returns the first path entry, not the table's actual home.
 
+### Branch roster (added 2026-08-19 after the N18 incident)
+
+A branch is registered in `core.branches` first and starts trading weeks
+later — N18 by 21 days, JMI by 51. In that gap, and often long after it, the
+branch went missing from ~20 screens and was invisible to 6 of its own
+healers. These seven rules exist so that never happens again, and they are
+checked in review. Helper: [`branchRoster.service.js`](backend/src/services/branchRoster.service.js).
+
+26. **ONE SOURCE.** Any list, count, grid, dropdown, filter or expected-set of branches MUST come from `core.v_active_branches` (`is_active = TRUE`) — never `DISTINCT _branch_id` over a fact table, never a config table (`store_targets`, `stock_norm_values`, `hr.employees`), never a literal in code. **New literal branch maps are rejected in review.**
+27. **NEVER DROP.** A branch in the roster but absent from the data MUST render as a row with `coverage:false` — never omitted from the list, never omitted from the record or branch count.
+28. **MISSING IS NOT ZERO.** Absent data renders as "no data" / "not set". `?? 0` or `|| 0` on a per-branch metric is a bug. A branch with `coverage:false` is excluded from AVG / % denominators, not counted as 0.
+29. **RESPECT `active_since`.** Never queue, compare, chart or flag a branch for a date earlier than its `active_since`. `active_since IS NULL` means "registered, not yet trading" — a valid third state, not an error. **`created_at` is NOT an opening date** (it is a migration seed on every pre-2026-05 branch).
+30. **COMPARE LIKE FOR LIKE.** Any period-over-period growth figure MUST be computed over branches present in BOTH periods, or be labelled as not.
+31. **FAIL LOUD, NOT SILENT.** A pipeline that built fewer branches than the roster MUST persist the missing branch ids to its `sync_log` and queue them. `console.warn` is not a signal. "success" with a branch missing is a bug.
+32. **NO MANUAL STEP.** Adding a row to `core.branches` — via the API or directly in SQL — must be sufficient. If a code edit, redeploy, script run or human data entry is needed before the branch appears correctly, the change is not done.
+
+Diagnostics: `node backend/scripts/check-heal-detectors.mjs` (read-only) proves no detector is queuing pre-opening cells; `node backend/scripts/check-branch-data.mjs <CODE>` shows a branch's coverage across every pipeline.
+
 ### AI behavior
 21. **Read existing code before proposing changes.** Use Grep / Glob / Read.
 22. **Never claim "done" without a Task Completion Report.** See [AI_EXECUTION_RULES.md](docs/design-system/AI_EXECUTION_RULES.md#task-completion-report).
@@ -196,6 +214,9 @@ We are an ERP. Their dashboards are the reference, not their landings.
 [ ] No new npm packages installed without asking
 [ ] Business logic / API calls untouched
 [ ] No new table created in `public` — every new table lives in identity/core/hr/audit/inventory/sales/payments (or a schema confirmed with user)
+[ ] Any branch list / count / dropdown reads `core.v_active_branches`, not a fact table, config table or literal
+[ ] A branch with no data renders "no data" / "not set" — never `0`, never omitted
+[ ] Nothing is queued, charted or compared for a date before the branch's `active_since`
 [ ] Task Completion Report filled with file paths + verify steps
 ```
 

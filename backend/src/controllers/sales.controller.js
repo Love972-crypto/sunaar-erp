@@ -9,7 +9,6 @@ import { pool } from '../config/db.js';
 import * as insights from '../services/salesInsights.service.js';
 import * as heal     from '../services/salesHealing.service.js';
 import { runHealingNow } from '../cron/salesHealing.js';
-import * as vbi from '../services/vendorBuyIndex.service.js';
 import { withCache, scopeKey, ANALYTICS_TTL_MS } from '../lib/responseCache.js';
 import { operationalPagination } from '../utils/pagination.js';
 
@@ -84,6 +83,17 @@ const parseRange = (req) => ({
     to:   safeYmd(req.query.to),
 });
 
+/* Showroom filter from the query string. Same spelling getRsos has used
+   since it shipped (`branchCode`, with `branch` accepted as an alias), so
+   every sales endpoint now speaks one dialect. The SERVICE decides whether
+   the code is real and whether this user may see it — the controller only
+   forwards the token.
+   IMPORTANT: whatever is parsed here MUST also join the withCache key, or
+   the same caller gets another showroom's numbers served from cache for up
+   to ANALYTICS_TTL_MS with no error to show for it. */
+const branchCodeParam = (req) =>
+    String(req.query.branchCode || req.query.branch || '').trim().toUpperCase() || null;
+
 const LIVE_WINDOW_DAYS = Math.max(1, Number(process.env.SALES_INTRADAY_WINDOW_DAYS || 3));
 const addDaysYMD = (yyyyMMdd, days) => {
     const [y, m, d] = String(yyyyMMdd).split('-').map(Number);
@@ -119,8 +129,9 @@ const maybeRefreshLiveRange = (from, to, { maxAgeSec } = {}) => {
     });
 };
 
-/* Flexible caps remain for raw audit detail and retired VBI compatibility
- * handlers that are intentionally outside the fixed-15 operational contract. */
+/* Flexible caps remain for raw audit detail, which is intentionally outside
+ * the fixed-15 operational contract. (The VBI handlers that also used them
+ * were removed 2026-08-19.) */
 const MAX_PER_PAGE_ADMIN = 100000;
 const MAX_PER_PAGE_USER  = 1000;
 const isAdminRole = (req) =>
@@ -142,12 +153,13 @@ const parsePaginated = (req, defaultSort = 'value') => {
 export const getOverviewInsights = async (req, res) => {
     try {
         const range = parseRange(req);
+        const branchCode = branchCodeParam(req);
         maybeRefreshLiveRange(range.from, range.to);   // fire-and-forget
         const data = await withCache(
             'sales:insights',
-            [scopeKey(req.user), range.from, range.to],
+            [scopeKey(req.user), range.from, range.to, branchCode],
             ANALYTICS_TTL_MS,
-            () => insights.overviewInsights({ user: req.user, ...range }),
+            () => insights.overviewInsights({ user: req.user, ...range, branchCode }),
         );
         ok(res, data);
     } catch (err) { fail(res, err); }
@@ -244,11 +256,12 @@ export const getShowroomsByRange = async (req, res) => {
         const q       = (req.query.q || '').trim();
         const sortBy  = SHOWROOM_RANGE_SORT_SET.has(sortByRaw) ? sortByRaw : 'value_desc';
         maybeRefreshLiveRange(from, to);   // fire-and-forget
+        const branchCode = branchCodeParam(req);
         const data = await withCache(
             'sales:showrooms-range',
-            [scopeKey(req.user), from, to, page, perPage, q, sortBy],
+            [scopeKey(req.user), from, to, page, perPage, q, sortBy, branchCode],
             ANALYTICS_TTL_MS,
-            () => insights.showroomsByRange({ user: req.user, from, to, page, perPage, q, sortBy }),
+            () => insights.showroomsByRange({ user: req.user, from, to, page, perPage, q, sortBy, branchCode }),
         );
         ok(res, data);
     } catch (err) { fail(res, err); }
@@ -293,11 +306,12 @@ export const getPulse = async (req, res) => {
         const range = parseRange(req);
         const asOf  = safeYmd(req.query.asOf);
         const cat   = catParam(req);
+        const branchCode = branchCodeParam(req);
         const data  = await withCache(
             'sales:pulse',
-            [scopeKey(req.user), range.from, range.to, asOf, cat],
+            [scopeKey(req.user), range.from, range.to, asOf, cat, branchCode],
             ANALYTICS_TTL_MS,
-            () => insights.pulseInsights({ user: req.user, asOf, from: range.from, to: range.to, cat }),
+            () => insights.pulseInsights({ user: req.user, asOf, from: range.from, to: range.to, cat, branchCode }),
         );
         ok(res, data);
     } catch (err) { fail(res, err); }
@@ -384,6 +398,7 @@ export const getVendors = async (req, res) => {
         const data = await insights.vendorList({
             user: req.user, ...parseRange(req), cat: catParam(req),
             page, perPage, q, sortBy,
+            branchCode: branchCodeParam(req),
         });
         ok(res, data);
     } catch (err) { fail(res, err); }
@@ -399,7 +414,20 @@ export const getVendors = async (req, res) => {
 const VENDOR_TURN_SORTS = new Set([
     'turn','rotation','sellthru','received','sold','in_stock',
     'stuck','stockvalue','dead','relationship','revenue','window',
+    /* Weight sorts (2026-08-19). The service degrades these to 'turn'
+       when weight is not in scope, so no extra guard is needed here. */
+    'wt_turn','wt_sellthru','wt_received','wt_in_stock','wt_stuck','wt_dead',
 ]);
+
+/* basis: 'pieces' (default) | 'weight'. Weight turn reads Net Weight for
+   gold-plain/PJWS and Carat for diamond. The service decides whether the
+   request actually qualifies (single weight-capable category) and echoes
+   weightAvailable + weightNote — the controller only validates the token. */
+const VENDOR_TURN_BASES = new Set(['pieces', 'weight']);
+const parseBasis = (raw) => {
+    const v = String(raw || '').trim().toLowerCase();
+    return VENDOR_TURN_BASES.has(v) ? v : 'pieces';
+};
 const VENDOR_TURN_VERDICT_SET = new Set(['green', 'amber', 'red']);
 const parseVerdicts = (raw) => {
     if (!raw) return [];
@@ -449,21 +477,57 @@ export const getVendorTurn = async (req, res) => {
             minPieces:      parseMinPieces(req.query.minPieces),
             verdicts:       parseVerdicts(req.query.verdicts),
             mainCategories: parseMainCategories(req.query.mainCategories),
+            basis:          parseBasis(req.query.basis),
         });
         /* Surface latest stock snapshot date so the UI can show how
            fresh the IN-STOCK numbers are (stock snapshots refresh on
            their own nightly cadence; sales reflect PG state always). */
         let stockSnapshotDate = null;
+        let stockCoverage = null;
         try {
             const { rows } = await pool.query(
                 'SELECT MAX(snapshot_date)::text AS d FROM inventory.stock_snapshots'
             );
             stockSnapshotDate = rows[0]?.d || null;
         } catch (_) { /* non-fatal, UI just hides the chip */ }
+
+        /* Snapshot coverage — which active showrooms are actually IN the
+           latest stock snapshot.
+           Added 2026-08-19 after the N18 incident: N18 had sales but no
+           stock rows at all, so `received = sold + in_stock` silently ran
+           against a denominator short 3,835 pieces and every vendor's
+           sell-through read high, with nothing on screen to say so.
+           Mirrors the coverage contract in norm.service.js:1961 — a
+           missing showroom snapshot must never look like zero stock. */
+        try {
+            const { rows } = await pool.query(`
+                SELECT b.id, b.code, (ss.hit IS NOT NULL) AS covered
+                  FROM core.branches b
+                  LEFT JOIN LATERAL (
+                       SELECT 1 AS hit
+                         FROM inventory.stock_snapshots s
+                        WHERE s.snapshot_date = (SELECT MAX(snapshot_date)
+                                                   FROM inventory.stock_snapshots)
+                          AND s._branch_id    = b.id
+                        LIMIT 1
+                  ) ss ON TRUE
+                 WHERE b.is_active = TRUE
+                 ORDER BY b.code`);
+            const missing = rows.filter((r) => !r.covered)
+                                .map((r) => ({ id: r.id, code: r.code }));
+            stockCoverage = {
+                eligibleShowrooms: rows.length,
+                coveredShowrooms:  rows.length - missing.length,
+                missingShowrooms:  missing,
+                complete:          missing.length === 0,
+            };
+        } catch (_) { /* non-fatal, UI just hides the banner */ }
+
         ok(res, {
             ...data,
             refreshedAt: new Date().toISOString(),
             stockSnapshotDate,
+            stockCoverage,
         });
     } catch (err) { fail(res, err); }
 };
@@ -498,6 +562,7 @@ export const exportVendorTurnXlsx = async (req, res) => {
             minPieces:      parseMinPieces(req.query.minPieces),
             verdicts:       parseVerdicts(req.query.verdicts),
             mainCategories: parseMainCategories(req.query.mainCategories),
+            basis:          parseBasis(req.query.basis),
         });
         res.setHeader('Content-Type', contentType);
         res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
@@ -506,79 +571,10 @@ export const exportVendorTurnXlsx = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
-/* ═══════════════════════════════════════════════════════════════════════
-   Vendor Turn 2 (VBI) — phase-7 new endpoints. Live in parallel with VT1
-   for 30-day shadow run. See docs/vbi/ for full design. Same role scope
-   as VT1 (CORE_STAFF_ROLES). Branch scoping applied server-side.
-   ═══════════════════════════════════════════════════════════════════════ */
-
-// ─── GET /api/sales/vendor-turn-2 ────────────────────────────────────
-export const getVendorTurn2 = async (req, res) => {
-    try {
-        const cap = isAdminRole(req) ? 100 : 50;
-        const sortByRaw = String(req.query.sortBy || '').trim();
-        const data = await vbi.vendorTurn2List({
-            user:           req.user,
-            page:           Math.max(1, Number(req.query.page) || 1),
-            perPage:        Math.min(Math.max(1, Number(req.query.perPage) || 25), cap),
-            q:              (req.query.q || '').trim(),
-            sortBy:         vbi.VBI_PARSERS.SORTS.has(sortByRaw) ? sortByRaw : 'vbi_desc',
-            minPieces:      Math.max(0, Number(req.query.minPieces) || 5),
-            confidenceMin:  Math.min(1, Math.max(0, Number(req.query.confidenceMin) || 0)),
-            actions:        vbi.VBI_PARSERS.parseActions(req.query.actions),
-            mainCategories: vbi.VBI_PARSERS.parseMainCategories(req.query.mainCategories),
-        });
-        ok(res, data);
-    } catch (err) { fail(res, err, err.status || 500); }
-};
-
-// ─── GET /api/sales/vendor-turn-2/breakdown ──────────────────────────
-export const getVendorTurn2Breakdown = async (req, res) => {
-    try {
-        const data = await vbi.vendorTurn2Breakdown({
-            user:              req.user,
-            canonicalVendorId: String(req.query.canonicalVendorId || '').trim().toLowerCase(),
-        });
-        ok(res, data);
-    } catch (err) { fail(res, err, err.status || 500); }
-};
-
-// ─── GET /api/sales/vendor-turn-2/export.xlsx ────────────────────────
-export const exportVendorTurn2Xlsx = async (req, res) => {
-    try {
-        const sortByRaw = String(req.query.sortBy || '').trim();
-        const { buffer, filename, contentType } = await vbi.vendorTurn2ExportXlsx({
-            user:           req.user,
-            q:              (req.query.q || '').trim(),
-            sortBy:         vbi.VBI_PARSERS.SORTS.has(sortByRaw) ? sortByRaw : 'vbi_desc',
-            minPieces:      Math.max(0, Number(req.query.minPieces) || 5),
-            confidenceMin:  Math.min(1, Math.max(0, Number(req.query.confidenceMin) || 0)),
-            actions:        vbi.VBI_PARSERS.parseActions(req.query.actions),
-            mainCategories: vbi.VBI_PARSERS.parseMainCategories(req.query.mainCategories),
-        });
-        res.setHeader('Content-Type', contentType);
-        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-        res.setHeader('Content-Length', buffer.length);
-        return res.end(buffer);
-    } catch (err) { fail(res, err, err.status || 500); }
-};
-
-// ─── GET /api/sales/vendor-turn-2/health ─────────────────────────────
-export const getVendorTurn2Health = async (_req, res) => {
-    try { ok(res, await vbi.vendorTurn2Health()); }
-    catch (err) { fail(res, err, err.status || 500); }
-};
-
-// ─── POST /api/sales/vendor-turn-2/refresh ───────────────────────────
-//     Admin-only manual refresh of all VBI materialized views.
-export const postVendorTurn2Refresh = async (req, res) => {
-    try {
-        const data = await vbi.vendorTurn2Refresh({
-            force: Boolean(req.body?.force),
-        });
-        ok(res, data);
-    } catch (err) { fail(res, err, err.status || 500); }
-};
+/* Vendor Turn 2 (VBI) endpoints removed 2026-08-19 per owner — Vendor
+   Turn (Sir's formula) is the only vendor rotation surface now. The
+   analytics.vendor_buy_index_* database objects are left in place; see
+   backend/db/migrations/2026_05_27_vendor_buy_index.sql. */
 
 // ─── GET /api/sales/rso-audit ────────────────────────────────────────
 //     Paginated raw list of RSO reassignments (legacy view).

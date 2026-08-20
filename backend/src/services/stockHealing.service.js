@@ -57,9 +57,12 @@ const MAX_HEALS_PER_CYCLE = Number(process.env.STOCK_HEAL_MAX_PER_CYCLE || 5);
 /** Find (snapshot_date, _branch_id) cells that look missing and upsert
  *  into the queue.  A cell is missing if ALL hold:
  *    - snapshot_date < today (today's snapshot is allowed to be in flight)
- *    - branch had rows_count > 0 on some date in the trailing
- *      ACTIVITY_WINDOW days (so it's normally active — not a closed
- *      showroom)
+ *    - branch is is_active in core.branches AND showed activity in the
+ *      trailing ACTIVITY_WINDOW days in EITHER stock or sales (so it's
+ *      normally active — not a closed showroom). Sales counts because a
+ *      brand-new showroom sells before it ever lands a stock snapshot.
+ *    - the date is on/after the branch's own active_since, so a newly
+ *      added showroom is never queued for dates before it existed
  *    - that date has at least MIN_PEERS_ON_DATE OTHER branches with
  *      rows_count > 0 (so it's a real snapshot day, not a full outage)
  *    - this cell either has no row in branch_day_sync, or rows_count = 0
@@ -74,10 +77,53 @@ const MAX_HEALS_PER_CYCLE = Number(process.env.STOCK_HEAL_MAX_PER_CYCLE || 5);
 export const detectAndQueueMissing = async () => {
     const sql = `
         WITH active_branches AS (
-            SELECT DISTINCT _branch_id
-              FROM inventory.branch_day_sync
-             WHERE snapshot_date >= CURRENT_DATE - ($2 || ' days')::interval
-               AND rows_count > 0
+            /* Seeded from core.branches (the master list), NOT from
+               branch_day_sync.
+               FIX 2026-08-19 (N18 Sector 18 Noida): deriving the expected
+               set from branch_day_sync meant a showroom that had NEVER
+               produced a single stock row could not appear in it — so the
+               one case the healer exists for was the one case it was blind
+               to. N18 had zero rows in branch_day_sync AND zero rows in
+               branch_heal_queue for 08-17/18/19, so those gaps would never
+               have been queued, retried, or even marked visible.
+
+               Guards kept:
+                 - is_active = TRUE          → closed showrooms excluded
+                 - recent activity in EITHER pipeline within ACTIVITY_WINDOW
+                                             → dormant branches excluded
+                 - active_since (below)      → never queue a date from
+                                               before the showroom existed,
+                                               which would otherwise flood
+                                               the queue with stuck cells
+                                               the moment a branch is added.
+               LEAST() ignores NULL args in PostgreSQL, so a branch present
+               in only one pipeline still resolves; NULL means no activity
+               anywhere and is filtered out in the expected CTE. */
+            /* REFACTORED 2026-08-19: active_since now comes from the
+               canonical core.v_active_branches instead of being derived
+               inline here. This file was the first place the derivation was
+               written and it was the only place that had it — the whole
+               point of the roster view is that there is now exactly ONE
+               answer to "when did this branch start", shared by every
+               pipeline and screen. See the Branch Roster Contract in
+               AGENTS.md and backend/src/services/branchRoster.service.js. */
+            SELECT v.id AS _branch_id, v.active_since
+              FROM core.v_active_branches v
+             WHERE v.is_active = TRUE
+               AND v.active_since IS NOT NULL
+               /* Liveness across EITHER pipeline: a showroom whose stock
+                  feed has never worked still proves it is trading through
+                  its sales, which is exactly the N18 case this healer
+                  exists to catch. */
+               AND (
+                    EXISTS (SELECT 1 FROM inventory.branch_day_sync s
+                             WHERE s._branch_id   = v.id
+                               AND s.rows_count   > 0
+                               AND s.snapshot_date >= CURRENT_DATE - ($2 || ' days')::interval)
+                 OR EXISTS (SELECT 1 FROM sales.transactions t
+                             WHERE t._branch_id = v.id
+                               AND t.sale_date  >= CURRENT_DATE - ($2 || ' days')::interval)
+               )
         ),
         peer_dates AS (
             SELECT snapshot_date
@@ -92,6 +138,8 @@ export const detectAndQueueMissing = async () => {
             SELECT pd.snapshot_date, ab._branch_id
               FROM peer_dates pd
              CROSS JOIN active_branches ab
+             WHERE ab.active_since IS NOT NULL
+               AND pd.snapshot_date >= ab.active_since
         ),
         missing AS (
             SELECT e.snapshot_date, e._branch_id

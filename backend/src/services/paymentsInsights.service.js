@@ -696,19 +696,43 @@ export const listShowrooms = async ({ user } = {}) => {
  *  purchase ledger (each receipt = customer brought gold, showroom
  *  issued a GEP voucher).
  *
- *  Branch <-> boid mapping confirmed empirically (May 2026 data):
- *    boid 2 → CHK  · boid 3 → MMK  · boid 4 → DLK
- *    boid 5 → PRA  · boid 6 → DRG
- *  This mapping is hard-coded for now; if more boids appear (new
- *  branches), add them here. */
+ *  Branch <-> boid mapping is DERIVED FROM DATA, not hard-coded.
+ *
+ *  FIX 2026-08-19: this used to be a literal 5-entry object with the
+ *  comment "if more boids appear (new branches), add them here". Nobody
+ *  ever did, so the GEP Issued report silently under-reported every
+ *  showroom opened after DRG — JMI (boid 7) and N18 (boid 8) were simply
+ *  absent from an old-gold report used to reconcile physical metal.
+ *
+ *  The mapping already exists in the database and fills itself in: the
+ *  collections pipeline stores `store_code` as '<boid>-<CODE>', so a new
+ *  showroom is mapped on its very first collections sync, with no code
+ *  change and no redeploy. Verified live 2026-08-19: 2=CHK 3=MMK 4=DLK
+ *  5=PRA 6=DRG 7=JMI 8=N18. See the Branch Roster Contract in AGENTS.md. */
 import { gepIssuedLedger } from './reports.service.js';
 
-const GEP_BOID_TO_BRANCH = {
-    2: 'CHK',
-    3: 'MMK',
-    4: 'DLK',
-    5: 'PRA',
-    6: 'DRG',
+/* boid -> branch code, straight from collections.daily_performance.
+   Cached briefly: it changes only when a showroom opens. */
+const BOID_MAP_TTL_MS = Number(process.env.GEP_BOID_MAP_TTL_MS || 300_000);
+let boidMapCache = { at: 0, map: null };
+
+const gepBoidToBranch = async () => {
+    if (boidMapCache.map && (Date.now() - boidMapCache.at) < BOID_MAP_TTL_MS) {
+        return boidMapCache.map;
+    }
+    const { rows } = await pool.query(
+        `SELECT DISTINCT split_part(dp.store_code, '-', 1)::int AS boid,
+                UPPER(b.code)                                   AS code
+           FROM collections.daily_performance dp
+           JOIN core.branches b ON b.id = dp._branch_id
+          WHERE dp.store_code ~ '^[0-9]+-'
+            AND b.is_active = TRUE
+          ORDER BY 1`,
+    );
+    const map = {};
+    for (const r of rows) map[r.boid] = r.code;
+    boidMapCache = { at: Date.now(), map };
+    return map;
 };
 
 /* For a DD/MM/YYYY string in temp_sp's expected format. */
@@ -750,7 +774,8 @@ export const gepIssuedReport = async ({
     const safeBranch = branchCode ? String(branchCode).trim().toUpperCase() : null;
 
     /* Determine which boids to query. */
-    const boidsToFetch = Object.entries(GEP_BOID_TO_BRANCH)
+    const boidMap = await gepBoidToBranch();
+    const boidsToFetch = Object.entries(boidMap)
         .filter(([, code]) => {
             if (allowedCodes && !allowedCodes.has(code)) return false;
             if (safeBranch && code !== safeBranch) return false;
@@ -764,7 +789,7 @@ export const gepIssuedReport = async ({
     const allRows = [];
     const byBranch = [];
     for (const boid of boidsToFetch) {
-        const code = GEP_BOID_TO_BRANCH[boid];
+        const code = boidMap[boid];
         try {
             const res = await gepIssuedLedger({
                 fromDate: fromDmy,

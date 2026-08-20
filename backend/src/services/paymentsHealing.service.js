@@ -40,10 +40,27 @@ const MAX_HEALS_PER_CYCLE = Number(process.env.PAYMENTS_HEAL_MAX_PER_CYCLE || 5)
 export const detectAndQueueMissing = async () => {
     const sql = `
         WITH active_branches AS (
-            SELECT DISTINCT branch_code
-              FROM payments.branch_day_sync
-             WHERE invoice_date >= CURRENT_DATE - ($2 || ' days')::interval
-               AND value_total > 0
+            /* FIX 2026-08-19 — roster from core.v_active_branches, liveness
+               from the FACT table, and an opening-date floor. Previously
+               this derived "which branches exist" from branch_day_sync, the
+               very table whose gaps it hunts, so a branch that never synced
+               was invisible to its own healer; and with no floor it queued
+               every branch on every peer date, including dates before the
+               branch opened (JMI 25 + N18 28 un-healable cells, re-armed
+               every 6 hours by the ON CONFLICT below). Same shape as
+               salesHealing.service.js — see the full note there. */
+            SELECT v.code AS branch_code,
+                   GREATEST(
+                       v.active_since,
+                       (SELECT MIN(c.invoice_date) FROM payments.collections c
+                         WHERE c._branch_id = v.id)
+                   ) AS floor_date
+              FROM core.v_active_branches v
+             WHERE v.is_active
+               AND v.active_since IS NOT NULL
+               AND EXISTS (SELECT 1 FROM payments.collections c
+                            WHERE c._branch_id = v.id
+                              AND c.invoice_date >= CURRENT_DATE - ($2 || ' days')::interval)
         ),
         peer_dates AS (
             SELECT invoice_date
@@ -58,6 +75,8 @@ export const detectAndQueueMissing = async () => {
             SELECT pd.invoice_date, ab.branch_code
               FROM peer_dates pd
              CROSS JOIN active_branches ab
+             WHERE ab.floor_date IS NOT NULL
+               AND pd.invoice_date >= ab.floor_date
         ),
         missing AS (
             SELECT e.invoice_date, e.branch_code

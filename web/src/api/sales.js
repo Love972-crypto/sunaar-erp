@@ -21,8 +21,11 @@ export const salesApi = {
     backfill:     (body)              => api.post('/sales/backfill', body).then(r => r.data),
 
     /* Analytics */
-    overview:     ({ from, to } = {}) =>
-        api.get(`/sales/insights${buildQS({ from, to })}`,
+    /* branchCode scopes the WHOLE payload to one showroom — KPIs, category
+       mix, RSOs and both trend series. `branches[]` deliberately stays the
+       full roster so it can drive the showroom picker while one is picked. */
+    overview:     ({ from, to, branchCode } = {}) =>
+        api.get(`/sales/insights${buildQS({ from, to, branchCode })}`,
                 { timeout: 60_000 }).then(r => r.data),
     category:     (cat, { from, to } = {}) =>
         api.get(`/sales/insights/${cat}${buildQS({ from, to })}`,
@@ -31,8 +34,8 @@ export const salesApi = {
     /* CEO pulse — MTD vs LM-MTD vs LY-MTD by default.
      * Pass from + to to compare a custom range vs same range last month
      * and last year (instead of MTD). */
-    pulse:        ({ asOf, from, to, cat } = {}) =>
-        api.get(`/sales/pulse${buildQS({ asOf, from, to, cat })}`, { timeout: 60_000 }).then(r => r.data),
+    pulse:        ({ asOf, from, to, cat, branchCode } = {}) =>
+        api.get(`/sales/pulse${buildQS({ asOf, from, to, cat, branchCode })}`, { timeout: 60_000 }).then(r => r.data),
 
     /* Single-day snapshot (yesterday / today live) */
     day:          ({ date, cat } = {}) =>
@@ -65,10 +68,15 @@ export const salesApi = {
      * the *value_window* column, not the turn formula itself).
      * verdicts: array of 'green'|'amber'|'red' to filter, joined as CSV.
      * mainCategories: array of canonical slugs to scope the rotation
-     *   analysis to specific main categories. Empty / all-4 = no filter. */
-    vendorTurn:   ({ from, to, page, perPage, q, sortBy, minPieces, verdicts, mainCategories } = {}) =>
+     *   analysis to specific main categories. Empty / all-4 = no filter.
+     * basis: 'pieces' (default) | 'weight'. Weight reads Net Weight for
+     *   Gold Plain / PJWS and Carat for Diamond. It needs exactly ONE
+     *   weight-capable category in scope (grams and carats cannot be
+     *   summed), so the response echoes weightAvailable / weightUnit /
+     *   weightNote — always branch on those rather than on the request. */
+    vendorTurn:   ({ from, to, page, perPage, q, sortBy, minPieces, verdicts, mainCategories, basis } = {}) =>
         api.get(`/sales/vendor-turn${buildQS({
-                    from, to, page, perPage, q, sortBy, minPieces,
+                    from, to, page, perPage, q, sortBy, minPieces, basis,
                     verdicts: Array.isArray(verdicts) && verdicts.length > 0
                               ? verdicts.join(',') : undefined,
                     mainCategories: Array.isArray(mainCategories) && mainCategories.length > 0
@@ -86,9 +94,9 @@ export const salesApi = {
     /* Multi-sheet XLSX download — Overall + Diamond + Gold-plain + PJWS +
      * Others. Returns a Blob; caller is responsible for triggering the
      * browser download (Blob URL + anchor click). */
-    vendorTurnExportXlsx: ({ from, to, q, sortBy, minPieces, verdicts, mainCategories } = {}) =>
+    vendorTurnExportXlsx: ({ from, to, q, sortBy, minPieces, verdicts, mainCategories, basis } = {}) =>
         api.get(`/sales/vendor-turn/export.xlsx${buildQS({
-                    from, to, q, sortBy, minPieces,
+                    from, to, q, sortBy, minPieces, basis,
                     verdicts: Array.isArray(verdicts) && verdicts.length > 0
                               ? verdicts.join(',') : undefined,
                     mainCategories: Array.isArray(mainCategories) && mainCategories.length > 0
@@ -96,40 +104,10 @@ export const salesApi = {
                 })}`,
                 { responseType: 'blob', timeout: 120_000 }).then(r => r.data),
 
-    /* === Vendor Turn 2 (VBI) === Peer-normalized 0-100 score + action labels.
-     * Lives at /sales/vendor-turn-2. See docs/vbi/ for full design. */
-    vendorTurn2: ({ page, perPage, q, sortBy, minPieces, confidenceMin, actions, mainCategories } = {}) =>
-        api.get(`/sales/vendor-turn-2${buildQS({
-                    page, perPage, q, sortBy, minPieces, confidenceMin,
-                    actions: Array.isArray(actions) && actions.length > 0
-                              ? actions.join(',') : undefined,
-                    mainCategories: Array.isArray(mainCategories) && mainCategories.length > 0
-                              ? mainCategories.join(',') : undefined,
-                })}`,
-                { timeout: 90_000 }).then((r) => r.data),
-
-    vendorTurn2Breakdown: ({ canonicalVendorId } = {}) =>
-        api.get(`/sales/vendor-turn-2/breakdown${buildQS({ canonicalVendorId })}`,
-                { timeout: 60_000 }).then((r) => r.data),
-
-    vendorTurn2ExportXlsx: ({ q, sortBy, minPieces, confidenceMin, actions, mainCategories } = {}) =>
-        api.get(`/sales/vendor-turn-2/export.xlsx${buildQS({
-                    q, sortBy, minPieces, confidenceMin,
-                    actions: Array.isArray(actions) && actions.length > 0
-                              ? actions.join(',') : undefined,
-                    mainCategories: Array.isArray(mainCategories) && mainCategories.length > 0
-                              ? mainCategories.join(',') : undefined,
-                })}`,
-                { responseType: 'blob', timeout: 120_000 }).then((r) => r.data),
-
-    vendorTurn2Health:  () => api.get('/sales/vendor-turn-2/health').then((r) => r.data),
-    vendorTurn2Refresh: ({ force } = {}) =>
-        api.post('/sales/vendor-turn-2/refresh', { force: !!force }, { timeout: 300_000 }).then((r) => r.data),
-
     /* Showrooms-by-range — paginated branch list with totals for any date
      * window. Used by the Sales Overview showroom grid. */
-    showroomsByRange: ({ from, to, page, perPage, q, sortBy } = {}) =>
-        api.get(`/sales/showrooms-range${buildQS({ from, to, page, perPage, q, sortBy })}`,
+    showroomsByRange: ({ from, to, page, perPage, q, sortBy, branchCode } = {}) =>
+        api.get(`/sales/showrooms-range${buildQS({ from, to, page, perPage, q, sortBy, branchCode })}`,
                 { timeout: 60_000 }).then(r => r.data),
 
     /* XLSX export for the showrooms-by-range grid — returns a Blob. */

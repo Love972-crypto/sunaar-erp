@@ -3,6 +3,7 @@ import { pool } from '../config/db.js';
 import { operationalPagination, paged } from '../utils/pagination.js';
 import { parseSheet, rowsToCsv } from '../services/bulkImport.service.js';
 import * as branchSvc   from '../services/branch.service.js';
+import { relinkBranch, relinkAllBranches, invalidateRoster } from '../services/branchRoster.service.js';
 import * as categorySvc from '../services/category.service.js';
 import * as userSvc     from '../services/user.service.js';
 import * as staffSvc    from '../services/staff.service.js';
@@ -293,8 +294,15 @@ export const createBranch = async (req, res) => {
         const errors = validateBranch(req.body);
         if (errors.length) return res.status(422).json({ message: errors.join(' '), errors });
         const r = await branchSvc.createBranch(req.body);
-        reLinkStock();
-        ok(res, r);
+        /* AWAITED, and across every pipeline — not the old unawaited
+           stock-only reLinkStock(). A showroom is often registered AFTER
+           its first data has already arrived; those rows sat with
+           _branch_id NULL and nothing ever re-resolved them. Awaiting also
+           lets the response tell the user what was picked up. */
+        const relink = await relinkBranch(r?.code || req.body?.code)
+            .catch((e) => { console.warn('[org] relink after create failed:', e.message); return null; });
+        invalidateRoster();
+        ok(res, { ...r, relink });
     } catch (err) {
         if (err.code === '23505') return res.status(409).json({ message: 'A branch with this Showroom Code already exists.' });
         fail(res, err);
@@ -307,8 +315,10 @@ export const updateBranch = async (req, res) => {
         if (errors.length) return res.status(422).json({ message: errors.join(' '), errors });
         const row = await branchSvc.updateBranch(req.params.id, req.body);
         if (!row) return res.status(404).json({ message: 'Branch not found.' });
-        reLinkStock();
-        ok(res, row);
+        const relink = await relinkBranch(row?.code || req.body?.code)
+            .catch((e) => { console.warn('[org] relink after update failed:', e.message); return null; });
+        invalidateRoster();
+        ok(res, { ...row, relink });
     } catch (err) {
         if (err.code === '23505') return res.status(409).json({ message: 'A branch with this Showroom Code already exists.' });
         fail(res, err);
@@ -320,6 +330,7 @@ export const deleteBranch = async (req, res) => {
         const okDel = await branchSvc.deleteBranch(req.params.id);
         if (!okDel) return res.status(404).json({ message: 'Branch not found.' });
         reLinkStock();
+        invalidateRoster();
         ok(res, { ok: true });
     } catch (err) { fail(res, err); }
 };
@@ -329,8 +340,12 @@ export const bulkBranches = async (req, res) => {
         if (!req.file) return res.status(400).json({ message: 'File required.' });
         const rows = parseSheet(req.file.buffer, req.file.originalname);
         const result = await branchSvc.bulkUpsertBranches(rows);
-        reLinkStock();
-        ok(res, { ...result, total: rows.length });
+        /* Bulk upload is the other way branches get created, so it needs
+           the same full relink — not stock alone. */
+        const relink = await relinkAllBranches()
+            .catch((e) => { console.warn('[org] relink after bulk failed:', e.message); return null; });
+        invalidateRoster();
+        ok(res, { ...result, total: rows.length, relink });
     } catch (err) { fail(res, err); }
 };
 

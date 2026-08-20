@@ -145,8 +145,10 @@ const hasStockValueColumn = async () => {
  *   a) snap(D)   exists  in inventory.stock_snapshots — opening tags
  *   b) snap(D+1) exists  in inventory.stock_snapshots — closing tags
  *   c) sales.sync_log has status='success' for the month containing D
- *   d) Distinct branches present in snap(D+1) >= COUNT(core.branches
- *      WHERE is_active=true) — else a branch silently missed snapshot
+ *   d) Every showroom that was OPEN on D+1 (core.v_active_branches,
+ *      active_since <= D+1) is present in snap(D+1). This is a soft gate:
+ *      it does not refuse the run, it returns `missingBranches` so the
+ *      caller logs status='partial', names them, and queues them for heal.
  */
 const runPreflight = async (ledgerDate) => {
     const nextDate = nextDayYMD(ledgerDate);
@@ -186,23 +188,46 @@ const runPreflight = async (ledgerDate) => {
         return { ok: false, reason: `sales.sync_log has no success entry for month ${month}` };
     }
 
-    /* (d) active branch parity with closing snap — SOFT warning, not blocker.
-       core.branches may carry seed/dummy rows marked active that never receive
-       actual stock data (e.g., HO/BR1/BR2 placeholders from initial schema).
-       Hard-blocking on parity would refuse every legitimate compute. The
-       recon equation per row will catch real data-quality issues anyway. */
-    const activeBranches = await pool.query(
-        `SELECT COUNT(*)::int AS n FROM core.branches WHERE is_active = true`,
+    /* (d) Branch parity with the closing snapshot — still a SOFT warning
+       (blocking would refuse the whole day's ledger for 7 good showrooms
+       over one missing one), but it now NAMES the missing showrooms and
+       hands them back so the caller can persist and queue them.
+
+       FIX 2026-08-19: this used to compare against a bare COUNT of
+       core.branches and console.warn "proceeding anyway", justified by
+       "HO/BR1/BR2 placeholders from initial schema". Those placeholders are
+       long gone — all 8 active rows are real showrooms — and the warning was
+       exactly how N18 went unnoticed: 2026-08-14..18 each logged
+       status='success', rows_written=21, with N18 absent and the screen
+       printing "7 showrooms".
+
+       Uses core.v_active_branches and its active_since floor, so a showroom
+       registered but not yet open is NOT reported missing. See the Branch
+       Roster Contract in AGENTS.md. */
+    const { rows: expectedRows } = await pool.query(
+        `SELECT v.id, v.code
+           FROM core.v_active_branches v
+          WHERE v.is_active = TRUE
+            AND v.active_since IS NOT NULL
+            AND v.active_since <= $1::date
+            AND NOT EXISTS (
+                SELECT 1 FROM inventory.stock_snapshots ss
+                 WHERE ss._branch_id = v.id AND ss.snapshot_date = $1::date)`,
+        [nextDate],
     );
-    const activeCount = Number(activeBranches.rows[0].n) || 0;
-    if (activeCount > 0 && closeBranches < activeCount) {
+    const missingBranches = expectedRows.map((r) => ({ id: r.id, code: r.code }));
+    if (missingBranches.length) {
         console.warn(
-            `[ledger-preflight] ${nextDate}: snap has ${closeBranches}/${activeCount} active branches — ` +
-            `proceeding anyway (some active branches may be seed-only placeholders).`,
+            `[ledger-preflight] ${nextDate}: closing snapshot is missing `
+            + `${missingBranches.map((b) => b.code).join(', ')} `
+            + `(${closeBranches} branches present) — building the rest, and `
+            + `recording the shortfall so it is visible on Sync Health.`,
         );
     }
 
-    return { ok: true };
+    /* Returned, not just logged: a "success" that quietly omitted a
+       showroom is the bug this whole audit came from. */
+    return { ok: true, missingBranches };
 };
 
 /* ─── Snapshot loader ──────────────────────────────────────────────── */
@@ -969,14 +994,43 @@ export const computeLedgerForDate = async (ledgerDate, { source = 'manual' } = {
         const branchesProcessed = new Set(rows.map((r) => r._branch_id)).size;
 
         /* Close sync_log OUTSIDE the main TX. */
+        /* A run that skipped a showroom is NOT a clean success. Record it
+           as 'partial' with the missing codes in `error`, so Sync Health can
+           say "built 7 of 8 — N18 missing" instead of a green tick.
+           2026-08-14..18 all logged status='success' with N18 absent; that
+           silence is what let the gap run for five days. */
+        const missing = pre.missingBranches || [];
         await pool.query(
             `UPDATE analytics.ledger_sync_log
                 SET finished_at  = NOW(),
-                    status       = 'success',
-                    rows_written = $2
+                    status       = $3,
+                    rows_written = $2,
+                    error        = $4
               WHERE id = $1`,
-            [logId, ledgerRowsWritten],
+            [
+                logId,
+                ledgerRowsWritten,
+                missing.length ? 'partial' : 'success',
+                missing.length
+                    ? `missing showrooms in closing snapshot: ${missing.map((b) => b.code).join(', ')}`
+                    : null,
+            ],
         );
+
+        /* Queue the shortfall so the healer retries it instead of nobody
+           noticing. Best-effort: a queue failure must not fail the build. */
+        if (missing.length) {
+            try {
+                await pool.query(
+                    `INSERT INTO analytics.ledger_branch_heal_queue (ledger_date, _branch_id)
+                     SELECT $1::date, UNNEST($2::int[])
+                     ON CONFLICT (ledger_date, _branch_id) DO NOTHING`,
+                    [ledgerDate, missing.map((b) => b.id)],
+                );
+            } catch (e) {
+                console.warn('[ledger] could not queue missing branches:', e.message);
+            }
+        }
 
         return {
             ledger_date:         ledgerDate,
@@ -984,6 +1038,7 @@ export const computeLedgerForDate = async (ledgerDate, { source = 'manual' } = {
             events_emitted:      eventsWritten,
             ledger_rows_written: ledgerRowsWritten,
             recon_failures:      reconFailures,
+            missing_branches:    missing,
             duration_ms:         Date.now() - t0,
         };
     } catch (err) {

@@ -462,3 +462,32 @@
     .sov-table--vendors   .sov-tr { grid-template-columns: minmax(0, 1.6fr) 78px minmax(60px, 1fr); }
     .sov-cats__row { grid-template-columns: 10px 72px minmax(40px, 1fr) 72px; }
 }
+
+/* ── Showroom filter in the toolbar ───────────────────────────────────
+   AppDropdown ships as a full form field: 48px tall on desktop, 44px on
+   tablet/phone, width:100%, min-width:160px. Dropped into .sov-toolbar as
+   is, it towers over the 36px .sov-date inputs beside it and breaks the
+   slim single-row rhythm the whole toolbar is built on.
+   Metrics below match .sov-date exactly. Same treatment as
+   vendors-pages.css does for .vnx-toolbar. Rendered label-less (the
+   placeholder carries "All showrooms"), so no .app-field__label row
+   appears and the flex line stays one row tall. */
+.sov .sov-toolbar__shop {
+    display: inline-block;
+    min-width: 150px;
+    max-width: 200px;
+}
+.sov .sov-toolbar__shop .ss { width: 100%; min-width: 0; }
+.sov .sov-toolbar__shop .app-dropdown__trigger,
+.sov .sov-toolbar__shop .ss-trigger {
+    min-height: 36px;
+    height: 36px;
+    padding: 0 10px;
+    border-radius: 9px;
+    font-size: var(--fs-sm);
+}
+
+@media (max-width: 760px) {
+    /* Own full row on phones rather than squeezing beside the dates. */
+    .sov .sov-toolbar__shop { min-width: 0; max-width: none; flex: 1 1 100%; }
+}

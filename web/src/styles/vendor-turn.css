@@ -87,6 +87,43 @@
 
 .vtx .sov-chip.is-on .vtx-chipcount { background: rgba(255, 255, 255, 0.22); }
 
+/* radiogroup wrapper for the single-select category chips and the
+   pieces/weight basis switch — purely a grouping box so the chips inside
+   keep their own spacing and wrap with the rest of the toolbar line. */
+.vtx .vtx-chipgroup {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+/* ---------- Data-coverage / explanatory notice ----------
+   Used when today's stock snapshot is missing a showroom (its stock is
+   absent from every sell-through denominator on the page), and for the
+   weight-mode explainers. Amber = "your numbers are affected"; the
+   --info variant is indigo and purely explanatory. */
+.vtx .vtx-coverage {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 10px 0 0;
+    padding: 10px 12px;
+    border: 1px solid rgba(217, 119, 6, 0.28);
+    border-radius: var(--r-md, 10px);
+    background: rgba(245, 158, 11, 0.08);
+    color: #7c4a03;
+    font-size: var(--fs-xs);
+    line-height: 1.45;
+}
+
+.vtx .vtx-coverage svg { flex: none; margin-top: 1px; }
+
+.vtx .vtx-coverage--info {
+    border-color: rgba(79, 70, 229, 0.24);
+    background: rgba(79, 70, 229, 0.06);
+    color: #3730a3;
+}
+
 /* ---------- Verdict pill (emerald / amber / rose) ---------- */
 
 .vtx .vtx-pill {

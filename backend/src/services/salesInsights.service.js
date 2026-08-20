@@ -80,7 +80,53 @@ const dateRangeBounds = (from, to) => {
 };
 
 /** Build common WHERE clause (date + branch scope). */
-const buildWhere = (user, from, to, cat = null) => {
+/** Resolve a user-supplied showroom code to a branch id, FAIL-CLOSED.
+ *
+ *  undefined  no code supplied            → no filter
+ *  null       code unknown, inactive, or  → deny (caller emits WHERE 1=0)
+ *             outside the caller's scope
+ *  number     resolved branch id
+ *
+ *  Denying rather than falling back to "no filter" matters: a fall-open
+ *  resolver shows a showroom selected in the toolbar while the page below
+ *  reports company-wide totals, which is worse than an empty page.
+ *
+ *  The user's chosen filter is ALWAYS ANDed alongside branchScope(), never
+ *  in place of it, so a branch-scoped user picking someone else's showroom
+ *  intersects to an empty set instead of leaking. The explicit membership
+ *  check below is defence in depth on top of that. */
+export const resolveBranchFilter = async (user, branchCode) => {
+    const code = String(branchCode || '').trim();
+    if (!code) return undefined;
+    const { rows } = await pool.query(
+        `SELECT id FROM core.branches
+          WHERE UPPER(TRIM(code)) = UPPER($1) AND is_active = TRUE LIMIT 1`,
+        [code],
+    );
+    const id = rows[0]?.id;
+    if (id == null) return null;
+    const admin = !user || ['super_admin', 'admin'].includes(user.role);
+    if (admin) return Number(id);
+    const allowed = Array.isArray(user.branch_ids) ? user.branch_ids.map(Number) : [];
+    return allowed.includes(Number(id)) ? Number(id) : null;
+};
+
+/** WHERE builder for sales.transactions scans.
+ *
+ *  `branchId` is the USER'S showroom filter (from resolveBranchFilter), and
+ *  is distinct from branchScope() below, which is the PERMISSION scope.
+ *  Both apply; neither replaces the other.
+ *
+ *  The predicate is emitted UNQUALIFIED (`_branch_id`, not `ss._branch_id`)
+ *  because callers use both shapes: some scan a bare `FROM
+ *  sales.transactions`, others alias it `ss` and join `core.branches b`.
+ *  Unqualified `_branch_id` is valid in both — `code` is not (it is
+ *  ambiguous once branches is joined, since that table also has `code`).
+ *
+ *  Param order is [from, to, (cat), (branchId), ...branchScope]. The branch
+ *  filter is inserted BEFORE branchScope so `nextIdx` stays correct for the
+ *  three callers that bind further params off it (:744, :1074, :3034). */
+const buildWhere = (user, from, to, cat = null, branchId = undefined) => {
     const params = [from, to];
     let idx = 3;
     let sql = `WHERE sale_date >= $1 AND sale_date <= $2`;
@@ -89,6 +135,12 @@ const buildWhere = (user, from, to, cat = null) => {
         if (!slug) return { sql: 'WHERE 1=0', params: [], nextIdx: idx };
         sql += ` AND _main_category = $${idx}`;
         params.push(slug);
+        idx += 1;
+    }
+    if (branchId === null) return { sql: 'WHERE 1=0', params: [], nextIdx: idx };
+    if (branchId !== undefined) {
+        sql += ` AND _branch_id = $${idx}`;
+        params.push(Number(branchId));
         idx += 1;
     }
     const bs = branchScope(user, idx);
@@ -101,9 +153,11 @@ const buildWhere = (user, from, to, cat = null) => {
 /* ═══════════════════════════════════════════════════════════════════════
    COMPANY-WIDE OVERVIEW
    ═══════════════════════════════════════════════════════════════════════ */
-export const overviewInsights = async ({ user, from, to } = {}) => {
+export const overviewInsights = async ({ user, from, to, branchCode = null } = {}) => {
     const range = dateRangeBounds(from, to);
-    const { sql: whereSql, params } = buildWhere(user, range.from, range.to);
+    /* User-chosen showroom filter. undefined = none, null = deny. */
+    const branchId = await resolveBranchFilter(user, branchCode);
+    const { sql: whereSql, params } = buildWhere(user, range.from, range.to, null, branchId);
     const scopedBranchIds = !user || ['super_admin', 'admin'].includes(user.role)
         ? null
         : (Array.isArray(user.branch_ids) ? user.branch_ids.map(Number).filter(Boolean) : []);
@@ -181,8 +235,25 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
          ORDER BY value DESC
          LIMIT 10`;
 
+    /* The four trend queries below do NOT go through buildWhere — they roll
+       their own WHERE off $1/$2 plus a bare branchScope. That is exactly why
+       the showroom filter has to be threaded in here explicitly: thread it
+       only into buildWhere and the KPI cards re-scope to one showroom while
+       the Date-wise Trend panel and the 13-month Trend table underneath stay
+       company-wide, with no error to give it away. Regression test: with a
+       showroom selected, SUM(dailyTrend.value) must equal totals.value. */
+    let tIdx = 3;
+    const trendBranchParams = [];
+    let trendBranchSql = '';
+    if (branchId === null) {
+        trendBranchSql = 'AND 1=0';
+    } else if (branchId !== undefined) {
+        trendBranchSql = `AND _branch_id = $${tIdx}`;
+        trendBranchParams.push(Number(branchId));
+        tIdx += 1;
+    }
     /* Monthly trend — last 13 months bucket by sale_date */
-    const trendScope = branchScope(user, 3);
+    const trendScope = branchScope(user, tIdx);
     const trendSql = `
         SELECT
             to_char(date_trunc('month', sale_date), 'YYYY-MM') AS month,
@@ -195,6 +266,7 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
           FROM sales.transactions
          WHERE sale_date >= (DATE_TRUNC('month', $1::date) - INTERVAL '12 months')
            AND sale_date <= $2::date
+           ${trendBranchSql}
            ${trendScope.sql}
          GROUP BY 1
          ORDER BY 1`;
@@ -209,13 +281,16 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
           FROM sales.transactions
          WHERE sale_date >= (DATE_TRUNC('month', $1::date) - INTERVAL '12 months')
            AND sale_date <= $2::date
+           ${trendBranchSql}
            ${trendScope.sql}
          GROUP BY 1, 2`;
 
     /* Daily trend — one row per date in the selected from/to range.
      * Drives the "Date-wise Trend" panel; values + bills + pieces + avg
      * ticket per date so the user can see day-to-day movement at a glance. */
-    const dailyTrendScope = branchScope(user, 3);
+    /* Same param slots as trendScope — both queries bind the identical
+       [from, to, (branch), ...scope] prefix. */
+    const dailyTrendScope = trendScope;
     const dailyTrendSql = `
         SELECT
             to_char(sale_date, 'YYYY-MM-DD')               AS date,
@@ -227,6 +302,7 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
                  ELSE 0 END::float                         AS avg_ticket
           FROM sales.transactions
          WHERE sale_date >= $1::date AND sale_date <= $2::date
+           ${trendBranchSql}
            ${dailyTrendScope.sql}
          GROUP BY 1
          ORDER BY 1`;
@@ -242,15 +318,21 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
             COALESCE(SUM(finalsalepricewithtax), 0)::float AS value
           FROM sales.transactions
          WHERE sale_date >= $1::date AND sale_date <= $2::date
+           ${trendBranchSql}
            ${dailyTrendScope.sql}
          GROUP BY 1, 2`;
 
     /* The showroom grid is master-driven, not transaction-driven. This keeps
      * newly added active showrooms visible with zero values until their first
      * sale arrives, while still respecting the signed-in user's branch scope. */
+    /* Reads the canonical roster so `active_since` rides along: the UI needs
+       it to tell "this showroom had no sales" apart from "this showroom did
+       not exist yet", and the showroom picker is built from these rows.
+       Deliberately NOT narrowed by the showroom filter — it stays the full
+       roster so the picker keeps every option while one is selected. */
     const activeBranchesSql = `
-        SELECT id, code, name
-          FROM core.branches
+        SELECT id, code, name, active_since
+          FROM core.v_active_branches
          WHERE is_active = TRUE
            AND ($1::int[] IS NULL OR id = ANY($1::int[]))
          ORDER BY code`;
@@ -261,10 +343,10 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
         pool.query(branchSql, params),
         pool.query(activeBranchesSql, [scopedBranchIds]),
         pool.query(rsoSql,    params),
-        pool.query(trendSql,  [range.from, range.to, ...trendScope.params]),
-        pool.query(trendCatSql, [range.from, range.to, ...trendScope.params]),
-        pool.query(dailyTrendSql, [range.from, range.to, ...dailyTrendScope.params]),
-        pool.query(dailyTrendCatSql, [range.from, range.to, ...dailyTrendScope.params]),
+        pool.query(trendSql,  [range.from, range.to, ...trendBranchParams, ...trendScope.params]),
+        pool.query(trendCatSql, [range.from, range.to, ...trendBranchParams, ...trendScope.params]),
+        pool.query(dailyTrendSql, [range.from, range.to, ...trendBranchParams, ...dailyTrendScope.params]),
+        pool.query(dailyTrendCatSql, [range.from, range.to, ...trendBranchParams, ...dailyTrendScope.params]),
     ]);
 
     /* Pivot trendCat → { month → { cat → {value, pieces} } } */
@@ -294,15 +376,24 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
             .filter((branch) => branch.branch_id != null)
             .map((branch) => [Number(branch.branch_id), branch]),
     );
-    const stableBranchRows = activeBranches.rows.map((branch) =>
-        branchRowsById.get(Number(branch.id)) || {
-            branch_id: branch.id,
-            code: branch.code,
-            name: branch.name,
-            pieces: 0,
-            value: 0,
-            avg_ticket: 0,
-        });
+    /* active_since rides along on every row so the UI can tell a showroom
+       that sold nothing apart from one that did not exist yet. `traded`
+       marks which of the two a zero row is — never let the caller guess. */
+    const stableBranchRows = activeBranches.rows.map((branch) => {
+        const hit = branchRowsById.get(Number(branch.id));
+        return {
+            ...(hit || {
+                branch_id: branch.id,
+                code: branch.code,
+                name: branch.name,
+                pieces: 0,
+                value: 0,
+                avg_ticket: 0,
+            }),
+            active_since: branch.active_since,
+            traded: !!hit,
+        };
+    });
     /* Preserve any legacy/unresolved source codes for admins so data is never
      * hidden while a branch mapping is being repaired. */
     if (scopedBranchIds === null) {
@@ -345,7 +436,14 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
             value:     grandValue,
             avgTicket: Number(t.avg_ticket) || 0,
             bills:     Number(t.bills)    || 0,
+            /* COUNT(DISTINCT _branch_id) over the window — i.e. showrooms
+               that actually SOLD. Kept for compatibility, but it is not a
+               showroom count: it read "7 showrooms" directly above an
+               8-row grid because KHO never sells. Render `showrooms`
+               (the roster) and `showroomsTrading` instead. */
             branches:  Number(t.branches) || 0,
+            showrooms:        stableBranchRows.length,
+            showroomsTrading: stableBranchRows.filter((b) => b.traded).length,
             rsos:      Number(t.rsos)     || 0,
             tax:       Number(t.tax)      || 0,
             discount:  Number(t.discount) || 0,
@@ -363,6 +461,14 @@ export const overviewInsights = async ({ user, from, to } = {}) => {
                 value,
                 pct:       pct(value),
                 avgTicket: Number(b.avg_ticket) || 0,
+                /* activeSince null = registered, never traded anywhere.
+                   traded false with a real activeSince = open, but sold
+                   nothing in this window. The UI must render those two
+                   differently, and neither of them as a plain 0. */
+                activeSince: b.active_since
+                    ? new Date(b.active_since).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+                    : null,
+                traded:      !!b.traded,
             };
         }),
         rsos: rsos.rows.map((r) => {
@@ -596,7 +702,12 @@ const ymd = (y, m, d) => `${y}-${String(m).padStart(2,'0')}-${String(d).padStart
  *      "this" window verbatim. LM/LY windows shift both ends back by
  *      1 month / 1 year (day clamped to month length).
  *  When `cat` is supplied, all queries are scoped to that main_category. */
-export const pulseInsights = async ({ user, asOf, from, to, cat = null } = {}) => {
+export const pulseInsights = async ({ user, asOf, from, to, cat = null, branchCode = null } = {}) => {
+    /* Showroom filter applies to ALL THREE windows (this / last month /
+       last year). Applying it to one window only would compare a single
+       showroom against the whole company. Every query in this function
+       goes through buildWhere, so threading it here covers all 13. */
+    const branchId = await resolveBranchFilter(user, branchCode);
     /* asOf defaults to YESTERDAY in IST (today is partial — exclude).
      * Only used in MTD mode below. */
     const todayIST = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
@@ -646,7 +757,7 @@ export const pulseInsights = async ({ user, asOf, from, to, cat = null } = {}) =
 
     /* Query one window — totals + per-category breakdown */
     const windowData = async (from, to) => {
-        const { sql: whereSql, params } = buildWhere(user, from, to, cat);
+        const { sql: whereSql, params } = buildWhere(user, from, to, cat, branchId);
         const [totals, cats] = await Promise.all([
             pool.query(`
                 SELECT
@@ -657,6 +768,10 @@ export const pulseInsights = async ({ user, asOf, from, to, cat = null } = {}) =
                          THEN COALESCE(SUM(finalsalepricewithtax), 0) / COUNT(DISTINCT invno)
                          ELSE 0 END::float                          AS avg_ticket,
                     COUNT(DISTINCT _branch_id) FILTER (WHERE _branch_id IS NOT NULL)::int AS branches,
+                    /* How many days in this window actually traded. It is
+                       what separates "sales fell" from "the showroom did not
+                       exist yet" — see newBase() below. Free: same scan. */
+                    COUNT(DISTINCT sale_date)::int                 AS active_days,
                     COUNT(DISTINCT rsoname) FILTER (WHERE rsoname IS NOT NULL AND TRIM(rsoname) <> '' AND UPPER(TRIM(rsoname)) <> 'ADMIN')::int AS rsos
                   FROM sales.transactions ${whereSql}`, params),
             pool.query(`
@@ -686,6 +801,7 @@ export const pulseInsights = async ({ user, asOf, from, to, cat = null } = {}) =
                 value:     grandValue,
                 avgTicket: Number(t.avg_ticket) || 0,
                 branches:  Number(t.branches)   || 0,
+            activeDays: Number(t.active_days) || 0,
                 rsos:      Number(t.rsos)       || 0,
             },
             byCategory,
@@ -704,11 +820,39 @@ export const pulseInsights = async ({ user, asOf, from, to, cat = null } = {}) =
         return Number((((now - base) / base) * 100).toFixed(1));
     };
 
+    /* A base window that barely existed is not a baseline.
+       pctDelta only returns null when the base is EXACTLY zero, so a
+       showroom that opened mid-comparison produces a finite, enormous,
+       and completely meaningless number: JMI opened 2026-07-19, so its
+       "last month" window held Rs 32,180 against Rs 6.74 Cr this month
+       = +209,401.6%, rendered as a healthy green pill.
+       Company-wide this is masked by the other showrooms; the moment a
+       single showroom is selected it becomes the headline figure.
+       A base with under 30% of the current window's trading days is
+       treated as no baseline at all — null, plus an explicit reason so
+       the UI can say "new showroom" instead of drawing an arrow. */
+    const NEW_BASE_RATIO = 0.3;
+    const newBase = (nowT, baseT) => {
+        const nowDays  = Number(nowT?.activeDays)  || 0;
+        const baseDays = Number(baseT?.activeDays) || 0;
+        if (nowDays === 0) return false;
+        return baseDays < Math.ceil(nowDays * NEW_BASE_RATIO);
+    };
+    const guarded = (nowT, baseT, fn) => (newBase(nowT, baseT) ? null : fn());
+
+    const momNewBase = newBase(thisMtd.totals, lmMtd.totals);
+    const yoyNewBase = newBase(thisMtd.totals, lyMtd.totals);
+
     const growth = {
+        /* basis: 'ok' when the comparison is meaningful, 'new-showroom'
+           when the base window predates the showroom. The UI must render
+           the second as text, never as a growth arrow. */
+        momBasis: momNewBase ? 'new-showroom' : 'ok',
+        yoyBasis: yoyNewBase ? 'new-showroom' : 'ok',
         mom: {
-            value:  pctDelta(thisMtd.totals.value,  lmMtd.totals.value),
-            pieces: pctDelta(thisMtd.totals.pieces, lmMtd.totals.pieces),
-            bills:  pctDelta(thisMtd.totals.bills,  lmMtd.totals.bills),
+            value:  guarded(thisMtd.totals, lmMtd.totals, () => pctDelta(thisMtd.totals.value,  lmMtd.totals.value)),
+            pieces: guarded(thisMtd.totals, lmMtd.totals, () => pctDelta(thisMtd.totals.pieces, lmMtd.totals.pieces)),
+            bills:  guarded(thisMtd.totals, lmMtd.totals, () => pctDelta(thisMtd.totals.bills,  lmMtd.totals.bills)),
             byCategory: CATEGORY_SLUGS.map((slug) => {
                 const a = thisMtd.byCategory.find((c) => c.slug === slug);
                 const b = lmMtd.byCategory.find((c) => c.slug === slug);
@@ -716,9 +860,9 @@ export const pulseInsights = async ({ user, asOf, from, to, cat = null } = {}) =
             }),
         },
         yoy: {
-            value:  pctDelta(thisMtd.totals.value,  lyMtd.totals.value),
-            pieces: pctDelta(thisMtd.totals.pieces, lyMtd.totals.pieces),
-            bills:  pctDelta(thisMtd.totals.bills,  lyMtd.totals.bills),
+            value:  guarded(thisMtd.totals, lyMtd.totals, () => pctDelta(thisMtd.totals.value,  lyMtd.totals.value)),
+            pieces: guarded(thisMtd.totals, lyMtd.totals, () => pctDelta(thisMtd.totals.pieces, lyMtd.totals.pieces)),
+            bills:  guarded(thisMtd.totals, lyMtd.totals, () => pctDelta(thisMtd.totals.bills,  lyMtd.totals.bills)),
             byCategory: CATEGORY_SLUGS.map((slug) => {
                 const a = thisMtd.byCategory.find((c) => c.slug === slug);
                 const b = lyMtd.byCategory.find((c) => c.slug === slug);
@@ -732,7 +876,7 @@ export const pulseInsights = async ({ user, asOf, from, to, cat = null } = {}) =
      * opened in between (e.g. Mar 2025 had 2 stores, Mar 2026 has 4).
      * Restrict each pair of windows to branches present in BOTH periods. */
     const branchesIn = async (from, to) => {
-        const { sql, params: ps } = buildWhere(user, from, to, cat);
+        const { sql, params: ps } = buildWhere(user, from, to, cat, branchId);
         const r = await pool.query(
             `SELECT DISTINCT _branch_id FROM sales.transactions ${sql}
              AND _branch_id IS NOT NULL`, ps);
@@ -740,20 +884,22 @@ export const pulseInsights = async ({ user, asOf, from, to, cat = null } = {}) =
     };
 
     const totalsForBranches = async (from, to, branchIds) => {
-        if (!branchIds.length) return { value: 0, pieces: 0, bills: 0 };
-        const { sql, params: ps, nextIdx } = buildWhere(user, from, to, cat);
+        if (!branchIds.length) return { value: 0, pieces: 0, bills: 0, activeDays: 0 };
+        const { sql, params: ps, nextIdx } = buildWhere(user, from, to, cat, branchId);
         const r = await pool.query(
             `SELECT COUNT(*)::int                                  AS pieces,
                     COUNT(DISTINCT invno)::int                     AS bills,
+                    COUNT(DISTINCT sale_date)::int                 AS active_days,
                     COALESCE(SUM(finalsalepricewithtax), 0)::float AS value
                FROM sales.transactions ${sql}
                 AND _branch_id = ANY($${nextIdx}::int[])`,
             [...ps, branchIds]);
         const row = r.rows[0] || {};
         return {
-            value:  Number(row.value)  || 0,
-            pieces: Number(row.pieces) || 0,
-            bills:  Number(row.bills)  || 0,
+            value:      Number(row.value)       || 0,
+            pieces:     Number(row.pieces)      || 0,
+            bills:      Number(row.bills)       || 0,
+            activeDays: Number(row.active_days) || 0,
         };
     };
 
@@ -772,25 +918,37 @@ export const pulseInsights = async ({ user, asOf, from, to, cat = null } = {}) =
         totalsForBranches(lyFrom,   lyTo,   yoyIds),
     ]);
 
+    /* Like-for-like: same branches in both windows. This is the honest
+       company growth figure — 2026-08 reads +34.2% here against +37.6%
+       headline, the gap being JMI and N18 opening.
+       It still needs the new-showroom guard: with ONE showroom selected
+       the "same branches" set collapses to that one branch, so JMI's
+       degenerate base comes straight back (+209,401.6%). `basis` says
+       which of the two the caller is looking at. */
+    const momComparableNew = newBase(momThis, momLm);
+    const yoyComparableNew = newBase(yoyThis, yoyLy);
+
     const comparable = {
         mom: {
             branchCount: momIds.length,
+            basis: momComparableNew ? 'new-showroom' : 'ok',
             thisMtd: momThis,
             lmMtd:   momLm,
             growth:  {
-                value:  pctDelta(momThis.value,  momLm.value),
-                pieces: pctDelta(momThis.pieces, momLm.pieces),
-                bills:  pctDelta(momThis.bills,  momLm.bills),
+                value:  momComparableNew ? null : pctDelta(momThis.value,  momLm.value),
+                pieces: momComparableNew ? null : pctDelta(momThis.pieces, momLm.pieces),
+                bills:  momComparableNew ? null : pctDelta(momThis.bills,  momLm.bills),
             },
         },
         yoy: {
             branchCount: yoyIds.length,
+            basis: yoyComparableNew ? 'new-showroom' : 'ok',
             thisMtd: yoyThis,
             lyMtd:   yoyLy,
             growth:  {
-                value:  pctDelta(yoyThis.value,  yoyLy.value),
-                pieces: pctDelta(yoyThis.pieces, yoyLy.pieces),
-                bills:  pctDelta(yoyThis.bills,  yoyLy.bills),
+                value:  yoyComparableNew ? null : pctDelta(yoyThis.value,  yoyLy.value),
+                pieces: yoyComparableNew ? null : pctDelta(yoyThis.pieces, yoyLy.pieces),
+                bills:  yoyComparableNew ? null : pctDelta(yoyThis.bills,  yoyLy.bills),
             },
         },
     };
@@ -1348,13 +1506,101 @@ const VENDOR_TURN_SORTS = {
     relationship: 'months_rel DESC',
     revenue:      'value_lifetime DESC',
     window:       'value_window DESC',
+    /* Weight sorts (2026-08-19). Valid only when a single weight-capable
+       category is in scope; otherwise the wt_* columns are NULL and
+       NULLS LAST parks every row — vendorTurnList falls back to `turn`
+       rather than returning an arbitrary order. */
+    wt_turn:      'wt_turn_pct_per_month DESC NULLS LAST, wt_received DESC NULLS LAST',
+    wt_sellthru:  'wt_sell_through_pct DESC NULLS LAST, wt_received DESC NULLS LAST',
+    wt_received:  'wt_received DESC NULLS LAST',
+    wt_in_stock:  'wt_in_stock DESC NULLS LAST',
+    wt_stuck:     'wt_stuck_pct DESC NULLS LAST, wt_in_stock DESC NULLS LAST',
+    wt_dead:      'wt_dead_pct DESC NULLS LAST, wt_dead DESC NULLS LAST',
 };
+
+/* Sorts that only make sense when weight columns are populated. */
+const VENDOR_TURN_WEIGHT_SORTS = new Set([
+    'wt_turn', 'wt_sellthru', 'wt_received', 'wt_in_stock', 'wt_stuck', 'wt_dead',
+]);
 
 /* Allowed verdict values — server-side validation, anything else is dropped. */
 const VENDOR_TURN_VERDICTS = new Set(['green', 'amber', 'red']);
 
 /* Allowed main-category slugs — must match CATEGORY_SLUGS exactly. */
 const VENDOR_TURN_MAIN_CATEGORIES = new Set(CATEGORY_SLUGS);
+
+/* ─── Weight basis (added 2026-08-19, owner request) ─────────────────────
+   Sir wants vendor turn read in the unit the trade actually buys in:
+   Net Weight (grams) for gold-plain and PJWS, Carat for diamond. The
+   piece metrics stay — the weight ones ride alongside them.
+
+   THREE rules that must not be broken:
+
+   1. GRAMS AND CARATS NEVER SUM. The weight expression is per-row
+      category-aware, so SUM() across a mixed selection would add grams to
+      carats and produce a meaningless number. Weight columns are therefore
+      emitted ONLY when exactly one weight-capable category is in scope
+      (weightScopeFor() below); otherwise every wt* field returns null and
+      the UI falls back to pieces.
+
+   2. NO `SIGN(qty)` MULTIPLIER. `nw` / `dmdwt` on sales.transactions
+      ALREADY carry the refund sign — verified 2026-08-19 against live
+      data: COUNT(qty<0) == COUNT(nw<0) exactly in all four categories
+      (diamond 594/594, gold-plain 1973/1973, pjws 340/340, others 12/12)
+      and COUNT(qty<0 AND nw>0) = 0. Multiplying by SIGN(qty) flips refunds
+      positive and inflates gold-plain +5.5%, pjws +7.3%, diamond +8.6%.
+      Plain SUM, exactly like the money columns below.
+      (The retired Vendor Turn 2 service shipped this exact bug in its
+      monthly-trend query — SUM(t.nw * SIGN(t.qty)). Do not reintroduce it.)
+
+   3. 'others' IS EXCLUDED. inventory.stock_snapshots has never held a
+      single 'others' row (0 rows on every date since 2026-05-18) against
+      4,702 sales rows, so its weight denominator would be sold-alone and
+      every 'others' vendor would read 100% sell-through. Owner decision
+      2026-08-19: hide 'others' from weight mode rather than ship a number
+      that is structurally 100%.
+
+   Column names differ per side and are NOT symmetrical:
+     sales.transactions      nw, dmdwt          numeric, unquoted
+     inventory.stock_snapshots  "NW", "Carat"   TEXT, quoted mixed-case
+   There is no "DMDWT" column on stock — carat lives in "Carat".
+   The stock expression must stay UNALIASED: the vendor-turn stock CTE
+   selects straight `FROM inventory.stock_snapshots` with no alias, so the
+   `ss._main_category` form used in insights.service.js:394 will not
+   compile here. */
+const VENDOR_TURN_BASES = new Set(['pieces', 'weight']);
+
+/* Categories that have usable weight data on BOTH sides. 'others' fails
+   rule 3 above. */
+const WEIGHT_CAPABLE_CATEGORIES = new Set(['gold-plain', 'diamond-jewellery', 'pjws']);
+
+/** Resolve the single weight-capable category in scope, or null.
+ *  Returns { slug, unit, label } so callers can label the column. */
+const weightScopeFor = (mains) => {
+    const valid = Array.isArray(mains)
+        ? mains.filter((s) => VENDOR_TURN_MAIN_CATEGORIES.has(s))
+        : [];
+    if (valid.length !== 1) return null;
+    const slug = valid[0];
+    if (!WEIGHT_CAPABLE_CATEGORIES.has(slug)) return null;
+    return { slug, unit: unitFor(slug), label: slug === 'diamond-jewellery' ? 'Carat' : 'Net Wt' };
+};
+
+/* Weight expressions. Emitted as SQL LITERALS (never bound params) so the
+   vendor-turn request path keeps its exact param array — backend/test/
+   vendorTurnPagination.test.js asserts [from,to,minPieces] and throws
+   "Unexpected SQL" on any extra pool.query. Injection-safe: the only
+   variable is a slug already validated against WEIGHT_CAPABLE_CATEGORIES. */
+/** Null-preserving Number(). The `Number(x) || 0` idiom used for the piece
+ *  fields collapses "no weight data" into a confident 0.00 g — the same
+ *  class of mistake that made a missing N18 snapshot look like zero stock.
+ *  Weight fields keep null as null. */
+const num = (v) => (v == null ? null : Number(v));
+
+const salesWeightExpr = (slug) => (slug === 'diamond-jewellery' ? 'dmdwt' : 'nw');
+const stockWeightExpr = (slug) => (slug === 'diamond-jewellery'
+    ? `NULLIF(TRIM("Carat"), '')::numeric`
+    : `NULLIF(TRIM("NW"), '')::numeric`);
 
 /* Build a category-filter clause that:
  *   - is a no-op when the list is empty or contains all 4 canonical slugs
@@ -1403,8 +1649,26 @@ export const vendorTurnList = async ({
     mainCategories = [],   /* array of canonical slugs. empty/all-4 = no filter. */
     exactVendor = null,    /* exact vendor pin (UPPER/TRIM equality) — used by
                               the breakdown so substring siblings can't shadow. */
+    basis = 'pieces',      /* 'pieces' | 'weight'. Weight metrics ride ALONGSIDE
+                              the piece ones (they never replace them, and the
+                              verdict stays piece-driven — owner decision
+                              2026-08-19); `basis` only tells the UI which set
+                              to lead with. Weight columns resolve to null
+                              unless a single weight-capable category is in
+                              scope — see weightScopeFor(). */
 } = {}) => {
     const range = dateRangeBounds(from, to);
+
+    /* Requested basis, validated. An unknown value degrades to pieces. */
+    const basisN = VENDOR_TURN_BASES.has(basis) ? basis : 'pieces';
+
+    /* Grams and carats must never be summed together, so weight columns
+       exist only when exactly one weight-capable category is selected.
+       null here → every wt* aggregate below is emitted as NULL and the
+       response reports weightAvailable:false. */
+    const wScope = weightScopeFor(mainCategories);
+    const wSales = wScope ? salesWeightExpr(wScope.slug) : null;
+    const wStock = wScope ? stockWeightExpr(wScope.slug) : null;
 
     /* Branch scope is applied independently to sales and stock CTEs so a
      * non-admin sees only vendors with stock or sales in their own branch.
@@ -1464,6 +1728,17 @@ export const vendorTurnList = async ({
                          FILTER (WHERE sale_date >= $1::date AND sale_date <= $2::date), 0)::float
                                                                  AS value_window,
                 COALESCE(SUM(finalsalepricewithtax), 0)::float   AS value_lifetime,
+                /* Weight sold — same plain-SUM treatment as the money
+                   columns above, for the same reason: nw/dmdwt already
+                   carry the refund sign, so returns net out on their own.
+                   NEVER multiply by SIGN(qty) (see VENDOR_TURN_BASES). */
+                ${wSales
+                    ? `COALESCE(SUM(${wSales}), 0)::float          AS wt_sold_lifetime,
+                COALESCE(SUM(${wSales})
+                         FILTER (WHERE sale_date >= $1::date AND sale_date <= $2::date), 0)::float
+                                                                 AS wt_sold_window,`
+                    : `NULL::float                                AS wt_sold_lifetime,
+                NULL::float                                      AS wt_sold_window,`}
                 /* Rotation AVG: only positive-qty rows with non-negative
                    age_in_ho. Returns (qty<0) and physically-impossible
                    negative ages are excluded — but NO upper cap, so
@@ -1522,6 +1797,32 @@ export const vendorTurnList = async ({
                 COUNT(*) FILTER (WHERE NULLIF("AGE_HO", '')::int >= 270
                                    AND NULLIF("AGE_HO", '')::int <  365)::int      AS pieces_clearance,
                 COUNT(*) FILTER (WHERE NULLIF("AGE_HO", '')::int >= 365)::int      AS pieces_dead,
+                /* Weight in stock + its own 5-bucket aging split. Both are
+                   needed together: a weight sell-through sitting next to a
+                   PIECE dead% would be internally inconsistent and
+                   impossible to explain. Text columns on this side, so the
+                   same NULLIF/TRIM guard the "QTY" and "Stock_Value" casts
+                   above already use. Verified 2026-08-19 across all
+                   2,272,083 rows: "NW" and "Carat" have zero blanks, zero
+                   non-numeric junk, zero negatives. */
+                ${wStock
+                    ? `COALESCE(SUM(${wStock}), 0)::float                              AS wt_in_stock,
+                COALESCE(SUM(${wStock}) FILTER (WHERE NULLIF("AGE_HO", '')::int <  90), 0)::float
+                                                                                   AS wt_normal,
+                COALESCE(SUM(${wStock}) FILTER (WHERE NULLIF("AGE_HO", '')::int >= 90
+                                   AND NULLIF("AGE_HO", '')::int <  180), 0)::float AS wt_monitor,
+                COALESCE(SUM(${wStock}) FILTER (WHERE NULLIF("AGE_HO", '')::int >= 180
+                                   AND NULLIF("AGE_HO", '')::int <  270), 0)::float AS wt_push,
+                COALESCE(SUM(${wStock}) FILTER (WHERE NULLIF("AGE_HO", '')::int >= 270
+                                   AND NULLIF("AGE_HO", '')::int <  365), 0)::float AS wt_clearance,
+                COALESCE(SUM(${wStock}) FILTER (WHERE NULLIF("AGE_HO", '')::int >= 365), 0)::float
+                                                                                   AS wt_dead,`
+                    : `NULL::float AS wt_in_stock,
+                NULL::float AS wt_normal,
+                NULL::float AS wt_monitor,
+                NULL::float AS wt_push,
+                NULL::float AS wt_clearance,
+                NULL::float AS wt_dead,`}
                 /* First arrival (stock side): MIN(snapshot_date - AGE_HO).
                    No upper cap — any age, any year. The numeric-regex
                    guard in WHERE ("AGE_HO" ~ '^[0-9]+$') already rejects
@@ -1556,6 +1857,18 @@ export const vendorTurnList = async ({
                 COALESCE(k.pieces_push, 0)                                         AS pieces_push,
                 COALESCE(k.pieces_clearance, 0)                                    AS pieces_clearance,
                 COALESCE(k.pieces_dead, 0)                                         AS pieces_dead,
+                /* Weight columns through the FULL OUTER JOIN. COALESCE to 0
+                   only when weight is in scope — when it is not, these are
+                   NULL end-to-end so the API can report weightAvailable:
+                   false rather than a fake zero. */
+                ${wSales ? 'COALESCE(s.wt_sold_lifetime, 0)' : 'NULL::float'}       AS wt_sold_lifetime,
+                ${wSales ? 'COALESCE(s.wt_sold_window,   0)' : 'NULL::float'}       AS wt_sold_window,
+                ${wStock ? 'COALESCE(k.wt_in_stock,      0)' : 'NULL::float'}       AS wt_in_stock,
+                ${wStock ? 'COALESCE(k.wt_normal,        0)' : 'NULL::float'}       AS wt_normal,
+                ${wStock ? 'COALESCE(k.wt_monitor,       0)' : 'NULL::float'}       AS wt_monitor,
+                ${wStock ? 'COALESCE(k.wt_push,          0)' : 'NULL::float'}       AS wt_push,
+                ${wStock ? 'COALESCE(k.wt_clearance,     0)' : 'NULL::float'}       AS wt_clearance,
+                ${wStock ? 'COALESCE(k.wt_dead,          0)' : 'NULL::float'}       AS wt_dead,
                 /* FIX 2026-06-12: NULLIF strips the 2099-12-31 placeholder so
                    a vendor with NO usable age data on either side returns
                    first_arrival = NULL (UI shows "—") instead of leaking a
@@ -1607,7 +1920,50 @@ export const vendorTurnList = async ({
                 /* Dead = sitting >= 365 days, aligned with Stock Overview. */
                 COALESCE(ROUND(
                     (pieces_dead::numeric / NULLIF(in_stock, 0)) * 100,
-                    1), 0)::float                                                  AS dead_stock_pct
+                    1), 0)::float                                                  AS dead_stock_pct,
+                /* ── Weight twins ───────────────────────────────────────
+                   Identical shape to the piece ratios above, including the
+                   GREATEST(x,0) clamp (defensive — verified 2026-08-19 that
+                   no vendor is net-negative by weight in any category).
+                   months_rel is shared: relationship length is a property of
+                   the vendor, not of the unit we measure them in.
+                   These are ADDITIONAL columns — the verdict CASE below
+                   deliberately still reads the piece ratios (owner decision
+                   2026-08-19), because the green/amber/red thresholds were
+                   calibrated on piece sell-through. PJWS in particular
+                   reads ~65% lower by weight (sold 18.7 g/pc vs sitting
+                   30.8 g/pc — a mix effect, not vendor performance), so
+                   driving the verdict off weight would mislabel vendors. */
+                wt_sold_lifetime,
+                wt_sold_window,
+                wt_in_stock,
+                wt_normal,
+                wt_monitor,
+                wt_push,
+                wt_clearance,
+                wt_dead,
+                (GREATEST(wt_sold_lifetime, 0) + wt_in_stock)                      AS wt_received,
+                /* Both sides cast to numeric before dividing. The piece
+                   twins get away without it because their columns are int
+                   (int::numeric / int → numeric); the weight columns are
+                   double precision, and numeric / double → double, for
+                   which ROUND(value, scale) does not exist in PostgreSQL. */
+                ROUND(
+                    (GREATEST(wt_sold_lifetime, 0)::numeric
+                     / NULLIF((GREATEST(wt_sold_lifetime, 0) + wt_in_stock)::numeric, 0)) * 100,
+                    1)::float                                                      AS wt_sell_through_pct,
+                ROUND(
+                    ((GREATEST(wt_sold_lifetime, 0)::numeric
+                      / NULLIF((GREATEST(wt_sold_lifetime, 0) + wt_in_stock)::numeric, 0)) * 100)
+                    / NULLIF(GREATEST(1, ROUND((CURRENT_DATE - first_arrival) / 30.0)::int), 0)::numeric,
+                    2)::float                                                      AS wt_turn_pct_per_month,
+                ROUND(
+                    (wt_in_stock::numeric
+                     / NULLIF((GREATEST(wt_sold_lifetime, 0) + wt_in_stock)::numeric, 0)) * 100,
+                    1)::float                                                      AS wt_stuck_pct,
+                ROUND(
+                    (wt_dead::numeric / NULLIF(wt_in_stock::numeric, 0)) * 100,
+                    1)::float                                                      AS wt_dead_pct
               FROM combined
               WHERE vendor IS NOT NULL AND vendor <> '' AND vendor <> '(UNKNOWN)'
         ),
@@ -1674,7 +2030,13 @@ export const vendorTurnList = async ({
         nextIdx += 1;
     }
 
-    const orderClause = VENDOR_TURN_SORTS[sortBy] || VENDOR_TURN_SORTS.turn;
+    /* A weight sort against NULL weight columns would order rows
+       arbitrarily, so it degrades to the piece-turn sort instead. */
+    const sortRequested = VENDOR_TURN_SORTS[sortBy] ? sortBy : 'turn';
+    const sortEffective = (VENDOR_TURN_WEIGHT_SORTS.has(sortRequested) && !wScope)
+        ? 'turn'
+        : sortRequested;
+    const orderClause = VENDOR_TURN_SORTS[sortEffective];
 
     /* Total + summary in a single round-trip. */
     const countSummarySql = `
@@ -1696,6 +2058,19 @@ export const vendorTurnList = async ({
                      FILTER (WHERE received >= 100), 2), 0)::float       AS avg_turn,
             COALESCE(ROUND(AVG(avg_rotation_days)
                      FILTER (WHERE sold_lifetime > 0), 0), 0)::int       AS avg_rotation,
+            /* Weight totals for the KPI tiles. NULL (not 0) when weight is
+               out of scope, so the UI hides the tile instead of showing a
+               confident zero — the same "missing must never look like zero"
+               rule the N18 incident taught us. The avg_turn floor below
+               stays on received (pieces) deliberately: it decides WHICH
+               vendors are averaged, and switching it would silently change
+               the cohort between the two bases. */
+            SUM(wt_sold_lifetime)::float                                 AS total_wt_sold,
+            SUM(wt_in_stock)::float                                      AS total_wt_in_stock,
+            SUM(wt_received)::float                                      AS total_wt_received,
+            SUM(wt_dead)::float                                          AS total_wt_dead,
+            ROUND(AVG(wt_turn_pct_per_month::numeric)
+                     FILTER (WHERE received >= 100), 2)::float           AS avg_wt_turn,
             /* Use the resolved verdict label (mutually exclusive by CASE
                precedence) so the three counts always sum to total — no
                negative amber when the underlying thresholds overlap. */
@@ -1731,10 +2106,30 @@ export const vendorTurnList = async ({
         perPage:  Number(perPage),
         total,
         pages:    Math.max(1, Math.ceil(total / Number(perPage))),
-        sortBy,
+        sortBy: sortEffective,
+        /* Echoed so the UI can tell "you asked for a weight sort but weight
+           is not in scope" apart from "you asked for turn". */
+        sortRequested,
         minPieces: minP,
         verdicts: verdictList,
         mainCategories: normalisedMains,
+        /* ── Weight basis echo ──────────────────────────────────────────
+           basis            what the caller asked to lead with
+           weightAvailable  whether wt* fields carry real numbers
+           weightUnit       'g' | 'ct'  — never mix the two
+           weightCategory   the single slug the weight numbers belong to
+           weightNote       why weight is unavailable, when it is. */
+        basis: basisN,
+        weightAvailable: !!wScope,
+        weightUnit:      wScope ? wScope.unit  : null,
+        weightLabel:     wScope ? wScope.label : null,
+        weightCategory:  wScope ? wScope.slug  : null,
+        weightNote: wScope ? null : (
+            normalisedMains.length === 1 && normalisedMains[0] === 'others'
+                ? 'Weight view is not available for Others — stock has never carried an Others row, so sell-through would read 100% for every vendor.'
+                : 'Weight view needs exactly one category (Gold Plain, Diamond, or PJWS). Grams and carats cannot be added together.'
+        ),
+        weightCapableCategories: [...WEIGHT_CAPABLE_CATEGORIES],
         summary: {
             vendorCount:     Number(summary.vendor_count) || 0,
             totalReceived:   Number(summary.total_received) || 0,
@@ -1751,6 +2146,12 @@ export const vendorTurnList = async ({
             totalDead:       Number(summary.total_dead) || 0,
             avgTurn:         Number(summary.avg_turn) || 0,
             avgRotation:     Number(summary.avg_rotation) || 0,
+            /* Weight totals — null, not 0, when weight is out of scope. */
+            totalWtSold:     summary.total_wt_sold        == null ? null : Number(summary.total_wt_sold),
+            totalWtInStock:  summary.total_wt_in_stock    == null ? null : Number(summary.total_wt_in_stock),
+            totalWtReceived: summary.total_wt_received    == null ? null : Number(summary.total_wt_received),
+            totalWtDead:     summary.total_wt_dead        == null ? null : Number(summary.total_wt_dead),
+            avgWtTurn:       summary.avg_wt_turn          == null ? null : Number(summary.avg_wt_turn),
             countGreen:      Number(summary.count_green) || 0,
             countAmber:      Number(summary.count_amber) || 0,
             countRed:        Number(summary.count_red) || 0,
@@ -1782,6 +2183,22 @@ export const vendorTurnList = async ({
             stuckPct:         Number(r.stuck_pct) || 0,
             deadStockPct:     Number(r.dead_stock_pct) || 0,
             verdict:          r.verdict || 'amber',  /* 'green'|'amber'|'red' */
+            /* Weight twins. `num` keeps null as null — a vendor with no
+               weight data must not render as a confident 0.00 g. Unit is on
+               the envelope (weightUnit), not repeated per row. */
+            wtSoldLifetime:   num(r.wt_sold_lifetime),
+            wtSoldWindow:     num(r.wt_sold_window),
+            wtInStock:        num(r.wt_in_stock),
+            wtReceived:       num(r.wt_received),
+            wtNormal:         num(r.wt_normal),
+            wtMonitor:        num(r.wt_monitor),
+            wtPush:           num(r.wt_push),
+            wtClearance:      num(r.wt_clearance),
+            wtDead:           num(r.wt_dead),
+            wtSellThroughPct: num(r.wt_sell_through_pct),
+            wtTurnPctPerMonth: num(r.wt_turn_pct_per_month),
+            wtStuckPct:       num(r.wt_stuck_pct),
+            wtDeadPct:        num(r.wt_dead_pct),
         })),
     };
 };
@@ -1834,12 +2251,27 @@ export const vendorTurnBreakdown = async ({
                 verdicts: [],
             });
             const row = (r.rows || []).find((x) => x.vendor === vendorUpper) || null;
-            return { slug: cat.slug, label: cat.label, data: row };
+            /* Every call here is already single-category, so the three
+               weight-capable slugs come back with real wt* numbers for
+               free. Surface the unit alongside so the UI can label the
+               cell "g" or "ct" without re-deriving it. 'others' returns
+               weightAvailable:false — see VENDOR_TURN_BASES rule 3. */
+            return {
+                slug: cat.slug,
+                label: cat.label,
+                data: row,
+                weightAvailable: !!r.weightAvailable,
+                weightUnit:      r.weightUnit  || null,
+                weightLabel:     r.weightLabel || null,
+            };
         } catch (err) {
             /* Per-category failure shouldn't tank the whole breakdown.
              * Return null so the UI can show "No activity" instead. */
             console.error(`vendorTurnBreakdown[${cat.slug}] failed:`, err.message);
-            return { slug: cat.slug, label: cat.label, data: null };
+            return {
+                slug: cat.slug, label: cat.label, data: null,
+                weightAvailable: false, weightUnit: null, weightLabel: null,
+            };
         }
     }));
 
@@ -1873,6 +2305,23 @@ export const vendorTurnExportXlsx = async (args = {}) => {
     ];
 
     const workbook = XLSX.utils.book_new();
+
+    /* Weight headers are unit-labelled PER SHEET, because each category
+       sheet carries a different unit (grams vs carat) and a single shared
+       header row would be wrong on at least one of them. The Overall and
+       Others sheets get no weight columns at all — Overall because it can
+       span categories, Others because stock has never held an Others row
+       so its weight sell-through would read 100% for every vendor. */
+    const weightHeadersFor = (wLabel, wUnit) => (wLabel ? [
+        `Received — ${wLabel} (${wUnit})`,
+        `Sold — ${wLabel} (${wUnit})`,
+        `In stock — ${wLabel} (${wUnit})`,
+        `Sell-through % (${wUnit})`,
+        `Turn % / month (${wUnit})`,
+        `Stuck % (${wUnit})`,
+        `Dead % (${wUnit})`,
+        `Dead — ${wLabel} (${wUnit})`,
+    ] : []);
 
     const headers = [
         'Vendor',
@@ -1956,15 +2405,34 @@ export const vendorTurnExportXlsx = async (args = {}) => {
             r.valueWindow,
             r.soldWindow,
             fmtDMY(r.firstArrival),
+            /* Weight cells only when this sheet has a unit — see
+               weightHeadersFor above. Nulls stay null (blank cell in
+               Excel) rather than becoming a misleading 0.00. */
+            ...(data.weightAvailable ? [
+                r.wtReceived,
+                r.wtSoldLifetime,
+                r.wtInStock,
+                r.wtSellThroughPct,
+                r.wtTurnPctPerMonth,
+                r.wtStuckPct,
+                r.wtDeadPct,
+                r.wtDead,
+            ] : []),
         ]);
 
-        const aoa = [headers, ...rows];
+        const wHeaders = weightHeadersFor(data.weightLabel, data.weightUnit);
+        const aoa = [[...headers, ...wHeaders], ...rows];
         if (rows.length === 0) {
             aoa.push(['No vendors in this category for the current filters.']);
+        } else if (!data.weightAvailable && data.weightNote) {
+            /* Say WHY the weight columns are absent, right in the sheet —
+               a silently narrower sheet reads as "no weight data exists". */
+            aoa.push([]);
+            aoa.push([`Note: ${data.weightNote}`]);
         }
 
         const ws = XLSX.utils.aoa_to_sheet(aoa);
-        ws['!cols'] = colWidths;
+        ws['!cols'] = [...colWidths, ...wHeaders.map(() => ({ wch: 22 }))];
         XLSX.utils.book_append_sheet(workbook, ws, sheet.label);
     }
 
@@ -2833,6 +3301,7 @@ const SHOWROOM_RANGE_SORTS = {
 export const showroomsByRange = async ({
     user, from, to,
     page = 1, perPage = 20, q = '', sortBy = 'value_desc',
+    branchCode = null,
 } = {}) => {
     const range = dateRangeBounds(from, to);
 
@@ -2853,6 +3322,23 @@ export const showroomsByRange = async ({
      * denominator for ratio_pct so the "share of network" stays honest
      * even when the user is searching a single branch. */
     const grandParams = params.slice();
+
+    /* Showroom filter — deliberately applied to `params` only, i.e. to
+       baseCte, and NOT to grandParams/grandCte. grandCte is the
+       share-of-network denominator; narrowing it too would silently turn
+       every Share cell into 100%, which contradicts the contract above.
+       Note the `ss.` prefix: this query joins core.branches b, so an
+       unqualified _branch_id would be ambiguous here (unlike inside
+       buildWhere, whose consumers scan the bare table). */
+    const branchId = await resolveBranchFilter(user, branchCode);
+    let branchSql = '';
+    if (branchId === null) {
+        branchSql = ' AND 1=0';
+    } else if (branchId !== undefined) {
+        branchSql = ` AND ss._branch_id = $${idx}`;
+        params.push(Number(branchId));
+        idx += 1;
+    }
 
     let searchSql = '';
     const trimmedQ = String(q || '').trim();
@@ -2886,6 +3372,7 @@ export const showroomsByRange = async ({
          LEFT JOIN branches b ON b.id = ss._branch_id
              WHERE ss.sale_date >= $1 AND ss.sale_date <= $2
                ${bs.sql}
+               ${branchSql}
                ${searchSql}
              GROUP BY ss._branch_id, b.code, ss.code, b.name
         )`;

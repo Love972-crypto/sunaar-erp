@@ -267,6 +267,15 @@ export const StockNorms = () => {
         setDirty((d) => ({ ...d, [k]: cleaned === '' ? 0 : Number(cleaned) }));
     };
 
+    /* Does this showroom have a stock snapshot at all for the selected
+       date? If not, its "actual" is UNKNOWN — not zero. Rendering the
+       difference anyway invents a shortage the size of the whole norm
+       (N18 showed -4,421 pcs on 16-18 Aug 2026 with no measurement behind
+       it), and suggestNorm then recommends halving a new showroom's stock.
+       Missing coverage data at all (older API) degrades to "covered", so
+       the grid behaves exactly as before rather than blanking out. */
+    const isCovered = (branchId) => grid?.coverage?.[branchId] !== false;
+
     const getActual = (slabId, branchId) =>
         Number(grid?.actuals?.[slabId]?.[branchId] || 0);
 
@@ -411,7 +420,34 @@ export const StockNorms = () => {
     const salesTotal = (scope, id) =>
         grid?.sales3mTotals?.[scope]?.[id] || { count: 0, qty: 0, netWeight: 0, carat: 0 };
 
-    const suggestNorm = ({ norm, actual, salesMetric }) => {
+    /* Is this showroom old enough for the sales reference window to mean
+       anything? A branch that opened after the window started has no sales
+       in it BY CONSTRUCTION, not because it sells slowly. */
+    const tooNewToJudge = (branch) => {
+        const since = branch?.active_since || branch?.activeSince;
+        if (!since) return true;                       // registered, never traded
+        /* The sales reference window the suggestion is built on — the API
+           reports it as meta.salesRange. No window reported → assume the
+           branch is judgeable, so this can only ever suppress advice we
+           know to be unfounded, never withhold advice we could give. */
+        const winStart = grid?.meta?.salesRange?.from;
+        return !!winStart && String(since).slice(0, 10) > String(winStart).slice(0, 10);
+    };
+
+    const suggestNorm = ({ norm, actual, salesMetric, branch }) => {
+        /* Refuse to advise rather than advise wrongly. Without this the
+           "no sales but stock on hand" branch below fires for every brand-new
+           showroom and recommends HALVING the opening stock of a showroom
+           that has simply not been open long enough to sell any of it. */
+        if (branch && (tooNewToJudge(branch) || !isCovered(branch.id))) {
+            return {
+                value: norm,
+                reason: 'Too new to judge',
+                tone: 'is-calm',
+                title: `${branch.code || 'This showroom'} opened after the ${salesWinLabel} window started, so it has no comparable sales history yet.`,
+            };
+        }
+
         const rawSales = Math.max(0, salesPieces(salesMetric));
         let suggested = 0;
         let formulaTitle = '';
@@ -635,10 +671,17 @@ export const StockNorms = () => {
                     )}
                     <div className="ng-row ng-row-diff-last">
                         <span className="ng-row-label">DIFFERENCE</span>
-                        <span className={`ng-row-value ng-stack-diff ${diffClass(diffV)}`}
-                              title="Actual stock pcs − Norm pcs">
-                            {diffFmt(diffV)}
-                        </span>
+                        {isCovered(branch?.id) ? (
+                            <span className={`ng-row-value ng-stack-diff ${diffClass(diffV)}`}
+                                  title="Actual stock pcs − Norm pcs">
+                                {diffFmt(diffV)}
+                            </span>
+                        ) : (
+                            <span className="ng-row-value ng-stack-diff is-zero"
+                                  title={`No stock snapshot captured for ${branch?.code || 'this showroom'} on this date — the difference cannot be measured.`}>
+                                no data
+                            </span>
+                        )}
                     </div>
                 </div>
 

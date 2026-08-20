@@ -80,10 +80,26 @@ const MAX_HEALS_PER_CYCLE = Number(process.env.LEDGER_HEAL_MAX_PER_CYCLE || 3);
 export const detectAndQueueMissing = async () => {
     const sql = `
         WITH active_branches AS (
-            SELECT DISTINCT _branch_id
-              FROM analytics.ledger_branch_day_sync
-             WHERE ledger_date >= CURRENT_DATE - ($1 || ' days')::interval
-               AND cats_count > 0
+            /* FIX 2026-08-19 — roster from core.v_active_branches, liveness
+               from the FACT table, and an opening-date floor. Same shape as
+               salesHealing.service.js; see the full note there.
+               The ledger is derived from consecutive stock snapshots, so the
+               honest floor is the branch's FIRST SNAPSHOT, not its first
+               sale: there is no prior day to diff against before that, and
+               a cell queued for such a date can never heal. That is what
+               produced KHO's 28 and JMI's 25 permanently-stuck cells. */
+            SELECT v.id AS _branch_id,
+                   GREATEST(
+                       v.active_since,
+                       (SELECT MIN(s.snapshot_date) FROM inventory.stock_snapshots s
+                         WHERE s._branch_id = v.id)
+                   ) AS floor_date
+              FROM core.v_active_branches v
+             WHERE v.is_active
+               AND v.active_since IS NOT NULL
+               AND EXISTS (SELECT 1 FROM inventory.stock_snapshots s
+                            WHERE s._branch_id = v.id
+                              AND s.snapshot_date >= CURRENT_DATE - ($1 || ' days')::interval)
         ),
         peer_dates AS (
             SELECT ledger_date
@@ -98,6 +114,11 @@ export const detectAndQueueMissing = async () => {
             SELECT pd.ledger_date, ab._branch_id
               FROM peer_dates pd
              CROSS JOIN active_branches ab
+             /* Strictly AFTER the first snapshot: the ledger diffs day N
+                against day N-1, so the very first snapshot date has no
+                predecessor and is not a healable cell either. */
+             WHERE ab.floor_date IS NOT NULL
+               AND pd.ledger_date > ab.floor_date
         ),
         missing AS (
             SELECT e.ledger_date, e._branch_id

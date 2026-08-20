@@ -56,6 +56,49 @@ const currentMonthStartYMD = () => {
 const fmtN   = (n) => Number(n || 0).toLocaleString('en-IN');
 const fmtPct = (n) => `${Number(n || 0).toFixed(Number(n || 0) >= 100 ? 0 : 1)}%`;
 
+/* ─── Weight helpers ────────────────────────────────────────────────────
+   Weight mode reads Net Weight (g) for Gold Plain / PJWS and Carat (ct)
+   for Diamond. It requires exactly ONE of those categories in scope —
+   grams and carats can never be added together — so the server returns
+   weightAvailable:false for "All", for a multi-category selection, and
+   for Others (which has never had a single stock row, so its weight
+   sell-through would read 100% for every vendor).
+
+   null is meaningful throughout: it means "no weight measured", NOT zero.
+   fmtWt keeps that distinction on screen rather than printing 0.00 g. */
+const WEIGHT_CAPABLE = new Set(['gold-plain', 'diamond-jewellery', 'pjws']);
+
+const fmtWt = (n, unit) => {
+    if (n == null) return '—';
+    const v = Number(n);
+    if (!Number.isFinite(v)) return '—';
+    /* Carat values are small and precision matters; grams run to lakhs. */
+    const digits = unit === 'ct' ? 2 : 1;
+    return `${v.toLocaleString('en-IN', {
+        minimumFractionDigits: digits, maximumFractionDigits: digits,
+    })} ${unit}`;
+};
+
+/* Compact weight for KPI tiles — 1.24 L g reads better than 1,24,170.0 g. */
+const compactWt = (n, unit) => {
+    if (n == null) return '—';
+    const v = Number(n);
+    if (!Number.isFinite(v)) return '—';
+    if (unit !== 'ct' && v >= 1e5) return `${(v / 1e5).toFixed(2)} L ${unit}`;
+    if (unit !== 'ct' && v >= 1e3) return `${(v / 1e3).toFixed(1)}k ${unit}`;
+    return fmtWt(v, unit);
+};
+
+/* Percentages that may legitimately be null (a vendor with no stock has
+   no dead%). fmtPct would render those as "0.0%" — a measured claim we
+   cannot make. */
+const fmtPctOrDash = (n) => (n == null ? '—' : fmtPct(n));
+
+const BASIS_OPTIONS = [
+    { value: 'pieces', label: 'Pieces' },
+    { value: 'weight', label: 'Weight' },
+];
+
 /* Rotation: null = no usable age data (post-fix API) · 0 with sold>0 =
    genuine same-day seller · 0 with sold=0 = legacy no-data sentinel
    (pre-deploy API). Render "—" only for true no-data. */
@@ -120,6 +163,22 @@ const SORT_OPTIONS = [
     { value: 'dead',         label: '% dead stock (365+ days)' },
     { value: 'stockvalue',   label: 'Stuck capital (₹)' },
     { value: 'revenue',      label: 'Lifetime revenue' },
+    { value: 'window',       label: 'Revenue in window' },
+    { value: 'relationship', label: 'Relationship age' },
+];
+
+/* Weight-mode sorts. Offered only while weight is actually available —
+   the server degrades a wt_* sort to `turn` when the wt columns are NULL,
+   so a stale selection can never produce an arbitrary order. */
+const WEIGHT_SORT_OPTIONS = (unit) => [
+    { value: 'wt_turn',      label: `Turn % / month (${unit})` },
+    { value: 'wt_sellthru',  label: `Sell-through % (${unit})` },
+    { value: 'wt_received',  label: `Received — weight (${unit})` },
+    { value: 'wt_in_stock',  label: `In stock — weight (${unit})` },
+    { value: 'wt_stuck',     label: `% stuck by weight (${unit})` },
+    { value: 'wt_dead',      label: `% dead by weight (${unit})` },
+    { value: 'rotation',     label: 'Rotation days (fastest first)' },
+    { value: 'stockvalue',   label: 'Stuck capital (₹)' },
     { value: 'window',       label: 'Revenue in window' },
     { value: 'relationship', label: 'Relationship age' },
 ];
@@ -361,6 +420,44 @@ lifetime revenue = SUM(finalsalepricewithtax) on ALL rows (refunds negative)
 window revenue   = same, FILTER (sale_date BETWEEN window from AND to)</div>
 </div>
 
+<div class="metric">
+    <h3>10. Weight view — Net Weight (g) and Carat (ct)</h3>
+    <p>Everything above counts <strong>pieces</strong>. Pick a single category
+       (Gold Plain, Diamond or PJWS) and switch the basis to
+       <strong>Weight</strong> to run the identical formula on weight instead:</p>
+    <div class="formula">Gold Plain, PJWS  →  Net Weight, in grams   (sales.nw / stock."NW")
+Diamond           →  Carat, in ct              (sales.dmdwt / stock."Carat")
+
+wt_received     = wt_sold_lifetime + wt_in_stock
+wt_sell_through = wt_sold_lifetime ÷ wt_received × 100
+wt_turn / month = wt_sell_through ÷ months_rel</div>
+    <p><strong>Grams and carats are never added together</strong>, so the weight
+       view needs exactly one category. "All", a multi-category selection, and
+       "Others" all fall back to pieces. Others has an additional reason: no
+       Others row has ever appeared in a stock snapshot, so its weight
+       sell-through would read 100% for every vendor.</p>
+    <p><strong>The Fast / OK / Slow verdict always stays on pieces</strong>, in
+       both views. The thresholds below were calibrated on piece sell-through.
+       PJWS in particular reads roughly 65% lower by weight — the pieces being
+       sold average ~18.7 g while the pieces sitting in stock average ~30.8 g.
+       That gap is product mix, not vendor performance, so it must not be
+       allowed to turn a good vendor red.</p>
+</div>
+
+<div class="metric">
+    <h3>11. Showroom coverage — why a missing snapshot is not zero stock</h3>
+    <p>Every sell-through, stuck and dead figure divides by
+       <em>in stock today</em>, which comes from the latest stock snapshot. If a
+       showroom is missing from that snapshot, its stock is absent from the
+       denominator and turn reads <strong>higher</strong> than reality.</p>
+    <p>That is a real incident, not a hypothetical: N18 (Sector 18, Noida) had
+       sales, payments and CRM data from 15-Aug-2026 but <strong>zero</strong>
+       stock rows, because the 00:00 snapshot ran before that showroom's server
+       was reachable and never retried. The page now shows a warning banner
+       whenever a showroom is missing, instead of quietly reporting a smaller
+       denominator as fact.</p>
+</div>
+
 <h2>Verdict classification — Fast / OK / Slow</h2>
 <div class="rules">
     <div class="rule fast">
@@ -569,12 +666,21 @@ const VendorDetail = ({ row, breakdown, breakdownLoading }) => {
     );
 };
 
-/* One vendor scorecard row — header line + optional expanded detail. */
-const VendorRow = ({ row, isOpen, onToggle, breakdown, breakdownLoading }) => {
+/* One vendor scorecard row — header line + optional expanded detail.
+   `weightOn` swaps the turn / sell-through / in-stock cells to the weight
+   twins. The VERDICT pill stays piece-driven in both modes (owner decision
+   2026-08-19): the Fast/OK/Slow thresholds were calibrated on piece
+   sell-through, and PJWS in particular reads ~65% lower by weight purely
+   because the sold mix is lighter than the sitting mix. */
+const VendorRow = ({ row, isOpen, onToggle, breakdown, breakdownLoading,
+                     weightOn = false, weightUnit = 'g' }) => {
     const v = row.verdict || verdictOf(row);
     const since = row.firstArrival
         ? ` · since ${prettyDate(String(row.firstArrival).slice(0, 10))}`
         : '';
+    const turnVal    = weightOn ? row.wtTurnPctPerMonth  : row.turnPctPerMonth;
+    const sellthruV  = weightOn ? row.wtSellThroughPct   : row.sellThroughPct;
+    const deadPctV   = weightOn ? row.wtDeadPct          : row.deadStockPct;
     return (
         <div className={`vtx-rowwrap ${isOpen ? 'is-open' : ''}`}>
             <button
@@ -591,22 +697,26 @@ const VendorRow = ({ row, isOpen, onToggle, breakdown, breakdownLoading }) => {
                 </span>
                 <span role="cell"><VerdictPill kind={v} /></span>
                 <span className="num" role="cell">
-                    <span className="vtx-turnval">{(row.turnPctPerMonth || 0).toFixed(2)}<small>%/mo</small></span>
+                    <span className="vtx-turnval">
+                        {turnVal == null ? '—' : turnVal.toFixed(2)}<small>%/mo</small>
+                    </span>
                 </span>
                 <span className="num hide-sm" role="cell">
                     <span className="sov-sharebar" aria-hidden>
                         <span
                             className="sov-sharebar__fill"
-                            style={{ width: `${Math.max(0, Math.min(100, row.sellThroughPct || 0))}%` }}
+                            style={{ width: `${Math.max(0, Math.min(100, sellthruV || 0))}%` }}
                         />
                     </span>
-                    {fmtPct(row.sellThroughPct)}
+                    {fmtPctOrDash(sellthruV)}
                 </span>
                 <span className="num hide-md" role="cell">{rotationLabel(row)}</span>
                 <span className="num hide-sm" role="cell">
-                    <span className="strong">{fmtN(row.inStock)}</span>
+                    <span className="strong">
+                        {weightOn ? fmtWt(row.wtInStock, weightUnit) : fmtN(row.inStock)}
+                    </span>
                     {row.inStock > 0
-                        ? <span className={`vtx-sub ${row.deadStockPct >= 25 ? 'vtx-sub--hot' : ''}`}>{fmtPct(row.deadStockPct)} dead</span>
+                        ? <span className={`vtx-sub ${(deadPctV || 0) >= 25 ? 'vtx-sub--hot' : ''}`}>{fmtPctOrDash(deadPctV)} dead</span>
                         : <span className="vtx-sub">no stock</span>}
                 </span>
                 <span className="num hide-md" role="cell" title={fullRs(row.stockValue)}>
@@ -614,7 +724,11 @@ const VendorRow = ({ row, isOpen, onToggle, breakdown, breakdownLoading }) => {
                 </span>
                 <span className="num hide-sm" role="cell" title={fullRs(row.valueWindow)}>
                     {row.valueWindow > 0 ? compactRs(row.valueWindow) : '₹0'}
-                    <span className="vtx-sub">{row.valueWindow > 0 ? `${fmtN(row.soldWindow)} pcs` : 'no sales in window'}</span>
+                    <span className="vtx-sub">
+                        {row.valueWindow > 0
+                            ? (weightOn ? fmtWt(row.wtSoldWindow, weightUnit) : `${fmtN(row.soldWindow)} pcs`)
+                            : 'no sales in window'}
+                    </span>
                 </span>
                 <span className="vtx-chev" role="cell" aria-hidden><IconChevD size={14} /></span>
             </button>
@@ -663,7 +777,11 @@ export const VendorTurnDashboard = () => {
     const [minPieces, setMinPieces] = useState(50);
     const [sortBy, setSortBy]       = useState('turn');
     const [selectedVerdicts, setSelectedVerdicts]     = useState([]);
+    /* Category is SINGLE-select (owner decision 2026-08-19): "PJWS,
+       Diamond, Gold Plain ko alag-alag dekhna hai". Empty array = All.
+       Kept as an array because the API contract is a slug list. */
     const [selectedCategories, setSelectedCategories] = useState([]);
+    const [basis, setBasis]         = useState('pieces');
     const [page, setPage]           = useState(1);
 
     const [busyExport, setBusyExport] = useState(false);
@@ -681,19 +799,32 @@ export const VendorTurnDashboard = () => {
 
     /* New filters → snap back to page 1 (page is part of the query key). */
     useEffect(() => { setPage(1); },
-        [from, to, dQ, minPieces, sortBy, selectedVerdicts, selectedCategories]);
+        [from, to, dQ, minPieces, sortBy, selectedVerdicts, selectedCategories, basis]);
+
+    /* Weight needs exactly one weight-capable category. Leaving that scope
+       (back to All, or over to Others) drops silently back to pieces, and
+       a weight sort would then be meaningless — reset it too, so the user
+       never sees rows ordered by a column that is no longer on screen. */
+    const weightEligible = selectedCategories.length === 1
+        && WEIGHT_CAPABLE.has(selectedCategories[0]);
+    useEffect(() => {
+        if (weightEligible) return;
+        if (basis !== 'pieces') setBasis('pieces');
+        if (String(sortBy).startsWith('wt_')) setSortBy('turn');
+    }, [weightEligible, basis, sortBy]);
 
     /* Vendor turn list — every filter is in the key so each variant caches
        independently. Vendor turn is intentionally always-fresh on the backend
        (no response cache), so staleTime 0 + a 60s foregrounded refetch keep it
        live; refetchOnWindowFocus (global default) covers tab focus. */
     const vtQ = useApiQuery(
-        ['sales', 'vendor-turn', { from, to, page, perPage: PAGINATION_PAGE_SIZE, q: dQ, minPieces, sortBy, verdicts: selectedVerdicts, mainCategories: selectedCategories }],
+        ['sales', 'vendor-turn', { from, to, page, perPage: PAGINATION_PAGE_SIZE, q: dQ, minPieces, sortBy, verdicts: selectedVerdicts, mainCategories: selectedCategories, basis }],
         () => salesApi.vendorTurn({
             from, to, page, perPage: PAGINATION_PAGE_SIZE,
             q: dQ, sortBy, minPieces,
             verdicts: selectedVerdicts,
             mainCategories: selectedCategories,
+            basis,
         }),
         { staleTime: 0, refetchInterval: 60_000, placeholderData: (prev) => prev },
     );
@@ -774,6 +905,7 @@ export const VendorTurnDashboard = () => {
                 from, to, q: dQ, sortBy, minPieces,
                 verdicts: selectedVerdicts,
                 mainCategories: selectedCategories,
+                basis,
             });
             if (!blob || (typeof blob.size === 'number' && blob.size === 0)) {
                 toast.error('Nothing to export.');
@@ -796,6 +928,26 @@ export const VendorTurnDashboard = () => {
     const s = data?.summary || {};
     const rows = data?.rows || [];
     const rangeLabel = `${prettyDate(from)} → ${prettyDate(to)}`;
+
+    /* Weight view state comes from the SERVER, never from the request —
+       the user can ask for weight and be refused (mixed units, Others, no
+       data), and the response says so via weightAvailable + weightNote. */
+    const weightUnit  = data?.weightUnit || (weightEligible
+        ? (selectedCategories[0] === 'diamond-jewellery' ? 'ct' : 'g')
+        : null);
+    const weightLabel = data?.weightLabel || (weightUnit === 'ct' ? 'Carat' : 'Net Wt');
+    const weightOn    = basis === 'weight' && !!data?.weightAvailable;
+    const activeCategory = selectedCategories.length === 1
+        ? (CATEGORY_OPTIONS.find((c) => c.value === selectedCategories[0])?.label || null)
+        : null;
+    const coverage = data?.stockCoverage || null;
+
+    /* Sort menu follows the basis so the list can never be ordered by a
+       column that is not on screen. */
+    const sortOptions = weightOn ? WEIGHT_SORT_OPTIONS(weightUnit) : SORT_OPTIONS;
+
+    /* The user asked for weight but the server refused — say why, once. */
+    const weightRefused = basis === 'weight' && data && !data.weightAvailable;
 
     /* Freshness chips (data.refreshedAt + data.stockSnapshotDate). */
     const freshness = (() => {
@@ -904,24 +1056,89 @@ export const VendorTurnDashboard = () => {
                         );
                     })}
                     <span className="vtx-chips__sep" aria-hidden />
-                    {CATEGORY_OPTIONS.map((o) => {
-                        const on = selectedCategories.includes(o.value);
-                        return (
-                            <button
-                                key={o.value}
-                                type="button"
-                                className={`sov-chip ${on ? 'is-on' : ''}`}
-                                aria-pressed={on}
-                                onClick={() => toggleIn(selectedCategories, o.value, setSelectedCategories)}
-                                title={`Scope the analysis to ${o.label}`}
-                            >
-                                <span className="vtx-chipdot" style={{ background: on ? '#fff' : o.color }} aria-hidden />
-                                {o.label}
-                            </button>
-                        );
-                    })}
+                    {/* Category is single-select so each of Gold Plain /
+                        Diamond / PJWS can be read on its own, and so the
+                        weight view can never be asked to add grams to
+                        carats. "All" clears the scope back to every
+                        category (pieces only). */}
+                    <span role="radiogroup" aria-label="Category scope" className="vtx-chipgroup">
+                        <button
+                            type="button"
+                            role="radio"
+                            className={`sov-chip ${selectedCategories.length === 0 ? 'is-on' : ''}`}
+                            aria-checked={selectedCategories.length === 0}
+                            onClick={() => setSelectedCategories([])}
+                            title="All categories — pieces only (grams and carats cannot be combined)"
+                        >
+                            All
+                        </button>
+                        {CATEGORY_OPTIONS.map((o) => {
+                            const on = selectedCategories[0] === o.value;
+                            return (
+                                <button
+                                    key={o.value}
+                                    type="button"
+                                    role="radio"
+                                    className={`sov-chip ${on ? 'is-on' : ''}`}
+                                    aria-checked={on}
+                                    onClick={() => setSelectedCategories(on ? [] : [o.value])}
+                                    title={`Show only ${o.label}`}
+                                >
+                                    <span className="vtx-chipdot" style={{ background: on ? '#fff' : o.color }} aria-hidden />
+                                    {o.label}
+                                </button>
+                            );
+                        })}
+                    </span>
+
+                    {/* Basis switch — only meaningful inside a single
+                        weight-capable category, so it appears only there
+                        rather than sitting permanently disabled. */}
+                    {weightEligible && (
+                        <>
+                            <span className="vtx-chips__sep" aria-hidden />
+                            <span role="radiogroup" aria-label="Measure turn by" className="vtx-chipgroup">
+                                {BASIS_OPTIONS.map((o) => (
+                                    <button
+                                        key={o.value}
+                                        type="button"
+                                        role="radio"
+                                        className={`sov-chip ${basis === o.value ? 'is-on' : ''}`}
+                                        aria-checked={basis === o.value}
+                                        onClick={() => setBasis(o.value)}
+                                        title={o.value === 'weight'
+                                            ? (weightUnit === 'ct'
+                                                ? 'Measure turn by Carat instead of piece count'
+                                                : 'Measure turn by Net Weight (grams) instead of piece count')
+                                            : 'Measure turn by piece count'}
+                                    >
+                                        {o.label}
+                                        {o.value === 'weight' && weightUnit
+                                            ? <span className="vtx-chipcount">{weightUnit}</span> : null}
+                                    </button>
+                                ))}
+                            </span>
+                        </>
+                    )}
                 </div>
             </div>
+
+            {/* Snapshot coverage — a showroom missing from today's stock
+                snapshot silently shrinks every sell-through denominator on
+                this page. Never let that pass unannounced (N18, Aug 2026). */}
+            {coverage && !coverage.complete && (
+                <div className="vtx-coverage" role="status">
+                    <IconShield size={15} aria-hidden />
+                    <span>
+                        <strong>Stock snapshot is incomplete.</strong>{' '}
+                        {coverage.coveredShowrooms} of {coverage.eligibleShowrooms} showrooms captured
+                        {freshness?.stock ? ` on ${freshness.stock}` : ''} — missing{' '}
+                        <strong>{coverage.missingShowrooms.map((m) => m.code).join(', ')}</strong>.
+                        Their stock is not in the In-stock, Stuck or Sell-through numbers below,
+                        so turn reads higher than it really is for vendors supplying them.
+                    </span>
+                </div>
+            )}
 
             {/* KPI values render only after real data exists. */}
             {data && (
@@ -931,10 +1148,12 @@ export const VendorTurnDashboard = () => {
                 <KpiCard
                     accent="indigo"
                     icon={<IconReports size={16} />}
-                    label="Vendors analysed"
+                    label={activeCategory ? `Vendors — ${activeCategory}` : 'Vendors analysed'}
                     value={fmtN(s.vendorCount)}
-                    title={`Vendors with at least ${fmtN(data?.minPieces ?? minPieces)} lifetime pieces in the current filters`}
-                    sub={`${compactN(s.totalReceived)} received · ${compactN(s.totalSold)} sold lifetime`}
+                    title={`Vendors with at least ${fmtN(data?.minPieces ?? minPieces)} lifetime pieces${activeCategory ? ` in ${activeCategory}` : ''} in the current filters`}
+                    sub={weightOn
+                        ? `${compactWt(s.totalWtReceived, weightUnit)} received · ${compactWt(s.totalWtSold, weightUnit)} sold lifetime`
+                        : `${compactN(s.totalReceived)} received · ${compactN(s.totalSold)} sold lifetime`}
                 />
                 <KpiCard
                     accent="emerald"
@@ -950,7 +1169,9 @@ export const VendorTurnDashboard = () => {
                     label="OK vendors"
                     value={fmtN(s.countAmber)}
                     title="Between the Fast and Slow thresholds"
-                    sub={`Avg turn ${Number(s.avgTurn || 0).toFixed(2)}%/mo (100+ pcs)`}
+                    sub={weightOn && s.avgWtTurn != null
+                        ? `Avg turn ${Number(s.avgWtTurn).toFixed(2)}%/mo by ${weightUnit} (100+ pcs)`
+                        : `Avg turn ${Number(s.avgTurn || 0).toFixed(2)}%/mo (100+ pcs)`}
                 />
                 <KpiCard
                     accent="rose"
@@ -963,10 +1184,14 @@ export const VendorTurnDashboard = () => {
                 <KpiCard
                     accent="violet"
                     icon={<IconRing size={16} />}
-                    label="Stuck capital (stock today)"
-                    value={compactRs(s.totalStockValue)}
-                    title={fullRs(s.totalStockValue)}
-                    sub={`${compactN(s.totalInStock)} pcs · ${fullN(s.totalDead)} dead (365+) · ${fullN(s.totalClearance)} clearance`}
+                    label={weightOn ? `Sitting stock (${weightLabel})` : 'Stuck capital (stock today)'}
+                    value={weightOn ? compactWt(s.totalWtInStock, weightUnit) : compactRs(s.totalStockValue)}
+                    title={weightOn
+                        ? `${fmtWt(s.totalWtInStock, weightUnit)} sitting · ${fullRs(s.totalStockValue)} capital`
+                        : fullRs(s.totalStockValue)}
+                    sub={weightOn
+                        ? `${compactRs(s.totalStockValue)} capital · ${compactWt(s.totalWtDead, weightUnit)} dead (365+)`
+                        : `${compactN(s.totalInStock)} pcs · ${fullN(s.totalDead)} dead (365+) · ${fullN(s.totalClearance)} clearance`}
                 />
             </div>
             </>
@@ -976,7 +1201,11 @@ export const VendorTurnDashboard = () => {
             <Section
                 id="vtx-scorecard"
                 title="Vendor Scorecard"
-                sub={data ? `${fmtN(data.total)} vendors · window ${rangeLabel}` : 'Vendor rotation register'}
+                sub={data
+                    ? `${fmtN(data.total)} vendors · ${activeCategory || 'all categories'}`
+                      + `${weightOn ? ` · by ${weightLabel} (${weightUnit})` : ' · by pieces'}`
+                      + ` · window ${rangeLabel}`
+                    : 'Vendor rotation register'}
                 right={(
                     <div className="sdx-tools">
                         <select
@@ -986,7 +1215,7 @@ export const VendorTurnDashboard = () => {
                             aria-label="Sort vendors by"
                             title="Sort vendors"
                         >
-                            {SORT_OPTIONS.map((o) => (
+                            {sortOptions.map((o) => (
                                 <option key={o.value} value={o.value}>{o.label}</option>
                             ))}
                         </select>
@@ -1040,7 +1269,33 @@ export const VendorTurnDashboard = () => {
                     <span>min <strong>{fmtN(data?.minPieces ?? minPieces)}</strong> pieces</span>
                     <span>showing <strong>{fmtN(rows.length)}</strong> on this page</span>
                     {freshness?.stock && <span>stock snapshot <strong>{freshness.stock}</strong></span>}
+                    {weightOn && (
+                        <span>measured in <strong>{weightLabel} ({weightUnit})</strong></span>
+                    )}
                 </div>
+
+                {/* Weight asked for, weight refused — explain, don't just
+                    quietly show piece numbers under a "Weight" chip. */}
+                {weightRefused && data.weightNote && (
+                    <div className="vtx-coverage vtx-coverage--info" role="status">
+                        <IconInfo size={15} aria-hidden />
+                        <span>{data.weightNote} Showing piece counts instead.</span>
+                    </div>
+                )}
+
+                {/* PJWS reads structurally lower by weight. Say so before
+                    it is mistaken for a performance collapse. */}
+                {weightOn && selectedCategories[0] === 'pjws' && (
+                    <div className="vtx-coverage vtx-coverage--info" role="note">
+                        <IconInfo size={15} aria-hidden />
+                        <span>
+                            PJWS turn reads lower by weight than by pieces because the pieces
+                            being sold are lighter than the ones sitting in stock
+                            (~18.7 g/pc sold vs ~30.8 g/pc in stock). That is a product-mix
+                            effect, not a drop in vendor performance.
+                        </span>
+                    </div>
+                )}
 
                 {rows.length === 0 ? (
                     <div className="sov-empty">
@@ -1048,13 +1303,27 @@ export const VendorTurnDashboard = () => {
                     </div>
                 ) : (
                     <div className={`vtx-table ${busy ? 'is-busy' : ''}`} role="table" aria-label="Vendor turn scorecard">
+                        {/* Weight mode RELABELS the existing columns rather
+                            than adding new ones — the grid template is
+                            defined per breakpoint in vendor-turn.css, so a
+                            column count change would need retesting at all
+                            seven widths for no extra information. */}
                         <div className="sov-tr sov-tr--head" role="row">
                             <span role="columnheader">Vendor</span>
                             <span role="columnheader">Verdict</span>
-                            <SortHead label="Turn %/mo" sort="turn" current={sortBy} onSort={setSortBy} className="num" />
-                            <SortHead label="Sell-through" sort="sellthru" current={sortBy} onSort={setSortBy} className="num hide-sm" />
+                            <SortHead
+                                label={weightOn ? `Turn %/mo (${weightUnit})` : 'Turn %/mo'}
+                                sort={weightOn ? 'wt_turn' : 'turn'}
+                                current={sortBy} onSort={setSortBy} className="num" />
+                            <SortHead
+                                label={weightOn ? `Sell-through (${weightUnit})` : 'Sell-through'}
+                                sort={weightOn ? 'wt_sellthru' : 'sellthru'}
+                                current={sortBy} onSort={setSortBy} className="num hide-sm" />
                             <SortHead label="Rotation" sort="rotation" current={sortBy} onSort={setSortBy} className="num hide-md" />
-                            <SortHead label="In stock" sort="in_stock" current={sortBy} onSort={setSortBy} className="num hide-sm" />
+                            <SortHead
+                                label={weightOn ? `In stock (${weightUnit})` : 'In stock'}
+                                sort={weightOn ? 'wt_in_stock' : 'in_stock'}
+                                current={sortBy} onSort={setSortBy} className="num hide-sm" />
                             <SortHead label="Stuck ₹" sort="stockvalue" current={sortBy} onSort={setSortBy} className="num hide-md" />
                             <SortHead label="Window ₹" sort="window" current={sortBy} onSort={setSortBy} className="num hide-sm" />
                             <span role="columnheader" aria-hidden />
@@ -1068,6 +1337,8 @@ export const VendorTurnDashboard = () => {
                                 onToggle={() => toggleCard(row.vendor)}
                                 breakdown={breakdownCache[row.vendor]}
                                 breakdownLoading={breakdownLoading[row.vendor]}
+                                weightOn={weightOn}
+                                weightUnit={weightUnit}
                             />
                         ))}
                     </div>

@@ -46,12 +46,12 @@ router.get('/vendor-turn/export.xlsx', allowRead, ctrl.exportVendorTurnXlsx);
 router.get('/vendor-turn/breakdown',   allowRead, ctrl.getVendorTurnBreakdown);
 router.get('/vendor-turn',      allowRead, ctrl.getVendorTurn);
 
-/* === Vendor Turn 2 (VBI) — runs in parallel with vendor-turn during shadow === */
-router.get ('/vendor-turn-2/export.xlsx', allowRead,  ctrl.exportVendorTurn2Xlsx);
-router.get ('/vendor-turn-2/breakdown',   allowRead,  ctrl.getVendorTurn2Breakdown);
-router.get ('/vendor-turn-2/health',      allowRead,  ctrl.getVendorTurn2Health);
-router.post('/vendor-turn-2/refresh',     allowAdmin, ctrl.postVendorTurn2Refresh);
-router.get ('/vendor-turn-2',             allowRead,  ctrl.getVendorTurn2);
+/* Vendor Turn 2 (VBI) retired 2026-08-19 per owner: "vendor turn 2 hata do,
+   bas vendor turn par hi kaam karna hai". Its UI page was already removed
+   2026-06-12, but /vendor-turn-2* stayed live and kept serving materialized
+   views last refreshed 2026-05-28 (5 branches, missing JMI/KHO/N18) with no
+   staleness warning — two competing answers to "how is this vendor doing".
+   Vendor Turn (Sir's formula, above) is now the single source of truth. */
 
 router.get('/transactions',     allowRead, ctrl.getTransactions);
 router.get('/rso-audit',         allowRead,  ctrl.getRsoAudit);
