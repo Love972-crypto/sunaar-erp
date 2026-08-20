@@ -144,11 +144,11 @@ const CATEGORY_OPTIONS = [
 
 /* 5-tier age buckets — same ranges as Stock Overview; health-ramp colors. */
 const AGE_BUCKETS = [
-    { key: 'piecesNormal',    label: 'Normal',    range: '<90d',     color: '#059669' },
-    { key: 'piecesMonitor',   label: 'Monitor',   range: '90-179d',  color: '#f59e0b' },
-    { key: 'piecesPush',      label: 'Push',      range: '180-269d', color: '#ea580c' },
-    { key: 'piecesClearance', label: 'Clearance', range: '270-364d', color: '#e11d48' },
-    { key: 'piecesDead',      label: 'Dead',      range: '365d+',    color: '#881337' },
+    { key: 'piecesNormal',    wtKey: 'wtNormal',    label: 'Normal',    range: '<90d',     color: '#059669' },
+    { key: 'piecesMonitor',   wtKey: 'wtMonitor',   label: 'Monitor',   range: '90-179d',  color: '#f59e0b' },
+    { key: 'piecesPush',      wtKey: 'wtPush',      label: 'Push',      range: '180-269d', color: '#ea580c' },
+    { key: 'piecesClearance', wtKey: 'wtClearance', label: 'Clearance', range: '270-364d', color: '#e11d48' },
+    { key: 'piecesDead',      wtKey: 'wtDead',      label: 'Dead',      range: '365d+',    color: '#881337' },
 ];
 
 /* Full sort menu — same server `sortBy` values as before. */
@@ -553,16 +553,23 @@ const VerdictPill = ({ kind }) => {
     );
 };
 
-/* Stacked 5-bucket aging bar + count legend (current stock pieces). */
-const AgingBar = ({ row }) => {
-    const total = AGE_BUCKETS.reduce((s, b) => s + (row[b.key] || 0), 0);
+/* Stacked 5-bucket aging bar + legend.
+   Reads NET WEIGHT (g) or CARAT (ct) whenever a unit is in scope, and falls
+   back to piece counts only when it is not — a vendor spanning several
+   categories has no single weight, because grams and carats do not add. */
+const AgingBar = ({ row, unit = null }) => {
+    const useWt = !!unit && row[AGE_BUCKETS[0].wtKey] != null;
+    const valOf = (b) => Number((useWt ? row[b.wtKey] : row[b.key]) || 0);
+    const fmtV  = (n) => (useWt ? fmtWt(n, unit) : fmtN(n));
+
+    const total = AGE_BUCKETS.reduce((s, b) => s + valOf(b), 0);
     if (total === 0) return <div className="vtx-aging-legend">No stock today.</div>;
-    const tip = AGE_BUCKETS.map((b) => `${b.label} (${b.range}): ${fmtN(row[b.key] || 0)}`).join('\n');
+    const tip = AGE_BUCKETS.map((b) => `${b.label} (${b.range}): ${fmtV(valOf(b))}`).join('\n');
     return (
         <>
             <div className="vtx-aging" title={tip} aria-hidden>
                 {AGE_BUCKETS.map((b) => {
-                    const v = row[b.key] || 0;
+                    const v = valOf(b);
                     if (v === 0) return null;
                     return <span key={b.key} style={{ width: `${(v / total) * 100}%`, background: b.color }} />;
                 })}
@@ -571,7 +578,7 @@ const AgingBar = ({ row }) => {
                 {AGE_BUCKETS.map((b) => (
                     <span key={b.key}>
                         <i style={{ background: b.color }} aria-hidden />
-                        {b.label} {b.range} <strong>{fmtN(row[b.key] || 0)}</strong>
+                        {b.label} {b.range} <strong>{fmtV(valOf(b))}</strong>
                     </span>
                 ))}
             </div>
@@ -579,8 +586,13 @@ const AgingBar = ({ row }) => {
     );
 };
 
-/* One category breakdown line (or its empty / head variant). */
-const CatRow = ({ option, data }) => {
+/* One category breakdown line (or its empty / head variant).
+   THIS is where weight belongs most naturally: every row is a SINGLE
+   category, so its unit is never ambiguous — Gold Plain and PJWS in grams,
+   Diamond in carat. `cat` carries weightAvailable / weightUnit straight
+   from the API. Others has no unit (stock has never held an Others row),
+   so that row alone falls back to pieces and says so. */
+const CatRow = ({ option, data, unit = null }) => {
     if (!data) {
         return (
             <div className="vtx-catrow is-empty">
@@ -593,49 +605,93 @@ const CatRow = ({ option, data }) => {
         );
     }
     const v = data.verdict || verdictOf(data);
+    /* Weight only when this category actually has a unit AND a measured
+       number. Otherwise pieces — never a fabricated 0.00 g. */
+    const useWt   = !!unit && data.wtInStock != null;
+    const turnV   = useWt ? data.wtTurnPctPerMonth : data.turnPctPerMonth;
+    const sellV   = useWt ? data.wtSellThroughPct  : data.sellThroughPct;
     return (
         <div className="vtx-catrow">
-            <span className="vtx-catrow__name" title={option.label}>
+            <span className="vtx-catrow__name" title={useWt
+                ? `${option.label} — measured in ${unit === 'ct' ? 'carat' : 'net weight (grams)'}`
+                : `${option.label} — measured in pieces (no weight data for this category)`}>
                 <span className="vtx-catdot" style={{ background: option.color }} aria-hidden />
                 {option.label}
+                <small className="vtx-catunit">{useWt ? unit : 'pcs'}</small>
             </span>
             <span><VerdictPill kind={v} /></span>
-            <span className="num strong">{(data.turnPctPerMonth || 0).toFixed(2)}</span>
-            <span className="num">{fmtPct(data.sellThroughPct)}</span>
+            <span className="num strong">{turnV == null ? '—' : turnV.toFixed(2)}</span>
+            <span className="num">{fmtPctOrDash(sellV)}</span>
             <span className="num hide-md">{rotationLabel(data)}</span>
-            <span className="num hide-md">{fmtN(data.inStock)}</span>
+            <span className="num hide-md" title={useWt ? `${fmtN(data.inStock)} pcs` : undefined}>
+                {useWt ? fmtWt(data.wtInStock, unit) : fmtN(data.inStock)}
+            </span>
             <span className="num hide-sm" title={fullRs(data.valueWindow)}>
-                {data.valueWindow > 0 ? compactRs(data.valueWindow) : '—'}
+                {useWt
+                    ? (data.wtSoldWindow ? fmtWt(data.wtSoldWindow, unit) : '—')
+                    : (data.valueWindow > 0 ? compactRs(data.valueWindow) : '—')}
             </span>
         </div>
     );
 };
 
 /* Expanded detail panel: metric grid + aging bar + category breakdown. */
-const VendorDetail = ({ row, breakdown, breakdownLoading }) => {
+const VendorDetail = ({ row, breakdown, breakdownLoading, weightUnit = null }) => {
+    /* Which unit can the VENDOR-LEVEL metrics honestly use?
+       Either the page is already scoped to one category (weightUnit), or
+       the breakdown shows this vendor is active in exactly one
+       weight-capable category — in which case its totals ARE that
+       category's totals. Anything else spans grams and carats, which do
+       not add, so the top block stays in pieces and the per-category rows
+       below carry the weight instead. */
+    const active = (breakdown || []).filter((c) => c.data && c.weightAvailable);
+    const detailUnit = weightUnit
+        || (active.length === 1 ? active[0].weightUnit : null);
+    const useWt = !!detailUnit && row.wtInStock != null;
+
     const metrics = [
-        { k: 'Received (lifetime)',  v: fmtN(row.received) },
-        { k: 'Sold (lifetime)',      v: fmtN(row.soldLifetime) },
-        { k: 'In stock (today)',     v: fmtN(row.inStock) },
+        { k: useWt ? `Received — ${detailUnit}` : 'Received (lifetime)',
+          v: useWt ? fmtWt(row.wtReceived, detailUnit) : fmtN(row.received) },
+        { k: useWt ? `Sold — ${detailUnit}` : 'Sold (lifetime)',
+          v: useWt ? fmtWt(row.wtSoldLifetime, detailUnit) : fmtN(row.soldLifetime) },
+        { k: useWt ? `In stock — ${detailUnit}` : 'In stock (today)',
+          v: useWt
+              ? <span title={`${fmtN(row.inStock)} pcs`}>{fmtWt(row.wtInStock, detailUnit)}</span>
+              : fmtN(row.inStock) },
         { k: 'Relationship',         v: <>{fmtN(row.monthsRel)} <small>mo</small></> },
         { k: 'First arrival',        v: row.firstArrival ? prettyDate(String(row.firstArrival).slice(0, 10)) : '—' },
-        { k: 'Sell-through',         v: fmtPct(row.sellThroughPct) },
-        { k: "Turn / month (Sir's)", v: <>{(row.turnPctPerMonth || 0).toFixed(2)} <small>%</small></> },
+        { k: useWt ? `Sell-through (${detailUnit})` : 'Sell-through',
+          v: useWt ? fmtPctOrDash(row.wtSellThroughPct) : fmtPct(row.sellThroughPct) },
+        { k: useWt ? `Turn / month (${detailUnit})` : "Turn / month (Sir's)",
+          v: useWt
+              ? <>{row.wtTurnPctPerMonth == null ? '—' : row.wtTurnPctPerMonth.toFixed(2)} <small>%</small></>
+              : <>{(row.turnPctPerMonth || 0).toFixed(2)} <small>%</small></> },
         { k: 'Rotation (sold avg)',  v: rotationLabel(row) },
         /* Sold-out vendor (in_stock 0): the stock metrics aren't broken,
            they're NOT APPLICABLE — say so instead of bare dashes. */
         { k: 'Avg age — stock',      v: row.inStock > 0 ? `${fmtN(row.avgAgeToday)} d` : <small className="vtx-na">sold out</small> },
-        { k: 'Stuck %',              v: row.inStock > 0 ? fmtPct(row.stuckPct) : <small className="vtx-na">sold out</small> },
-        { k: 'Dead % (365+)',        v: row.inStock > 0 ? fmtPct(row.deadStockPct) : <small className="vtx-na">sold out</small> },
+        { k: useWt ? `Stuck % (${detailUnit})` : 'Stuck %',
+          v: row.inStock > 0
+              ? (useWt ? fmtPctOrDash(row.wtStuckPct) : fmtPct(row.stuckPct))
+              : <small className="vtx-na">sold out</small> },
+        { k: useWt ? `Dead % 365+ (${detailUnit})` : 'Dead % (365+)',
+          v: row.inStock > 0
+              ? (useWt ? fmtPctOrDash(row.wtDeadPct) : fmtPct(row.deadStockPct))
+              : <small className="vtx-na">sold out</small> },
         { k: 'Stuck capital',        v: row.stockValue > 0
             ? <span title={fullRs(row.stockValue)}>{compactRs(row.stockValue)}</span>
             : <small className="vtx-na">{row.inStock > 0 ? '₹0' : 'sold out'}</small> },
         { k: 'Lifetime revenue',     v: row.valueLifetime > 0 ? <span title={fullRs(row.valueLifetime)}>{compactRs(row.valueLifetime)}</span> : '—' },
         /* ₹0 in window = vendor had no sales in the picked dates — show that
            plainly, a dash reads as "data missing". */
-        { k: 'Window revenue',       v: row.valueWindow > 0
-            ? <span title={fullRs(row.valueWindow)}>{compactRs(row.valueWindow)} <small>({fmtN(row.soldWindow)} pcs)</small></span>
-            : <span>₹0 <small className="vtx-na">no sales in window</small></span> },
+        { k: useWt ? `Sold in window — ${detailUnit}` : 'Window revenue',
+          v: row.valueWindow > 0
+            ? (useWt
+                ? <span title={`${compactRs(row.valueWindow)} · ${fmtN(row.soldWindow)} pcs`}>
+                      {fmtWt(row.wtSoldWindow, detailUnit)} <small>({compactRs(row.valueWindow)})</small>
+                  </span>
+                : <span title={fullRs(row.valueWindow)}>{compactRs(row.valueWindow)} <small>({fmtN(row.soldWindow)} pcs)</small></span>)
+            : <span>{useWt ? '—' : '₹0'} <small className="vtx-na">no sales in window</small></span> },
     ];
     const showSkeleton = !!breakdownLoading && !breakdown;
     return (
@@ -649,17 +705,31 @@ const VendorDetail = ({ row, breakdown, breakdownLoading }) => {
                 ))}
             </dl>
 
-            <div className="vtx-caption">Stock aging · <b>{fmtN(row.inStock)} pcs today</b></div>
-            <AgingBar row={row} />
+            <div className="vtx-caption">
+                Stock aging · <b>
+                    {useWt ? fmtWt(row.wtInStock, detailUnit) : `${fmtN(row.inStock)} pcs`} today
+                </b>
+                {useWt ? <small> · {fmtN(row.inStock)} pcs</small> : null}
+            </div>
+            <AgingBar row={row} unit={useWt ? detailUnit : null} />
 
-            <div className="vtx-caption">Category breakdown</div>
+            <div className="vtx-caption">
+                Category breakdown <small>· each category in its own unit — Gold Plain and PJWS in grams, Diamond in carat</small>
+            </div>
             <div className="vtx-cats">
                 {showSkeleton && Array.from({ length: 4 }).map((_, i) => (
                     <div key={i} className="vtx-catskel" aria-hidden />
                 ))}
                 {!showSkeleton && CATEGORY_OPTIONS.map((opt) => {
                     const cat = (breakdown || []).find((c) => c.slug === opt.value);
-                    return <CatRow key={opt.value} option={opt} data={cat?.data || null} />;
+                    return (
+                        <CatRow
+                            key={opt.value}
+                            option={opt}
+                            data={cat?.data || null}
+                            unit={cat?.weightAvailable ? cat.weightUnit : null}
+                        />
+                    );
                 })}
             </div>
         </div>
@@ -737,6 +807,7 @@ const VendorRow = ({ row, isOpen, onToggle, breakdown, breakdownLoading,
                     row={row}
                     breakdown={breakdown}
                     breakdownLoading={breakdownLoading}
+                    weightUnit={weightOn ? weightUnit : null}
                 />
             )}
         </div>
