@@ -22,6 +22,18 @@ const run = async () => {
         'orders-schema.sql',        // Advance-order status pipeline (SP_ADVPROORDERSTATUSREPORTS_AllBranchsInHo)
         'google-reviews-schema.sql',     // Google-review exports + n8n ingest_review()
         'customer-reference-schema.sql', // Showroom referral register + n8n ingest_referral()
+        /* Branch roster — core.branches.opened_on + core.v_active_branches.
+           MUST stay last: the view's active_since reads sales.transactions,
+           inventory.stock_snapshots, payments.collections and
+           collections.daily_performance, so every one of those schemas has
+           to exist first.
+           Fully idempotent (ADD COLUMN IF NOT EXISTS / CREATE OR REPLACE
+           VIEW / CREATE INDEX IF NOT EXISTS), so it is safe on every deploy.
+           Listed here rather than left in migrations/ because the app now
+           depends on the view at boot — six healers, the Sales Overview
+           roster, Stock Norms coverage and Targets all query it, and a
+           deploy that skipped it would 500 those pages. */
+        'migrations/2026_08_19_branch_roster.sql',
     ];
     for (const f of files) {
         const fullPath = path.join(__dirname, f);
