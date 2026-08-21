@@ -10,6 +10,14 @@ const qs = (obj) => {
     return s ? `?${s}` : '';
 };
 
+/* A 324-line order renders in ~10s and its ZIP is ~9 MB, so the download
+   calls get their own generous ceiling instead of the client's 20s default. */
+const DOWNLOAD_TIMEOUT_MS = 300_000;
+
+const blobGet = (path) => api
+    .get(path, { responseType: 'blob', timeout: DOWNLOAD_TIMEOUT_MS })
+    .then((r) => r.data);
+
 export const vendorOrderApi = {
     // Manager
     create:    (body)              => api.post('/vendors/orders', body).then((r) => r.data),
@@ -21,6 +29,9 @@ export const vendorOrderApi = {
     send:      (id, remarks)       => api.post(`/vendors/orders/${id}/send`,     { remarks }).then((r) => r.data),
     cancel:    (id, remarks)       => api.post(`/vendors/orders/${id}/cancel`,   { remarks }).then((r) => r.data),
     complete:  (id, remarks)       => api.post(`/vendors/orders/${id}/complete`, { remarks }).then((r) => r.data),
+    exportPdf:      (id)           => blobGet(`/vendors/orders/${id}/export.pdf`),
+    exportItemsZip: (id)           => blobGet(`/vendors/orders/${id}/items.zip`),
+    exportItemPdf:  (id, line)     => blobGet(`/vendors/orders/${id}/items/${line}.pdf`),
 
     // Vendor
     listMine:     (params)         => api.get(`/vendor/orders${qs(params)}`).then((r) => r.data),
@@ -32,6 +43,9 @@ export const vendorOrderApi = {
         responseType: 'blob',
         timeout: 120000,
     }).then((r) => r.data),
+    exportMinePdf:      (id)       => blobGet(`/vendor/orders/${id}/export.pdf`),
+    exportMineItemsZip: (id)       => blobGet(`/vendor/orders/${id}/items.zip`),
+    exportMineItemPdf:  (id, line) => blobGet(`/vendor/orders/${id}/items/${line}.pdf`),
     confirmMine:  (id, remarks)    => api.post(`/vendor/orders/${id}/confirm`, { remarks }).then((r) => r.data),
     rejectMine:   (id, remarks)    => api.post(`/vendor/orders/${id}/reject`,  { remarks }).then((r) => r.data),
 };

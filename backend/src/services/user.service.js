@@ -254,6 +254,114 @@ export const deleteUser = async (accountType, id) => {
     return rowCount > 0;
 };
 
+/* ───────────────────────────────────────────────────────────────────────
+   Admins — the Super Admin's own console.
+
+   listUsers() hides super_admin / admin rows unless the caller opts in, so
+   before this existed there was no way to manage admin accounts from the
+   UI at all. These wrappers reuse the same CRUD as Users and add the two
+   guards that only matter here: an admin can't demote or disable itself,
+   and the last active Super Admin can't be removed — either mistake locks
+   the business out of its own ERP with no way back in.
+   ─────────────────────────────────────────────────────────────────── */
+
+const ADMIN_ROLE_VALUES = [...ADMIN_ROLES];
+
+const conflict = (message) => Object.assign(new Error(message), { status: 409 });
+
+const findAdmin = async (id) => {
+    const { rows } = await pool.query(
+        `SELECT id, full_name, email, role, is_active FROM admins WHERE id = $1`,
+        [id],
+    );
+    return rows[0] || null;
+};
+
+/** Active Super Admins other than `excludeId`. */
+const countOtherActiveSuperAdmins = async (excludeId) => {
+    const { rows } = await pool.query(
+        `SELECT COUNT(*)::int AS n
+           FROM admins
+          WHERE role = 'super_admin' AND is_active = TRUE AND id <> $1`,
+        [excludeId],
+    );
+    return rows[0].n;
+};
+
+/* Refuse any change that would leave zero active Super Admins. `next`
+   describes the state the row is heading for; pass is_active:false /
+   role:null to model a delete. */
+const assertSuperAdminSurvives = async (target, next) => {
+    if (target.role !== 'super_admin' || !target.is_active) return;
+    const staysSuper = next.role === 'super_admin' && next.is_active !== false;
+    if (staysSuper) return;
+    if (await countOtherActiveSuperAdmins(target.id) === 0) {
+        throw conflict('This is the last active Super Admin. Promote another admin to Super Admin first.');
+    }
+};
+
+/** Paged list of admin accounts only (super_admin + admin). */
+export const listAdmins = async ({ q = '', role = '', is_active = '', limit = 20, offset = 0 } = {}) => {
+    /* Narrow an incoming role filter to admin roles; an empty or employee-only
+       filter falls back to both admin roles so the list is never accidentally
+       widened into the employees table. */
+    const requested = toArr(role)
+        .flatMap((r) => String(r).split(','))
+        .map((s) => s.trim())
+        .filter((r) => ADMIN_ROLES.has(r));
+
+    return listUsers({
+        q,
+        role: requested.length ? requested : ADMIN_ROLE_VALUES,
+        is_active,
+        include_admins: true,
+        limit,
+        offset,
+    });
+};
+
+export const createAdmin = async (data) => {
+    if (!ADMIN_ROLES.has(data.role)) {
+        throw Object.assign(new Error('Role must be Admin or Super Admin.'), { status: 422 });
+    }
+    /* Admins are not branch-scoped and carry no employee code — strip both so
+       a stray value from the client can't reach the employees branch of
+       createUser(). */
+    return createUser({ ...data, emp_code: null, branch_id: null, branch_ids: [] });
+};
+
+export const updateAdmin = async (actor, id, data) => {
+    if (!ADMIN_ROLES.has(data.role)) {
+        throw Object.assign(new Error('Role must be Admin or Super Admin.'), { status: 422 });
+    }
+
+    const target = await findAdmin(id);
+    if (!target) return null;
+
+    /* Editing your own name / email / password is fine; changing your own
+       role or switching yourself off is not — that is the one mistake a
+       Super Admin cannot undo from inside the app. */
+    const isSelf = actor?.account_type === 'admin' && Number(actor.sub) === Number(target.id);
+    if (isSelf && data.is_active === false) throw conflict('You cannot deactivate your own account.');
+    if (isSelf && data.role !== target.role) throw conflict('You cannot change your own role.');
+
+    await assertSuperAdminSurvives(target, data);
+
+    return updateUser('admin', id, { ...data, emp_code: null, branch_id: null, branch_ids: [] });
+};
+
+export const deleteAdmin = async (actor, id) => {
+    const target = await findAdmin(id);
+    if (!target) return false;
+
+    if (actor?.account_type === 'admin' && Number(actor.sub) === Number(target.id)) {
+        throw conflict('You cannot delete your own account.');
+    }
+    await assertSuperAdminSurvives(target, { role: null, is_active: false });
+
+    return deleteUser('admin', id);
+};
+
 /** Bulk validation — relaxed.  Role + branch assigned later by admin. */
 const validateBulkUserInput = (data) => {
     const errors = [];

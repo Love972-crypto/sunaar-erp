@@ -546,6 +546,76 @@
 .vnx-cat--others,
 .vnx-cat--other             { --cat: #8b5cf6; background: rgba(139, 92, 246, 0.10); color: #6d28d9; }
 
+/* ─── Catalog toolbar: category dropdown + weight/carat range ────────── */
+
+/* The category picker sits in the toolbar rather than the filter popover
+   because it decides whether the range beside it means grams or carat. */
+.vnx .vnx-catfilter { min-width: 168px; }
+.vnx .vnx-catfilter .app-field { margin: 0; }
+
+.vnx .vnx-rangefilter {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 8px 0 10px;
+    height: 34px;
+    border: 1px solid rgba(18, 28, 60, 0.10);
+    border-radius: 10px;
+    background: #ffffff;
+}
+
+.vnx .vnx-rangefilter__label {
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #8a93a8;
+    white-space: nowrap;
+}
+
+.vnx .vnx-rangefilter .app-field { margin: 0; width: 62px; }
+
+.vnx .vnx-rangefilter .app-input {
+    height: 24px;
+    padding: 0 6px;
+    border-radius: 6px;
+    font-size: var(--fs-xs);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+/* The spinners eat most of a 62px field — the step still works via keyboard. */
+.vnx .vnx-rangefilter .app-input::-webkit-outer-spin-button,
+.vnx .vnx-rangefilter .app-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.vnx .vnx-rangefilter .app-input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+
+.vnx .vnx-rangefilter__dash { color: #b3bacb; font-size: var(--fs-xs); }
+
+.vnx .vnx-rangefilter__clear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: #8a93a8;
+    cursor: pointer;
+}
+
+.vnx .vnx-rangefilter__clear:hover { color: #be123c; background: rgba(244, 63, 94, 0.08); }
+.vnx .vnx-rangefilter__clear:focus-visible { outline: 2px solid #6366f1; outline-offset: 1px; }
+
+@media (max-width: 760px) {
+    /* Stacked toolbar on mobile — let both controls use the full width
+       rather than squeezing four things onto one line. */
+    .vnx .vnx-catfilter { flex: 1 1 100%; min-width: 0; }
+    .vnx .vnx-rangefilter { flex: 1 1 100%; }
+    .vnx .vnx-rangefilter .app-field { flex: 1 1 auto; width: auto; }
+}
+
 /* ---------- Grid tables (.sov-tr twin) ---------- */
 
 .vnx-paged-region { min-height: calc(var(--control-h) * 6); }
@@ -1877,6 +1947,120 @@
 }
 
 .vnx .order-item-card__weights strong { font-weight: 600; color: #101426; }
+
+/* Per-item PDF download — sits in the card head next to the qty chip.
+   Quiet until hover so a grid of 15 cards doesn't read as 15 buttons. */
+.vnx .order-item-card__pdf {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 1px solid rgba(18, 28, 60, 0.10);
+    border-radius: 7px;
+    background: #ffffff;
+    color: #7a8398;
+    font-size: var(--fs-xs);
+    line-height: 1;
+    cursor: pointer;
+    transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.vnx .order-item-card:hover .order-item-card__pdf { border-color: rgba(18, 28, 60, 0.18); }
+
+.vnx .order-item-card__pdf:hover:not(:disabled) {
+    color: #4f46e5;
+    border-color: rgba(79, 70, 229, 0.42);
+    background: rgba(79, 70, 229, 0.06);
+}
+
+.vnx .order-item-card__pdf:focus-visible { outline: 2px solid #6366f1; outline-offset: 1px; }
+.vnx .order-item-card__pdf:disabled { opacity: 0.45; cursor: default; }
+
+/* ─── Category summary (order detail) ───────────────────────────────── */
+
+.vnx .order-summary { margin-bottom: 12px; }
+
+.vnx .order-summary__cats {
+    margin-top: 10px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(268px, 1fr));
+    gap: 10px;
+}
+
+.vnx .order-summary__cat {
+    border: 1px solid rgba(18, 28, 60, 0.07);
+    border-radius: 11px;
+    padding: 10px 11px;
+    background: #fcfcfe;
+    min-width: 0;
+}
+
+.vnx .order-summary__cathead {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.vnx .order-summary__headline {
+    margin-left: auto;
+    font-size: var(--fs-md);
+    font-weight: 600;
+    color: #101426;
+    white-space: nowrap;
+}
+
+.vnx .order-summary__pcs {
+    flex-basis: 100%;
+    font-size: var(--fs-xs);
+    font-weight: 300;
+    color: #7a8398;
+}
+
+.vnx .order-summary__rows { margin-top: 8px; display: flex; flex-direction: column; }
+
+.vnx .order-summary__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) 44px minmax(66px, 1fr) minmax(66px, 1fr);
+    gap: 6px;
+    align-items: baseline;
+    padding: 3px 0;
+    font-size: var(--fs-xs);
+    color: #4a5266;
+}
+
+.vnx .order-summary__row > span:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+
+.vnx .order-summary__row > span:first-child {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.vnx .order-summary__row--head {
+    padding-bottom: 4px;
+    border-bottom: 1px solid rgba(18, 28, 60, 0.07);
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #8a93a8;
+}
+
+.vnx .order-summary__row + .order-summary__row:not(.order-summary__row--head) {
+    border-top: 1px solid rgba(18, 28, 60, 0.04);
+}
+
+@media (max-width: 560px) {
+    /* Gross weight is the least-consulted column — drop it before the
+       numbers start wrapping. */
+    .vnx .order-summary__row { grid-template-columns: minmax(0, 1.5fr) 40px minmax(62px, 1fr); }
+    .vnx .order-summary__row > span:nth-child(4) { display: none; }
+}
 
 .vnx .order-side-card {
     background: #ffffff;

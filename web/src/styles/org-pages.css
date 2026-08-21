@@ -663,7 +663,10 @@
 
 /* column templates */
 .orgx .orgx-list--branches .orgx-gr { grid-template-columns: 86px minmax(170px, 1.6fr) minmax(110px, 1fr) minmax(110px, 1fr) 96px 118px; }
-.orgx .orgx-list--users    .orgx-gr { grid-template-columns: minmax(190px, 1.6fr) minmax(190px, 1.5fr) 122px minmax(128px, 1fr) 96px 76px; }
+/* Admins share the Users template: both are who · email · role · one wide
+   column (branches / last sign-in) · status · actions. */
+.orgx .orgx-list--users    .orgx-gr,
+.orgx .orgx-list--admins   .orgx-gr { grid-template-columns: minmax(190px, 1.6fr) minmax(190px, 1.5fr) 122px minmax(128px, 1fr) 96px 76px; }
 .orgx .orgx-list--cats     .orgx-gr { grid-template-columns: minmax(190px, 1fr) 184px 110px 76px; }
 
 /* cells */
@@ -968,8 +971,9 @@
 
     /* branches: drop State */
     .orgx .orgx-list--branches .orgx-gr { grid-template-columns: 86px minmax(150px, 1.6fr) minmax(100px, 1fr) 96px 118px; }
-    /* users: drop Branches */
-    .orgx .orgx-list--users .orgx-gr { grid-template-columns: minmax(180px, 1.6fr) minmax(180px, 1.5fr) 122px 96px 76px; }
+    /* users: drop Branches · admins: drop Last Sign-in */
+    .orgx .orgx-list--users .orgx-gr,
+    .orgx .orgx-list--admins .orgx-gr { grid-template-columns: minmax(180px, 1.6fr) minmax(180px, 1.5fr) 122px 96px 76px; }
 }
 
 @media (max-width: 760px) {
@@ -982,8 +986,9 @@
 
     /* branches: code · location · actions */
     .orgx .orgx-list--branches .orgx-gr { grid-template-columns: 58px minmax(96px, 1.6fr) 96px; }
-    /* users: who · status · actions */
-    .orgx .orgx-list--users .orgx-gr { grid-template-columns: minmax(110px, 1.7fr) minmax(72px, auto) 64px; }
+    /* users / admins: who · status · actions */
+    .orgx .orgx-list--users .orgx-gr,
+    .orgx .orgx-list--admins .orgx-gr { grid-template-columns: minmax(110px, 1.7fr) minmax(72px, auto) 64px; }
     /* categories: name · main chip · actions */
     .orgx .orgx-list--cats .orgx-gr { grid-template-columns: minmax(100px, 1.1fr) minmax(84px, 0.9fr) 64px; }
 

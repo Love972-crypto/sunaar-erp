@@ -170,7 +170,7 @@ test('buildVendorOrderXlsx emits the exact vendor-safe catalog workbook contract
     assert.ok(exported.buffer.length > 0);
 
     const workbook = readWorkbook(exported.buffer);
-    assert.deepEqual(workbook.SheetNames, ['Order Summary', 'Items']);
+    assert.deepEqual(workbook.SheetNames, ['Order Summary', 'Category Summary', 'Items']);
 
     const summaryRows = sheetRows(workbook, 'Order Summary');
     assert.deepEqual(summaryRows.map(([field]) => field), SUMMARY_FIELDS);
@@ -211,6 +211,24 @@ test('buildVendorOrderXlsx emits the exact vendor-safe catalog workbook contract
     }
     assert.equal(summarySheet.B19.t, 'n');
     assert.equal(summarySheet.B20.t, 'n');
+
+    /* Category rollup sheet — totals are per-piece values × quantity, gold
+       and PJWS lead with weight, diamond with carat, and the sheet closes on
+       an order total. Same numbers the detail screen and the PDF print. */
+    const categoryRows = sheetRows(workbook, 'Category Summary');
+    assert.deepEqual(categoryRows[0], [
+        'Category', 'Product', 'Item Lines', 'Pieces',
+        'Net Weight (g)', 'Gross Weight (g)', 'Diamond (ct)',
+    ]);
+    assert.deepEqual(categoryRows.slice(1), [
+        /* Gold Plain sorts first (catalog order), 1 pc at 2.86 g. */
+        ['Gold Plain', 'All products', 1, 1, 2.86, 2.9, 0.13],
+        ['Gold Plain', 'BRACELET LADIES', 1, 1, 2.86, 2.9, 0.13],
+        /* Diamond line is qty 2, so 4.34 g and 0.44 ct each are doubled. */
+        ['Diamond Jewellery', 'All products', 1, 2, 8.68, 8.86, 0.88],
+        ['Diamond Jewellery', 'BRACELET LADIES', 1, 2, 8.68, 8.86, 0.88],
+        ['Total', '', 2, 3, 11.54, 11.76, 1.01],
+    ]);
 
     const itemsRows = sheetRows(workbook, 'Items');
     assert.deepEqual(itemsRows[0], ITEM_HEADERS);
@@ -503,7 +521,7 @@ test('vendor export controller validates IDs, sends XLSX headers, and hides unow
         assert.ok(Buffer.isBuffer(success.state.ended));
         assert.deepEqual(
             readWorkbook(success.state.ended).SheetNames,
-            ['Order Summary', 'Items'],
+            ['Order Summary', 'Category Summary', 'Items'],
         );
 
         const missing = responseHarness();

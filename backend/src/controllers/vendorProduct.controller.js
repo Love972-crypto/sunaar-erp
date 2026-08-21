@@ -266,9 +266,14 @@ export const deleteMyPhoto = async (req, res) => {
 export const listAll = async (req, res) => {
     try {
         const { page, perPage, limit, offset } = operationalPagination(req.query);
-        const { q = '', vendor_id = '', status = '', master_category = '' } = req.query;
+        const {
+            q = '', vendor_id = '', status = '', master_category = '',
+            net_weight_min = '', net_weight_max = '', carat_min = '', carat_max = '',
+        } = req.query;
         const { rows, total, applied_statuses } = await svc.listAllVendorProducts({
-            q, vendor_id, status, master_category, limit, offset,
+            q, vendor_id, status, master_category,
+            net_weight_min, net_weight_max, carat_min, carat_max,
+            limit, offset,
             actorRole: req.user?.role,
         });
         ok(res, {

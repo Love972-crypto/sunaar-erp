@@ -57,6 +57,15 @@ export const orgApi = {
     usersExport:      ()                       => downloadCsv('/org/users/export', `users-${new Date().toISOString().slice(0,10)}.csv`),
     usersTemplate:    ()                       => downloadCsv('/org/users/template', 'users-template.csv'),
 
+    /* Admins (Admin + Super Admin accounts). Separate from usersList because
+       that endpoint hides admin rows by default — these are Super Admin only
+       and have no branch / emp-code / bulk-import surface. */
+    adminsList:       (params)                 => api.get(`/org/admins${qs(params)}`).then(r => r.data),
+    adminCreate:      (body)                   => api.post('/org/admins', body).then(r => r.data),
+    adminUpdate:      (id, body)               => api.put(`/org/admins/${id}`, body).then(r => r.data),
+    adminDelete:      (id)                     => api.delete(`/org/admins/${id}`).then(r => r.data),
+    adminsExport:     ()                       => downloadCsv('/org/admins/export', `admins-${new Date().toISOString().slice(0,10)}.csv`),
+
     // ─── Recent Activity (account creates + logins; logged-in vs never) ──
     activity:         (params)                 => api.get(`/org/activity${qs(params)}`).then(r => r.data),
 

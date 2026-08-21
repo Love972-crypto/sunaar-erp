@@ -112,11 +112,33 @@ const resolveStaffStatusScope = ({ status = '', actorRole = null } = {}) => {
  * their transport first; this helper keeps the actual database filtering
  * identical between the paginated list and a frozen bulk selection.
  */
+/* A blank / malformed / negative bound means "no bound" rather than 0 —
+   an empty range input must not silently filter the catalog down to
+   weightless products. */
+const rangeBound = (value) => {
+    /* Only a number or a numeric string is a bound. Without the type gate
+       Number([]) is 0 and Number(true) is 1, so a repeated or malformed query
+       parameter would quietly become a real filter. */
+    if (typeof value !== 'number' && typeof value !== 'string') return null;
+    if (typeof value === 'string' && value.trim() === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) && number >= 0 ? number : null;
+};
+
 export const buildStaffProductFilter = ({
     q = '',
     vendorIds = [],
     statuses = [],
     masterCategories = [],
+    /* Net weight (grams) for gold-plain / PJWS, carat for diamond — the
+       catalog shows whichever pair matches the selected category, but the
+       filter accepts both and simply ANDs what it is given.
+       A carat bound naturally excludes non-diamond rows: diamond_carat is
+       NULL there, and NULL fails every comparison. */
+    netWeightMin = null,
+    netWeightMax = null,
+    caratMin = null,
+    caratMax = null,
 } = {}) => {
     const params = [];
     const where = [];
@@ -138,6 +160,17 @@ export const buildStaffProductFilter = ({
     if (masterCategories.length) {
         params.push(masterCategories);
         where.push(`p.master_category = ANY($${params.length})`);
+    }
+
+    for (const [column, bound, operator] of [
+        ['p.net_weight',    rangeBound(netWeightMin), '>='],
+        ['p.net_weight',    rangeBound(netWeightMax), '<='],
+        ['p.diamond_carat', rangeBound(caratMin),     '>='],
+        ['p.diamond_carat', rangeBound(caratMax),     '<='],
+    ]) {
+        if (bound === null) continue;
+        params.push(bound);
+        where.push(`${column} ${operator} $${params.length}`);
     }
 
     return {
@@ -473,6 +506,7 @@ export const listVendorProducts = async ({
  */
 export const listAllVendorProducts = async ({
     q = '', vendor_id = '', status = '', master_category = '',
+    net_weight_min = '', net_weight_max = '', carat_min = '', carat_max = '',
     limit = PAGINATION_PAGE_SIZE, offset = 0, actorRole = null,
 }) => {
     const statuses = resolveStaffStatusScope({ status, actorRole });
@@ -483,6 +517,10 @@ export const listAllVendorProducts = async ({
         vendorIds,
         statuses,
         masterCategories,
+        netWeightMin: net_weight_min,
+        netWeightMax: net_weight_max,
+        caratMin: carat_min,
+        caratMax: carat_max,
     });
 
     const dataSql = `

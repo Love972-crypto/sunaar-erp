@@ -1,0 +1,632 @@
+/* ───────────────────────────────────────────────────────────────────────
+   Vendor order PDFs.
+
+   Two shapes, both driven off the same authorised order object the Excel
+   export uses:
+
+     buildOrderPdf(order)        — one document: cover + category summary +
+                                   a photo grid of every line item.
+     buildOrderItemPdf(order, i) — one page for a single line: large photo
+                                   and full specs, so a karigar can work
+                                   from that sheet alone.
+     streamOrderItemsZip(...)    — every per-item PDF in one archive. Live
+                                   orders reach 250 lines and browsers block
+                                   250 sequential downloads, so a ZIP is the
+                                   only workable "one click, all items".
+
+   Photos are stored as WebP BYTEA, which PDFKit cannot embed — every image
+   goes through sharp to become a right-sized JPEG. That conversion is also
+   what keeps a 250-item document from turning into a 40 MB file: the grid
+   thumbnails are downscaled hard, the per-item sheets are not.
+   ─────────────────────────────────────────────────────────────────── */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import PDFDocument from 'pdfkit';
+/* archiver v8 is ESM-native and ships named archive classes — there is no
+   default export to import. */
+import { ZipArchive } from 'archiver';
+import sharp from 'sharp';
+
+import { pool } from '../config/db.js';
+import { uploadAbsPath, uploadFileExistsSync } from '../utils/imagePipeline.js';
+import { buildOrderSummary, CATEGORY_DISPLAY } from './vendorOrderSummary.service.js';
+import { formatIstDateTime } from './vendorOrder.service.js';
+
+const PDF_CONTENT_TYPE = 'application/pdf';
+const ZIP_CONTENT_TYPE = 'application/zip';
+
+/* A4 with a 36pt margin — 523pt of usable width. */
+const PAGE = { size: 'A4', margin: 36 };
+const CONTENT_WIDTH = 595.28 - PAGE.margin * 2;
+
+/* Grid thumbnails stay small on purpose; the per-item sheet is where a
+   design is actually inspected. */
+const THUMB_PX = 190;
+const ITEM_PHOTO_PX = 620;
+
+const INK = {
+    text:   '#1b2030',
+    muted:  '#6b7280',
+    hair:   '#d8dbe4',
+    band:   '#f3f4f8',
+    accent: '#4f46e5',
+};
+
+/* ─── Fonts ─────────────────────────────────────────────────────────────
+ * Oswald is the brand face, but it is condensed display type — great for
+ * the title and section headings, cramped for dense spec tables. So the
+ * document leads with Oswald and sets body copy in Helvetica. If the TTFs
+ * are missing (backend deployed without assets/), everything falls back to
+ * the built-ins rather than failing the download. */
+const FONT_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'assets', 'fonts');
+
+const resolveFont = (file, fallback) => {
+    try {
+        const abs = path.join(FONT_DIR, file);
+        if (fs.existsSync(abs)) return abs;
+    } catch { /* fall through to the built-in */ }
+    return fallback;
+};
+
+const FONT = {
+    display:     resolveFont('Oswald-SemiBold.ttf', 'Helvetica-Bold'),
+    displayThin: resolveFont('Oswald-Regular.ttf',  'Helvetica'),
+    body:        'Helvetica',
+    bodyBold:    'Helvetica-Bold',
+};
+
+/* ─── Small formatting helpers ──────────────────────────────────────── */
+
+/* Null bytes survive round-trips through the DB and upset PDFKit's text
+   metrics — strip them the same way the Excel export does. */
+const text = (value) => String(value ?? '').replace(/\u0000/g, '').trim();
+
+const quantityOf = (value) => {
+    const quantity = Number(value);
+    return Number.isInteger(quantity) && quantity > 0 ? quantity : 1;
+};
+
+const num = (value, digits = 2) => {
+    const number = Number(value);
+    return Number.isFinite(number) ? number.toFixed(digits) : '—';
+};
+
+/* "2.20 g" / "0.75 ct" / "—" — blank stays blank rather than printing 0.00. */
+const measure = (value, unit) => {
+    const number = Number(value);
+    if (!Number.isFinite(number) || number === 0) return '—';
+    return `${number.toFixed(unit === 'ct' ? 3 : 2)} ${unit}`;
+};
+
+const categoryLabel = (slug) => CATEGORY_DISPLAY[text(slug).toLowerCase()] || text(slug) || '—';
+
+/** Filesystem-safe slug for archive entry names. */
+const safeFileToken = (value, fallback) => (
+    text(value).replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || fallback
+);
+
+/* ─── Photo loading + conversion ────────────────────────────────────── */
+
+/**
+ * Primary photo bytes for every line item, keyed by the item's own id.
+ *
+ * Catalog lines resolve through product_id; replacement lines carry no
+ * catalog product, so they fall back to the snapshot file path the way
+ * getOrder() does for its URLs.
+ */
+const loadItemPhotoBytes = async (items) => {
+    const byItemId = new Map();
+
+    const productIds = [...new Set(
+        items.map((item) => Number(item?.product_id)).filter((id) => Number.isFinite(id) && id > 0),
+    )];
+
+    const byProduct = new Map();
+    if (productIds.length) {
+        const { rows } = await pool.query(
+            `SELECT DISTINCT ON (product_id) product_id, file_data, file_path
+               FROM vendors.product_photos
+              WHERE product_id = ANY($1::int[])
+              ORDER BY product_id, sort_order, id`,
+            [productIds],
+        );
+        for (const row of rows) {
+            if (row.file_data) { byProduct.set(row.product_id, row.file_data); continue; }
+            /* Legacy row whose bytes were never backfilled — try the disk copy. */
+            if (row.file_path && uploadFileExistsSync(row.file_path)) {
+                try { byProduct.set(row.product_id, fs.readFileSync(uploadAbsPath(row.file_path))); }
+                catch { /* unreadable file — the item just prints without a photo */ }
+            }
+        }
+    }
+
+    for (const item of items) {
+        const fromProduct = byProduct.get(Number(item?.product_id));
+        if (fromProduct) { byItemId.set(item.id, fromProduct); continue; }
+
+        const snapshot = text(item?.snapshot_primary_photo);
+        if (snapshot && uploadFileExistsSync(snapshot)) {
+            try { byItemId.set(item.id, fs.readFileSync(uploadAbsPath(snapshot))); }
+            catch { /* ignore — photo is decoration, never a reason to fail the export */ }
+        }
+    }
+
+    return byItemId;
+};
+
+/**
+ * WebP/PNG/JPEG bytes → a JPEG PDFKit can embed, downscaled to `size`.
+ * Returns null when the source is unusable so callers can draw a placeholder.
+ */
+const toPdfImage = async (bytes, size) => {
+    if (!bytes || !bytes.length) return null;
+    try {
+        return await sharp(bytes)
+            .resize(size, size, { fit: 'inside', withoutEnlargement: true })
+            /* JPEG has no alpha — flatten transparent PNG/WebP onto white
+               instead of letting it render as black. */
+            .flatten({ background: '#ffffff' })
+            .jpeg({ quality: 78, mozjpeg: true })
+            .toBuffer();
+    } catch {
+        return null;
+    }
+};
+
+/* ─── Drawing primitives ────────────────────────────────────────────── */
+
+/* Attach the collector BEFORE drawing, but leave doc.end() to the caller —
+   ending the document up front closes the stream, and every later draw call
+   (notably doc.image) then throws ERR_STREAM_PUSH_AFTER_EOF or is silently
+   discarded into an empty file. */
+const collectDoc = (doc) => new Promise((resolve, reject) => {
+    const chunks = [];
+    doc.on('data', (chunk) => chunks.push(chunk));
+    doc.on('error', reject);
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+});
+
+const hairline = (doc, y) => {
+    doc.save().lineWidth(0.5).strokeColor(INK.hair)
+        .moveTo(PAGE.margin, y).lineTo(PAGE.margin + CONTENT_WIDTH, y).stroke().restore();
+};
+
+const heading = (doc, label, y) => {
+    doc.font(FONT.display).fontSize(12).fillColor(INK.text)
+        .text(label.toUpperCase(), PAGE.margin, y, { width: CONTENT_WIDTH, characterSpacing: 0.8 });
+    const next = doc.y + 4;
+    hairline(doc, next);
+    return next + 8;
+};
+
+/* Reserve vertical space; start a new page when the block will not fit. */
+const ensureRoom = (doc, needed) => {
+    const limit = doc.page.height - PAGE.margin;
+    if (doc.y + needed > limit) {
+        doc.addPage();
+        return PAGE.margin;
+    }
+    return doc.y;
+};
+
+const drawBrandHeader = (doc, order, subtitle) => {
+    doc.font(FONT.display).fontSize(17).fillColor(INK.text)
+        .text('Sunaar The Jeweller', PAGE.margin, PAGE.margin, { width: CONTENT_WIDTH });
+
+    doc.font(FONT.body).fontSize(9).fillColor(INK.muted)
+        .text(subtitle, PAGE.margin, doc.y + 1, { width: CONTENT_WIDTH });
+
+    const orderNo = text(order?.order_no) || 'Order';
+    const status = text(order?.status_display) || text(order?.status);
+
+    doc.font(FONT.display).fontSize(20).fillColor(INK.accent)
+        .text(orderNo, PAGE.margin, doc.y + 8, { width: CONTENT_WIDTH });
+
+    if (status) {
+        doc.font(FONT.bodyBold).fontSize(8.5).fillColor(INK.muted)
+            .text(status.toUpperCase(), PAGE.margin, doc.y + 1, { width: CONTENT_WIDTH, characterSpacing: 0.6 });
+    }
+
+    const y = doc.y + 8;
+    hairline(doc, y);
+    doc.y = y + 12;
+};
+
+/** Two-column label/value block. */
+const drawFacts = (doc, pairs, startY) => {
+    const colWidth = (CONTENT_WIDTH - 24) / 2;
+    let y = startY;
+    let rowTop = y;
+
+    pairs.forEach(([label, value], index) => {
+        const column = index % 2;
+        const x = PAGE.margin + column * (colWidth + 24);
+        if (column === 0) rowTop = y;
+
+        doc.font(FONT.body).fontSize(7.5).fillColor(INK.muted)
+            .text(text(label).toUpperCase(), x, rowTop, { width: colWidth, characterSpacing: 0.5 });
+        doc.font(FONT.bodyBold).fontSize(10).fillColor(INK.text)
+            .text(text(value) || '—', x, doc.y + 1, { width: colWidth });
+
+        /* Advance only after the right-hand cell so both columns share a row. */
+        if (column === 1 || index === pairs.length - 1) y = Math.max(y, doc.y) + 9;
+    });
+
+    return y;
+};
+
+/* ─── Category summary table ────────────────────────────────────────── */
+
+const SUMMARY_COLUMNS = [
+    { key: 'label',  header: 'Category / Product', width: 168, align: 'left'  },
+    { key: 'lines',  header: 'Lines',              width: 46,  align: 'right' },
+    { key: 'pieces', header: 'Pcs',                width: 46,  align: 'right' },
+    { key: 'net',    header: 'Net Wt (g)',         width: 88,  align: 'right' },
+    { key: 'gross',  header: 'Gross Wt (g)',       width: 88,  align: 'right' },
+    { key: 'carat',  header: 'Diamond (ct)',       width: 87,  align: 'right' },
+];
+
+const drawSummaryRow = (doc, cells, { bold = false, band = false, indent = 0 } = {}) => {
+    const rowHeight = 15;
+    const y = ensureRoom(doc, rowHeight + 2);
+
+    if (band) {
+        doc.save().fillColor(INK.band)
+            .rect(PAGE.margin, y - 2, CONTENT_WIDTH, rowHeight).fill().restore();
+    }
+
+    let x = PAGE.margin;
+    SUMMARY_COLUMNS.forEach((column, index) => {
+        const value = cells[index];
+        doc.font(bold ? FONT.bodyBold : FONT.body).fontSize(8.5).fillColor(INK.text)
+            .text(text(value), x + (index === 0 ? indent : 0) + 3, y + 1.5, {
+                width: column.width - 6 - (index === 0 ? indent : 0),
+                align: column.align,
+                lineBreak: false,
+                ellipsis: true,
+            });
+        x += column.width;
+    });
+
+    doc.y = y + rowHeight;
+};
+
+const drawCategorySummary = (doc, summary) => {
+    doc.y = heading(doc, 'Category summary', doc.y);
+
+    drawSummaryRow(doc, SUMMARY_COLUMNS.map((c) => c.header), { bold: true, band: true });
+
+    for (const category of summary.categories) {
+        /* Diamond lines are bought by carat, gold and PJWS by weight — the
+           leading figure differs, so both columns are always printed and the
+           category header says which one carries the meaning. */
+        drawSummaryRow(doc, [
+            `${category.label}  ·  by ${category.measure === 'carat' ? 'carat' : 'weight'}`,
+            category.lines,
+            category.pieces,
+            num(category.netWeight),
+            num(category.grossWeight),
+            category.diamondCarat ? num(category.diamondCarat, 3) : '—',
+        ], { bold: true });
+
+        for (const product of category.products) {
+            drawSummaryRow(doc, [
+                product.name,
+                product.lines,
+                product.pieces,
+                num(product.netWeight),
+                num(product.grossWeight),
+                product.diamondCarat ? num(product.diamondCarat, 3) : '—',
+            ], { indent: 12 });
+        }
+    }
+
+    hairline(doc, doc.y + 1);
+    drawSummaryRow(doc, [
+        'Order total',
+        summary.totals.lines,
+        summary.totals.pieces,
+        num(summary.totals.netWeight),
+        num(summary.totals.grossWeight),
+        summary.totals.diamondCarat ? num(summary.totals.diamondCarat, 3) : '—',
+    ], { bold: true, band: true });
+
+    doc.y += 12;
+};
+
+/* ─── Item grid ─────────────────────────────────────────────────────── */
+
+const GRID_COLUMNS = 3;
+const GRID_GAP = 10;
+const CARD_WIDTH = (CONTENT_WIDTH - GRID_GAP * (GRID_COLUMNS - 1)) / GRID_COLUMNS;
+const CARD_PHOTO_HEIGHT = 104;
+const CARD_HEIGHT = CARD_PHOTO_HEIGHT + 76;
+
+const drawItemCard = (doc, { item, image, index }, x, y) => {
+    doc.save().lineWidth(0.5).strokeColor(INK.hair)
+        .roundedRect(x, y, CARD_WIDTH, CARD_HEIGHT, 5).stroke().restore();
+
+    const innerX = x + 7;
+    const innerWidth = CARD_WIDTH - 14;
+
+    if (image) {
+        doc.image(image, innerX, y + 7, {
+            fit: [innerWidth, CARD_PHOTO_HEIGHT],
+            align: 'center',
+            valign: 'center',
+        });
+    } else {
+        doc.save().fillColor(INK.band)
+            .rect(innerX, y + 7, innerWidth, CARD_PHOTO_HEIGHT).fill().restore();
+        doc.font(FONT.body).fontSize(7.5).fillColor(INK.muted)
+            .text('No photo', innerX, y + 7 + CARD_PHOTO_HEIGHT / 2 - 5,
+                { width: innerWidth, align: 'center' });
+    }
+
+    let cursor = y + CARD_PHOTO_HEIGHT + 13;
+
+    doc.font(FONT.bodyBold).fontSize(8.5).fillColor(INK.text)
+        .text(`${index}. ${text(item.snapshot_name) || 'Unnamed'}`, innerX, cursor,
+            { width: innerWidth, lineBreak: false, ellipsis: true });
+    cursor = doc.y + 1;
+
+    doc.font(FONT.body).fontSize(7.5).fillColor(INK.muted)
+        .text(text(item.snapshot_vendor_tag_id) || '—', innerX, cursor,
+            { width: innerWidth, lineBreak: false, ellipsis: true });
+    cursor = doc.y + 1;
+
+    doc.font(FONT.body).fontSize(7.5).fillColor(INK.muted)
+        .text(categoryLabel(item.snapshot_master_category), innerX, cursor,
+            { width: innerWidth, lineBreak: false, ellipsis: true });
+    cursor = doc.y + 3;
+
+    const quantity = quantityOf(item.quantity);
+    const carat = Number(item.snapshot_diamond_carat);
+    const perPiece = Number.isFinite(carat) && carat > 0
+        ? measure(carat, 'ct')
+        : measure(item.snapshot_net_weight, 'g');
+
+    doc.font(FONT.bodyBold).fontSize(8).fillColor(INK.text)
+        .text(`${quantity} pcs  ·  ${perPiece}/pc`, innerX, cursor,
+            { width: innerWidth, lineBreak: false, ellipsis: true });
+};
+
+/* How many photos sharp converts at once. Drawing is synchronous and single
+   threaded, so the conversions are the whole cost of a large document —
+   324 thumbnails one grid-row (3) at a time left most of libvips idle.
+   Kept bounded so a big order can't pin every core or hold hundreds of
+   decoded bitmaps at once. */
+const THUMB_CONCURRENCY = 8;
+
+/** Promise.all with a ceiling on how many run at the same time. */
+const mapBounded = async (values, limit, mapper) => {
+    const results = new Array(values.length);
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(limit, values.length) }, async () => {
+        while (cursor < values.length) {
+            const index = cursor++;
+            results[index] = await mapper(values[index], index);
+        }
+    });
+    await Promise.all(workers);
+    return results;
+};
+
+const drawItemGrid = async (doc, items, photoBytes) => {
+    doc.y = heading(doc, `Items (${items.length})`, ensureRoom(doc, 60));
+
+    /* Thumbnails are ~15 KB each after downscaling, so even a 324-line order
+       holds only a few MB of converted images — cheap enough to prepare up
+       front and let the drawing loop stay synchronous. */
+    const images = await mapBounded(
+        items,
+        THUMB_CONCURRENCY,
+        (item) => toPdfImage(photoBytes.get(item.id), THUMB_PX),
+    );
+
+    for (let index = 0; index < items.length; index += GRID_COLUMNS) {
+        const rowItems = items.slice(index, index + GRID_COLUMNS);
+        const y = ensureRoom(doc, CARD_HEIGHT + GRID_GAP);
+
+        rowItems.forEach((item, column) => {
+            drawItemCard(
+                doc,
+                { item, image: images[index + column], index: index + column + 1 },
+                PAGE.margin + column * (CARD_WIDTH + GRID_GAP),
+                y,
+            );
+        });
+        doc.y = y + CARD_HEIGHT + GRID_GAP;
+    }
+};
+
+/* ─── Page furniture ────────────────────────────────────────────────── */
+
+const stampPageNumbers = (doc, orderNo) => {
+    const range = doc.bufferedPageRange();
+    for (let index = 0; index < range.count; index++) {
+        doc.switchToPage(range.start + index);
+        /* Writing into the bottom margin needs the margin lifted, otherwise
+           PDFKit "helpfully" starts another page and we loop forever. */
+        const bottom = doc.page.margins.bottom;
+        doc.page.margins.bottom = 0;
+        doc.font(FONT.body).fontSize(7.5).fillColor(INK.muted)
+            .text(
+                `${orderNo}   ·   Page ${index + 1} of ${range.count}`,
+                PAGE.margin,
+                doc.page.height - PAGE.margin + 8,
+                { width: CONTENT_WIDTH, align: 'center' },
+            );
+        doc.page.margins.bottom = bottom;
+    }
+};
+
+const orderFacts = (order) => {
+    const instructions = order?.order_type === 'replacement'
+        ? (order?.vendor_instructions || order?.manager_remarks)
+        : order?.manager_remarks;
+    return [
+        ['Vendor',   order?.vendor_name],
+        ['Contact',  order?.contact_person],
+        ['Email',    order?.vendor_email],
+        ['Mobile',   order?.vendor_mobile],
+        ['Branch',   [text(order?.branch_code), text(order?.branch_name)].filter(Boolean).join(' — ')],
+        ['Created',  formatIstDateTime(order?.created_at)],
+        ['Sent',     formatIstDateTime(order?.sent_at)],
+        ['Confirmed', formatIstDateTime(order?.confirmed_at)],
+        ...(instructions ? [['Instructions', instructions]] : []),
+        ...(order?.vendor_remarks ? [['Vendor reply', order.vendor_remarks]] : []),
+    ];
+};
+
+/* ─── Public builders ───────────────────────────────────────────────── */
+
+/** Whole order: cover, category summary, photo grid of every line. */
+export const buildOrderPdf = async (order) => {
+    const items = Array.isArray(order?.items) ? order.items : [];
+    const summary = order?.summary || buildOrderSummary(items);
+    const photoBytes = await loadItemPhotoBytes(items);
+
+    const doc = new PDFDocument({ ...PAGE, bufferPages: true, info: {
+        Title: `Vendor order ${text(order?.order_no)}`,
+        Author: 'Sunaar The Jeweller',
+    } });
+    const done = collectDoc(doc);
+
+    drawBrandHeader(doc, order, 'Vendor purchase order');
+    doc.y = drawFacts(doc, orderFacts(order), doc.y);
+    doc.y += 6;
+
+    drawCategorySummary(doc, summary);
+    if (items.length) await drawItemGrid(doc, items, photoBytes);
+
+    stampPageNumbers(doc, text(order?.order_no));
+    doc.end();
+
+    return {
+        buffer: await done,
+        filename: `vendor-order-${safeFileToken(order?.order_no, 'order')}.pdf`,
+        contentType: PDF_CONTENT_TYPE,
+    };
+};
+
+/** One line item, one page — big photo plus the full spec block. */
+export const buildOrderItemPdf = async (order, item, photoByteMap = null, lineNumber = 1) => {
+    const bytes = photoByteMap
+        ? photoByteMap.get(item.id)
+        : (await loadItemPhotoBytes([item])).get(item.id);
+    const image = await toPdfImage(bytes, ITEM_PHOTO_PX);
+
+    const doc = new PDFDocument({ ...PAGE, bufferPages: true, info: {
+        Title: `${text(order?.order_no)} — item ${lineNumber}`,
+        Author: 'Sunaar The Jeweller',
+    } });
+    const done = collectDoc(doc);
+
+    drawBrandHeader(doc, order, `Item ${lineNumber} of ${(order?.items || []).length || 1}`);
+
+    doc.font(FONT.display).fontSize(15).fillColor(INK.text)
+        .text(text(item.snapshot_name) || 'Unnamed', PAGE.margin, doc.y, { width: CONTENT_WIDTH });
+    doc.font(FONT.body).fontSize(9).fillColor(INK.muted)
+        .text(text(item.snapshot_vendor_tag_id) || '—', PAGE.margin, doc.y + 1, { width: CONTENT_WIDTH });
+    doc.y += 10;
+
+    if (image) {
+        const boxHeight = 280;
+        doc.image(image, PAGE.margin, doc.y, {
+            fit: [CONTENT_WIDTH, boxHeight],
+            align: 'center',
+            valign: 'center',
+        });
+        doc.y += boxHeight + 12;
+    } else {
+        doc.save().fillColor(INK.band).rect(PAGE.margin, doc.y, CONTENT_WIDTH, 90).fill().restore();
+        doc.font(FONT.body).fontSize(9).fillColor(INK.muted)
+            .text('No photo on file', PAGE.margin, doc.y + 40, { width: CONTENT_WIDTH, align: 'center' });
+        doc.y += 102;
+    }
+
+    const quantity = quantityOf(item.quantity);
+    const net = Number(item.snapshot_net_weight);
+    const gross = Number(item.snapshot_gross_weight);
+    const carat = Number(item.snapshot_diamond_carat);
+
+    doc.y = heading(doc, 'Specification', doc.y);
+    doc.y = drawFacts(doc, [
+        ['Category',            categoryLabel(item.snapshot_master_category)],
+        ['Quantity',            `${quantity} pcs`],
+        ['Net weight / pc',     measure(net, 'g')],
+        ['Total net weight',    Number.isFinite(net) && net > 0 ? measure(net * quantity, 'g') : '—'],
+        ['Gross weight / pc',   measure(gross, 'g')],
+        ['Total gross weight',  Number.isFinite(gross) && gross > 0 ? measure(gross * quantity, 'g') : '—'],
+        ['Diamond / pc',        measure(carat, 'ct')],
+        ['Total diamond',       Number.isFinite(carat) && carat > 0 ? measure(carat * quantity, 'ct') : '—'],
+    ], doc.y);
+
+    doc.y += 6;
+    doc.y = heading(doc, 'Order', doc.y);
+    doc.y = drawFacts(doc, [
+        ['Order number', order?.order_no],
+        ['Status',       order?.status_display || order?.status],
+        ['Vendor',       order?.vendor_name],
+        ['Branch',       [text(order?.branch_code), text(order?.branch_name)].filter(Boolean).join(' — ')],
+        ['Created',      formatIstDateTime(order?.created_at)],
+        ['Sent',         formatIstDateTime(order?.sent_at)],
+    ], doc.y);
+
+    stampPageNumbers(doc, text(order?.order_no));
+    doc.end();
+
+    const token = safeFileToken(item.snapshot_vendor_tag_id, `item-${lineNumber}`);
+    return {
+        buffer: await done,
+        filename: `${safeFileToken(order?.order_no, 'order')}-item-${String(lineNumber).padStart(3, '0')}-${token}.pdf`,
+        contentType: PDF_CONTENT_TYPE,
+    };
+};
+
+/**
+ * Every line item as its own PDF, streamed into one archive.
+ *
+ * Streamed rather than buffered: a 250-item order is 250 documents, and
+ * holding them all in memory before the first byte reaches the client is
+ * both slow to start and needlessly heavy.
+ */
+export const streamOrderItemsZip = async (order, writable) => {
+    const items = Array.isArray(order?.items) ? order.items : [];
+    const photoBytes = await loadItemPhotoBytes(items);
+    const folder = safeFileToken(order?.order_no, 'order');
+
+    const archive = new ZipArchive({ zlib: { level: 6 } });
+    const finished = new Promise((resolve, reject) => {
+        archive.on('error', reject);
+        archive.on('warning', (err) => {
+            /* Missing-file warnings are non-fatal for us — nothing is read
+               off disk except legacy photos, which already degrade to null. */
+            if (err.code !== 'ENOENT') reject(err);
+        });
+        writable.on('error', reject);
+        archive.on('end', resolve);
+    });
+
+    archive.pipe(writable);
+
+    for (let index = 0; index < items.length; index++) {
+        const { buffer, filename } = await buildOrderItemPdf(order, items[index], photoBytes, index + 1);
+        archive.append(buffer, { name: `${folder}/${filename}` });
+    }
+
+    /* The combined document rides along so one download answers both
+       "give me each item" and "give me the whole order". */
+    const combined = await buildOrderPdf(order);
+    archive.append(combined.buffer, { name: `${folder}/${combined.filename}` });
+
+    await archive.finalize();
+    await finished;
+};
+
+export const zipFilenameFor = (order) => `vendor-order-${safeFileToken(order?.order_no, 'order')}-items.zip`;
+export { PDF_CONTENT_TYPE, ZIP_CONTENT_TYPE };

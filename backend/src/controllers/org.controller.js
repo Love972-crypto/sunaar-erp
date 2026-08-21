@@ -566,6 +566,68 @@ export const exportUsers = async (_req, res) => {
 };
 
 // ═══════════════════════════════════════════════════════════════════════
+//   Admins — Super Admin manages Admin / Super Admin accounts
+//   Routed behind requireRole('super_admin'); an Admin cannot reach these.
+// ═══════════════════════════════════════════════════════════════════════
+export const listAdmins = async (req, res) => {
+    try {
+        const { page, perPage, limit, offset } = operationalPagination(req.query);
+        const { rows, total } = await userSvc.listAdmins({
+            q:         req.query.q || '',
+            role:      req.query.role || '',
+            is_active: req.query.is_active || '',
+            limit, offset,
+        });
+        ok(res, paged(rows, total, { page, perPage }));
+    } catch (err) { fail(res, err); }
+};
+
+export const createAdmin = async (req, res) => {
+    try {
+        ok(res, await userSvc.createAdmin(req.body));
+    } catch (err) {
+        if (err.code === '23505') return res.status(409).json({ message: 'An account with this email already exists.' });
+        fail(res, err);
+    }
+};
+
+export const updateAdmin = async (req, res) => {
+    try {
+        const row = await userSvc.updateAdmin(req.user, req.params.id, req.body);
+        if (!row) return res.status(404).json({ message: 'Admin not found.' });
+        ok(res, row);
+    } catch (err) {
+        if (err.code === '23505') return res.status(409).json({ message: 'An account with this email already exists.' });
+        fail(res, err);
+    }
+};
+
+export const deleteAdmin = async (req, res) => {
+    try {
+        const done = await userSvc.deleteAdmin(req.user, req.params.id);
+        if (!done) return res.status(404).json({ message: 'Admin not found.' });
+        ok(res, { ok: true });
+    } catch (err) { fail(res, err); }
+};
+
+export const exportAdmins = async (_req, res) => {
+    try {
+        const { rows } = await userSvc.listAdmins({ limit: Number.MAX_SAFE_INTEGER, offset: 0 });
+        const csv = rowsToCsv(rows, [
+            { key: 'full_name',     header: 'Name' },
+            { key: 'email',         header: 'Email' },
+            { key: 'role_display',  header: 'Role' },
+            { key: 'is_active',     header: 'Active' },
+            { key: 'last_login_at', header: 'Last Login' },
+            { key: 'created_at',    header: 'Created' },
+        ]);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="admins-${new Date().toISOString().slice(0,10)}.csv"`);
+        res.send(csv);
+    } catch (err) { fail(res, err); }
+};
+
+// ═══════════════════════════════════════════════════════════════════════
 //   Staff — non-login Floor Managers + Other Staff (for incentive/scoring)
 // ═══════════════════════════════════════════════════════════════════════
 export const listStaff = async (req, res) => {

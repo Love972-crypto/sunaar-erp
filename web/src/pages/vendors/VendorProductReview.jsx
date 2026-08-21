@@ -17,7 +17,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { usePendingApprovalCount } from '../../context/PendingApprovalProvider.jsx';
 import { VendorCartDrawer } from '../../components/vendor/VendorCartDrawer.jsx';
 import {
-    AppButton, AppPagination, AppSearchBar, BrandLoader, SectionCard,
+    AppButton, AppDropdown, AppInput, AppPagination, AppSearchBar, BrandLoader, SectionCard,
     EntityActiveFilters, EntityFilterPopover, EntityToolbar,
 } from '../../components/shared/index.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
@@ -43,6 +43,32 @@ const STATUS_TONE = {
 
 const APPROVAL_ROLES = ['super_admin', 'admin', 'inventory'];
 
+/* Diamond jewellery is bought by carat; everything else by net weight in
+   grams. The catalog's range filter follows the selected category. */
+const CARAT_CATEGORIES = new Set(['diamond-jewellery']);
+const isCaratCategory = (slug) => CARAT_CATEGORIES.has(slug);
+
+/* Range inputs fire on every keystroke, and a catalog query spans 22k rows —
+   wait for the typing to settle before asking the server. The search box is
+   left alone (it has always queried live). */
+const useDebounced = (value, delay = 400) => {
+    const [settled, setSettled] = useState(value);
+    useEffect(() => {
+        const timer = window.setTimeout(() => setSettled(value), delay);
+        return () => window.clearTimeout(timer);
+    }, [value, delay]);
+    return settled;
+};
+
+/* Keep a bound usable while it is being typed ("1.", "0.7") but never send
+   junk or a negative to the API. */
+const cleanBound = (value) => {
+    const trimmed = String(value ?? '').trim();
+    if (!trimmed) return '';
+    const number = Number(trimmed);
+    return Number.isFinite(number) && number >= 0 ? trimmed : '';
+};
+
 export const VendorProductReview = () => {
     const navigate = useNavigate();
     const { user } = useAuth();
@@ -63,9 +89,16 @@ export const VendorProductReview = () => {
     const [q, setQ]             = useState('');
     /* statusF is locked to ['approved'] — catalog is browse-and-order only. */
     const [statusF]             = useState(['approved']);
-    const [catF, setCatF]       = useState([]);
+    /* Category is a single choice, not a multi-select: the weight/carat range
+       below it only has one meaning at a time. '' = every category. */
+    const [catSlug, setCatSlug] = useState('');
     const [vendorF, setVendorF] = useState([]);
+    const [range, setRange]     = useState({ min: '', max: '' });
     const [page, setPage]       = useState(1);
+
+    const byCarat   = isCaratCategory(catSlug);
+    const rangeMin  = useDebounced(cleanBound(range.min));
+    const rangeMax  = useDebounced(cleanBound(range.max));
 
     const [lightbox, setLightbox] = useState(null);
     const [detailRow, setDetailRow] = useState(null);
@@ -105,23 +138,29 @@ export const VendorProductReview = () => {
     /* Catalog read (React Query). Key carries every param that changes the
        response; placeholderData keeps the current page visible while the
        next loads. statusF is locked to ['approved']. */
+    /* One bound pair on screen, two possible destinations server-side. Which
+       one is sent depends on the selected category, so a gram figure can
+       never be applied as carats. */
+    const rangeParams = {
+        net_weight_min: byCarat ? '' : rangeMin,
+        net_weight_max: byCarat ? '' : rangeMax,
+        carat_min:      byCarat ? rangeMin : '',
+        carat_max:      byCarat ? rangeMax : '',
+    };
+
+    const catalogParams = {
+        q,
+        status: statusF,
+        master_category: catSlug ? [catSlug] : [],
+        vendor_id: vendorF,
+        ...rangeParams,
+        page,
+        perPage: PAGINATION_PAGE_SIZE,
+    };
+
     const catalogQ = useApiQuery(
-        ['vendors', 'products', {
-            q,
-            status: statusF,
-            master_category: catF,
-            vendor_id: vendorF,
-            page,
-            perPage: PAGINATION_PAGE_SIZE,
-        }],
-        () => vendorProductApi.listAll({
-            q,
-            status: statusF,
-            master_category: catF,
-            vendor_id: vendorF,
-            page,
-            perPage: PAGINATION_PAGE_SIZE,
-        }),
+        ['vendors', 'products', catalogParams],
+        () => vendorProductApi.listAll(catalogParams),
         { placeholderData: (prev) => prev },
     );
     const data = catalogQ.data ?? {
@@ -137,7 +176,7 @@ export const VendorProductReview = () => {
 
     const rows = data.data || [];
     /* statusF is locked, so it doesn't count as a user filter. */
-    const hasFilters = q.trim() || catF.length || vendorF.length;
+    const hasFilters = q.trim() || catSlug || vendorF.length || rangeMin || rangeMax;
     /* loader only on the very first load (no cached data yet). */
     const showLoader = catalogQ.loading && !loadError;
     const showError = !!loadError && rows.length === 0;
@@ -151,23 +190,39 @@ export const VendorProductReview = () => {
         if (page !== validPage) setPage(validPage);
     }, [catalogQ.data, catalogQ.isFetching, data.pagination?.page, data.pagination?.pages, page]);
 
-    const filterGroups = useMemo(() => [
-        {
-            key: 'master_category', label: 'Category', shortLabel: 'Category',
-            options: activeCategorySlugs.map((slug) => ({
-                value: slug,
-                label: CATEGORY_DISPLAY[slug] || slug,
-            })),
-            selected: catF,
-            onChange: (next) => { setPage(1); setCatF(next); },
-        },
-        ...(canFilterVendors ? [{
+    /* Category moved out of the popover into a visible dropdown — it now
+       decides what the range inputs mean, so it has to be on screen. */
+    const filterGroups = useMemo(() => (
+        canFilterVendors ? [{
             key: 'vendor_id', label: 'Vendor', shortLabel: 'Vendor',
             options: vendors.map((v) => ({ value: String(v.id), label: v.vendor_name })),
             selected: vendorF,
             onChange: (next) => { setPage(1); setVendorF(next); },
-        }] : []),
-    ], [catF, vendorF, vendors, canFilterVendors, activeCategorySlugs]);
+        }] : []
+    ), [vendorF, vendors, canFilterVendors]);
+
+    const categoryOptions = useMemo(
+        () => activeCategorySlugs.map((slug) => ({ value: slug, label: CATEGORY_DISPLAY[slug] || slug })),
+        [activeCategorySlugs],
+    );
+
+    /* Switching between a gram category and a carat one must drop the old
+       bounds — 18 (grams) silently re-read as 18 carats would return an empty
+       catalog with no visible reason. */
+    const onCategoryChange = (next) => {
+        const slug = next || '';
+        setPage(1);
+        if (isCaratCategory(slug) !== byCarat) setRange({ min: '', max: '' });
+        setCatSlug(slug);
+    };
+
+    const onRangeChange = (key) => (value) => {
+        setPage(1);
+        setRange((current) => ({ ...current, [key]: value }));
+    };
+
+    const rangeUnit  = byCarat ? 'ct' : 'g';
+    const rangeLabel = byCarat ? 'Carat' : 'Net weight';
 
     return (
         <div className="page vnx">
@@ -203,11 +258,63 @@ export const VendorProductReview = () => {
                     />
                 )}
                 actions={(
-                    <EntityFilterPopover
-                        title="Filter products"
-                        triggerLabel="Filters"
-                        sections={filterGroups}
-                    />
+                    <>
+                        <div className="vnx-catfilter">
+                            <AppDropdown
+                                value={catSlug}
+                                onChange={onCategoryChange}
+                                options={categoryOptions}
+                                placeholder="All categories"
+                                aria-label="Filter by category"
+                            />
+                        </div>
+                        <div
+                            className="vnx-rangefilter"
+                            role="group"
+                            aria-label={`Filter by ${rangeLabel.toLowerCase()} (${rangeUnit})`}
+                        >
+                            <span className="vnx-rangefilter__label">{rangeLabel} ({rangeUnit})</span>
+                            <AppInput
+                                type="number"
+                                inputMode="decimal"
+                                min="0"
+                                step={byCarat ? '0.01' : '0.1'}
+                                value={range.min}
+                                onChange={onRangeChange('min')}
+                                placeholder="Min"
+                                aria-label={`Minimum ${rangeLabel.toLowerCase()} in ${rangeUnit}`}
+                            />
+                            <span className="vnx-rangefilter__dash" aria-hidden>–</span>
+                            <AppInput
+                                type="number"
+                                inputMode="decimal"
+                                min="0"
+                                step={byCarat ? '0.01' : '0.1'}
+                                value={range.max}
+                                onChange={onRangeChange('max')}
+                                placeholder="Max"
+                                aria-label={`Maximum ${rangeLabel.toLowerCase()} in ${rangeUnit}`}
+                            />
+                            {(range.min || range.max) && (
+                                <button
+                                    type="button"
+                                    className="vnx-rangefilter__clear"
+                                    onClick={() => { setPage(1); setRange({ min: '', max: '' }); }}
+                                    aria-label={`Clear the ${rangeLabel.toLowerCase()} range`}
+                                    title="Clear range"
+                                >
+                                    <IconX size={11} />
+                                </button>
+                            )}
+                        </div>
+                        {filterGroups.length > 0 && (
+                            <EntityFilterPopover
+                                title="Filter products"
+                                triggerLabel="Filters"
+                                sections={filterGroups}
+                            />
+                        )}
+                    </>
                 )}
             />
             <EntityActiveFilters groups={filterGroups} />

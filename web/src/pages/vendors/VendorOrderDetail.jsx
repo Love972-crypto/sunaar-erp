@@ -60,6 +60,19 @@ const formatMetric = (value, unit) => {
     })} ${unit}`;
 };
 
+/* Summary figures are order-wide totals, so a zero means "this category
+   carries none of that measure" — printing "0.00 g" there reads as a real
+   quantity. Carat gets a third decimal; stones are bought that finely. */
+const summaryAmount = (value, unit) => {
+    const number = finiteMetric(value);
+    if (number === null || number === 0) return '—';
+    const digits = unit === 'ct' ? 3 : 2;
+    return `${number.toLocaleString('en-IN', {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+    })} ${unit}`;
+};
+
 export const VendorOrderDetail = () => {
     const { user } = useAuth();
     const isVendor = user?.role === 'vendor';
@@ -72,7 +85,10 @@ export const VendorOrderDetail = () => {
     const [actionModal, setActionModal] = useState({ open: false, kind: null });
     const [actionRemarks, setActionRemarks] = useState('');
     const [actionBusy, setActionBusy] = useState(false);
-    const [exportBusy, setExportBusy] = useState(false);
+    /* Which download is in flight — 'xlsx' | 'pdf' | 'zip' | `item-<line>` |
+       null. A single key (rather than a boolean per control) keeps the
+       buttons mutually exclusive without four pieces of state. */
+    const [busyDownload, setBusyDownload] = useState(null);
     const [lightboxIdx, setLightboxIdx] = useState(null);
 
     /* Order + timeline read (React Query). Keyed by :id + role so a route
@@ -149,19 +165,27 @@ export const VendorOrderDetail = () => {
         } finally { setActionBusy(false); }
     };
 
-    const downloadExcel = async () => {
-        setExportBusy(true);
+    /* One download pipeline for Excel, the order PDF, a single item's PDF and
+       the all-items ZIP. `key` drives which control shows its busy state, so
+       downloading item 7 never freezes the header buttons.
+
+       Large orders are slow on purpose — a 324-line PDF takes ~10s to render
+       and its ZIP is ~9 MB — hence the explicit busy labels rather than an
+       optimistic "Saved!". */
+    const runDownload = async ({ key, fetcher, filename, success, failure }) => {
+        if (busyDownload) return;
+        setBusyDownload(key);
         try {
-            const blob = await vendorOrderApi.exportMineXlsx(id);
+            const blob = await fetcher();
             if (!blob || (typeof blob.size === 'number' && blob.size === 0)) {
-                toast.error('The order Excel is empty. Try again.');
+                toast.error('That file came back empty. Try again.');
                 return;
             }
 
             const objectUrl = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = objectUrl;
-            link.download = `vendor-order-${order.order_no}.xlsx`;
+            link.download = filename;
             document.body.appendChild(link);
             try {
                 link.click();
@@ -169,13 +193,47 @@ export const VendorOrderDetail = () => {
                 link.remove();
                 window.setTimeout(() => URL.revokeObjectURL(objectUrl), 100);
             }
-            toast.success('Order Excel downloaded.');
+            toast.success(success);
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not download the order Excel. Try again.'));
+            toast.error(getApiErrorMessage(err, failure));
         } finally {
-            setExportBusy(false);
+            setBusyDownload(null);
         }
     };
+
+    const downloadExcel = () => runDownload({
+        key: 'xlsx',
+        fetcher: () => vendorOrderApi.exportMineXlsx(id),
+        filename: `vendor-order-${order.order_no}.xlsx`,
+        success: 'Order Excel downloaded.',
+        failure: 'Could not download the order Excel. Try again.',
+    });
+
+    const downloadOrderPdf = () => runDownload({
+        key: 'pdf',
+        fetcher: () => (isVendor ? vendorOrderApi.exportMinePdf(id) : vendorOrderApi.exportPdf(id)),
+        filename: `vendor-order-${order.order_no}.pdf`,
+        success: 'Order PDF downloaded.',
+        failure: 'Could not download the order PDF. Try again.',
+    });
+
+    const downloadItemsZip = () => runDownload({
+        key: 'zip',
+        fetcher: () => (isVendor ? vendorOrderApi.exportMineItemsZip(id) : vendorOrderApi.exportItemsZip(id)),
+        filename: `vendor-order-${order.order_no}-items.zip`,
+        success: 'All item PDFs downloaded.',
+        failure: 'Could not build the item PDFs. Try again.',
+    });
+
+    const downloadItemPdf = (item, line) => runDownload({
+        key: `item-${line}`,
+        fetcher: () => (isVendor
+            ? vendorOrderApi.exportMineItemPdf(id, line)
+            : vendorOrderApi.exportItemPdf(id, line)),
+        filename: `${order.order_no}-item-${String(line).padStart(3, '0')}.pdf`,
+        success: `Item ${line} PDF downloaded.`,
+        failure: 'Could not download that item. Try again.',
+    });
 
     if (loadError && !order) {
         return (
@@ -210,6 +268,13 @@ export const VendorOrderDetail = () => {
     const canReject   = isVendor  && order.status === 'sent_to_vendor';
 
     const totalPcs = (order.items || []).reduce((sum, item) => sum + itemQuantity(item.quantity), 0);
+    /* Line numbers are absolute across the whole order, not per page — they
+       must match the "Item N" on the PDF and the archive entry name, so they
+       come from the full item list rather than the pager's slice. */
+    const lineByItemId = new Map((order.items || []).map((item, index) => [item.id, index + 1]));
+    /* Category → product rollup comes from the API (same numbers the Excel
+       and PDF print); older cached responses may predate it. */
+    const summary = order.summary || { totals: null, categories: [] };
     const vendorInstructions = order.order_type === 'replacement'
         ? order.vendor_instructions || order.manager_remarks
         : order.manager_remarks;
@@ -241,10 +306,36 @@ export const VendorOrderDetail = () => {
                                 variant="secondary"
                                 size="sm"
                                 icon={<IconDownload size="var(--icon-sm)" />}
-                                loading={exportBusy}
+                                loading={busyDownload === 'xlsx'}
+                                disabled={!!busyDownload && busyDownload !== 'xlsx'}
                                 onClick={downloadExcel}
                             >
-                                {exportBusy ? 'Downloading…' : 'Download Excel'}
+                                {busyDownload === 'xlsx' ? 'Downloading…' : 'Excel'}
+                            </AppButton>
+                        )}
+                        {/* PDF is available to staff and vendor alike — the
+                            manager side previously had no download at all. */}
+                        <AppButton
+                            variant="secondary"
+                            size="sm"
+                            icon={<IconDownload size="var(--icon-sm)" />}
+                            loading={busyDownload === 'pdf'}
+                            disabled={!!busyDownload && busyDownload !== 'pdf'}
+                            onClick={downloadOrderPdf}
+                        >
+                            {busyDownload === 'pdf' ? 'Building…' : 'Order PDF'}
+                        </AppButton>
+                        {(order.items?.length || 0) > 0 && (
+                            <AppButton
+                                variant="secondary"
+                                size="sm"
+                                icon={<IconDownload size="var(--icon-sm)" />}
+                                loading={busyDownload === 'zip'}
+                                disabled={!!busyDownload && busyDownload !== 'zip'}
+                                onClick={downloadItemsZip}
+                                title={`One PDF per item (${order.items.length}), zipped together`}
+                            >
+                                {busyDownload === 'zip' ? 'Building…' : 'All items (ZIP)'}
                             </AppButton>
                         )}
                         {canSend     && <AppButton variant="primary" size="sm" icon={<IconCheck size={13} />} onClick={() => openAction('send')}>Send to vendor</AppButton>}
@@ -259,6 +350,60 @@ export const VendorOrderDetail = () => {
                 <div className="order-detail-body">
                     {/* ─── Main column: items ─────────────────────────────── */}
                     <div className="order-detail-main">
+                        {/* Category rollup — a 324-line order can't be read
+                            item by item; this answers "how much gold, how many
+                            carats, how many rings" in one look. */}
+                        {summary.categories.length > 0 && (
+                            <div className="order-side-card order-summary">
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                                    <div className="order-side-card__eyebrow">Category Summary</div>
+                                    {summary.totals && (
+                                        <span className="vnx-pill vnx-pill--slate">
+                                            {summary.totals.lines} line{summary.totals.lines === 1 ? '' : 's'} · {summary.totals.pieces} pcs
+                                        </span>
+                                    )}
+                                </div>
+
+                                <div className="order-summary__cats">
+                                    {summary.categories.map((cat) => (
+                                        <div key={cat.key} className="order-summary__cat">
+                                            <div className="order-summary__cathead">
+                                                <span className={`vnx-cat vnx-cat--${cat.key}`}>{cat.label}</span>
+                                                <span className="order-summary__headline">
+                                                    {/* Diamond is bought by carat, gold and PJWS by weight. */}
+                                                    {cat.measure === 'carat'
+                                                        ? summaryAmount(cat.diamondCarat, 'ct')
+                                                        : summaryAmount(cat.netWeight, 'g')}
+                                                </span>
+                                                <span className="order-summary__pcs">{cat.pieces} pcs</span>
+                                            </div>
+
+                                            <div className="order-summary__rows" role="table" aria-label={`${cat.label} products`}>
+                                                <div className="order-summary__row order-summary__row--head" role="row">
+                                                    <span role="columnheader">Product</span>
+                                                    <span role="columnheader">Pcs</span>
+                                                    <span role="columnheader">Net wt</span>
+                                                    <span role="columnheader">{cat.measure === 'carat' ? 'Carat' : 'Gross wt'}</span>
+                                                </div>
+                                                {cat.products.map((product) => (
+                                                    <div key={product.name} className="order-summary__row" role="row">
+                                                        <span role="cell" title={product.name}>{product.name}</span>
+                                                        <span role="cell">{product.pieces}</span>
+                                                        <span role="cell">{summaryAmount(product.netWeight, 'g')}</span>
+                                                        <span role="cell">
+                                                            {cat.measure === 'carat'
+                                                                ? summaryAmount(product.diamondCarat, 'ct')
+                                                                : summaryAmount(product.grossWeight, 'g')}
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
                         <div className="order-side-card">
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                                 <div className="order-side-card__eyebrow">Items</div>
@@ -285,6 +430,18 @@ export const VendorOrderDetail = () => {
                                                     {item.snapshot_name}
                                                 </div>
                                                 <span className="vnx-code">× {itemQuantity(item.quantity)}</span>
+                                                <button
+                                                    type="button"
+                                                    className="order-item-card__pdf"
+                                                    title={`Download item ${lineByItemId.get(item.id)} as PDF`}
+                                                    aria-label={`Download ${item.snapshot_name} as PDF`}
+                                                    disabled={!!busyDownload}
+                                                    onClick={() => downloadItemPdf(item, lineByItemId.get(item.id))}
+                                                >
+                                                    {busyDownload === `item-${lineByItemId.get(item.id)}`
+                                                        ? '…'
+                                                        : <IconDownload size={12} />}
+                                                </button>
                                             </div>
                                             <div className="order-item-card__meta">
                                                 <span className="vnx-code vnx-code--soft" title="Vendor Product Code">

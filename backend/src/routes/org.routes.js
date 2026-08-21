@@ -6,6 +6,7 @@ const router = Router();
 
 router.use(requireAuth);
 const allow         = requireRole('super_admin', 'admin');                       // Org-wide gating (Branches, Users, Categories)
+const allowSuperAdmin = requireRole('super_admin');                              // Admin accounts — Super Admin only
 const allowNormsView = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'inventory', 'user'); // view norms
 const allowNormsEdit = requireRole('super_admin', 'admin', 'branch_manager', 'inventory');    // edit norms
 const allowBranchLookup = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'inventory', 'user');
@@ -66,6 +67,15 @@ router.post  ('/users/bulk',                  allow, c.uploader.single('file'), 
 router.post  ('/users',                       allow, c.createUser);
 router.put   ('/users/:accountType/:id',      allow, c.updateUser);
 router.delete('/users/:accountType/:id',      allow, c.deleteUser);
+
+// Admins (Admin + Super Admin accounts) — Super Admin only.
+// `/admins/export` is declared before the `:id` mutations so the literal
+// path can never be shadowed.
+router.get   ('/admins/export',  allowSuperAdmin, c.exportAdmins);
+router.get   ('/admins',         allowSuperAdmin, c.listAdmins);
+router.post  ('/admins',         allowSuperAdmin, c.createAdmin);
+router.put   ('/admins/:id',     allowSuperAdmin, c.updateAdmin);
+router.delete('/admins/:id',     allowSuperAdmin, c.deleteAdmin);
 
 // Recent Activity — account creates + logins; who logged in vs who never did (date-wise)
 router.get   ('/activity',                    allow, c.getActivity);

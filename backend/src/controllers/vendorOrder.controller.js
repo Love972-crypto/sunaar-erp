@@ -1,5 +1,8 @@
 import { operationalPagination } from '../utils/pagination.js';
 import * as svc from '../services/vendorOrder.service.js';
+import {
+    buildOrderPdf, buildOrderItemPdf, streamOrderItemsZip, zipFilenameFor, ZIP_CONTENT_TYPE,
+} from '../services/vendorOrderPdf.service.js';
 
 const ok   = (res, body) => res.json(body);
 const fail = (res, err) => {
@@ -178,6 +181,97 @@ export const exportMineXlsx = async (req, res) => {
         res.end(exported.buffer);
     } catch (err) { fail(res, err); }
 };
+
+/* ─── PDF exports ───────────────────────────────────────────────────────
+ *
+ * Same three shapes on both sides of the app; `scopeFor` is the only
+ * difference. A vendor may only ever reach its own orders (vendorId), while
+ * staff go through the actor branch scope getOrder already applies.
+ *
+ * A 324-line order takes ~10s to render and its ZIP is ~9 MB, so these
+ * deliberately stream/finish before responding rather than pretending to be
+ * instant — the client shows a busy state for the duration.
+ */
+const orderIdFrom = (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ message: 'Invalid order id.' });
+        return null;
+    }
+    return id;
+};
+
+const sendFile = (res, { buffer, filename, contentType }) => {
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', buffer.length);
+    res.end(buffer);
+};
+
+const exportOrderPdfFor = (scopeFor) => async (req, res) => {
+    try {
+        const id = orderIdFrom(req, res);
+        if (id === null) return undefined;
+
+        const order = await svc.getOrder(id, scopeFor(req));
+        if (!order) return res.status(404).json({ message: 'Order not found.' });
+
+        return sendFile(res, await buildOrderPdf(order));
+    } catch (err) { return fail(res, err); }
+};
+
+const exportOrderItemPdfFor = (scopeFor) => async (req, res) => {
+    try {
+        const id = orderIdFrom(req, res);
+        if (id === null) return undefined;
+
+        const order = await svc.getOrder(id, scopeFor(req));
+        if (!order) return res.status(404).json({ message: 'Order not found.' });
+
+        /* Addressed by line number, not item id — that is what the sheet,
+           the archive entry and the UI's "Item N" label all agree on. */
+        const line = Number(req.params.line);
+        const items = order.items || [];
+        if (!Number.isInteger(line) || line < 1 || line > items.length)
+            return res.status(404).json({ message: 'Item not found on this order.' });
+
+        return sendFile(res, await buildOrderItemPdf(order, items[line - 1], null, line));
+    } catch (err) { return fail(res, err); }
+};
+
+const exportOrderItemsZipFor = (scopeFor) => async (req, res) => {
+    try {
+        const id = orderIdFrom(req, res);
+        if (id === null) return undefined;
+
+        const order = await svc.getOrder(id, scopeFor(req));
+        if (!order) return res.status(404).json({ message: 'Order not found.' });
+
+        res.setHeader('Content-Type', ZIP_CONTENT_TYPE);
+        res.setHeader('Content-Disposition', `attachment; filename="${zipFilenameFor(order)}"`);
+        /* Length is unknown until the last PDF is compressed — the archive is
+           piped straight to the socket instead of being buffered first. */
+        await streamOrderItemsZip(order, res);
+        return undefined;
+    } catch (err) {
+        /* Once the archive has started writing, the status line is already
+           sent — all we can do is abort so the client sees a broken download
+           rather than a silently truncated ZIP. */
+        if (res.headersSent) { res.destroy(); return undefined; }
+        return fail(res, err);
+    }
+};
+
+const managerScope  = (req) => ({ actor: req.user });
+const vendorScope   = (req) => { requireVendor(req); return { vendorId: req.user.sub }; };
+
+export const exportPdf          = exportOrderPdfFor(managerScope);
+export const exportItemPdf      = exportOrderItemPdfFor(managerScope);
+export const exportItemsZip     = exportOrderItemsZipFor(managerScope);
+
+export const exportMinePdf      = exportOrderPdfFor(vendorScope);
+export const exportMineItemPdf  = exportOrderItemPdfFor(vendorScope);
+export const exportMineItemsZip = exportOrderItemsZipFor(vendorScope);
 
 export const confirmMine = async (req, res) => {
     try {

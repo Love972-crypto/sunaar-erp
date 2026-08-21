@@ -17,6 +17,7 @@ import { pool } from '../config/db.js';
 import { uploadUrlFor } from '../utils/imagePipeline.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { broadcastEvent } from '../realtime/eventBus.js';
+import { CATEGORY_DISPLAY, buildOrderSummary } from './vendorOrderSummary.service.js';
 
 /* Wrap broadcastEvent so SSE plumbing failures (rare) never bubble up
    and abort an API call that has already committed. The event is a
@@ -62,16 +63,8 @@ const ORDER_TYPE_DISPLAY = {
     replacement: 'Replacement',
 };
 
-const CATEGORY_DISPLAY = {
-    'gold-plain':        'Gold Plain',
-    'diamond-jewellery': 'Diamond Jewellery',
-    pjws:                'PJWS Jewellery',
-    others:              'Others',
-    /* Backward-compatible labels for historical category values. */
-    gold_plain:          'Gold Plain',
-    diamond:             'Diamond Jewellery',
-    antique:             'PJWS Jewellery',
-};
+/* CATEGORY_DISPLAY lives with the summary builder — both need the same
+   slug→label map (including the legacy aliases), and one copy beats two. */
 
 const XLSX_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const IST_DATE_TIME_FORMATTER = new Intl.DateTimeFormat('en-GB', {
@@ -90,7 +83,9 @@ const safeXlsxText = (value) => {
     return /^\s*[=+\-@]/u.test(text) ? `'${text}` : text;
 };
 
-const formatIstDateTime = (value) => {
+/* Exported so the PDF builder stamps exactly the same IST timestamps the
+   Excel export does — a vendor comparing the two must not see them differ. */
+export const formatIstDateTime = (value) => {
     if (value === null || value === undefined || value === '') return '';
     const date = value instanceof Date ? value : new Date(value);
     if (Number.isNaN(date.getTime())) return safeXlsxText(value);
@@ -215,6 +210,11 @@ const decorate = (row, items = []) => row && ({
     ...row,
     status_display: STATUS_DISPLAY[row.status] || row.status,
     items,
+    /* Category → product-name rollup (weight for gold/pjws, carat for
+       diamond). Computed here so the detail screen, the Excel export and
+       the PDF all read the same numbers instead of each re-deriving them.
+       List endpoints pass no items, so this stays an empty summary there. */
+    summary: buildOrderSummary(items),
 });
 
 /* ─── MANAGER SIDE ──────────────────────────────────────────────────── */
@@ -856,28 +856,37 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
        removed, snapshot URLs would 404. We keep snapshot_primary_photo
        in the response for backward compat / debugging, but the URL the
        UI consumes always points at /api/photos/:id when a photo exists. */
-    for (const it of items.rows) {
-        /* Replacement orders intentionally carry no catalog product_id.
-           Their snapshot is self-contained, so there is no current product
-           photo to resolve and no reason to issue a NULL lookup. */
-        if (!it.product_id) {
-            it.primary_photo_url = it.snapshot_primary_photo
-                ? uploadUrlFor(it.snapshot_primary_photo)
-                : null;
-            continue;
-        }
+    /* One query for every line's photo, not one per line. This used to loop
+       and await per item: a 324-line order (VO-202607-0026) issued 324
+       round-trips and took ~15s to open. DISTINCT ON gives the same "first
+       photo by sort_order" the per-row LIMIT 1 did.
+
+       Replacement orders intentionally carry no catalog product_id — their
+       snapshot is self-contained, so they never enter the lookup. */
+    const photoProductIds = [...new Set(
+        items.rows.map((it) => it.product_id).filter(Boolean),
+    )];
+    const photoByProduct = new Map();
+    if (photoProductIds.length) {
         const cur = await pool.query(
-            `SELECT id FROM vendors.product_photos
-              WHERE product_id = $1 ORDER BY sort_order, id LIMIT 1`,
-            [it.product_id],
+            `SELECT DISTINCT ON (product_id) product_id, id
+               FROM vendors.product_photos
+              WHERE product_id = ANY($1::int[])
+              ORDER BY product_id, sort_order, id`,
+            [photoProductIds],
         );
-        const photo = cur.rows[0];
-        if (photo) {
-            it.primary_photo_url = `/api/photos/${photo.id}`;
+        for (const row of cur.rows) photoByProduct.set(row.product_id, row.id);
+    }
+
+    for (const it of items.rows) {
+        const photoId = it.product_id ? photoByProduct.get(it.product_id) : undefined;
+        if (photoId) {
+            it.primary_photo_url = `/api/photos/${photoId}`;
         } else if (it.snapshot_primary_photo) {
-            /* No current photo (product photo got hard-deleted) — last
-               resort: try the legacy file URL. /api/uploads route still
-               works for legacy rows backfilled into BYTEA via file_path. */
+            /* No current photo (product photo got hard-deleted, or this is a
+               replacement line) — last resort: the legacy file URL. The
+               /api/uploads route still works for legacy rows backfilled into
+               BYTEA via file_path. */
             it.primary_photo_url = uploadUrlFor(it.snapshot_primary_photo);
         } else {
             it.primary_photo_url = null;
@@ -965,6 +974,48 @@ export const buildVendorOrderXlsx = (order) => {
     const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
     summarySheet['!cols'] = [{ wch: 24 }, { wch: 48 }];
     XLSX.utils.book_append_sheet(workbook, summarySheet, 'Order Summary');
+
+    /* Category rollup sheet — the "how much gold / how many carats / how
+       many rings" question the flat Items sheet can't answer at 250 lines.
+       Same numbers the detail screen and the PDF show. */
+    const summary = order?.summary || buildOrderSummary(items);
+    const categoryRows = [
+        ['Category', 'Product', 'Item Lines', 'Pieces', 'Net Weight (g)', 'Gross Weight (g)', 'Diamond (ct)'],
+    ];
+    for (const category of summary.categories) {
+        categoryRows.push([
+            safeXlsxText(category.label),
+            'All products',
+            category.lines,
+            category.pieces,
+            category.netWeight,
+            category.grossWeight,
+            category.diamondCarat,
+        ]);
+        for (const product of category.products) {
+            categoryRows.push([
+                safeXlsxText(category.label),
+                safeXlsxText(product.name),
+                product.lines,
+                product.pieces,
+                product.netWeight,
+                product.grossWeight,
+                product.diamondCarat,
+            ]);
+        }
+    }
+    categoryRows.push([
+        'Total', '', summary.totals.lines, summary.totals.pieces,
+        summary.totals.netWeight, summary.totals.grossWeight, summary.totals.diamondCarat,
+    ]);
+
+    const categorySheet = XLSX.utils.aoa_to_sheet(categoryRows);
+    categorySheet['!freeze'] = { xSplit: 0, ySplit: 1 };
+    categorySheet['!cols'] = [
+        { wch: 22 }, { wch: 28 }, { wch: 12 }, { wch: 10 },
+        { wch: 16 }, { wch: 18 }, { wch: 14 },
+    ];
+    XLSX.utils.book_append_sheet(workbook, categorySheet, 'Category Summary');
 
     const itemsSheet = XLSX.utils.aoa_to_sheet([itemHeaders, ...itemRows]);
     itemsSheet['!freeze'] = { xSplit: 0, ySplit: 1 };

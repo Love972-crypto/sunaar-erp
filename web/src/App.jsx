@@ -34,6 +34,7 @@ const AdvanceOrdersList    = lazy(() => import('./pages/orders/AdvanceOrdersList
 const OrgDashboard   = lazy(() => import('./pages/org/OrgDashboard.jsx'));
 const BranchesList   = lazy(() => import('./pages/org/BranchesList.jsx'));
 const UsersList      = lazy(() => import('./pages/org/UsersList.jsx'));
+const AdminsList     = lazy(() => import('./pages/org/AdminsList.jsx'));
 const StaffList      = lazy(() => import('./pages/org/StaffList.jsx'));
 const CategoriesList = lazy(() => import('./pages/org/CategoriesList.jsx'));
 const RecentActivity = lazy(() => import('./pages/org/RecentActivity.jsx'));
@@ -227,6 +228,11 @@ export default function App() {
                 }/>
                 <Route path="/org/users"       element={
                     <ProtectedRoute roles={PRIV_ROLES}><UsersList /></ProtectedRoute>
+                }/>
+                {/* Admin accounts are managed only by a Super Admin — an Admin
+                    must not be able to edit or delete its own peers. */}
+                <Route path="/org/admins"      element={
+                    <ProtectedRoute roles={SUPER_ADMIN_ONLY}><AdminsList /></ProtectedRoute>
                 }/>
                 <Route path="/org/staff"       element={
                     <ProtectedRoute roles={PRIV_ROLES}><StaffList /></ProtectedRoute>
