@@ -71,14 +71,11 @@ const validationErrors = (form, connection) => {
 
     if (!form.appSecret && !connection?.hasAppSecret) errors.appSecret = 'App Secret is required.';
     if (!form.accessToken && !connection?.hasAccessToken) errors.accessToken = 'System User Access Token is required.';
-    if (!form.verifyToken && !connection?.hasVerifyToken) errors.verifyToken = 'Webhook Verify Token is required.';
+    if (!String(form.verifyToken || '').trim() && !connection?.hasVerifyToken) {
+        errors.verifyToken = 'Webhook Verify Token is required.';
+    }
     if (form.appSecret && form.appSecret.trim().length < 16) errors.appSecret = 'App Secret looks incomplete.';
     if (form.accessToken && form.accessToken.trim().length < 20) errors.accessToken = 'Access Token looks incomplete.';
-    if (form.verifyToken && form.verifyToken.trim().length < 16) {
-        errors.verifyToken = 'Use at least 16 characters for the verify token.';
-    } else if (form.verifyToken && form.verifyToken.trim().length > 512) {
-        errors.verifyToken = 'Use no more than 512 characters for the verify token.';
-    }
     const webhookCallbackUrl = String(form.webhookCallbackUrl || '').trim();
     if (!webhookCallbackUrl) errors.webhookCallbackUrl = 'Public Webhook Callback URL is required.';
     else if (webhookCallbackUrl.length > 2048) errors.webhookCallbackUrl = 'Callback URL is too long.';
@@ -439,10 +436,8 @@ export const WhatsAppBusiness = () => {
                             onChange={update('verifyToken')}
                             error={shownErrors.verifyToken}
                             autoComplete="new-password"
-                            minLength={16}
-                            maxLength={512}
                             placeholder={connection?.hasVerifyToken ? 'Saved securely - enter only to rotate' : 'Create a private verify token'}
-                            hint="Create any private 16–512 character value and use that exact value in Meta and your webhook workflow."
+                            hint="Use any non-empty private value and enter that exact value in Meta and your webhook workflow."
                             required={!connection?.hasVerifyToken}
                         />
                         <AppInput

@@ -327,7 +327,7 @@ test('changing the WABA/Phone source clears the old cross-number group cache', a
                 wabaId: '111111',
                 phoneNumberId: '999999',
                 metaAppId: '333333',
-                verifyToken: 'n8n-verify_12345',
+                verifyToken: 'x',
             }, {
                 id: 7,
                 role: 'admin',
@@ -342,7 +342,7 @@ test('changing the WABA/Phone source clears the old cross-number group cache', a
             'old groups (and cascading participants) must be removed before commit',
         );
         const saveCall = calls.find(({ sql }) => /INSERT INTO integrations\.whatsapp_connections/i.test(sql));
-        assert.equal(decryptWhatsAppSecret(saveCall.params[6], 'verify-token'), 'n8n-verify_12345');
+        assert.equal(decryptWhatsAppSecret(saveCall.params[6], 'verify-token'), 'x');
         assert.equal(saveCall.params[7], 'https://api.example.test/api/integrations/whatsapp/webhook');
     });
 });

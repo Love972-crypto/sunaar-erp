@@ -47,7 +47,9 @@ const cleanSecret = (value, label, maxLength, minLength = 1) => {
     const secret = String(value || '').trim();
     if (!secret) return null;
     if (secret.length < minLength) throw fail(400, `${label} must be at least ${minLength} characters.`, 'WHATSAPP_SECRET_INVALID');
-    if (secret.length > maxLength) throw fail(400, `${label} is too long.`, 'WHATSAPP_SECRET_INVALID');
+    if (Number.isFinite(maxLength) && secret.length > maxLength) {
+        throw fail(400, `${label} is too long.`, 'WHATSAPP_SECRET_INVALID');
+    }
     return secret;
 };
 
@@ -253,7 +255,7 @@ export const saveWhatsAppConnection = async (input, actor, requestMeta) => {
         metaAppId: cleanId(input?.metaAppId, 'Meta App ID'),
         appSecret: cleanSecret(input?.appSecret, 'App Secret', 512, 16),
         accessToken: cleanSecret(input?.accessToken, 'Access Token', 4096, 20),
-        verifyToken: cleanSecret(input?.verifyToken, 'Webhook Verify Token', 512, 16),
+        verifyToken: cleanSecret(input?.verifyToken, 'Webhook Verify Token', null),
         webhookCallbackUrl: callbackUrlProvided
             ? normalizeWhatsAppCallbackUrl(input?.webhookCallbackUrl)
             : undefined,
