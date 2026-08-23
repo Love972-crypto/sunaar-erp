@@ -870,6 +870,72 @@
     white-space: nowrap;
 }
 
+.app-data-table__expand-head,
+.app-data-table__expand-cell {
+    width: var(--touch-target);
+    text-align: right !important;
+    white-space: nowrap;
+}
+
+.app-data-table__expand-button {
+    min-width: var(--control-height-sm);
+}
+
+.app-data-table__table tbody tr.is-expanded > td {
+    border-bottom-color: transparent;
+    background: var(--color-primary-soft);
+}
+
+.app-data-table__expanded-row > td {
+    padding: var(--space-0) !important;
+    border-bottom: var(--app-border-width) solid var(--color-border) !important;
+    background: var(--color-canvas-very-subtle);
+}
+
+.app-data-table__expanded-content {
+    min-width: 0;
+    padding: var(--card-pad-sm);
+    color: var(--color-text);
+    animation: app-data-table-expand var(--duration-slow) var(--ease-decelerate) both;
+}
+
+.app-data-table__mobile-record {
+    display: grid;
+    min-width: 0;
+}
+
+.app-data-table__mobile-record.is-expanded > .mobile-data-card {
+    border-color: var(--color-primary-border);
+    border-bottom-right-radius: var(--radius-xs);
+    border-bottom-left-radius: var(--radius-xs);
+    background: var(--color-primary-soft);
+}
+
+.app-data-table__expanded-content--mobile {
+    margin-top: calc(var(--app-border-width) * -1);
+    border: var(--app-border-width) solid var(--color-primary-border);
+    border-top: 0;
+    border-radius: 0 0 var(--r-card) var(--r-card);
+    background: var(--color-canvas-very-subtle);
+}
+
+@keyframes app-data-table-expand {
+    from {
+        opacity: 0;
+        transform: translateY(calc(var(--space-1) * -1));
+    }
+    to {
+        opacity: 1;
+        transform: translateY(var(--space-0));
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .app-data-table__expanded-content {
+        animation: none;
+    }
+}
+
 .app-data-table__empty-cell {
     height: calc(var(--control-h) * 7);
 }
@@ -4859,6 +4925,10 @@
         display: grid;
         gap: var(--grid-gap);
         padding: var(--card-pad-sm);
+    }
+
+    .app-data-table__mobile .app-data-table__expand-button {
+        min-height: var(--touch-target);
     }
 }
 

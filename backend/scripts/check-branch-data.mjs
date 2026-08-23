@@ -31,6 +31,7 @@ const PIPES = [
     { key: 'payments',       table: 'payments.collections',          linkCol: '_branch_id', dateCol: 'invoice_date',    rawCode: `UPPER(TRIM(t.code))` },
     { key: 'collections',    table: 'collections.daily_performance', linkCol: '_branch_id', dateCol: 'collection_date', rawCode: `UPPER(TRIM(COALESCE(NULLIF(t.code, ''), t.store_code)))` },
     { key: 'kitty',          table: 'kitty.monthly_performance',     linkCol: '_branch_id', dateCol: 'period_month',    rawCode: `UPPER(TRIM(COALESCE(NULLIF(t.code, ''), t.store_code)))` },
+    { key: 'scheme_calling', table: 'kitty.scheme_customer_accounts', linkCol: '_branch_id', dateCol: 'enrollment_date', rawCode: `UPPER(TRIM(t.branch_code))` },
     { key: 'advance_orders', table: 'orders.advance_order_detail',   linkCol: '_branch_id', dateCol: 'order_date',      rawCode: `UPPER(TRIM(t.branch_code))` },
     { key: 'stock',          table: 'inventory.stock_snapshots',     linkCol: '_branch_id', dateCol: 'snapshot_date',   rawCode: `UPPER(TRIM(t._branch_code))` },
     { key: 'crm',            table: 'crm.customers',                 linkCol: 'branch_id',  dateCol: 'created_date',    rawCode: null }, // crm hard-drops unresolved rows (no orphans); branch_code_snapshot kept for stored rows

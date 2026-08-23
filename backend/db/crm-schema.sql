@@ -352,3 +352,67 @@ ALTER TABLE crm.celebrations ADD  CONSTRAINT celebrations_call_status_check
 
 COMMENT ON TABLE crm.celebrations IS
     'Birthday/anniversary wishing state per (customer, celebration day). Same-day birthday+anniversary share one row (one call). call status, celebrated flag, optional photo (BYTEA). Names/dates join from crm.customers.';
+
+/* ═══ Monthly active-scheme calling register ══════════════════════════════════
+   Tasks snapshot the live Active+OPEN scheme facts for one calendar month.
+   Metrics may refresh during the current month, while past months remain
+   immutable.  Call attempts are append-only: status/remark history is never
+   overwritten, and the latest event is the task's visible state. */
+CREATE TABLE IF NOT EXISTS crm.scheme_call_tasks (
+    id                   BIGSERIAL    PRIMARY KEY,
+    cycle_month          DATE         NOT NULL CHECK (cycle_month = date_trunc('month', cycle_month)::date),
+    /* Logical reference to kitty.scheme_customer_accounts.  Deliberately no
+       FK: crm-schema.sql precedes kitty-schema.sql in the fresh-install
+       migration order, and the retained source lifecycle key is immutable. */
+    scheme_account_key   TEXT         NOT NULL,
+    branch_id            INTEGER      NOT NULL REFERENCES core.branches(id) ON DELETE RESTRICT,
+    customer_id          TEXT         NOT NULL,
+    customer_name        TEXT,
+    mobile_number        TEXT,
+    scheme_group_id      TEXT         NOT NULL,
+    scheme_account_no    TEXT         NOT NULL,
+    scheme_type          TEXT,
+    scheme_amount        NUMERIC(18,2),
+    enrollment_date      DATE,
+    maturity_date        DATE,
+    rso_name             TEXT,
+    rso_emp_code         INTEGER,
+    installment_amount   NUMERIC(18,2),
+    total_installments   INTEGER,
+    paid_installments    INTEGER,
+    maturity_amount      NUMERIC(18,2),
+    last_payment_date    DATE,
+    draw_no              INTEGER,
+    draw_date            DATE,
+    pending_installments INTEGER      CHECK (pending_installments >= 0),
+    source_active        BOOLEAN      NOT NULL DEFAULT TRUE,
+    source_synced_at     TIMESTAMPTZ,
+    created_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    UNIQUE (cycle_month, scheme_account_key)
+);
+CREATE INDEX IF NOT EXISTS idx_crm_scheme_tasks_scope
+    ON crm.scheme_call_tasks (cycle_month, branch_id, rso_emp_code);
+CREATE INDEX IF NOT EXISTS idx_crm_scheme_tasks_due
+    ON crm.scheme_call_tasks (cycle_month, draw_date, pending_installments);
+CREATE INDEX IF NOT EXISTS idx_crm_scheme_tasks_customer
+    ON crm.scheme_call_tasks (branch_id, customer_id, cycle_month DESC);
+
+CREATE TABLE IF NOT EXISTS crm.scheme_call_events (
+    id              BIGSERIAL    PRIMARY KEY,
+    task_id         BIGINT       NOT NULL REFERENCES crm.scheme_call_tasks(id) ON DELETE RESTRICT,
+    call_status     TEXT         NOT NULL
+                                CHECK (call_status IN ('pending','payment_promised','paid_resolved','follow_up','no_answer','busy','wrong_number','refused')),
+    remark          TEXT,
+    follow_up_date  DATE,
+    actor_id        INTEGER,
+    actor_name      TEXT,
+    actor_role      TEXT,
+    actor_emp_code  INTEGER,
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_crm_scheme_events_latest
+    ON crm.scheme_call_events (task_id, created_at DESC, id DESC);
+
+COMMENT ON TABLE crm.scheme_call_events IS
+    'Append-only monthly scheme-calling attempts. Latest event is current state; earlier statuses and remarks remain auditable.';

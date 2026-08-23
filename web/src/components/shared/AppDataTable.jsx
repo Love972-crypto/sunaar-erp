@@ -1,6 +1,7 @@
-import { useId, useMemo } from 'react';
+import { Fragment, useEffect, useId, useMemo, useState } from 'react';
 import { DataTable } from '../ui/DataTable.jsx';
 import { TableSkeleton } from '../ui/TableSkeleton.jsx';
+import { IconExpand } from '../ui/Icons.jsx';
 import { AppButton } from './AppButton.jsx';
 import { MobileDataCard } from './MobileDataCard.jsx';
 import { AppPagination } from './AppPagination.jsx';
@@ -9,6 +10,31 @@ const selectedSetFrom = (selected) => {
     if (selected instanceof Set) return selected;
     if (Array.isArray(selected)) return new Set(selected);
     return new Set();
+};
+
+const COMPACT_TABLE_QUERY = '(max-width: 47.9375rem)';
+
+const useCompactTableView = () => {
+    const [compact, setCompact] = useState(() => (
+        typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia(COMPACT_TABLE_QUERY).matches
+    ));
+
+    useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+        const media = window.matchMedia(COMPACT_TABLE_QUERY);
+        const onChange = (event) => setCompact(event.matches);
+        setCompact(media.matches);
+        if (typeof media.addEventListener === 'function') {
+            media.addEventListener('change', onChange);
+            return () => media.removeEventListener('change', onChange);
+        }
+        media.addListener?.(onChange);
+        return () => media.removeListener?.(onChange);
+    }, []);
+
+    return compact;
 };
 
 export const AppDataTable = ({
@@ -30,13 +56,26 @@ export const AppDataTable = ({
     showSelectAll = true,
     actions,
     mobileCard,
+    expanded,
+    defaultExpanded = [],
+    onExpandedChange,
+    renderExpandedRow,
+    isRowExpandable = () => true,
+    expandLabel = 'profile',
     pagination,
     minRows = 5,
     className = '',
     ...legacyTableProps
 }) => {
     const generatedPaginationContentId = useId();
+    const generatedExpansionId = useId().replace(/:/g, '');
+    const compactTableView = useCompactTableView();
+    const [uncontrolledExpanded, setUncontrolledExpanded] = useState(() => selectedSetFrom(defaultExpanded));
     const selectedIds = useMemo(() => selectedSetFrom(selected), [selected]);
+    const expandedIds = useMemo(
+        () => selectedSetFrom(expanded === undefined ? uncontrolledExpanded : expanded),
+        [expanded, uncontrolledExpanded],
+    );
     const selectableRows = rows
         .map((row, index) => ({ row, index }))
         .filter(({ row, index }) => isRowSelectable(row, index));
@@ -59,6 +98,16 @@ export const AppDataTable = ({
         onSelectionChange?.(next);
     };
 
+    const updateExpansion = (row, index) => {
+        const id = getRowId(row, index);
+        const next = new Set(expandedIds);
+        const nextOpen = !next.has(id);
+        if (nextOpen) next.add(id);
+        else next.delete(id);
+        if (expanded === undefined) setUncontrolledExpanded(next);
+        onExpandedChange?.(next, { row, index, id, expanded: nextOpen });
+    };
+
     const toggleRow = (row, index, checked) => updateSelection((next) => {
         const id = getRowId(row, index);
         if (checked) next.add(id);
@@ -74,8 +123,14 @@ export const AppDataTable = ({
     });
 
     const renderCell = (column, row) => column.render ? column.render(row) : (row[column.key] ?? '-');
-    const totalColumns = columns.length + (hasSelection ? 1 : 0) + (actions ? 1 : 0);
-    const rootClass = ['app-data-table', refreshing ? 'is-refreshing' : '', className].filter(Boolean).join(' ');
+    const hasExpansion = typeof renderExpandedRow === 'function';
+    const totalColumns = columns.length + (hasSelection ? 1 : 0) + (actions ? 1 : 0) + (hasExpansion ? 1 : 0);
+    const rootClass = [
+        'app-data-table',
+        refreshing ? 'is-refreshing' : '',
+        hasExpansion ? 'is-expandable' : '',
+        className,
+    ].filter(Boolean).join(' ');
     const usesLegacyContract = [
         'title', 'subtitle', 'total', 'page', 'pages', 'perPage',
         'onPage', 'onPerPage', 'onSearch', 'searchValue', 'rightSlot', 'emptyText',
@@ -101,6 +156,33 @@ export const AppDataTable = ({
         total: paginationProps.totalRecords ?? paginationProps.totalItems ?? legacyTableProps.total,
         onPage: paginationProps.onChange ?? paginationProps.onPageChange ?? legacyTableProps.onPage,
     } : {};
+
+    const expansionPanelId = (id) => (
+        `app-data-table-${generatedExpansionId}-detail-${String(id).replace(/[^a-zA-Z0-9_-]/g, '-')}`
+    );
+
+    const expansionName = (row, isExpanded) => {
+        const value = typeof expandLabel === 'function'
+            ? expandLabel(row, isExpanded)
+            : expandLabel;
+        return String(value || 'details');
+    };
+
+    const expansionButton = (row, index, id, isExpanded, expandable) => (
+        <AppButton
+            variant="ghost"
+            size="sm"
+            className="app-data-table__expand-button"
+            icon={<IconExpand open={isExpanded} size={13} />}
+            onClick={() => updateExpansion(row, index)}
+            disabled={!expandable}
+            aria-expanded={isExpanded}
+            aria-controls={expansionPanelId(id)}
+            aria-label={`${isExpanded ? 'Hide' : 'Show'} ${expansionName(row, isExpanded)}`}
+        >
+            {isExpanded ? 'Hide' : 'Details'}
+        </AppButton>
+    );
 
     if (error) {
         return (
@@ -176,6 +258,7 @@ export const AppDataTable = ({
                                         </th>
                                     ))}
                                     {actions && <th scope="col" className="app-data-table__actions-head">ACTIONS</th>}
+                                    {hasExpansion && <th scope="col" className="app-data-table__expand-head">DETAIL</th>}
                                 </tr>
                             </thead>
                             <tbody>
@@ -193,30 +276,56 @@ export const AppDataTable = ({
                                     const id = getRowId(row, index);
                                     const selectable = isRowSelectable(row, index);
                                     const isSelected = selectedIds.has(id);
+                                    const expandable = isRowExpandable(row, index);
+                                    const isExpanded = expandable && expandedIds.has(id);
                                     return (
-                                        <tr key={id} className={isSelected ? 'is-selected' : ''}>
-                                            {hasSelection && (
-                                                <td className="app-data-table__selection">
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={isSelected}
-                                                        disabled={!selectable}
-                                                        onChange={(event) => toggleRow(row, index, event.target.checked)}
-                                                        aria-label={`Select ${row.tagId || row.name || 'record'}`}
-                                                    />
-                                                </td>
+                                        <Fragment key={id}>
+                                            <tr className={[
+                                                isSelected ? 'is-selected' : '',
+                                                isExpanded ? 'is-expanded' : '',
+                                            ].filter(Boolean).join(' ')}>
+                                                {hasSelection && (
+                                                    <td className="app-data-table__selection">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={isSelected}
+                                                            disabled={!selectable}
+                                                            onChange={(event) => toggleRow(row, index, event.target.checked)}
+                                                            aria-label={`Select ${row.tagId || row.name || 'record'}`}
+                                                        />
+                                                    </td>
+                                                )}
+                                                {columns.map((column) => (
+                                                    <td key={column.key} className={column.align === 'right' ? 'is-number' : ''}>
+                                                        {renderCell(column, row)}
+                                                    </td>
+                                                ))}
+                                                {actions && (
+                                                    <td className="app-data-table__actions">
+                                                        <div className="app-data-table__action-group">{actions(row)}</div>
+                                                    </td>
+                                                )}
+                                                {hasExpansion && (
+                                                    <td className="app-data-table__expand-cell">
+                                                        {expansionButton(row, index, id, isExpanded, expandable)}
+                                                    </td>
+                                                )}
+                                            </tr>
+                                            {isExpanded && !compactTableView && (
+                                                <tr className="app-data-table__expanded-row">
+                                                    <td colSpan={totalColumns}>
+                                                        <div
+                                                            className="app-data-table__expanded-content"
+                                                            id={expansionPanelId(id)}
+                                                            role="region"
+                                                            aria-label={`${expansionName(row, true)} details`}
+                                                        >
+                                                            {renderExpandedRow(row, index)}
+                                                        </div>
+                                                    </td>
+                                                </tr>
                                             )}
-                                            {columns.map((column) => (
-                                                <td key={column.key} className={column.align === 'right' ? 'is-number' : ''}>
-                                                    {renderCell(column, row)}
-                                                </td>
-                                            ))}
-                                            {actions && (
-                                                <td className="app-data-table__actions">
-                                                    <div className="app-data-table__action-group">{actions(row)}</div>
-                                                </td>
-                                            )}
-                                        </tr>
+                                        </Fragment>
                                     );
                                 })}
                             </tbody>
@@ -242,6 +351,8 @@ export const AppDataTable = ({
                     ) : rows.map((row, index) => {
                         const id = getRowId(row, index);
                         const selectable = isRowSelectable(row, index);
+                        const expandable = hasExpansion && isRowExpandable(row, index);
+                        const isExpanded = expandable && expandedIds.has(id);
                         const card = mobileCard?.(row) || {
                             title: renderCell(columns[0], row),
                             meta: columns[1] ? renderCell(columns[1], row) : null,
@@ -251,17 +362,38 @@ export const AppDataTable = ({
                                 value: renderCell(column, row),
                             })),
                         };
+                        const rowActions = actions ? actions(row) : card.actions;
+                        const cardActions = (rowActions || expandable) ? (
+                            <>
+                                {rowActions}
+                                {expandable && expansionButton(row, index, id, isExpanded, expandable)}
+                            </>
+                        ) : null;
                         return (
-                            <MobileDataCard
+                            <div
+                                className={`app-data-table__mobile-record${isExpanded ? ' is-expanded' : ''}`}
                                 key={id}
-                                {...card}
-                                selected={selectedIds.has(id)}
-                                selectable={hasSelection}
-                                selectionDisabled={!selectable}
-                                onSelect={(checked) => toggleRow(row, index, checked)}
-                                selectionLabel={`Select ${row.tagId || row.name || 'record'}`}
-                                actions={actions ? actions(row) : card.actions}
-                            />
+                            >
+                                <MobileDataCard
+                                    {...card}
+                                    selected={selectedIds.has(id)}
+                                    selectable={hasSelection}
+                                    selectionDisabled={!selectable}
+                                    onSelect={(checked) => toggleRow(row, index, checked)}
+                                    selectionLabel={`Select ${row.tagId || row.name || 'record'}`}
+                                    actions={cardActions}
+                                />
+                                {isExpanded && compactTableView && (
+                                    <div
+                                        className="app-data-table__expanded-content app-data-table__expanded-content--mobile"
+                                        id={expansionPanelId(id)}
+                                        role="region"
+                                        aria-label={`${expansionName(row, true)} details`}
+                                    >
+                                        {renderExpandedRow(row, index)}
+                                    </div>
+                                )}
+                            </div>
                         );
                     })}
                 </div>

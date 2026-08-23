@@ -171,3 +171,118 @@ CREATE TABLE IF NOT EXISTS kitty.system_flags (
 
 COMMENT ON TABLE kitty.monthly_performance IS
     'Kitty (saving-scheme) per-(month,store,rso) New + Pre-matured from SP_RSO-Wise-New-AND-PreMatured-Reports_HO. new_value_total = gross Kitty achievement. Schemes discovered dynamically; per-scheme pre-matured cutoffs in kitty.scheme_cutoffs.';
+
+/* ═══ Scheme customer account snapshot (CRM calling source) ════════════════
+   Separate from monthly_performance: the upstream SP returns one row per
+   customer scheme lifecycle, not an RSO/month aggregate.  A lifecycle key
+   includes enrollment date + scheme type because the legacy ERP can reuse
+   the same group/account number after an older scheme has closed.
+
+   Every source row seen in a snapshot is marked seen_now=true. Within branch
+   codes actually returned by that run, absent lifecycles are retained with
+   seen_now=false so expandable history never disappears. A branch missing
+   from a partial response keeps its last-known-good rows and is flagged via
+   coverage/healing. Only GroupStatus=Active + Maturity_Type=OPEN + no close
+   date is actionable for the monthly calling register. */
+CREATE TABLE IF NOT EXISTS kitty.scheme_customer_accounts (
+    source_record_key    TEXT         PRIMARY KEY,
+    _branch_id           INTEGER      REFERENCES core.branches(id) ON DELETE RESTRICT,
+    branch_code          TEXT         NOT NULL,
+    source_branch_id     INTEGER,
+    customer_id          TEXT         NOT NULL,
+    customer_name        TEXT,
+    mobile_number        TEXT,
+    scheme_group_id      TEXT         NOT NULL,
+    scheme_account_no    TEXT         NOT NULL,
+    scheme_type          TEXT,
+    scheme_amount        NUMERIC(18,2),
+    enrollment_date      DATE,
+    maturity_date        DATE,
+    account_close_date   DATE,
+    maturity_type        TEXT,
+    rso_id_raw           TEXT,
+    rso_name_raw         TEXT,
+    rso_name             TEXT,
+    rso_emp_code         INTEGER,
+    installment_amount   NUMERIC(18,2),
+    total_installments   INTEGER,
+    paid_installments    INTEGER,
+    maturity_amount      NUMERIC(18,2),
+    draw_no              INTEGER,
+    draw_date            DATE,
+    draw_status          TEXT,
+    group_status         TEXT,
+    last_payment_date    DATE,
+    pending_installments INTEGER      CHECK (pending_installments >= 0),
+    is_actionable        BOOLEAN      NOT NULL DEFAULT FALSE,
+    seen_now             BOOLEAN      NOT NULL DEFAULT TRUE,
+    first_seen_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    last_seen_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    last_source          TEXT,
+    raw_row              JSONB
+);
+CREATE INDEX IF NOT EXISTS idx_kitty_sca_branch
+    ON kitty.scheme_customer_accounts (_branch_id, customer_id);
+CREATE INDEX IF NOT EXISTS idx_kitty_sca_calling
+    ON kitty.scheme_customer_accounts (_branch_id, rso_emp_code, draw_date)
+    WHERE seen_now = TRUE AND is_actionable = TRUE;
+CREATE INDEX IF NOT EXISTS idx_kitty_sca_mobile
+    ON kitty.scheme_customer_accounts (mobile_number);
+
+/* Full-snapshot audit.  Missing roster branches are persisted as JSON and
+   never reduced to a console warning; a successful source call with an empty
+   or non-actionable result is recorded as failed and does not replace the
+   last known-good snapshot. */
+CREATE TABLE IF NOT EXISTS kitty.scheme_calling_sync_log (
+    id                    BIGSERIAL    PRIMARY KEY,
+    source                TEXT,
+    started_at            TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    finished_at           TIMESTAMPTZ,
+    raw_rows              INTEGER,
+    normalized_rows       INTEGER,
+    actionable_rows       INTEGER,
+    source_branch_codes   JSONB,
+    missing_branch_ids    JSONB,
+    status                TEXT         NOT NULL DEFAULT 'running'
+                                      CHECK (status IN ('running','success','partial','failed')),
+    error                 TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_kitty_scheme_sync_started
+    ON kitty.scheme_calling_sync_log (started_at DESC);
+
+/* Latest roster-completeness state.  Registered/not-trading and not-yet-open
+   are explicit states, not zero-coverage failures. */
+CREATE TABLE IF NOT EXISTS kitty.scheme_calling_branch_sync (
+    branch_id          INTEGER      PRIMARY KEY REFERENCES core.branches(id) ON DELETE RESTRICT,
+    branch_code        TEXT         NOT NULL,
+    active_since       DATE,
+    coverage_state     TEXT         NOT NULL
+                                  CHECK (coverage_state IN ('covered','missing','not_yet_open','not_trading')),
+    source_row_count   INTEGER,
+    actionable_count   INTEGER,
+    last_sync_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    last_source        TEXT,
+    last_error         TEXT
+);
+
+/* A missing open branch is queued automatically.  Healing re-runs the global
+   SP (there is deliberately no hard-coded BOID map) and checks the roster
+   again. */
+CREATE TABLE IF NOT EXISTS kitty.scheme_calling_heal_queue (
+    branch_id          INTEGER      PRIMARY KEY REFERENCES core.branches(id) ON DELETE RESTRICT,
+    branch_code        TEXT         NOT NULL,
+    first_detected_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    last_attempt_at    TIMESTAMPTZ,
+    next_attempt_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    attempt_count      INTEGER      NOT NULL DEFAULT 0,
+    status             TEXT         NOT NULL DEFAULT 'pending'
+                                  CHECK (status IN ('pending','healed','stuck')),
+    last_error         TEXT,
+    healed_at          TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_kitty_scheme_heal_due
+    ON kitty.scheme_calling_heal_queue (next_attempt_at)
+    WHERE status = 'pending';
+
+COMMENT ON TABLE kitty.scheme_customer_accounts IS
+    'Latest + retained lifecycle rows from SP_SchemeCustomerActiveGroupReport_AllBranchsInHo. Calling tasks use only current Active+OPEN rows; historical rows remain expandable.';

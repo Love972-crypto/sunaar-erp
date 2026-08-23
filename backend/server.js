@@ -28,6 +28,8 @@ import realtimeRoutes from './src/routes/realtime.routes.js';
 import masterRoutes   from './src/routes/master.routes.js';
 import photoRoutes    from './src/routes/photo.routes.js';
 import trainingRoutes from './src/routes/training.routes.js';
+import whatsappAdminRoutes from './src/routes/whatsappAdmin.routes.js';
+import whatsappWebhookRoutes from './src/routes/whatsappWebhook.routes.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { UPLOAD_ROOT, normalizeUploadPath } from './src/utils/imagePipeline.js';
@@ -46,6 +48,8 @@ import { startCollectionsCron }        from './src/cron/collectionsDaily.js';
 import { startCollectionsHealingCron } from './src/cron/collectionsHealing.js';
 import { startKittyCron }        from './src/cron/kittyDaily.js';
 import { startKittyHealingCron } from './src/cron/kittyHealing.js';
+import { startSchemeCallingCron } from './src/cron/schemeCalling.js';
+import { startSchemeCallingHealingCron } from './src/cron/schemeCallingHealing.js';
 import { startAdvanceOrdersCron } from './src/cron/advanceOrdersDaily.js';
 import { startFulfilmentRemindersCron } from './src/cron/fulfilmentReminders.js';
 import { startTrainingSessionCleanupCron } from './src/cron/trainingSessionCleanup.js';
@@ -93,6 +97,10 @@ app.use(cors({
     credentials: true,
     exposedHeaders: ['Accept-Ranges', 'Content-Length', 'Content-Range'],
 }));
+/* Meta signs the exact webhook bytes. Mount this public endpoint before the
+   JSON parser and access logger so signature verification receives the raw
+   body and the verification token in GET query params is never persisted. */
+app.use('/api/integrations/whatsapp/webhook', whatsappWebhookRoutes);
 app.use(express.json({ limit: '1mb' }));
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev', {
     // The native video player carries a short-lived bearer ticket in this
@@ -153,6 +161,7 @@ app.use('/api/org',     orgRoutes);
 app.use('/api/sales',   salesRoutes);
 app.use('/api/payments', paymentsRoutes);
 app.use('/api/crm',     crmRoutes);
+app.use('/api/integrations/whatsapp', whatsappAdminRoutes);
 app.use('/api/customer-references', customerReferenceRoutes);
 app.use('/api/google-reviews', googleReviewsRoutes);
 app.use('/api/targets', targetsRoutes);
@@ -364,6 +373,9 @@ const startBackgroundJobs = async () => {
     // (midnight 00:15 + every 10 min) mirroring sales, feeds the Kitty target head.
     if (process.env.DISABLE_KITTY_CRON !== '1') startKittyCron();
     if (process.env.DISABLE_KITTY_HEAL_CRON !== '1') startKittyHealingCron();
+    // Scheme Calling CRM — full active-account source snapshot plus roster-aware healing.
+    if (process.env.DISABLE_SCHEME_CALLING_CRON !== '1') startSchemeCallingCron();
+    if (process.env.DISABLE_SCHEME_CALLING_HEAL_CRON !== '1') startSchemeCallingHealingCron();
     // Advance orders (SP_ADVPROORDERSTATUSREPORTS_AllBranchsInHo) — full open-order
     // snapshot reconcile (midnight 00:15 + every 20 min), feeds the Advance Orders page.
     if (process.env.DISABLE_ORDERS_CRON !== '1') startAdvanceOrdersCron();

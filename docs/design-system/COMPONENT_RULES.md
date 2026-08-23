@@ -280,6 +280,10 @@ The canonical table. Auto-switches to `MobileDataCard` stack below 768px.
     }}
     empty={<EmptyState .../>}
     onRowClick={openDetail}
+    expanded={expandedIds}
+    onExpandedChange={setExpandedIds}
+    renderExpandedRow={(row) => <CustomerProfile customerId={row.id} />}
+    expandLabel={(row) => `${row.name} profile`}
     stickyHeader
     showFooter
     footerTotals={{ amount: totalAmount }}
@@ -297,6 +301,31 @@ The canonical table. Auto-switches to `MobileDataCard` stack below 768px.
   dashboards).
 - Long text in cells uses `text-overflow: ellipsis` + tooltip.
 - Right-edge gradient on tablet to indicate horizontal scroll.
+
+### Expandable-row contract
+
+Use the shared expansion contract when an operational row needs lazy detail;
+never fork a page-specific table or make the entire table row behave like a
+button.
+
+- `renderExpandedRow(row, index)`: enables expansion and renders the detail
+  region only while that row is open. Lazy data hooks belong in the mounted
+  detail component so collapsed rows do not fetch.
+- `expanded`: optional controlled `Set` or array of values returned by
+  `getRowId`. Omit it for internal state.
+- `defaultExpanded`: initial IDs for uncontrolled use.
+- `onExpandedChange(nextSet, meta)`: receives the complete next `Set` and
+  `{ row, index, id, expanded }` after a toggle.
+- `isRowExpandable(row, index)`: disables the disclosure for rows without
+  detail.
+- `expandLabel`: string or `(row, isExpanded) => string`, used in the
+  disclosure button and detail-region accessible names.
+
+The component owns the disclosure button, `aria-expanded`, `aria-controls`,
+desktop detail row, and attached mobile detail panel. Keep expansion state
+controlled when changing pages or filters must collapse open records. Expanded
+content must define its own loading / empty / error states without changing the
+outer table height.
 
 ---
 

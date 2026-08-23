@@ -133,6 +133,7 @@ const RELINK_PIPELINES = [
     { key: 'payments',       table: 'payments.collections',          match: `UPPER(TRIM(code)) = $1` },
     { key: 'collections',    table: 'collections.daily_performance', match: `UPPER(TRIM(COALESCE(NULLIF(code, ''), regexp_replace(UPPER(store_code), '^[0-9]+\\s*-\\s*', '')))) = $1` },
     { key: 'kitty',          table: 'kitty.monthly_performance',     match: `UPPER(TRIM(COALESCE(NULLIF(code, ''), regexp_replace(UPPER(store_code), '^[0-9]+\\s*-\\s*', '')))) = $1` },
+    { key: 'scheme_calling', table: 'kitty.scheme_customer_accounts', match: `UPPER(TRIM(branch_code)) = $1` },
     { key: 'advance_orders', table: 'orders.advance_order_detail',   match: `UPPER(TRIM(branch_code)) = $1` },
     { key: 'stock',          table: 'inventory.stock_snapshots',     match: `UPPER(TRIM(_branch_code)) = $1` },
 ];

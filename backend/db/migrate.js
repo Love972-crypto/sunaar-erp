@@ -15,6 +15,7 @@ const run = async () => {
         'payments-schema.sql',
         'payments-views.sql',
         'crm-schema.sql',
+        'integrations-schema.sql', // encrypted external-service connections (WhatsApp Business)
         'vendors-schema.sql',       // vendor module: accounts, products, orders, audit
         'targets-schema.sql',       // Target vs Achievement: schemes, heads, store/rso targets
         'collections-schema.sql',   // RSO collection pipeline (SP_RSO_Daily_Performance)

@@ -10,7 +10,7 @@ import {
     IconRupee, IconUserCheck, IconFunnel, IconUserX, IconReturn,
     IconCard, IconReceipt, IconClock, IconCalendar, IconBag,
     IconDots, IconTruck, IconList, IconImage, IconCheckCircle, IconCart,
-    IconSend, IconStar, IconCake, IconPlay,
+    IconSend, IconStar, IconCake, IconPlay, IconPhone, IconMessage,
 } from './ui/Icons.jsx';
 import { SidebarNavBadge } from './shared/SidebarNavBadge.jsx';
 import {
@@ -48,6 +48,7 @@ const NAV = [
             { to: '/org/admins',     label: 'Admins',                 icon: IconShield, rolesOnly: ['super_admin'] },
             { to: '/org/staff',      label: 'Staff',                  icon: IconUserCheck },
             { to: '/org/activity',   label: 'Recent Activity',        icon: IconClock },
+            { to: '/org/integrations/whatsapp', label: 'WhatsApp Business', icon: IconMessage },
             { to: '/org/categories', label: 'Categories',             icon: IconTags  },
         ],
     },
@@ -156,6 +157,8 @@ const NAV = [
         rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'],
         children: [
             { type: 'item', to: '/crm/dashboard',      label: 'CRM Dashboard',     icon: IconChartBars, rolesOnly: ['super_admin'] },
+            { type: 'item', to: '/crm/scheme-calling', label: 'Scheme Calling',    icon: IconPhone,
+              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'] },
             { type: 'item', to: '/crm/conversion',     label: 'Conversion Funnel', icon: IconFunnel,    rolesOnly: ['super_admin'] },
             { type: 'item', to: '/crm/non-conversion', label: 'Non-Conversion',    icon: IconUserX,     rolesOnly: ['super_admin'] },
             { type: 'item', to: '/crm/returns',        label: 'Returns Analysis',  icon: IconReturn,    rolesOnly: ['super_admin'] },

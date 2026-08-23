@@ -106,6 +106,27 @@ const DETECTORS = [
          WHERE s.branch_code IS NULL OR COALESCE(s.value_total,0)=0 GROUP BY 1 ORDER BY 1`,
     },
     {
+        /* Scheme Calling is a full current snapshot, so its healer queues a
+           branch (not a date cell). mn…mx shows the branch's eligible trading
+           window and proves the detector never starts before active_since. */
+        name: 'scheme_calling', args: [],
+        sql: `
+        WITH expected AS (
+            SELECT v.id, v.code, v.active_since
+              FROM core.v_active_branches v
+             WHERE v.is_active=TRUE
+               AND v.active_since IS NOT NULL
+               AND v.active_since <= CURRENT_DATE
+        )
+        SELECT e.code AS branch, 1::int AS n,
+               to_char(e.active_since,'YYYY-MM-DD') AS mn,
+               to_char(CURRENT_DATE,'YYYY-MM-DD') AS mx
+          FROM expected e
+          LEFT JOIN kitty.scheme_calling_branch_sync s ON s.branch_id=e.id
+         WHERE s.branch_id IS NULL OR s.coverage_state='missing'
+         ORDER BY e.code`,
+    },
+    {
         name: 'ledger', args: [30, 2],
         sql: `
         WITH active_branches AS (

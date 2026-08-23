@@ -38,6 +38,7 @@ const AdminsList     = lazy(() => import('./pages/org/AdminsList.jsx'));
 const StaffList      = lazy(() => import('./pages/org/StaffList.jsx'));
 const CategoriesList = lazy(() => import('./pages/org/CategoriesList.jsx'));
 const RecentActivity = lazy(() => import('./pages/org/RecentActivity.jsx'));
+const WhatsAppBusiness = lazy(() => import('./pages/org/WhatsAppBusiness.jsx'));
 
 const TargetDashboard    = lazy(() => import('./pages/targets/TargetDashboard.jsx'));
 const SetShowroomTargets = lazy(() => import('./pages/targets/SetShowroomTargets.jsx'));
@@ -57,6 +58,7 @@ const Customer360      = lazy(() => import('./pages/crm/Customer360.jsx'));
 const CustomerReferences = lazy(() => import('./pages/crm/CustomerReferences.jsx'));
 const GoogleReviews      = lazy(() => import('./pages/crm/GoogleReviews.jsx'));
 const Celebrations       = lazy(() => import('./pages/crm/Celebrations.jsx'));
+const SchemeCalling      = lazy(() => import('./pages/crm/SchemeCalling.jsx'));
 
 const VendorsList            = lazy(() => import('./pages/vendors/VendorsList.jsx'));
 const VendorDashboard        = lazy(() => import('./pages/vendors/VendorDashboard.jsx'));
@@ -243,6 +245,9 @@ export default function App() {
                 <Route path="/org/activity"    element={
                     <ProtectedRoute roles={PRIV_ROLES}><RecentActivity /></ProtectedRoute>
                 }/>
+                <Route path="/org/integrations/whatsapp" element={
+                    <ProtectedRoute roles={PRIV_ROLES}><WhatsAppBusiness /></ProtectedRoute>
+                }/>
 
                 <Route path="/reports"          element={
                     <ProtectedRoute roles={PRIV_ROLES}><Reports /></ProtectedRoute>
@@ -261,6 +266,9 @@ export default function App() {
                 }/>
                 <Route path="/crm/returns"          element={
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><CrmReturns /></ProtectedRoute>
+                }/>
+                <Route path="/crm/scheme-calling"   element={
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><SchemeCalling /></ProtectedRoute>
                 }/>
                 {/* Data Fill Rate — aggregate customer-data completeness per RSO /
                    showroom. Broader than CEO-only analytics (managers see own branch). */}

@@ -7,6 +7,7 @@ import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
 import * as ctrl from '../controllers/crm.controller.js';
 import * as celeb from '../controllers/celebrations.controller.js';
+import * as schemeCalling from '../controllers/schemeCalling.controller.js';
 import { photoUploader } from '../utils/imagePipeline.js';
 
 const router = Router();
@@ -26,6 +27,12 @@ const allowDataFill = requireRole('super_admin', 'admin', 'branch_manager', 'man
    nothing else (owner 2026-06-13). Branch/own scope is in celebrations.service. */
 const allowCeleb       = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
 const allowCelebManage = requireRole('super_admin', 'admin', 'branch_manager', 'manager');
+const allowSchemeCalling = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
+
+router.get('/scheme-calling/filter-options', allowSchemeCalling, schemeCalling.filterOptions);
+router.get('/scheme-calling',                allowSchemeCalling, schemeCalling.list);
+router.get('/scheme-calling/:taskId',        allowSchemeCalling, schemeCalling.detail);
+router.post('/scheme-calling/:taskId/calls', allowSchemeCalling, schemeCalling.appendCall);
 
 router.get('/celebrations',                allowCeleb,       celeb.list);
 router.get('/celebrations/filter-options', allowCeleb,       celeb.filterOptions);
