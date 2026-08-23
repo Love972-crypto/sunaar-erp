@@ -63,6 +63,7 @@ test('scheme calling list is fixed at 15 and applies manager branch scope to KPI
         assert.ok(data);
         assert.match(summary.sql, /t\.branch_id=ANY\(\$3::int\[\]\)/);
         assert.match(summary.sql, /t\.pending_installments > 0/);
+        assert.match(data.sql, /t\.draw_date < \$2::date\) DESC NULLS LAST/);
         assert.deepEqual(summary.params.slice(2), [[7]]);
         assert.deepEqual(data.params.slice(-2), [15, 30]);
     } finally {

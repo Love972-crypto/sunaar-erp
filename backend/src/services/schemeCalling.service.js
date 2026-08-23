@@ -260,6 +260,7 @@ export const list = async ({
             SELECT ${taskProjection('t', 'ev')}
             ${fromSql}
             ORDER BY (t.pending_installments > 0) DESC,
+                     (t.pending_installments > 0 AND t.draw_date < $2::date) DESC NULLS LAST,
                      t.draw_date ASC NULLS LAST, t.customer_name ASC NULLS LAST, t.id
             LIMIT $${limitIndex} OFFSET $${offsetIndex}`,
         [...built.params, PAGINATION_PAGE_SIZE, offset]),

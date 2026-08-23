@@ -17,6 +17,7 @@ import {
 } from '../src/services/whatsappMetaClient.service.js';
 import {
     getWhatsAppOverview,
+    normalizeWhatsAppCallbackUrl,
     saveWhatsAppConnection,
     whatsappSourceIdentityChanged,
 } from '../src/services/whatsappBusiness.service.js';
@@ -92,6 +93,33 @@ test('Meta signature verification is exact and rejects tampering', () => {
     assert.equal(verifyMetaSignature(body, signature, secret), true);
     assert.equal(verifyMetaSignature(Buffer.from(`${body} `), signature, secret), false);
     assert.equal(verifyMetaSignature(body, 'sha256=bad', secret), false);
+});
+
+test('admin-entered webhook callback accepts only the fixed HTTPS ERP endpoint', () => {
+    assert.equal(
+        normalizeWhatsAppCallbackUrl('https://api.example.test/api/integrations/whatsapp/webhook/'),
+        'https://api.example.test/api/integrations/whatsapp/webhook',
+    );
+    assert.equal(
+        normalizeWhatsAppCallbackUrl('http://localhost:5000/api/integrations/whatsapp/webhook'),
+        'http://localhost:5000/api/integrations/whatsapp/webhook',
+    );
+    assert.equal(
+        normalizeWhatsAppCallbackUrl('https://api.example.test', { allowOriginOnly: true }),
+        'https://api.example.test/api/integrations/whatsapp/webhook',
+    );
+    for (const invalid of [
+        'http://api.example.test/api/integrations/whatsapp/webhook',
+        'https://api.example.test/a-different-handler',
+        'https://api.example.test/api/integrations/whatsapp/webhook?token=secret',
+        'https://user:password@api.example.test/api/integrations/whatsapp/webhook',
+    ]) {
+        assert.throws(
+            () => normalizeWhatsAppCallbackUrl(invalid),
+            (error) => error.code === 'WHATSAPP_CALLBACK_URL_INVALID',
+            invalid,
+        );
+    }
 });
 
 test('Meta client pins origin/version and keeps token out of URLs', async () => {
@@ -172,6 +200,7 @@ test('admin overview never returns encrypted credential columns', async () => {
                     app_secret_ciphertext: 'v1.secret-app-cipher',
                     access_token_ciphertext: 'v1.secret-token-cipher',
                     verify_token_ciphertext: 'v1.secret-verify-cipher',
+                    webhook_callback_url: 'https://api.example.test/api/integrations/whatsapp/webhook',
                     app_secret_last4: 'a123',
                     access_token_last4: 't456',
                 }],
@@ -188,8 +217,45 @@ test('admin overview never returns encrypted credential columns', async () => {
         assert.equal(overview.connection.hasAccessToken, true);
         assert.equal(overview.connection.hasVerifyToken, true);
         assert.equal(Object.hasOwn(overview.connection, 'verifyToken'), false);
+        assert.equal(overview.callbackUrl, 'https://api.example.test/api/integrations/whatsapp/webhook');
+        assert.equal(overview.callbackUrlSource, 'admin');
     } finally {
         pool.query = originalQuery;
+    }
+});
+
+test('overview reports environment source when an invalid stored callback falls back safely', async () => {
+    const originalQuery = pool.query;
+    const originalBaseUrl = process.env.WHATSAPP_PUBLIC_BASE_URL;
+    process.env.WHATSAPP_PUBLIC_BASE_URL = 'https://fallback.example.test';
+    pool.query = async (sql) => {
+        if (/SELECT \*\s+FROM integrations\.whatsapp_connections/i.test(sql)) {
+            return {
+                rows: [{
+                    id: 1,
+                    waba_id: '111111',
+                    phone_number_id: '222222',
+                    meta_app_id: '333333',
+                    connection_status: 'draft',
+                    is_enabled: true,
+                    webhook_callback_url: 'https://api.example.test/not-the-webhook-route',
+                }],
+                rowCount: 1,
+            };
+        }
+        return { rows: [], rowCount: 0 };
+    };
+    try {
+        const overview = await getWhatsAppOverview();
+        assert.equal(
+            overview.callbackUrl,
+            'https://fallback.example.test/api/integrations/whatsapp/webhook',
+        );
+        assert.equal(overview.callbackUrlSource, 'environment');
+    } finally {
+        pool.query = originalQuery;
+        if (originalBaseUrl === undefined) delete process.env.WHATSAPP_PUBLIC_BASE_URL;
+        else process.env.WHATSAPP_PUBLIC_BASE_URL = originalBaseUrl;
     }
 });
 
@@ -216,6 +282,7 @@ test('changing the WABA/Phone source clears the old cross-number group cache', a
             app_secret_ciphertext: encryptWhatsAppSecret('existing-app-secret', 'app-secret'),
             access_token_ciphertext: encryptWhatsAppSecret('existing-access-token-value', 'access-token'),
             verify_token_ciphertext: encryptWhatsAppSecret('existing-verify-token', 'verify-token'),
+            webhook_callback_url: 'https://api.example.test/api/integrations/whatsapp/webhook',
             app_secret_last4: 'cret',
             access_token_last4: 'alue',
             connection_status: 'subscribed',
@@ -268,6 +335,8 @@ test('changing the WABA/Phone source clears the old cross-number group cache', a
             calls.some(({ sql }) => /DELETE FROM integrations\.whatsapp_groups/i.test(sql)),
             'old groups (and cascading participants) must be removed before commit',
         );
+        const saveCall = calls.find(({ sql }) => /INSERT INTO integrations\.whatsapp_connections/i.test(sql));
+        assert.equal(saveCall.params[7], 'https://api.example.test/api/integrations/whatsapp/webhook');
     });
 });
 

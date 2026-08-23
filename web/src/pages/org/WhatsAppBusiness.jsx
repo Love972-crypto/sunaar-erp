@@ -24,6 +24,16 @@ import { getApiErrorMessage } from '../../utils/errorText.js';
 
 import './WhatsAppBusiness.css';
 
+const WEBHOOK_PATH = '/api/integrations/whatsapp/webhook';
+const suggestedWebhookCallbackUrl = () => {
+    try {
+        const apiBase = new URL(import.meta.env.VITE_API_BASE_URL || '/api', window.location.origin);
+        return `${apiBase.origin}${WEBHOOK_PATH}`;
+    } catch {
+        return '';
+    }
+};
+
 const EMPTY_FORM = {
     businessPortfolioId: '',
     wabaId: '',
@@ -32,12 +42,13 @@ const EMPTY_FORM = {
     appSecret: '',
     accessToken: '',
     verifyToken: '',
+    webhookCallbackUrl: '',
 };
 
 const STATUS_LABELS = {
     draft: 'Saved - validation required',
     validated: 'Validated',
-    subscribed: 'Connected',
+    subscribed: 'WABA subscribed',
     error: 'Needs attention',
 };
 
@@ -65,6 +76,25 @@ const validationErrors = (form, connection) => {
     if (form.accessToken && form.accessToken.trim().length < 20) errors.accessToken = 'Access Token looks incomplete.';
     if (form.verifyToken && form.verifyToken.trim().length < 16) {
         errors.verifyToken = 'Use at least 16 characters for the verify token.';
+    }
+    const webhookCallbackUrl = String(form.webhookCallbackUrl || '').trim();
+    if (!webhookCallbackUrl) errors.webhookCallbackUrl = 'Public Webhook Callback URL is required.';
+    else {
+        try {
+            const callback = new URL(webhookCallbackUrl);
+            const localHttp = callback.protocol === 'http:'
+                && ['localhost', '127.0.0.1', '[::1]'].includes(callback.hostname);
+            const path = callback.pathname.replace(/\/+$/, '') || '/';
+            if (callback.protocol !== 'https:' && !localHttp) {
+                errors.webhookCallbackUrl = 'Use an HTTPS callback URL.';
+            } else if (callback.username || callback.password || callback.search || callback.hash) {
+                errors.webhookCallbackUrl = 'Remove credentials, query parameters, and fragments from the URL.';
+            } else if (path !== WEBHOOK_PATH) {
+                errors.webhookCallbackUrl = `Callback URL must end with ${WEBHOOK_PATH}.`;
+            }
+        } catch {
+            errors.webhookCallbackUrl = 'Enter a valid public callback URL.';
+        }
     }
     return errors;
 };
@@ -108,6 +138,7 @@ export const WhatsAppBusiness = () => {
     const connection = overview?.connection || null;
     const [form, setForm] = useState(EMPTY_FORM);
     const [dirty, setDirty] = useState(false);
+    const [callbackDirty, setCallbackDirty] = useState(false);
     const [attempted, setAttempted] = useState(false);
     const [saving, setSaving] = useState(false);
     const [validating, setValidating] = useState(false);
@@ -122,18 +153,19 @@ export const WhatsAppBusiness = () => {
     const [lookupError, setLookupError] = useState('');
 
     useEffect(() => {
-        if (!connection || dirty) return;
+        if (dirty) return;
         setForm((current) => ({
             ...current,
-            businessPortfolioId: connection.businessPortfolioId || '',
-            wabaId: connection.wabaId || '',
-            phoneNumberId: connection.phoneNumberId || '',
-            metaAppId: connection.metaAppId || '',
+            businessPortfolioId: connection?.businessPortfolioId || '',
+            wabaId: connection?.wabaId || '',
+            phoneNumberId: connection?.phoneNumberId || '',
+            metaAppId: connection?.metaAppId || '',
             appSecret: '',
             accessToken: '',
             verifyToken: '',
+            webhookCallbackUrl: overview?.callbackUrl || suggestedWebhookCallbackUrl(),
         }));
-    }, [connection, dirty]);
+    }, [connection, overview?.callbackUrl, dirty]);
 
     useEffect(() => {
         const timer = setTimeout(() => {
@@ -157,6 +189,12 @@ export const WhatsAppBusiness = () => {
         setDirty(true);
     };
 
+    const updateCallback = (value) => {
+        setForm((current) => ({ ...current, webhookCallbackUrl: value }));
+        setCallbackDirty(true);
+        setDirty(true);
+    };
+
     const refetchAll = async () => {
         await queryClient.invalidateQueries({ queryKey: ['whatsapp-business'] });
         await overviewQ.refetch();
@@ -172,8 +210,12 @@ export const WhatsAppBusiness = () => {
         }
         setSaving(true);
         try {
+            const callbackPayload = overview?.callbackUrlSource === 'environment' && !callbackDirty
+                ? {}
+                : { webhookCallbackUrl: form.webhookCallbackUrl.trim() };
+            const { webhookCallbackUrl: _callbackUrl, ...credentialFields } = form;
             const result = await whatsappApi.save({
-                ...form,
+                ...credentialFields,
                 businessPortfolioId: form.businessPortfolioId.trim() || null,
                 wabaId: form.wabaId.trim(),
                 phoneNumberId: form.phoneNumberId.trim(),
@@ -181,9 +223,11 @@ export const WhatsAppBusiness = () => {
                 appSecret: form.appSecret.trim() || undefined,
                 accessToken: form.accessToken.trim() || undefined,
                 verifyToken: form.verifyToken.trim() || undefined,
+                ...callbackPayload,
             });
             setForm((current) => ({ ...current, appSecret: '', accessToken: '', verifyToken: '' }));
             setDirty(false);
+            setCallbackDirty(false);
             setAttempted(false);
             toast.success(result.message);
             await refetchAll();
@@ -399,6 +443,17 @@ export const WhatsAppBusiness = () => {
                             hint="Your own 16+ character token; enter the same value in Meta webhook setup."
                             required={!connection?.hasVerifyToken}
                         />
+                        <AppInput
+                            label="Public Webhook Callback URL"
+                            type="url"
+                            value={form.webhookCallbackUrl}
+                            onChange={updateCallback}
+                            error={shownErrors.webhookCallbackUrl}
+                            autoComplete="url"
+                            placeholder={`https://api.example.com${WEBHOOK_PATH}`}
+                            hint={`Paste the public API URL that ends with ${WEBHOOK_PATH}.`}
+                            required
+                        />
                     </div>
                     <div className="wab-security-note">
                         <IconShield size={16} />
@@ -422,18 +477,19 @@ export const WhatsAppBusiness = () => {
             <SectionCard
                 id="whatsapp-webhook"
                 title="Webhook Connection"
-                sub="Copy this callback into Meta"
+                sub="Save above, then copy into Meta"
             >
                 <div className="wab-webhook">
                     <ol className="wab-steps">
-                        <li>Copy the generated callback URL below into the Meta App webhook configuration.</li>
+                        <li>Enter the public callback URL in Meta Cloud API Credentials and save settings.</li>
+                        <li>Copy the saved callback URL below into the Meta App webhook configuration.</li>
                         <li>Enter the same Webhook Verify Token that you saved above and complete Meta verification.</li>
                         <li>After validation succeeds, subscribe this ERP app to the WABA.</li>
                     </ol>
                     {overview?.callbackConfigured ? (
                         <div className="wab-copy-row">
                             <AppInput
-                                label="Generated callback URL"
+                                label="Saved callback URL"
                                 value={overview.callbackUrl}
                                 readOnly
                                 className="wab-copy-row__input"
@@ -442,7 +498,7 @@ export const WhatsAppBusiness = () => {
                         </div>
                     ) : (
                         <div className="wab-inline-state is-warning" role="alert">
-                            Public callback URL is not configured. Set WHATSAPP_PUBLIC_BASE_URL on the API server.
+                            Enter and save the Public Webhook Callback URL in the credentials section above.
                         </div>
                     )}
                     <div className="wab-actions">

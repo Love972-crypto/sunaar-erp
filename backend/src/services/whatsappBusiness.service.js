@@ -19,6 +19,7 @@ export const WHATSAPP_WEBHOOK_PATH = '/api/integrations/whatsapp/webhook';
 export const WHATSAPP_GROUP_PAGE_SIZE = 15;
 export const WHATSAPP_GROUP_CACHE_TTL_MS = 15 * 60 * 1000;
 export const WHATSAPP_GROUP_SYNC_LIMIT = 50;
+const WHATSAPP_CALLBACK_URL_MAX_LENGTH = 2048;
 
 const SECRET_PURPOSE = {
     appSecret: 'app-secret',
@@ -91,20 +92,57 @@ const auditEvent = async (db, {
     );
 };
 
-const callbackUrl = () => {
-    const configured = String(process.env.WHATSAPP_PUBLIC_BASE_URL || '').trim();
+export const normalizeWhatsAppCallbackUrl = (value, { allowOriginOnly = false } = {}) => {
+    const configured = String(value || '').trim();
     if (!configured) return null;
+    if (configured.length > WHATSAPP_CALLBACK_URL_MAX_LENGTH) {
+        throw fail(400, 'Public Webhook Callback URL is too long.', 'WHATSAPP_CALLBACK_URL_INVALID');
+    }
     try {
-        const base = new URL(configured);
-        const localHttp = base.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(base.hostname);
-        if ((base.protocol !== 'https:' && !localHttp) || base.username || base.password) return null;
-        base.pathname = WHATSAPP_WEBHOOK_PATH;
-        base.search = '';
-        base.hash = '';
-        return base.toString().replace(/\/$/, '');
+        const callback = new URL(configured);
+        const localHttp = callback.protocol === 'http:'
+            && ['localhost', '127.0.0.1', '[::1]'].includes(callback.hostname);
+        if (callback.protocol !== 'https:' && !localHttp) {
+            throw fail(400, 'Public Webhook Callback URL must use HTTPS.', 'WHATSAPP_CALLBACK_URL_INVALID');
+        }
+        if (callback.username || callback.password || callback.search || callback.hash) {
+            throw fail(400, 'Public Webhook Callback URL cannot include credentials, a query, or a fragment.', 'WHATSAPP_CALLBACK_URL_INVALID');
+        }
+        const path = callback.pathname.replace(/\/+$/, '') || '/';
+        if (path === '/' && allowOriginOnly) callback.pathname = WHATSAPP_WEBHOOK_PATH;
+        else if (path !== WHATSAPP_WEBHOOK_PATH) {
+            throw fail(
+                400,
+                `Public Webhook Callback URL must end with ${WHATSAPP_WEBHOOK_PATH}.`,
+                'WHATSAPP_CALLBACK_URL_INVALID',
+            );
+        } else callback.pathname = WHATSAPP_WEBHOOK_PATH;
+        return callback.toString().replace(/\/$/, '');
+    } catch (error) {
+        if (error?.code === 'WHATSAPP_CALLBACK_URL_INVALID') throw error;
+        throw fail(400, 'Enter a valid Public Webhook Callback URL.', 'WHATSAPP_CALLBACK_URL_INVALID');
+    }
+};
+
+const environmentCallbackUrl = () => {
+    try {
+        return normalizeWhatsAppCallbackUrl(process.env.WHATSAPP_PUBLIC_BASE_URL, { allowOriginOnly: true });
     } catch {
         return null;
     }
+};
+
+const resolveCallbackUrl = (row) => {
+    if (row?.webhook_callback_url) {
+        try {
+            return { url: normalizeWhatsAppCallbackUrl(row.webhook_callback_url), source: 'admin' };
+        } catch {
+            /* Invalid manual database edits must not be reported as the active
+               admin URL. Fall through to the validated deployment fallback. */
+        }
+    }
+    const environmentUrl = environmentCallbackUrl();
+    return { url: environmentUrl, source: environmentUrl ? 'environment' : null };
 };
 
 const getConnectionRow = async (db = pool, { enabledOnly = false } = {}) => {
@@ -193,11 +231,13 @@ const lastSyncSummary = async (connectionId, db = pool) => {
 
 export const getWhatsAppOverview = async () => {
     const row = await getConnectionRow();
+    const resolvedCallback = resolveCallbackUrl(row);
     return {
         configured: Boolean(row),
         graphApiVersion: META_GRAPH_VERSION,
-        callbackUrl: callbackUrl(),
-        callbackConfigured: Boolean(callbackUrl()),
+        callbackUrl: resolvedCallback.url,
+        callbackConfigured: Boolean(resolvedCallback.url),
+        callbackUrlSource: resolvedCallback.source,
         connection: publicConnection(row),
         lastGroupSync: await lastSyncSummary(row?.id),
         security: {
@@ -210,6 +250,7 @@ export const getWhatsAppOverview = async () => {
 
 export const saveWhatsAppConnection = async (input, actor, requestMeta) => {
     assertAdminActor(actor);
+    const callbackUrlProvided = Object.prototype.hasOwnProperty.call(input || {}, 'webhookCallbackUrl');
     const values = {
         businessPortfolioId: cleanId(input?.businessPortfolioId, 'Business Portfolio ID', { optional: true }),
         wabaId: cleanId(input?.wabaId, 'WABA ID'),
@@ -218,6 +259,9 @@ export const saveWhatsAppConnection = async (input, actor, requestMeta) => {
         appSecret: cleanSecret(input?.appSecret, 'App Secret', 512, 16),
         accessToken: cleanSecret(input?.accessToken, 'Access Token', 4096, 20),
         verifyToken: cleanSecret(input?.verifyToken, 'Webhook Verify Token', 512, 16),
+        webhookCallbackUrl: callbackUrlProvided
+            ? normalizeWhatsAppCallbackUrl(input?.webhookCallbackUrl)
+            : undefined,
     };
 
     const client = await pool.connect();
@@ -225,12 +269,16 @@ export const saveWhatsAppConnection = async (input, actor, requestMeta) => {
         await client.query('BEGIN');
         const existing = await getConnectionRow(client);
         const sourceIdentityChanged = whatsappSourceIdentityChanged(existing, values);
+        const webhookCallbackUrl = callbackUrlProvided
+            ? values.webhookCallbackUrl
+            : (existing?.webhook_callback_url || null);
         const missing = [];
         if (!values.appSecret && !existing?.app_secret_ciphertext) missing.push('App Secret');
         if (!values.accessToken && !existing?.access_token_ciphertext) missing.push('Access Token');
         if (!values.verifyToken && !existing?.verify_token_ciphertext) missing.push('Webhook Verify Token');
+        if (!webhookCallbackUrl && !environmentCallbackUrl()) missing.push('Public Webhook Callback URL');
         if (missing.length) {
-            throw fail(400, `${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} required.`, 'WHATSAPP_SECRETS_REQUIRED');
+            throw fail(400, `${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} required.`, 'WHATSAPP_SETTINGS_REQUIRED');
         }
 
         const appSecretCipher = values.appSecret
@@ -248,10 +296,10 @@ export const saveWhatsAppConnection = async (input, actor, requestMeta) => {
             `INSERT INTO integrations.whatsapp_connections
                  (singleton_key, business_portfolio_id, waba_id, phone_number_id, meta_app_id,
                   app_secret_ciphertext, access_token_ciphertext, verify_token_ciphertext,
-                  app_secret_last4, access_token_last4, connection_status, is_enabled,
+                  webhook_callback_url, app_secret_last4, access_token_last4, connection_status, is_enabled,
                   created_by_account_type, created_by_account_id, created_by_name,
                   updated_by_account_type, updated_by_account_id, updated_by_name)
-             VALUES (TRUE,$1,$2,$3,$4,$5,$6,$7,$8,$9,'draft',TRUE,$10,$11,$12,$10,$11,$12)
+             VALUES (TRUE,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'draft',TRUE,$11,$12,$13,$11,$12,$13)
              ON CONFLICT (singleton_key) DO UPDATE SET
                  business_portfolio_id = EXCLUDED.business_portfolio_id,
                  waba_id = EXCLUDED.waba_id,
@@ -260,6 +308,7 @@ export const saveWhatsAppConnection = async (input, actor, requestMeta) => {
                  app_secret_ciphertext = EXCLUDED.app_secret_ciphertext,
                  access_token_ciphertext = EXCLUDED.access_token_ciphertext,
                  verify_token_ciphertext = EXCLUDED.verify_token_ciphertext,
+                 webhook_callback_url = EXCLUDED.webhook_callback_url,
                  app_secret_last4 = EXCLUDED.app_secret_last4,
                  access_token_last4 = EXCLUDED.access_token_last4,
                  connection_status = 'draft',
@@ -281,6 +330,7 @@ export const saveWhatsAppConnection = async (input, actor, requestMeta) => {
                 appSecretCipher,
                 accessTokenCipher,
                 verifyTokenCipher,
+                webhookCallbackUrl,
                 values.appSecret ? secretLastFour(values.appSecret) : existing.app_secret_last4,
                 values.accessToken ? secretLastFour(values.accessToken) : existing.access_token_last4,
                 who.accountType,
@@ -318,6 +368,7 @@ export const saveWhatsAppConnection = async (input, actor, requestMeta) => {
                 appSecretRotated: Boolean(values.appSecret),
                 accessTokenRotated: Boolean(values.accessToken),
                 verifyTokenRotated: Boolean(values.verifyToken),
+                callbackUrlChanged: String(existing?.webhook_callback_url || '') !== String(webhookCallbackUrl || ''),
                 groupCacheCleared: sourceIdentityChanged,
             },
         });
@@ -445,8 +496,8 @@ export const subscribeWhatsAppWebhook = async (actor, requestMeta) => {
     if (!row.validated_at || !['validated', 'subscribed'].includes(row.connection_status)) {
         throw fail(409, 'Validate the WhatsApp connection before subscribing the webhook.', 'WHATSAPP_VALIDATE_FIRST');
     }
-    if (!callbackUrl()) {
-        throw fail(503, 'WHATSAPP_PUBLIC_BASE_URL is not configured with the public HTTPS API origin.', 'WHATSAPP_CALLBACK_NOT_CONFIGURED');
+    if (!resolveCallbackUrl(row).url) {
+        throw fail(409, 'Save a valid Public Webhook Callback URL before subscribing.', 'WHATSAPP_CALLBACK_NOT_CONFIGURED');
     }
 
     try {
