@@ -76,21 +76,21 @@ const validationErrors = (form, connection) => {
     if (form.accessToken && form.accessToken.trim().length < 20) errors.accessToken = 'Access Token looks incomplete.';
     if (form.verifyToken && form.verifyToken.trim().length < 16) {
         errors.verifyToken = 'Use at least 16 characters for the verify token.';
+    } else if (form.verifyToken && form.verifyToken.trim().length > 512) {
+        errors.verifyToken = 'Use no more than 512 characters for the verify token.';
     }
     const webhookCallbackUrl = String(form.webhookCallbackUrl || '').trim();
     if (!webhookCallbackUrl) errors.webhookCallbackUrl = 'Public Webhook Callback URL is required.';
+    else if (webhookCallbackUrl.length > 2048) errors.webhookCallbackUrl = 'Callback URL is too long.';
     else {
         try {
             const callback = new URL(webhookCallbackUrl);
             const localHttp = callback.protocol === 'http:'
                 && ['localhost', '127.0.0.1', '[::1]'].includes(callback.hostname);
-            const path = callback.pathname.replace(/\/+$/, '') || '/';
             if (callback.protocol !== 'https:' && !localHttp) {
                 errors.webhookCallbackUrl = 'Use an HTTPS callback URL.';
-            } else if (callback.username || callback.password || callback.search || callback.hash) {
-                errors.webhookCallbackUrl = 'Remove credentials, query parameters, and fragments from the URL.';
-            } else if (path !== WEBHOOK_PATH) {
-                errors.webhookCallbackUrl = `Callback URL must end with ${WEBHOOK_PATH}.`;
+            } else if (callback.username || callback.password || callback.hash) {
+                errors.webhookCallbackUrl = 'Remove embedded credentials and fragments from the URL.';
             }
         } catch {
             errors.webhookCallbackUrl = 'Enter a valid public callback URL.';
@@ -439,8 +439,10 @@ export const WhatsAppBusiness = () => {
                             onChange={update('verifyToken')}
                             error={shownErrors.verifyToken}
                             autoComplete="new-password"
+                            minLength={16}
+                            maxLength={512}
                             placeholder={connection?.hasVerifyToken ? 'Saved securely - enter only to rotate' : 'Create a private verify token'}
-                            hint="Your own 16+ character token; enter the same value in Meta webhook setup."
+                            hint="Create any private 16–512 character value and use that exact value in Meta and your webhook workflow."
                             required={!connection?.hasVerifyToken}
                         />
                         <AppInput
@@ -450,8 +452,9 @@ export const WhatsAppBusiness = () => {
                             onChange={updateCallback}
                             error={shownErrors.webhookCallbackUrl}
                             autoComplete="url"
-                            placeholder={`https://api.example.com${WEBHOOK_PATH}`}
-                            hint={`Paste the public API URL that ends with ${WEBHOOK_PATH}.`}
+                            maxLength={2048}
+                            placeholder="https://automation.example.com/webhook/whatsapp"
+                            hint="Any public HTTPS endpoint is allowed, including n8n, Make, or this ERP."
                             required
                         />
                     </div>
@@ -481,9 +484,9 @@ export const WhatsAppBusiness = () => {
             >
                 <div className="wab-webhook">
                     <ol className="wab-steps">
-                        <li>Enter the public callback URL in Meta Cloud API Credentials and save settings.</li>
+                        <li>Enter any public HTTPS callback URL, such as your n8n production webhook, and save settings.</li>
                         <li>Copy the saved callback URL below into the Meta App webhook configuration.</li>
-                        <li>Enter the same Webhook Verify Token that you saved above and complete Meta verification.</li>
+                        <li>Configure that endpoint to answer Meta's verification challenge with the exact Verify Token saved above.</li>
                         <li>After validation succeeds, subscribe this ERP app to the WABA.</li>
                     </ol>
                     {overview?.callbackConfigured ? (

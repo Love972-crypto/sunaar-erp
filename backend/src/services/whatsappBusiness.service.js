@@ -92,7 +92,7 @@ const auditEvent = async (db, {
     );
 };
 
-export const normalizeWhatsAppCallbackUrl = (value, { allowOriginOnly = false } = {}) => {
+export const normalizeWhatsAppCallbackUrl = (value, { forceErpWebhookPath = false } = {}) => {
     const configured = String(value || '').trim();
     if (!configured) return null;
     if (configured.length > WHATSAPP_CALLBACK_URL_MAX_LENGTH) {
@@ -105,19 +105,14 @@ export const normalizeWhatsAppCallbackUrl = (value, { allowOriginOnly = false } 
         if (callback.protocol !== 'https:' && !localHttp) {
             throw fail(400, 'Public Webhook Callback URL must use HTTPS.', 'WHATSAPP_CALLBACK_URL_INVALID');
         }
-        if (callback.username || callback.password || callback.search || callback.hash) {
-            throw fail(400, 'Public Webhook Callback URL cannot include credentials, a query, or a fragment.', 'WHATSAPP_CALLBACK_URL_INVALID');
+        if (callback.username || callback.password || callback.hash) {
+            throw fail(400, 'Public Webhook Callback URL cannot include embedded credentials or a fragment.', 'WHATSAPP_CALLBACK_URL_INVALID');
         }
-        const path = callback.pathname.replace(/\/+$/, '') || '/';
-        if (path === '/' && allowOriginOnly) callback.pathname = WHATSAPP_WEBHOOK_PATH;
-        else if (path !== WHATSAPP_WEBHOOK_PATH) {
-            throw fail(
-                400,
-                `Public Webhook Callback URL must end with ${WHATSAPP_WEBHOOK_PATH}.`,
-                'WHATSAPP_CALLBACK_URL_INVALID',
-            );
-        } else callback.pathname = WHATSAPP_WEBHOOK_PATH;
-        return callback.toString().replace(/\/$/, '');
+        if (forceErpWebhookPath) {
+            callback.pathname = WHATSAPP_WEBHOOK_PATH;
+            callback.search = '';
+        }
+        return callback.toString();
     } catch (error) {
         if (error?.code === 'WHATSAPP_CALLBACK_URL_INVALID') throw error;
         throw fail(400, 'Enter a valid Public Webhook Callback URL.', 'WHATSAPP_CALLBACK_URL_INVALID');
@@ -126,7 +121,7 @@ export const normalizeWhatsAppCallbackUrl = (value, { allowOriginOnly = false } 
 
 const environmentCallbackUrl = () => {
     try {
-        return normalizeWhatsAppCallbackUrl(process.env.WHATSAPP_PUBLIC_BASE_URL, { allowOriginOnly: true });
+        return normalizeWhatsAppCallbackUrl(process.env.WHATSAPP_PUBLIC_BASE_URL, { forceErpWebhookPath: true });
     } catch {
         return null;
     }

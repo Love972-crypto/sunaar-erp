@@ -9,7 +9,7 @@
  */
 
 export const META_GRAPH_ORIGIN = 'https://graph.facebook.com';
-export const META_GRAPH_VERSION = 'v23.0';
+export const META_GRAPH_VERSION = 'v26.0';
 export const META_REQUEST_TIMEOUT_MS = 12_000;
 
 const idPart = (value, label) => {

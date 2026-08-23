@@ -140,7 +140,7 @@ CREATE INDEX IF NOT EXISTS idx_whatsapp_connection_events_connection
 COMMENT ON TABLE integrations.whatsapp_connections IS
     'Singleton organisation-wide official Meta WhatsApp Cloud API connection. Secret columns contain AES-256-GCM envelopes only.';
 COMMENT ON COLUMN integrations.whatsapp_connections.webhook_callback_url IS
-    'Admin-configured public HTTPS callback that routes to the fixed ERP WhatsApp webhook handler.';
+    'Admin-configured public HTTPS callback for Meta Webhooks, including ERP or external automation endpoints.';
 COMMENT ON TABLE integrations.whatsapp_groups IS
     'Bounded cache of official Cloud Groups visible to the connected Phone Number ID.';
 COMMENT ON TABLE integrations.whatsapp_group_participants IS

@@ -95,24 +95,28 @@ test('Meta signature verification is exact and rejects tampering', () => {
     assert.equal(verifyMetaSignature(body, 'sha256=bad', secret), false);
 });
 
-test('admin-entered webhook callback accepts only the fixed HTTPS ERP endpoint', () => {
+test('admin-entered webhook callback accepts any safe public HTTPS endpoint', () => {
     assert.equal(
-        normalizeWhatsAppCallbackUrl('https://api.example.test/api/integrations/whatsapp/webhook/'),
-        'https://api.example.test/api/integrations/whatsapp/webhook',
+        normalizeWhatsAppCallbackUrl('https://n8n-a1nf.srv1541408.hstgr.cloud/webhook/whatsapp_new'),
+        'https://n8n-a1nf.srv1541408.hstgr.cloud/webhook/whatsapp_new',
     );
     assert.equal(
-        normalizeWhatsAppCallbackUrl('http://localhost:5000/api/integrations/whatsapp/webhook'),
-        'http://localhost:5000/api/integrations/whatsapp/webhook',
+        normalizeWhatsAppCallbackUrl('https://hooks.example.test/custom/meta?workflow=whatsapp'),
+        'https://hooks.example.test/custom/meta?workflow=whatsapp',
     );
     assert.equal(
-        normalizeWhatsAppCallbackUrl('https://api.example.test', { allowOriginOnly: true }),
+        normalizeWhatsAppCallbackUrl('http://localhost:5678/webhook/whatsapp_new'),
+        'http://localhost:5678/webhook/whatsapp_new',
+    );
+    assert.equal(
+        normalizeWhatsAppCallbackUrl('https://api.example.test', { forceErpWebhookPath: true }),
         'https://api.example.test/api/integrations/whatsapp/webhook',
     );
     for (const invalid of [
         'http://api.example.test/api/integrations/whatsapp/webhook',
-        'https://api.example.test/a-different-handler',
-        'https://api.example.test/api/integrations/whatsapp/webhook?token=secret',
         'https://user:password@api.example.test/api/integrations/whatsapp/webhook',
+        'https://api.example.test/webhook#private-fragment',
+        'ftp://api.example.test/webhook',
     ]) {
         assert.throws(
             () => normalizeWhatsAppCallbackUrl(invalid),
@@ -123,6 +127,7 @@ test('admin-entered webhook callback accepts only the fixed HTTPS ERP endpoint',
 });
 
 test('Meta client pins origin/version and keeps token out of URLs', async () => {
+    assert.equal(META_GRAPH_VERSION, 'v26.0');
     let seen;
     const client = createWhatsAppMetaClient({
         fetchImpl: async (url, options) => {
@@ -238,7 +243,7 @@ test('overview reports environment source when an invalid stored callback falls 
                     meta_app_id: '333333',
                     connection_status: 'draft',
                     is_enabled: true,
-                    webhook_callback_url: 'https://api.example.test/not-the-webhook-route',
+                    webhook_callback_url: 'http://api.example.test/not-a-public-https-webhook',
                 }],
                 rowCount: 1,
             };
@@ -322,6 +327,7 @@ test('changing the WABA/Phone source clears the old cross-number group cache', a
                 wabaId: '111111',
                 phoneNumberId: '999999',
                 metaAppId: '333333',
+                verifyToken: 'n8n-verify_12345',
             }, {
                 id: 7,
                 role: 'admin',
@@ -336,6 +342,7 @@ test('changing the WABA/Phone source clears the old cross-number group cache', a
             'old groups (and cascading participants) must be removed before commit',
         );
         const saveCall = calls.find(({ sql }) => /INSERT INTO integrations\.whatsapp_connections/i.test(sql));
+        assert.equal(decryptWhatsAppSecret(saveCall.params[6], 'verify-token'), 'n8n-verify_12345');
         assert.equal(saveCall.params[7], 'https://api.example.test/api/integrations/whatsapp/webhook');
     });
 });
