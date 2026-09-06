@@ -236,7 +236,7 @@ export default function SetRsoIncentive() {
                                 <div className="tva-head-box__title">
                                     Deduct % of negative (new − pre-matured){isPrevSlabBasis ? ' · fallback only' : ''}
                                 </div>
-                                <input type="number" step="0.01" min={0} className="tva-input" value={cfg.settings.kitty_negative_deduct_pct ?? 0} disabled={ro}
+                                <input type="number" step="any" min={0} className="tva-input" value={cfg.settings.kitty_negative_deduct_pct ?? 0} disabled={ro}
                                     onChange={(e) => setSetting({ kitty_negative_deduct_pct: e.target.value })} />
                             </label>
                             <label className="tva-head-box">
@@ -277,7 +277,7 @@ export default function SetRsoIncentive() {
                                             <input type="number" className="tva-input tva-input--sm" placeholder="%" value={r.threshold_pct} disabled={ro}
                                                 onChange={(e) => setSlab(h.slug, i, { threshold_pct: e.target.value })} title="Achievement % threshold" />
                                             <span className="tva-resolved">→</span>
-                                            <input type="number" step="0.01" className="tva-input tva-input--sm" placeholder={r.rate_type === 'flat' ? '₹' : '%'} value={r.rate} disabled={ro}
+                                            <input type="number" step="any" className="tva-input tva-input--sm" placeholder={r.rate_type === 'flat' ? '₹' : '%'} value={r.rate} disabled={ro}
                                                 onChange={(e) => setSlab(h.slug, i, { rate: e.target.value })} title="Incentive rate" />
                                             <select className="tva-input tva-input--sm" value={r.rate_type} disabled={ro}
                                                 onChange={(e) => setSlab(h.slug, i, { rate_type: e.target.value })}>
@@ -311,7 +311,7 @@ export default function SetRsoIncentive() {
                                             <td><select className="tva-input" value={b.head_slug} disabled={ro} onChange={(e) => setBonus(i, { head_slug: e.target.value })}>{BONUS_HEADS.map((h) => <option key={h} value={h}>{HEAD_LABEL[h]}</option>)}</select></td>
                                             <td><select className="tva-input" value={b.main_category || ''} disabled={ro} onChange={(e) => setBonus(i, { main_category: e.target.value })}>{MAIN_CATS.map((c) => <option key={c.v} value={c.v}>{c.label}</option>)}</select></td>
                                             <td><input type="number" className="tva-input tva-input--sm" value={b.tag_threshold} disabled={ro} onChange={(e) => setBonus(i, { tag_threshold: e.target.value })} /></td>
-                                            <td><input type="number" step="0.01" className="tva-input tva-input--sm" value={b.bonus_pct} disabled={ro} onChange={(e) => setBonus(i, { bonus_pct: e.target.value })} /></td>
+                                            <td><input type="number" step="any" className="tva-input tva-input--sm" value={b.bonus_pct} disabled={ro} onChange={(e) => setBonus(i, { bonus_pct: e.target.value })} /></td>
                                             <td><input type="number" className="tva-input tva-input--sm" value={b.min_tier} disabled={ro} onChange={(e) => setBonus(i, { min_tier: e.target.value })} /></td>
                                             <td>{!ro && <button type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmBonus(i)}>✕</button>}</td>
                                         </tr>
@@ -385,7 +385,7 @@ export default function SetRsoIncentive() {
                                         <tr key={i}>
                                             <td><select className="tva-input" value={t.main_category || ''} disabled={ro} onChange={(e) => setSpecial(i, { main_category: e.target.value })}>{MAIN_CATS.map((c) => <option key={c.v} value={c.v}>{c.label}</option>)}</select></td>
                                             <td><input className="tva-input" value={t.tag_id} disabled={ro} onChange={(e) => setSpecial(i, { tag_id: e.target.value })} /></td>
-                                            <td><input type="number" step="0.01" className="tva-input tva-input--sm" value={t.rate} disabled={ro} onChange={(e) => setSpecial(i, { rate: e.target.value })} /></td>
+                                            <td><input type="number" step="any" className="tva-input tva-input--sm" value={t.rate} disabled={ro} onChange={(e) => setSpecial(i, { rate: e.target.value })} /></td>
                                             <td><select className="tva-input tva-input--sm" value={t.rate_type} disabled={ro} onChange={(e) => setSpecial(i, { rate_type: e.target.value })}><option value="pct">%</option><option value="flat">₹</option></select></td>
                                             <td>{!ro && <button type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmSpecial(i)}>✕</button>}</td>
                                         </tr>

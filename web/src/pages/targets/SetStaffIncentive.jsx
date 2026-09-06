@@ -167,7 +167,7 @@ export default function SetStaffIncentive() {
                                         <input type="number" step="0.01" className="tva-input tva-input--sm" placeholder="%" value={r.threshold_pct} disabled={ro}
                                             onChange={(e) => setSlab(h.slug, i, { threshold_pct: e.target.value })} title="Achievement / ratio % threshold" />
                                         <span className="tva-resolved">→</span>
-                                        <input type="number" step="0.0001" className="tva-input tva-input--sm" placeholder={r.rate_type === 'flat' ? '₹' : '%'} value={r.rate} disabled={ro}
+                                        <input type="number" step="any" className="tva-input tva-input--sm" placeholder={r.rate_type === 'flat' ? '₹' : '%'} value={r.rate} disabled={ro}
                                             onChange={(e) => setSlab(h.slug, i, { rate: e.target.value })} title="Incentive rate" />
                                         <select className="tva-input tva-input--sm" value={r.rate_type} disabled={ro}
                                             onChange={(e) => setSlab(h.slug, i, { rate_type: e.target.value })}>

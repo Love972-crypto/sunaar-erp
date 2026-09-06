@@ -641,14 +641,14 @@ const ensureIncentive = async () => {
                 scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
                 head_slug TEXT NOT NULL, staff_class TEXT NOT NULL DEFAULT 'rso',
                 tier SMALLINT NOT NULL, threshold_pct NUMERIC(8,2) NOT NULL,
-                rate NUMERIC(12,4) NOT NULL, rate_type TEXT NOT NULL DEFAULT 'pct' CHECK (rate_type IN ('pct','flat')),
+                rate NUMERIC(18,8) NOT NULL, rate_type TEXT NOT NULL DEFAULT 'pct' CHECK (rate_type IN ('pct','flat')),
                 note TEXT, UNIQUE (scheme_id, head_slug, staff_class, tier));
             CREATE TABLE IF NOT EXISTS targets.incentive_tag_bonuses (
                 id SERIAL PRIMARY KEY,
                 scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
                 head_slug TEXT NOT NULL, staff_class TEXT NOT NULL DEFAULT 'rso',
                 main_category TEXT, tag_threshold NUMERIC(14,2) NOT NULL,
-                bonus_pct NUMERIC(8,4) NOT NULL, min_tier SMALLINT NOT NULL DEFAULT 1, note TEXT);
+                bonus_pct NUMERIC(12,8) NOT NULL, min_tier SMALLINT NOT NULL DEFAULT 1, note TEXT);
             CREATE TABLE IF NOT EXISTS targets.incentive_gates (
                 id SERIAL PRIMARY KEY,
                 scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
@@ -661,16 +661,16 @@ const ensureIncentive = async () => {
                 kitty_basis TEXT NOT NULL DEFAULT 'net_after_refund' CHECK (kitty_basis IN ('net_after_refund','gross')),
                 kitty_from_instalment SMALLINT NOT NULL DEFAULT 6,
                 premature_on_net BOOLEAN NOT NULL DEFAULT TRUE,
-                kitty_negative_deduct_pct NUMERIC(8,4) NOT NULL DEFAULT 0,
+                kitty_negative_deduct_pct NUMERIC(12,8) NOT NULL DEFAULT 0,
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_by TEXT);
-            ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_negative_deduct_pct NUMERIC(8,4) NOT NULL DEFAULT 0;
+            ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_negative_deduct_pct NUMERIC(12,8) NOT NULL DEFAULT 0;
             ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_periods_count SMALLINT NOT NULL DEFAULT 1;
             ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_negative_basis TEXT NOT NULL DEFAULT 'fixed_pct';
             CREATE TABLE IF NOT EXISTS targets.incentive_special_tags (
                 id SERIAL PRIMARY KEY,
                 scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
                 staff_class TEXT NOT NULL DEFAULT 'rso', main_category TEXT, tag_id TEXT NOT NULL,
-                rate NUMERIC(12,4) NOT NULL, rate_type TEXT NOT NULL DEFAULT 'pct' CHECK (rate_type IN ('pct','flat')), note TEXT);
+                rate NUMERIC(18,8) NOT NULL, rate_type TEXT NOT NULL DEFAULT 'pct' CHECK (rate_type IN ('pct','flat')), note TEXT);
             CREATE INDEX IF NOT EXISTS idx_inc_special_scheme ON targets.incentive_special_tags (scheme_id);
             CREATE TABLE IF NOT EXISTS targets.incentive_payouts (
                 scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
@@ -693,6 +693,29 @@ const ensureIncentive = async () => {
                 scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
                 staff_class TEXT NOT NULL, finalized_at TIMESTAMPTZ, finalized_by TEXT,
                 grand_total NUMERIC(16,2), PRIMARY KEY (scheme_id, staff_class));
+            /* Pre-2026-09-06 databases still carry the old NUMERIC(_,4) rate
+               columns and CREATE TABLE IF NOT EXISTS above does NOT change an
+               existing one, so Postgres would keep rounding a 0.00025 slab
+               rate to 0.0003 at Save. Same guarded widen as
+               db/targets-schema.sql (no-op once applied). */
+            DO $inc_rate_scale$
+            DECLARE c RECORD;
+            BEGIN
+                FOR c IN SELECT * FROM (VALUES
+                    ('incentive_slabs',        'rate',                      'NUMERIC(18,8)'),
+                    ('incentive_special_tags', 'rate',                      'NUMERIC(18,8)'),
+                    ('incentive_tag_bonuses',  'bonus_pct',                 'NUMERIC(12,8)'),
+                    ('incentive_settings',     'kitty_negative_deduct_pct', 'NUMERIC(12,8)')
+                ) AS v(tbl, col, newtype)
+                LOOP
+                    IF EXISTS (SELECT 1 FROM information_schema.columns
+                                WHERE table_schema='targets' AND table_name=c.tbl
+                                  AND column_name=c.col AND numeric_scale < 8) THEN
+                        EXECUTE format('ALTER TABLE targets.%I ALTER COLUMN %I TYPE %s', c.tbl, c.col, c.newtype);
+                    END IF;
+                END LOOP;
+            END
+            $inc_rate_scale$;
         `).catch((e) => { _incentiveReady = null; throw e; });
     }
     return _incentiveReady;

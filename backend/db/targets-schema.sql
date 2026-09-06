@@ -215,7 +215,7 @@ CREATE TABLE IF NOT EXISTS targets.incentive_slabs (
     staff_class   TEXT     NOT NULL DEFAULT 'rso',
     tier          SMALLINT NOT NULL,                      -- order 1..n (ascending threshold)
     threshold_pct NUMERIC(8,2)  NOT NULL,                 -- achievement % at/above which this slab applies (0 = below-target floor)
-    rate          NUMERIC(12,4) NOT NULL,                 -- the % (5 = 5%) OR flat ₹ amount
+    rate          NUMERIC(18,8) NOT NULL,                 -- the % (5 = 5%) OR flat ₹ amount
     rate_type     TEXT     NOT NULL DEFAULT 'pct' CHECK (rate_type IN ('pct','flat')),
     note          TEXT,
     UNIQUE (scheme_id, head_slug, staff_class, tier)
@@ -230,7 +230,7 @@ CREATE TABLE IF NOT EXISTS targets.incentive_tag_bonuses (
     staff_class   TEXT     NOT NULL DEFAULT 'rso',
     main_category TEXT,                                   -- optional: restrict to a _main_category slug
     tag_threshold NUMERIC(14,2) NOT NULL,                 -- e.g. 40000
-    bonus_pct     NUMERIC(8,4)  NOT NULL,                 -- extra % (e.g. 0.50)
+    bonus_pct     NUMERIC(12,8)  NOT NULL,                 -- extra % (e.g. 0.50)
     min_tier      SMALLINT NOT NULL DEFAULT 1,            -- applies from this slab tier upward
     note          TEXT
 );
@@ -258,7 +258,7 @@ CREATE TABLE IF NOT EXISTS targets.incentive_settings (
     kitty_basis           TEXT    NOT NULL DEFAULT 'net_after_refund' CHECK (kitty_basis IN ('net_after_refund','gross')),
     kitty_from_instalment SMALLINT NOT NULL DEFAULT 6,
     premature_on_net      BOOLEAN NOT NULL DEFAULT TRUE,
-    kitty_negative_deduct_pct NUMERIC(8,4) NOT NULL DEFAULT 0,  -- if net (new−pre) < 0, deduct this % of |net| from incentive
+    kitty_negative_deduct_pct NUMERIC(12,8) NOT NULL DEFAULT 0,  -- if net (new−pre) < 0, deduct this % of |net| from incentive
     kitty_periods_count   SMALLINT NOT NULL DEFAULT 1,          -- RSO kitty: 1 = monthly (legacy); K≥2 = month split into K day-windows, target = monthly ÷ K each
     -- How a negative kitty WINDOW is cut (K≥2 only; owner 2026-07-31):
     --   'fixed_pct'        = kitty_negative_deduct_pct on |net|                       (legacy, default)
@@ -279,11 +279,41 @@ CREATE TABLE IF NOT EXISTS targets.incentive_special_tags (
     staff_class   TEXT     NOT NULL DEFAULT 'rso',
     main_category TEXT,                                    -- canonical slug (pjws = antique); optional
     tag_id        TEXT     NOT NULL,                       -- matches sales.transactions.tagid
-    rate          NUMERIC(12,4) NOT NULL,                  -- % OR flat ₹
+    rate          NUMERIC(18,8) NOT NULL,                  -- % OR flat ₹
     rate_type     TEXT     NOT NULL DEFAULT 'pct' CHECK (rate_type IN ('pct','flat')),
     note          TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_inc_special_scheme ON targets.incentive_special_tags (scheme_id);
 CREATE INDEX IF NOT EXISTS idx_inc_special_tag    ON targets.incentive_special_tags (scheme_id, tag_id);
+
+/* Widen the incentive RATE columns on databases created before 2026-09-06.
+   They were NUMERIC(_,4), so Postgres silently ROUNDED anything finer on
+   INSERT: a Floor-Manager diamond rate of 0.00025 came back 0.0003 and an
+   antique 0.00005 came back 0.0001 — the admin's number was lost at Save with
+   no error. These are % rates, not money, so they need real decimals.
+   Guarded on numeric_scale so a boot-migrate on an already-widened DB skips
+   the ALTER (ALTER TYPE rewrites the table + takes an exclusive lock). */
+DO $inc_rate_scale$
+DECLARE
+    c RECORD;
+BEGIN
+    FOR c IN
+        SELECT * FROM (VALUES
+            ('incentive_slabs',        'rate',                      'NUMERIC(18,8)'),
+            ('incentive_special_tags', 'rate',                      'NUMERIC(18,8)'),
+            ('incentive_tag_bonuses',  'bonus_pct',                 'NUMERIC(12,8)'),
+            ('incentive_settings',     'kitty_negative_deduct_pct', 'NUMERIC(12,8)')
+        ) AS v(tbl, col, newtype)
+    LOOP
+        IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+             WHERE table_schema = 'targets' AND table_name = c.tbl
+               AND column_name = c.col AND numeric_scale < 8
+        ) THEN
+            EXECUTE format('ALTER TABLE targets.%I ALTER COLUMN %I TYPE %s', c.tbl, c.col, c.newtype);
+        END IF;
+    END LOOP;
+END
+$inc_rate_scale$;
 
 /* ─── Phase 3 (scoring) tables will be added in a later migration. ─── */
