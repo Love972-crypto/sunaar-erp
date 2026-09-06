@@ -80,7 +80,14 @@ SELECT
             (SELECT MIN(d.collection_date)::date
                FROM collections.daily_performance d WHERE d._branch_id = b.id)
         )
-    ) AS active_since
+    ) AS active_since,
+    -- Appended LAST on purpose. CREATE OR REPLACE VIEW can only ADD columns at
+    -- the end -- it can never drop or reorder them. The live view already
+    -- carries state here, so a deploy with this file missing it dies on
+    -- "cannot drop columns from view" (2026-09-06). Move it up into its
+    -- logical spot next to city and every future deploy breaks the same way;
+    -- that would need an explicit DROP VIEW first.
+    b.state
   FROM core.branches b;
 
 COMMENT ON VIEW core.v_active_branches IS
