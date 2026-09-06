@@ -103,9 +103,30 @@ export const updateBranch = async (id, data) => {
     return rows[0] || null;
 };
 
+/* Bookkeeping the scheme-calling pipeline DERIVES from the roster -- one row
+   per branch, rebuilt by the next sync. Both carry ON DELETE RESTRICT, so a
+   single stale sync row made a branch undeletable forever (BR1/BR2/HO,
+   2026-09-06) even though it held no business data at all. Clear these first.
+   Anything holding REAL records (customers, sales, staff, targets...) still
+   blocks the delete through its own FK, and this is one transaction, so a
+   refusal leaves the bookkeeping rows exactly as they were. */
+const DERIVED_BRANCH_ROWS = [
+    'kitty.scheme_calling_branch_sync',
+    'kitty.scheme_calling_heal_queue',
+];
+
 export const deleteBranch = async (id) => {
-    const { rowCount } = await pool.query(`DELETE FROM branches WHERE id = $1`, [id]);
-    return rowCount > 0;
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        for (const table of DERIVED_BRANCH_ROWS) {
+            await client.query(`DELETE FROM ${table} WHERE branch_id = $1`, [id]);
+        }
+        const { rowCount } = await client.query(`DELETE FROM branches WHERE id = $1`, [id]);
+        await client.query('COMMIT');
+        return rowCount > 0;
+    } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+    finally { client.release(); }
 };
 
 /** Bulk upsert from CSV/Excel.  Returns { inserted, updated, errors }. */

@@ -332,7 +332,18 @@ export const deleteBranch = async (req, res) => {
         reLinkStock();
         invalidateRoster();
         ok(res, { ok: true });
-    } catch (err) { fail(res, err); }
+    } catch (err) {
+        /* A branch that still owns real records is a REFUSAL, not a server
+           fault -- but fail() sanitises every 500 down to "unexpected error"
+           in production, so the admin was told nothing about what was holding
+           it. Name the table instead; this route is admin-guarded. */
+        if (err.code === '23503') {
+            return res.status(409).json({
+                message: `This branch still has linked records${err.table ? ` in "${err.table}"` : ''}, so it cannot be deleted. Remove or reassign those first, or set the branch inactive instead.`,
+            });
+        }
+        fail(res, err);
+    }
 };
 
 export const bulkBranches = async (req, res) => {
