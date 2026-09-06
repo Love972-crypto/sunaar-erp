@@ -274,7 +274,7 @@ export default function SetRsoIncentive() {
                                     {(cfg.slabs[h.slug] || []).map((r, i) => (
                                         <div className="tva-tier-row" key={i}>
                                             <span className="tva-resolved" style={{ minWidth: '1.6rem' }}>≥</span>
-                                            <input type="number" className="tva-input tva-input--sm" placeholder="%" value={r.threshold_pct} disabled={ro}
+                                            <input type="number" step="any" className="tva-input tva-input--sm" placeholder="%" value={r.threshold_pct} disabled={ro}
                                                 onChange={(e) => setSlab(h.slug, i, { threshold_pct: e.target.value })} title="Achievement % threshold" />
                                             <span className="tva-resolved">→</span>
                                             <input type="number" step="any" className="tva-input tva-input--sm" placeholder={r.rate_type === 'flat' ? '₹' : '%'} value={r.rate} disabled={ro}
@@ -339,7 +339,7 @@ export default function SetRsoIncentive() {
                                             <td><select className="tva-input" value={g.gate_metric} disabled={ro} onChange={(e) => setGate(i, { gate_metric: e.target.value })}>{GATE_METRICS.map((m) => <option key={m.v} value={m.v}>{m.label}</option>)}</select></td>
                                             <td><select className="tva-input" value={g.gate_category || ''} disabled={ro || g.gate_metric !== 'store_category_sale'} onChange={(e) => setGate(i, { gate_category: e.target.value })}>{MAIN_CATS.map((c) => <option key={c.v} value={c.v}>{c.label}</option>)}</select></td>
                                             <td><select className="tva-input" value={g.direction || 'down'} disabled={ro} onChange={(e) => setGate(i, { direction: e.target.value })}>{GATE_DIRECTIONS.map((d) => <option key={d.v} value={d.v}>{d.label}</option>)}</select></td>
-                                            <td><input type="number" className="tva-input tva-input--sm" value={g.threshold_pct} disabled={ro} onChange={(e) => setGate(i, { threshold_pct: e.target.value })} /></td>
+                                            <td><input type="number" step="any" className="tva-input tva-input--sm" value={g.threshold_pct} disabled={ro} onChange={(e) => setGate(i, { threshold_pct: e.target.value })} /></td>
                                             <td><input type="number" min={1} className="tva-input tva-input--sm" value={g.slabs_down} disabled={ro} onChange={(e) => setGate(i, { slabs_down: e.target.value })} /></td>
                                             <td>{!ro && <button type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmGate(i)}>✕</button>}</td>
                                         </tr>

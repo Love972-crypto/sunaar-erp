@@ -640,7 +640,7 @@ const ensureIncentive = async () => {
                 id SERIAL PRIMARY KEY,
                 scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
                 head_slug TEXT NOT NULL, staff_class TEXT NOT NULL DEFAULT 'rso',
-                tier SMALLINT NOT NULL, threshold_pct NUMERIC(8,2) NOT NULL,
+                tier SMALLINT NOT NULL, threshold_pct NUMERIC(14,8) NOT NULL,
                 rate NUMERIC(18,8) NOT NULL, rate_type TEXT NOT NULL DEFAULT 'pct' CHECK (rate_type IN ('pct','flat')),
                 note TEXT, UNIQUE (scheme_id, head_slug, staff_class, tier));
             CREATE TABLE IF NOT EXISTS targets.incentive_tag_bonuses (
@@ -654,7 +654,7 @@ const ensureIncentive = async () => {
                 scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
                 head_slug TEXT NOT NULL, staff_class TEXT NOT NULL DEFAULT 'rso',
                 gate_metric TEXT NOT NULL, gate_category TEXT,
-                threshold_pct NUMERIC(8,2) NOT NULL, slabs_down SMALLINT NOT NULL DEFAULT 1, note TEXT);
+                threshold_pct NUMERIC(14,8) NOT NULL, slabs_down SMALLINT NOT NULL DEFAULT 1, note TEXT);
             ALTER TABLE targets.incentive_gates ADD COLUMN IF NOT EXISTS direction TEXT NOT NULL DEFAULT 'down';
             CREATE TABLE IF NOT EXISTS targets.incentive_settings (
                 scheme_id INTEGER PRIMARY KEY REFERENCES targets.schemes(id) ON DELETE CASCADE,
@@ -693,10 +693,10 @@ const ensureIncentive = async () => {
                 scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
                 staff_class TEXT NOT NULL, finalized_at TIMESTAMPTZ, finalized_by TEXT,
                 grand_total NUMERIC(16,2), PRIMARY KEY (scheme_id, staff_class));
-            /* Pre-2026-09-06 databases still carry the old NUMERIC(_,4) rate
-               columns and CREATE TABLE IF NOT EXISTS above does NOT change an
-               existing one, so Postgres would keep rounding a 0.00025 slab
-               rate to 0.0003 at Save. Same guarded widen as
+            /* Pre-2026-09-06 databases still carry the old low-scale rate and
+               threshold columns, and CREATE TABLE IF NOT EXISTS above does NOT
+               change an existing one, so Postgres would keep rounding a 0.00025
+               slab rate to 0.0003 at Save. Same guarded widen as
                db/targets-schema.sql (no-op once applied). */
             DO $inc_rate_scale$
             DECLARE c RECORD;
@@ -705,7 +705,9 @@ const ensureIncentive = async () => {
                     ('incentive_slabs',        'rate',                      'NUMERIC(18,8)'),
                     ('incentive_special_tags', 'rate',                      'NUMERIC(18,8)'),
                     ('incentive_tag_bonuses',  'bonus_pct',                 'NUMERIC(12,8)'),
-                    ('incentive_settings',     'kitty_negative_deduct_pct', 'NUMERIC(12,8)')
+                    ('incentive_settings',     'kitty_negative_deduct_pct', 'NUMERIC(12,8)'),
+                    ('incentive_slabs',        'threshold_pct',             'NUMERIC(14,8)'),
+                    ('incentive_gates',        'threshold_pct',             'NUMERIC(14,8)')
                 ) AS v(tbl, col, newtype)
                 LOOP
                     IF EXISTS (SELECT 1 FROM information_schema.columns
@@ -1168,15 +1170,15 @@ const ensureScoring = async () => {
                 staff_class TEXT NOT NULL, param_key TEXT NOT NULL, label TEXT NOT NULL,
                 section SMALLINT NOT NULL DEFAULT 1, measure TEXT NOT NULL DEFAULT 'percent',
                 source TEXT NOT NULL DEFAULT 'manual', source_key TEXT,
-                target_value NUMERIC(16,4) DEFAULT 0, target_method TEXT NOT NULL DEFAULT 'pct',
-                weightage NUMERIC(8,2) NOT NULL DEFAULT 0, is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                target_value NUMERIC(20,8) DEFAULT 0, target_method TEXT NOT NULL DEFAULT 'pct',
+                weightage NUMERIC(14,8) NOT NULL DEFAULT 0, is_active BOOLEAN NOT NULL DEFAULT TRUE,
                 sort_order INTEGER NOT NULL DEFAULT 0,
                 UNIQUE (scheme_id, staff_class, param_key));
             CREATE TABLE IF NOT EXISTS targets.score_payout_slabs (
                 id SERIAL PRIMARY KEY,
                 scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
                 staff_class TEXT NOT NULL, tier SMALLINT NOT NULL,
-                up_to_pct NUMERIC(8,2), payout_pct NUMERIC(8,2) NOT NULL,
+                up_to_pct NUMERIC(14,8), payout_pct NUMERIC(14,8) NOT NULL,
                 UNIQUE (scheme_id, staff_class, tier));
             CREATE TABLE IF NOT EXISTS targets.score_applicability (
                 scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
@@ -1186,8 +1188,33 @@ const ensureScoring = async () => {
             CREATE TABLE IF NOT EXISTS targets.score_manual (
                 scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
                 staff_class TEXT NOT NULL, param_key TEXT NOT NULL, branch_id INTEGER NOT NULL,
-                value NUMERIC(16,4),
+                value NUMERIC(20,8),
                 PRIMARY KEY (scheme_id, staff_class, param_key, branch_id));
+            /* Same silent-rounding fix as the incentive tables (see
+               ensureIncentive above): these are all admin-typed monthly config,
+               and at NUMERIC(_,2)/(_,4) Postgres quietly rounded anything finer
+               at Save — a 0.005 weightage came back 0.01. CREATE TABLE IF NOT
+               EXISTS does not retype an existing column, so widen explicitly;
+               guarded on numeric_scale, so it is a no-op once applied. */
+            DO $score_scale$
+            DECLARE c RECORD;
+            BEGIN
+                FOR c IN SELECT * FROM (VALUES
+                    ('score_cards',        'weightage',    'NUMERIC(14,8)'),
+                    ('score_cards',        'target_value', 'NUMERIC(20,8)'),
+                    ('score_payout_slabs', 'up_to_pct',    'NUMERIC(14,8)'),
+                    ('score_payout_slabs', 'payout_pct',   'NUMERIC(14,8)'),
+                    ('score_manual',       'value',        'NUMERIC(20,8)')
+                ) AS v(tbl, col, newtype)
+                LOOP
+                    IF EXISTS (SELECT 1 FROM information_schema.columns
+                                WHERE table_schema='targets' AND table_name=c.tbl
+                                  AND column_name=c.col AND numeric_scale < 8) THEN
+                        EXECUTE format('ALTER TABLE targets.%I ALTER COLUMN %I TYPE %s', c.tbl, c.col, c.newtype);
+                    END IF;
+                END LOOP;
+            END
+            $score_scale$;
         `).catch((e) => { _scoringReady = null; throw e; });
     }
     return _scoringReady;

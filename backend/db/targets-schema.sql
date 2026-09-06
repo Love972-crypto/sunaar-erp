@@ -214,7 +214,7 @@ CREATE TABLE IF NOT EXISTS targets.incentive_slabs (
     head_slug     TEXT     NOT NULL,                      -- kitty | diamond | antique | collection
     staff_class   TEXT     NOT NULL DEFAULT 'rso',
     tier          SMALLINT NOT NULL,                      -- order 1..n (ascending threshold)
-    threshold_pct NUMERIC(8,2)  NOT NULL,                 -- achievement % at/above which this slab applies (0 = below-target floor)
+    threshold_pct NUMERIC(14,8) NOT NULL,                 -- achievement % at/above which this slab applies (0 = below-target floor)
     rate          NUMERIC(18,8) NOT NULL,                 -- the % (5 = 5%) OR flat ₹ amount
     rate_type     TEXT     NOT NULL DEFAULT 'pct' CHECK (rate_type IN ('pct','flat')),
     note          TEXT,
@@ -230,7 +230,7 @@ CREATE TABLE IF NOT EXISTS targets.incentive_tag_bonuses (
     staff_class   TEXT     NOT NULL DEFAULT 'rso',
     main_category TEXT,                                   -- optional: restrict to a _main_category slug
     tag_threshold NUMERIC(14,2) NOT NULL,                 -- e.g. 40000
-    bonus_pct     NUMERIC(12,8)  NOT NULL,                 -- extra % (e.g. 0.50)
+    bonus_pct     NUMERIC(12,8) NOT NULL,                 -- extra % (e.g. 0.50)
     min_tier      SMALLINT NOT NULL DEFAULT 1,            -- applies from this slab tier upward
     note          TEXT
 );
@@ -244,7 +244,7 @@ CREATE TABLE IF NOT EXISTS targets.incentive_gates (
     staff_class   TEXT     NOT NULL DEFAULT 'rso',
     gate_metric   TEXT     NOT NULL,                      -- store_total_sale | store_category_sale | kitty_vs_store_kitty | collection
     gate_category TEXT,                                   -- for store_category_sale
-    threshold_pct NUMERIC(8,2)  NOT NULL,                 -- e.g. 80, 75
+    threshold_pct NUMERIC(14,8) NOT NULL,                 -- e.g. 80, 75
     slabs_down    SMALLINT NOT NULL DEFAULT 1,            -- magnitude for BOTH directions (see direction)
     direction     TEXT     NOT NULL DEFAULT 'down',       -- 'down': metric < threshold → slabs down · 'up': metric ≥ threshold → slabs up (owner 2026-07-05)
     note          TEXT
@@ -286,11 +286,12 @@ CREATE TABLE IF NOT EXISTS targets.incentive_special_tags (
 CREATE INDEX IF NOT EXISTS idx_inc_special_scheme ON targets.incentive_special_tags (scheme_id);
 CREATE INDEX IF NOT EXISTS idx_inc_special_tag    ON targets.incentive_special_tags (scheme_id, tag_id);
 
-/* Widen the incentive RATE columns on databases created before 2026-09-06.
-   They were NUMERIC(_,4), so Postgres silently ROUNDED anything finer on
-   INSERT: a Floor-Manager diamond rate of 0.00025 came back 0.0003 and an
-   antique 0.00005 came back 0.0001 — the admin's number was lost at Save with
-   no error. These are % rates, not money, so they need real decimals.
+/* Widen the incentive RATE + THRESHOLD columns on databases created before
+   2026-09-06. They were NUMERIC(_,4) and NUMERIC(_,2), so Postgres silently
+   ROUNDED anything finer on INSERT: a Floor-Manager diamond rate of 0.00025
+   came back 0.0003 and an antique 0.00005 came back 0.0001 — the admin's
+   number was lost at Save with no error. These are % values, not money, so
+   they need real decimals.
    Guarded on numeric_scale so a boot-migrate on an already-widened DB skips
    the ALTER (ALTER TYPE rewrites the table + takes an exclusive lock). */
 DO $inc_rate_scale$
@@ -302,7 +303,9 @@ BEGIN
             ('incentive_slabs',        'rate',                      'NUMERIC(18,8)'),
             ('incentive_special_tags', 'rate',                      'NUMERIC(18,8)'),
             ('incentive_tag_bonuses',  'bonus_pct',                 'NUMERIC(12,8)'),
-            ('incentive_settings',     'kitty_negative_deduct_pct', 'NUMERIC(12,8)')
+            ('incentive_settings',     'kitty_negative_deduct_pct', 'NUMERIC(12,8)'),
+            ('incentive_slabs',        'threshold_pct',             'NUMERIC(14,8)'),
+            ('incentive_gates',        'threshold_pct',             'NUMERIC(14,8)')
         ) AS v(tbl, col, newtype)
     LOOP
         IF EXISTS (

@@ -175,13 +175,13 @@ export default function SetScoring() {
                                         </td>
                                         <td>
                                             <span className="tva-tier-row" style={{ gap: '.3rem' }}>
-                                                <input type="number" step="0.01" className="tva-input tva-input--sm" value={p.target_value} disabled={ro}
+                                                <input type="number" step="any" className="tva-input tva-input--sm" value={p.target_value} disabled={ro}
                                                     onChange={(e) => setP(i, { target_value: e.target.value })} />
                                                 <span className="tva-resolved">{targetSuffix(p)}</span>
                                             </span>
                                         </td>
                                         <td>
-                                            <input type="number" step="0.01" className="tva-input tva-input--sm" value={p.weightage} disabled={ro}
+                                            <input type="number" step="any" className="tva-input tva-input--sm" value={p.weightage} disabled={ro}
                                                 onChange={(e) => setP(i, { weightage: e.target.value })} />
                                         </td>
                                         <td>
@@ -286,7 +286,7 @@ export default function SetScoring() {
                                             {onBranches.map((b) => (
                                                 <label key={b.id} className="tva-head-box" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
                                                     <span className="tva-head-box__title" style={{ margin: 0, minWidth: '3.2rem' }}>{b.code}</span>
-                                                    <input type="number" step="0.01" className="tva-input tva-input--sm" value={manualVal(p.param_key, b.id)} disabled={ro}
+                                                    <input type="number" step="any" className="tva-input tva-input--sm" value={manualVal(p.param_key, b.id)} disabled={ro}
                                                         onChange={(e) => setManual(p.param_key, b.id, e.target.value)} placeholder="—" />
                                                 </label>
                                             ))}
@@ -314,11 +314,11 @@ export default function SetScoring() {
                                         {(cfg.slabs || []).map((s, i) => (
                                             <tr key={i}>
                                                 <td>
-                                                    <input type="number" step="0.01" className="tva-input tva-input--sm" value={s.up_to_pct ?? ''} disabled={ro}
+                                                    <input type="number" step="any" className="tva-input tva-input--sm" value={s.up_to_pct ?? ''} disabled={ro}
                                                         onChange={(e) => setSl(i, { up_to_pct: e.target.value })} placeholder="∞ (top)" />
                                                 </td>
                                                 <td>
-                                                    <input type="number" step="0.01" className="tva-input tva-input--sm" value={s.payout_pct} disabled={ro}
+                                                    <input type="number" step="any" className="tva-input tva-input--sm" value={s.payout_pct} disabled={ro}
                                                         onChange={(e) => setSl(i, { payout_pct: e.target.value })} />
                                                 </td>
                                                 {!ro && <td><button type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmSl(i)} aria-label="Remove">✕</button></td>}
