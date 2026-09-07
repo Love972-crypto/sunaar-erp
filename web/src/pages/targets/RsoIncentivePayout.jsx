@@ -461,7 +461,7 @@ export default function RsoIncentivePayout() {
     const { user } = useAuth();
     const isAdmin = ['super_admin', 'admin'].includes(user?.role);
     /* RSO see only their own RSO incentive; staff tabs are for managers/admins. */
-    const showStaffTabs = ['super_admin', 'admin', 'branch_manager', 'manager'].includes(user?.role);
+    const showStaffTabs = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager'].includes(user?.role);
     const tabs = showStaffTabs ? TABS : TABS.filter((t) => t.v === 'rso');
 
     const [tab, setTab] = useState('rso');

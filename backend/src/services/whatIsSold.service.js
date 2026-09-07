@@ -28,6 +28,11 @@ const CATEGORY_LABELS = Object.freeze({
 });
 const PORTAL_ORDER_STATUS_LABELS = Object.freeze({
     draft_cart: 'Draft',
+    /* Replacement orders are raised by inventory and go out directly, so they
+       never enter approval — these two are cheap defence against a raw slug
+       leaking into a chip if that ever changes. */
+    pending_approval: 'Pending Approval',
+    rejected_by_approver: 'Rejected',
     sent_to_vendor: 'Sent to Vendor',
     confirmed_by_vendor: 'Confirmed by Vendor',
     rejected_by_vendor: 'Rejected by Vendor',

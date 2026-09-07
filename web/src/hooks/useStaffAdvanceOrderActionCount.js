@@ -8,7 +8,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { useRealTimeEvents } from '../realtime/useRealTimeEvents.js';
 import { useAutoRefresh } from './useAutoRefresh.js';
 
-const READ_ROLES = ['super_admin', 'admin', 'inventory', 'branch_manager', 'manager', 'user'];
+const READ_ROLES = ['super_admin', 'admin', 'inventory', 'branch_manager', 'manager', 'floor_manager', 'user'];
 const EVENTS = [
     'fulfilment.sent_to_vendor',
     'fulfilment.confirmed_by_vendor',

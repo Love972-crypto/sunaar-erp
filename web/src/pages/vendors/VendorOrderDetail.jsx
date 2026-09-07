@@ -23,18 +23,29 @@ import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
 import { IconRefresh, IconCheck, IconX, IconArrowL, IconDownload } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { canApproveVendorOrders, isShowroomOrderRole } from '../../utils/permissions.js';
+import { ConfirmWithReasonDialog } from '../../components/ui/ConfirmWithReasonDialog.jsx';
 
 import '../../styles/vendors-pages.css';
 
 /* Locked order-state tones (vnx-pill). */
 const STATUS_TONE = {
     draft_cart:           'slate',
+    pending_approval:     'violet',
+    rejected_by_approver: 'rose',
     sent_to_vendor:       'amber',
     confirmed_by_vendor:  'indigo',
     rejected_by_vendor:   'rose',
     cancelled_by_manager: 'slate',
     completed:            'emerald',
 };
+
+const ORDER_REJECT_PRESETS = [
+    'Stock already available at the showroom — order not required.',
+    'Quantity is too high for current sales at this branch.',
+    'Wrong vendor for these items — raise with the assigned vendor.',
+    'This month\u2019s buying budget is already committed.',
+];
 
 const CAT_SLUG_ALIAS = { diamond: 'diamond-jewellery', antique: 'pjws' };
 const catLabel = (v) => v === 'gold-plain' ? 'Gold Plain'
@@ -85,6 +96,9 @@ export const VendorOrderDetail = () => {
     const [actionModal, setActionModal] = useState({ open: false, kind: null });
     const [actionRemarks, setActionRemarks] = useState('');
     const [actionBusy, setActionBusy] = useState(false);
+    /* Approval rejection is terminal and needs a typed reason — the shared
+       reason dialog, not the plain confirm with an optional textarea. */
+    const [rejectApprovalOpen, setRejectApprovalOpen] = useState(false);
     /* Which download is in flight — 'xlsx' | 'pdf' | 'zip' | `item-<line>` |
        null. A single key (rather than a boolean per control) keeps the
        buttons mutually exclusive without four pieces of state. */
@@ -146,6 +160,7 @@ export const VendorOrderDetail = () => {
         try {
             const map = {
                 send:    () => vendorOrderApi.send(id, actionRemarks.trim() || null),
+                approve: () => vendorOrderApi.approve(id, actionRemarks.trim() || null),
                 cancel:  () => vendorOrderApi.cancel(id, actionRemarks.trim() || null),
                 complete:() => vendorOrderApi.complete(id, actionRemarks.trim() || null),
                 confirm: () => vendorOrderApi.confirmMine(id, actionRemarks.trim() || null),
@@ -261,9 +276,15 @@ export const VendorOrderDetail = () => {
     }
 
     /* Action visibility — gated by role + current status */
-    const canSend     = !isVendor && order.status === 'draft_cart';
-    const canCancel   = !isVendor && ['draft_cart', 'sent_to_vendor'].includes(order.status);
-    const canComplete = !isVendor && order.status === 'confirmed_by_vendor';
+    const isApprover = canApproveVendorOrders(user);
+    const isShowroom = isShowroomOrderRole(user);
+    const canSend     = !isVendor && !isShowroom && order.status === 'draft_cart';
+    /* draft_cart included for the showroom too — see OrderPeekDrawer. */
+    const canCancel   = !isVendor && (isShowroom
+        ? ['draft_cart', 'pending_approval'].includes(order.status)
+        : ['draft_cart', 'pending_approval', 'sent_to_vendor'].includes(order.status));
+    const canComplete = !isVendor && !isShowroom && order.status === 'confirmed_by_vendor';
+    const canApprove  = !isVendor && isApprover && order.status === 'pending_approval';
     const canConfirm  = isVendor  && order.status === 'sent_to_vendor';
     const canReject   = isVendor  && order.status === 'sent_to_vendor';
 
@@ -339,6 +360,15 @@ export const VendorOrderDetail = () => {
                             </AppButton>
                         )}
                         {canSend     && <AppButton variant="primary" size="sm" icon={<IconCheck size={13} />} onClick={() => openAction('send')}>Send to vendor</AppButton>}
+                        {/* Placed with the actions so an approver cannot miss
+                            it on the way to the Approve button. */}
+                        {!isVendor && (order.item_warnings || []).length > 0 && (
+                            <span className="vnx-pill vnx-pill--amber" title={order.item_warnings.map((w) => `${w.name || 'Item'}: ${w.issue === 'not_approved' ? 'no longer in the catalog' : `only ${w.stock_pcs} left, ${w.requested} requested`}`).join(' · ')}>
+                                {order.item_warnings.length} item{order.item_warnings.length === 1 ? '' : 's'} changed since raised
+                            </span>
+                        )}
+                        {canApprove  && <AppButton variant="primary" size="sm" icon={<IconCheck size={13} />} onClick={() => openAction('approve')}>Approve &amp; send to vendor</AppButton>}
+                        {canApprove  && <AppButton variant="secondary" size="sm" icon={<IconX size={13} />} className="is-danger-subtle" onClick={() => setRejectApprovalOpen(true)}>Reject</AppButton>}
                         {canComplete && <AppButton variant="primary" size="sm" icon={<IconCheck size={13} />} onClick={() => openAction('complete')}>Mark completed</AppButton>}
                         {canConfirm  && <AppButton variant="primary" size="sm" icon={<IconCheck size={13} />} onClick={() => openAction('confirm')}>Confirm order</AppButton>}
                         {canReject   && <AppButton variant="secondary" size="sm" icon={<IconX size={13} />} className="is-danger-subtle" onClick={() => openAction('reject')}>Reject</AppButton>}
@@ -495,10 +525,18 @@ export const VendorOrderDetail = () => {
 
                         {order.branch_code && (
                             <div className="order-side-card">
-                                <div className="order-side-card__eyebrow">Branch</div>
+                                <div className="order-side-card__eyebrow">Showroom</div>
                                 <div className="order-side-card__title">{order.branch_code}</div>
                                 {order.branch_name && (
                                     <div className="order-side-card__meta">{order.branch_name}</div>
+                                )}
+                                {!isVendor && order.created_by_name && (
+                                    <div className="order-side-card__meta">Requested by {order.created_by_name}</div>
+                                )}
+                                {!isVendor && order.approved_by_name && (
+                                    <div className="order-side-card__meta">
+                                        {order.status === 'rejected_by_approver' ? 'Rejected' : 'Approved'} by {order.approved_by_name}
+                                    </div>
                                 )}
                             </div>
                         )}
@@ -507,6 +545,7 @@ export const VendorOrderDetail = () => {
                             <div className="order-side-card__eyebrow">Dates</div>
                             <dl className="order-side-dates">
                                 <DateRow label="Created"   value={order.created_at} />
+                                {order.submitted_at && <DateRow label="Submitted for approval" value={order.submitted_at} />}
                                 {order.sent_at      && <DateRow label="Sent"      value={order.sent_at} />}
                                 {order.confirmed_at && <DateRow label="Confirmed" value={order.confirmed_at} />}
                                 {order.rejected_at  && <DateRow label="Rejected"  value={order.rejected_at} />}
@@ -515,9 +554,17 @@ export const VendorOrderDetail = () => {
                             </dl>
                         </div>
 
-                        {(vendorInstructions || order.vendor_remarks) && (
+                        {(vendorInstructions || order.vendor_remarks || (!isVendor && order.approval_reason)) && (
                             <div className="order-side-card">
                                 <div className="order-side-card__eyebrow">Instructions &amp; Replies</div>
+                                {!isVendor && order.approval_reason && (
+                                    <div className="order-side-remark">
+                                        <div className="order-side-card__meta">
+                                            {order.status === 'rejected_by_approver' ? 'Approval rejected' : 'Approval note'}
+                                        </div>
+                                        <p>{order.approval_reason}</p>
+                                    </div>
+                                )}
                                 {vendorInstructions && (
                                     <div className="order-side-remark">
                                         <div className="order-side-card__meta">
@@ -585,6 +632,7 @@ export const VendorOrderDetail = () => {
                 tone={actionModal.kind === 'reject' || actionModal.kind === 'cancel' ? 'danger' : 'primary'}
                 title={
                     actionModal.kind === 'send'     ? 'Send order to vendor?' :
+                    actionModal.kind === 'approve'  ? `Approve order ${order.order_no}?` :
                     actionModal.kind === 'cancel'   ? 'Cancel this order?'    :
                     actionModal.kind === 'complete' ? 'Mark order as completed?' :
                     actionModal.kind === 'confirm'  ? 'Confirm this order?'   :
@@ -595,7 +643,9 @@ export const VendorOrderDetail = () => {
                         <span style={{ display: 'block', marginBottom: 8 }}>
                             {actionModal.kind === 'reject'
                                 ? 'Tell the manager why you are rejecting. They will see this reason.'
-                                : 'Add optional remarks (visible to the other side).'}
+                                : actionModal.kind === 'approve'
+                                    ? `This sends it to ${order.vendor_name || 'the vendor'} right away${order.branch_code ? ` on behalf of ${order.branch_code}` : ''}. Remarks are optional and visible to the vendor.`
+                                    : 'Add optional remarks (visible to the other side).'}
                         </span>
                         <textarea
                             value={actionRemarks}
@@ -616,10 +666,37 @@ export const VendorOrderDetail = () => {
                     actionModal.kind === 'cancel'   ? 'Cancel order' :
                     actionModal.kind === 'complete' ? 'Mark completed' :
                     actionModal.kind === 'confirm'  ? 'Confirm' :
-                    actionModal.kind === 'send'     ? 'Send' : 'OK'
+                    actionModal.kind === 'send'     ? 'Send' :
+                    actionModal.kind === 'approve'  ? 'Approve & send' : 'OK'
                 }
                 onCancel={() => !actionBusy && setActionModal({ open: false, kind: null })}
                 onConfirm={onConfirmAction}
+            />
+
+            <ConfirmWithReasonDialog
+                open={rejectApprovalOpen}
+                title={`Reject order ${order.order_no}?`}
+                message={`This is final — ${order.branch_code || 'the showroom'} has to raise a fresh order. ${order.vendor_name || 'The vendor'} is never notified.`}
+                reasonLabel="Reason for rejection"
+                presets={ORDER_REJECT_PRESETS}
+                confirmLabel="Reject order"
+                tone="danger"
+                busy={actionBusy}
+                onCancel={() => !actionBusy && setRejectApprovalOpen(false)}
+                onConfirm={async (reason) => {
+                    setRejectApprovalOpen(false);
+                    setActionBusy(true);
+                    try {
+                        await vendorOrderApi.rejectApproval(id, reason);
+                        toast.success('Order rejected.');
+                        load();
+                        queryClient.invalidateQueries({ queryKey: ['vendors', 'orders'] });
+                    } catch (err) {
+                        toast.error(getApiErrorMessage(err, 'Could not reject the order.'));
+                    } finally {
+                        setActionBusy(false);
+                    }
+                }}
             />
         </div>
     );

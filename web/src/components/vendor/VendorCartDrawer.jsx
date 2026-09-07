@@ -11,6 +11,7 @@ import { orgApi } from '../../api/org.js';
 import { useCart } from '../../context/CartContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { isShowroomOrderRole } from '../../utils/permissions.js';
 
 const catLabel = (v) => v === 'gold-plain' ? 'Gold Plain'
     : v === 'diamond' ? 'Diamond' : v === 'antique' ? 'PJWS Jewellery' : v;
@@ -26,6 +27,10 @@ const catLabel = (v) => v === 'gold-plain' ? 'Gold Plain'
  */
 export const VendorCartDrawer = ({ open, onClose, onSent }) => {
     const { user } = useAuth();
+    /* A showroom order does not reach the vendor on send — it waits for head
+       office. The wording has to say so, or the user walks away believing the
+       vendor already has it. */
+    const needsApproval = isShowroomOrderRole(user);
     const { byVendor, itemCount, totalPcs, updateQty, removeItem, clear, clearVendors } = useCart();
     const navigate = useNavigate();
     const [sendingId, setSendingId] = useState(null);
@@ -69,18 +74,23 @@ export const VendorCartDrawer = ({ open, onClose, onSent }) => {
                 items,
                 branch_id: branchId || undefined,
             });
-            /* Immediately push it to the vendor — managers expect one
-               click "Send order" to actually deliver. The drawer also
-               leaves a link to the resulting order. */
-            await vendorOrderApi.send(order.id, null);
-            toast.success(`Order ${order.order_no} sent to ${group.vendor_name}.`);
+            /* One click does create + send. The SERVER decides where that
+               lands from the actor's role — showroom to pending_approval,
+               approver straight to the vendor — so the client never gets to
+               choose, and we read the outcome back off the response. */
+            const { data: sent } = await vendorOrderApi.send(order.id, null);
+            toast.success(sent?.status === 'pending_approval'
+                ? `Order ${order.order_no} submitted for approval. Head office reviews it before ${group.vendor_name} is notified.`
+                : `Order ${order.order_no} sent to ${group.vendor_name}.`);
             setCreatedOrders((prev) => [...prev, order]);
             clearVendors([group.vendor_id]);
             /* Tell the parent to refresh its list — catalog needs to
                reflect new active_order_count, possibly stock changes. */
             onSent?.();
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not send order.'));
+            toast.error(getApiErrorMessage(err, needsApproval
+                ? 'Could not submit the order for approval.'
+                : 'Could not send order.'));
         } finally { setSendingId(null); }
     };
 
@@ -103,7 +113,7 @@ export const VendorCartDrawer = ({ open, onClose, onSent }) => {
                     {createdOrders.length > 0 && (
                         <div className="vp-drawer-foot__meta">
                             <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                                Sent {createdOrders.length} order{createdOrders.length === 1 ? '' : 's'}:
+                                {needsApproval ? 'Submitted' : 'Sent'} {createdOrders.length} order{createdOrders.length === 1 ? '' : 's'}:
                             </span>
                             {createdOrders.map((o) => (
                                 <button key={o.id} type="button"
@@ -140,10 +150,19 @@ export const VendorCartDrawer = ({ open, onClose, onSent }) => {
                     color: 'var(--text-muted)', fontSize: 13,
                 }}>
                     Browse the catalog and tap <strong>Add to cart</strong> on products you want.
-                    Items collect here until you send the order.
+                    Items collect here until you {needsApproval ? 'submit the order for approval' : 'send the order'}.
                 </div>
             ) : (
                 <div className="cart-drawer-body">
+                    {needsApproval && (
+                        <div className="cart-branch-panel">
+                            <p className="cart-branch-panel__hint">
+                                Orders from your showroom go to head office first. This one will sit
+                                as <strong>Pending Approval</strong> under Vendors → Orders — the
+                                vendor is notified only once it is approved.
+                            </p>
+                        </div>
+                    )}
                     {needsBranchChoice && (
                         <div className="cart-branch-panel">
                             <AppDropdown
@@ -182,7 +201,7 @@ export const VendorCartDrawer = ({ open, onClose, onSent }) => {
                                     disabled={sendingId !== null && sendingId !== group.vendor_id}
                                     onClick={() => onSend(group)}
                                 >
-                                    Send order ({group.items.reduce((s, i) => s + i.qty, 0)} pcs)
+                                    {needsApproval ? 'Submit for approval' : 'Send order'} ({group.items.reduce((s, i) => s + i.qty, 0)} pcs)
                                 </AppButton>
                             </div>
                             <ul className="cart-group__list">

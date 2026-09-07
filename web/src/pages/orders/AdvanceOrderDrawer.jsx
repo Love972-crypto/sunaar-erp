@@ -41,7 +41,7 @@ export const StagePill = ({ stage }) => {
 };
 
 const INVENTORY_ROLES = ['super_admin', 'admin', 'inventory'];
-const BRANCH_MANAGER_ROLES = [...INVENTORY_ROLES, 'branch_manager', 'manager'];
+const BRANCH_MANAGER_ROLES = [...INVENTORY_ROLES, 'branch_manager', 'manager', 'floor_manager'];
 const ADMIN_ROLES = ['super_admin', 'admin'];
 const LIVE_EVENTS = [
     'fulfilment.sent_to_vendor',

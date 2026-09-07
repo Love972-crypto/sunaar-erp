@@ -32,9 +32,17 @@ import { fullN } from '../../utils/numberFormat.js';
 
 import '../../styles/org-pages.css';
 
+/* Floor Managers moved to Users in 2026-09 — they log in now. Only
+   Other Staff remains a non-login roster row. floor_manager is still a
+   legal staff_role in the DB and still renders (see ROLE_TONE) so any
+   row that predates the move is visible rather than silently blank. */
 const ROLE_OPTIONS = [
-    { value: 'floor_manager', label: 'Floor Manager' },
     { value: 'other_staff',   label: 'Other Staff'   },
+    /* Kept even though Floor Managers are Users now: rows still exist here
+       until migrate-floor-managers.mjs runs, and without this option editing
+       one shows an empty required Role whose only choice re-classes them onto
+       the Other Staff incentive ladder. staff_role is payout math. */
+    { value: 'floor_manager', label: 'Floor Manager (legacy)' },
 ];
 
 const STATUS_OPTIONS = [
@@ -156,7 +164,7 @@ export const StaffList = () => {
     usePageHeaderSet({
         label: 'Organisation',
         title: 'Staff',
-        tag: 'Floor Managers & Other Staff (no login) — for incentive & scoring.',
+        tag: 'Other Staff (no login) — for incentive & scoring. Floor Managers are under Users.',
     });
 
     const [q, setQ]               = useState('');
@@ -396,7 +404,7 @@ export const StaffList = () => {
                         title={hasQuery || hasFilters ? 'No staff match your filters' : 'No staff added yet'}
                         hint={hasQuery || hasFilters
                             ? 'Try a shorter search term or clear one of the filters above.'
-                            : 'Add Floor Managers & Other Staff (RSO and Manager come from Users).'}
+                            : 'Add Other Staff here. RSO, Manager and Floor Manager are login accounts — add them under Users.'}
                         action={!hasQuery && !hasFilters ? (
                             <AppButton variant="primary" size="sm" icon={<IconPlus size={13} />} onClick={openAdd}>Add Staff</AppButton>
                         ) : null}
@@ -430,7 +438,7 @@ export const StaffList = () => {
             <FormDrawer
                 open={drawer.open}
                 title={drawer.editing ? 'Edit staff' : 'Add staff'}
-                sub={drawer.editing ? `Editing ${drawer.editing.full_name}` : 'Floor Manager or Other Staff (no login account).'}
+                sub={drawer.editing ? `Editing ${drawer.editing.full_name}` : 'Other Staff (no login account).'}
                 onClose={close}
                 width={500}
                 footer={(
@@ -499,7 +507,7 @@ export const StaffList = () => {
             <BulkUploadDialog
                 open={bulkOpen}
                 title="Bulk Upload - Staff"
-                templateNote="4 columns. Branch Code must match an existing showroom (e.g. CHK, MMK). Role is 'Floor Manager' or 'Other Staff' (blank → Other Staff). Imported staff are Active."
+                templateNote="4 columns. Branch Code must match an existing showroom (e.g. CHK, MMK). Role is 'Other Staff' (blank → Other Staff). Imported staff are Active."
                 acceptedColumns={['Employee Code', 'Branch Code', 'Name', 'Role']}
                 onClose={() => setBulkOpen(false)}
                 onDownloadTemplate={() => orgApi.staffTemplate()}

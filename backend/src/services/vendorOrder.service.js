@@ -42,6 +42,12 @@ const buildOrderEventPayload = (row) => ({
     vendor_name: row.vendor_name || null,
     order_no:    row.order_no || null,
     status:      row.status || null,
+    /* staff:orders is NOT branch-scoped — every showroom user on the channel
+       receives every showroom's events. The client drops what is not its own
+       branch, which it can only do if the branch travels with the event. */
+    branch_id:   row.branch_id ?? null,
+    branch_code: row.branch_code || null,
+    created_by_name: row.created_by_name || null,
     ts:          new Date().toISOString(),
 });
 
@@ -51,9 +57,11 @@ const buildOrderEventPayload = (row) => ({
    it. */
 const STATUS_DISPLAY = {
     draft_cart:           'Draft Cart',
+    pending_approval:     'Pending Approval',
     sent_to_vendor:       'Sent to Vendor',
     confirmed_by_vendor:  'Confirmed',
     rejected_by_vendor:   'Rejected by Vendor',
+    rejected_by_approver: 'Rejected',
     cancelled_by_manager: 'Cancelled',
     completed:            'Completed',
 };
@@ -121,6 +129,33 @@ const branchIdsForActor = (actor) => (
 const isAdminActor = (actor) => ADMIN_ROLES.has(actor?.role);
 const isInventoryActor = (actor) => actor?.role === 'inventory';
 
+/* Showroom roles raise orders; approver roles sign them off. Deliberately
+   disjoint — an approver never has an order of their own stuck in the queue,
+   which is why self-approval cannot happen and needs no separate guard. */
+const APPROVAL_ROLES  = new Set(['super_admin', 'admin', 'inventory']);
+const SUBMITTER_ROLES = new Set(['manager', 'branch_manager', 'floor_manager']);
+
+/* Keyed on the actor who SENDS, not who created: an admin pushing a
+   showroom's draft along is an implicit approval, and a showroom user can
+   never reach another branch's draft (assertOrderBranchAccess). */
+const requiresApproval = (actor) => SUBMITTER_ROLES.has(actor?.role);
+
+const assertCanApprove = (actor) => {
+    if (!APPROVAL_ROLES.has(actor?.role))
+        throw fail(403, 'Only inventory or admin users can action order approvals.');
+};
+
+const approverType = (actor) => (actor?.account_type === 'admin' ? 'admin' : 'employee');
+
+/* Local copy on purpose — vendorProduct.service.js has the same rule but
+   importing across services would couple two unrelated lifecycles. */
+const validateReason = (reason, label = 'Reason') => {
+    const s = String(reason || '').trim();
+    if (s.length < 3)    throw fail(400, `${label} is required (minimum 3 characters).`);
+    if (s.length > 1000) throw fail(400, `${label} cannot exceed 1000 characters.`);
+    return s;
+};
+
 const resolveOrderBranchId = ({ requestedBranchId, actor }) => {
     const requested = Number(requestedBranchId);
     const hasRequested = Number.isFinite(requested) && requested > 0;
@@ -146,10 +181,14 @@ const appendBranchScope = ({ actor, alias = 'o', params }) => {
     /* Inventory owns the central What Is Sold queue, so replacement orders
        remain globally trackable. Legacy/catalog orders retain the actor's
        normal branch scope. */
+    /* submitted_at, not status='pending_approval': the approver must keep
+       sight of what they signed off, not lose it the moment they approve. */
     if (isInventoryActor(actor)) {
-        if (!allowed.length) return `AND ${alias}.order_type = 'replacement'`;
+        if (!allowed.length) return `AND (${alias}.order_type = 'replacement' OR ${alias}.submitted_at IS NOT NULL)`;
         params.push(allowed);
-        return `AND (${alias}.order_type = 'replacement' OR ${alias}.branch_id = ANY($${params.length}::int[]))`;
+        return `AND (${alias}.order_type = 'replacement'
+                     OR ${alias}.submitted_at IS NOT NULL
+                     OR ${alias}.branch_id = ANY($${params.length}::int[]))`;
     }
     if (!allowed.length) return 'AND 1=0';
 
@@ -159,7 +198,8 @@ const appendBranchScope = ({ actor, alias = 'o', params }) => {
 
 const assertOrderBranchAccess = (order, actor) => {
     if (isAdminActor(actor)) return;
-    if (isInventoryActor(actor) && order?.order_type === 'replacement') return;
+    if (isInventoryActor(actor)
+        && (order?.order_type === 'replacement' || order?.submitted_at != null)) return;
     const allowed = branchIdsForActor(actor);
     if (!allowed.includes(Number(order?.branch_id))) {
         throw fail(404, 'Order not found.');
@@ -434,6 +474,15 @@ const withoutInternalOrderFields = (order) => {
         source_batch_id: _sourceBatchId,
         created_by_type: _createdByType,
         created_by_id: _createdById,
+        /* The approval trail is internal. A vendor must never learn who in the
+           showroom asked for the order, nor read the approver's private note. */
+        created_by_name: _createdByName,
+        created_by_role: _createdByRole,
+        approved_by_type: _approvedByType,
+        approved_by_id: _approvedById,
+        approved_by_name: _approvedByName,
+        approval_reason: _approvalReason,
+        submitted_at: _submittedAt,
         ...safeOrder
     } = order;
     return safeOrder;
@@ -636,15 +685,21 @@ export const sendOrderToVendor = async (id, { actor, remarks }) => {
         if (row.status !== 'draft_cart')
             throw fail(409, `Cannot send: order is "${STATUS_DISPLAY[row.status]}".`);
 
-        const upd = await client.query(
+        /* Showroom staff submit for approval; approvers go straight out —
+           they ARE the approval, so routing their own order into the queue
+           would just make them approve themselves. */
+        const needsApproval = requiresApproval(actor);
+        const nextStatus = needsApproval ? 'pending_approval' : 'sent_to_vendor';
+
+        await client.query(
             `UPDATE vendors.orders SET
-                 status = 'sent_to_vendor',
-                 sent_at = NOW(),
+                 status = $3,
+                 sent_at      = CASE WHEN $3 = 'sent_to_vendor'   THEN NOW() ELSE sent_at      END,
+                 submitted_at = CASE WHEN $3 = 'pending_approval' THEN NOW() ELSE submitted_at END,
                  manager_remarks = COALESCE($1, manager_remarks),
                  updated_at = NOW()
-              WHERE id = $2
-          RETURNING *`,
-            [remarks || null, id],
+              WHERE id = $2 AND status = 'draft_cart'`,
+            [remarks || null, id, nextStatus],
         );
 
         /* Products stay 'approved' even when in active orders — same
@@ -652,17 +707,158 @@ export const sendOrderToVendor = async (id, { actor, remarks }) => {
          * happens at the order_items level, not on product status. */
 
         await insertHistory(client, {
-            orderId: id, fromStatus: row.status, toStatus: 'sent_to_vendor', actor, remarks,
+            orderId: id, fromStatus: row.status, toStatus: nextStatus, actor,
+            remarks: remarks || (needsApproval ? 'Submitted for approval.' : null),
         });
         await client.query('COMMIT');
+        const fresh = await getOrder(id, { actor });
+
+        if (needsApproval) {
+            /* staff:orders ONLY. Telling the vendor about an order nobody has
+               approved is precisely what this feature exists to prevent. */
+            safeBroadcast(['staff:orders'],
+                { type: 'order.pending_approval', payload: buildOrderEventPayload(fresh) });
+        } else {
+            safeBroadcast(
+                [`vendor:${fresh.vendor_id}`, 'staff:orders'],
+                { type: 'order.sent_to_vendor', payload: buildOrderEventPayload(fresh) },
+            );
+        }
+        return fresh;
+    } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+    } finally { client.release(); }
+};
+
+/**
+ * Catalog drift between submit and approve: a product can be un-approved,
+ * deleted or drop below the requested stock while the order waits.
+ *
+ * Read-only on purpose. sendOrderToVendor does no re-validation either, so
+ * hard-blocking here would make the approver STRICTER than an admin doing a
+ * direct send — and because rejection is terminal, a block would strand the
+ * order with no way back. Show the approver the facts and let them decide.
+ * Replacement lines carry product_id = NULL and are skipped.
+ */
+export const orderItemWarnings = async (orderId) => {
+    const { rows } = await pool.query(
+        `SELECT oi.product_id, oi.quantity AS requested, oi.snapshot_name AS name,
+                p.status AS current_status, p.stock_pcs
+           FROM vendors.order_items oi
+           JOIN vendors.products p ON p.id = oi.product_id
+          WHERE oi.order_id = $1
+            AND (p.status <> 'approved' OR p.stock_pcs < oi.quantity)
+          ORDER BY oi.id`,
+        [orderId],
+    );
+    return rows.map((r) => ({
+        ...r,
+        issue: r.current_status !== 'approved' ? 'not_approved' : 'insufficient_stock',
+    }));
+};
+
+/**
+ * Approver signs off a showroom order — it goes to the vendor exactly as a
+ * direct send would, and the vendor's existing order.sent_to_vendor listener
+ * needs no change.
+ */
+export const approveOrder = async (id, { actor, remarks } = {}) => {
+    assertCanApprove(actor);
+    const note = remarks == null || String(remarks).trim() === ''
+        ? null : validateReason(remarks, 'Approval note');
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const cur = await client.query(`SELECT * FROM vendors.orders WHERE id = $1 FOR UPDATE`, [id]);
+        if (!cur.rowCount) throw fail(404, 'Order not found.');
+        const row = cur.rows[0];
+        assertOrderBranchAccess(row, actor);
+        if (row.status !== 'pending_approval')
+            throw fail(409, `Cannot approve: order is "${STATUS_DISPLAY[row.status]}".`);
+
+        /* FOR UPDATE already serialises two approvers; repeating the status
+           predicate here keeps that guarantee if anyone later refactors the
+           lock away. The rowCount check is what turns it into an error. */
+        const upd = await client.query(
+            `UPDATE vendors.orders SET
+                 status = 'sent_to_vendor',
+                 sent_at = NOW(),
+                 approved_by_type = $2,
+                 approved_by_id   = $3,
+                 approval_reason  = $4,
+                 updated_at = NOW()
+              WHERE id = $1 AND status = 'pending_approval'
+          RETURNING id`,
+            [id, approverType(actor), actor?.sub || null, note],
+        );
+        if (!upd.rowCount) throw fail(409, 'Order status changed — please refresh.');
+
+        await insertHistory(client, {
+            orderId: id, fromStatus: row.status, toStatus: 'sent_to_vendor', actor,
+            remarks: note || 'Approved and sent to vendor.',
+        });
+        await client.query('COMMIT');
+
         const fresh = await getOrder(id, { actor });
         safeBroadcast(
             [`vendor:${fresh.vendor_id}`, 'staff:orders'],
             { type: 'order.sent_to_vendor', payload: buildOrderEventPayload(fresh) },
         );
+        safeBroadcast(['staff:orders'],
+            { type: 'order.approved', payload: buildOrderEventPayload(fresh) });
         return fresh;
     } catch (err) {
-        await client.query('ROLLBACK');
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+    } finally { client.release(); }
+};
+
+/** Approver refuses the order. TERMINAL — the showroom raises a fresh one. */
+export const rejectOrder = async (id, { reason, actor } = {}) => {
+    assertCanApprove(actor);
+    const cleanReason = validateReason(reason, 'Rejection reason');
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const cur = await client.query(`SELECT * FROM vendors.orders WHERE id = $1 FOR UPDATE`, [id]);
+        if (!cur.rowCount) throw fail(404, 'Order not found.');
+        const row = cur.rows[0];
+        assertOrderBranchAccess(row, actor);
+        if (row.status !== 'pending_approval')
+            throw fail(409, `Cannot reject: order is "${STATUS_DISPLAY[row.status]}".`);
+
+        const upd = await client.query(
+            `UPDATE vendors.orders SET
+                 status = 'rejected_by_approver',
+                 rejected_at = NOW(),
+                 approved_by_type = $2,
+                 approved_by_id   = $3,
+                 approval_reason  = $4,
+                 updated_at = NOW()
+              WHERE id = $1 AND status = 'pending_approval'
+          RETURNING id`,
+            [id, approverType(actor), actor?.sub || null, cleanReason],
+        );
+        if (!upd.rowCount) throw fail(409, 'Order status changed — please refresh.');
+
+        await insertHistory(client, {
+            orderId: id, fromStatus: row.status, toStatus: 'rejected_by_approver',
+            actor, remarks: cleanReason,
+        });
+        await client.query('COMMIT');
+
+        const fresh = await getOrder(id, { actor });
+        /* staff:orders only — the vendor never saw this order and never will. */
+        safeBroadcast(['staff:orders'], {
+            type: 'order.rejected_by_approver',
+            payload: { ...buildOrderEventPayload(fresh), reason: cleanReason },
+        });
+        return fresh;
+    } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
         throw err;
     } finally { client.release(); }
 };
@@ -675,7 +871,10 @@ export const cancelOrder = async (id, { actor, remarks }) => {
         if (!cur.rowCount) throw fail(404, 'Order not found.');
         const row = cur.rows[0];
         assertOrderBranchAccess(row, actor);
-        if (!['draft_cart', 'sent_to_vendor'].includes(row.status))
+        /* pending_approval included so a showroom user can withdraw their own
+           request instead of leaving a zombie in the approver's queue. This is
+           a withdrawal, not a rejection — the two stay separate statuses. */
+        if (!['draft_cart', 'pending_approval', 'sent_to_vendor'].includes(row.status))
             throw fail(409, `Cannot cancel: order is "${STATUS_DISPLAY[row.status]}".`);
 
         await client.query(
@@ -694,8 +893,12 @@ export const cancelOrder = async (id, { actor, remarks }) => {
         });
         await client.query('COMMIT');
         const fresh = await getOrder(id, { actor });
+        /* Only tell the vendor if they were ever told about it in the first
+           place. A withdrawn draft_cart / pending_approval order was never
+           sent, so a cancellation toast would name an order the vendor cannot
+           open — the same floor listOrders applies. */
         safeBroadcast(
-            [`vendor:${fresh.vendor_id}`, 'staff:orders'],
+            fresh.sent_at ? [`vendor:${fresh.vendor_id}`, 'staff:orders'] : ['staff:orders'],
             { type: 'order.cancelled_by_manager', payload: buildOrderEventPayload(fresh) },
         );
         return fresh;
@@ -825,15 +1028,29 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
     let where = 'o.id = $1';
     if (vendorId) {
         params.push(vendorId);
-        where += ' AND o.vendor_id = $2';
+        /* sent_at is the single honest test of "this reached the vendor" — it
+           closes draft_cart, pending_approval, rejected_by_approver and
+           anything cancelled before sending, all at once. */
+        where += ' AND o.vendor_id = $2 AND o.sent_at IS NOT NULL';
     }
     const branchScope = actor ? appendBranchScope({ actor, params }) : '';
     const o = await pool.query(`
         SELECT o.*, b.code AS branch_code, b.name AS branch_name,
-               v.vendor_name, v.contact_person, v.email AS vendor_email, v.mobile AS vendor_mobile
+               v.vendor_name, v.contact_person, v.email AS vendor_email, v.mobile AS vendor_mobile,
+               /* Same four joins listOrders uses. Without them created_by_name
+                  and approved_by_name are undefined here, and every block on
+                  the detail page and peek drawer that shows who raised or
+                  decided the order silently renders nothing. */
+               COALESCE(ca.full_name, ce.full_name) AS created_by_name,
+               COALESCE(ca.role,      ce.role)      AS created_by_role,
+               COALESCE(aa.full_name, ae.full_name) AS approved_by_name
           FROM vendors.orders o
           JOIN vendors.accounts v ON v.id = o.vendor_id
      LEFT JOIN core.branches b ON b.id = o.branch_id
+     LEFT JOIN identity.admins ca ON o.created_by_type  = 'admin'    AND ca.id = o.created_by_id
+     LEFT JOIN hr.employees    ce ON o.created_by_type  = 'employee' AND ce.id = o.created_by_id
+     LEFT JOIN identity.admins aa ON o.approved_by_type = 'admin'    AND aa.id = o.approved_by_id
+     LEFT JOIN hr.employees    ae ON o.approved_by_type = 'employee' AND ae.id = o.approved_by_id
          WHERE ${where} ${branchScope}
          LIMIT 1`, params);
     if (!o.rowCount) return null;
@@ -894,7 +1111,17 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
     }
 
     const order = decorate(o.rows[0], items.rows);
-    return vendorId ? withoutInternalOrderFields(order) : order;
+    if (vendorId) return withoutInternalOrderFields(order);
+
+    /* Catalog drift, for the approver only and only while the decision is
+       still open. Not a blocker (owner's call): the direct-send path does no
+       re-validation either, so blocking here would make an approver stricter
+       than an admin — and since rejection is terminal, a block would strand
+       the order with no way back. Give them the facts instead. */
+    if (order.status === 'pending_approval') {
+        order.item_warnings = await orderItemWarnings(order.id);
+    }
+    return order;
 };
 
 /**
@@ -1060,7 +1287,7 @@ export const exportOrderXlsx = async (id, { vendorId, actor } = {}) => {
 };
 
 export const listOrders = async ({
-    vendorId = null, q = '', status = '', date_from = '', date_to = '',
+    vendorId = null, branchId = null, q = '', status = '', date_from = '', date_to = '',
     actor = null, vendorSafe = false,
     limit = PAGINATION_PAGE_SIZE, offset = 0,
 }) => {
@@ -1070,6 +1297,9 @@ export const listOrders = async ({
         params.push(vendorId);
         where.push(`o.vendor_id = $${params.length}`);
     }
+    /* Keyed on vendorSafe rather than vendorId: staff also pass vendorId as a
+       plain filter and must keep seeing pre-send orders. */
+    if (vendorSafe) where.push('o.sent_at IS NOT NULL');
     if (q) {
         params.push(`%${q}%`);
         const i = params.length;
@@ -1088,6 +1318,13 @@ export const listOrders = async ({
         params.push(date_to);
         where.push(`o.created_at <  $${params.length}::date + interval '1 day'`);
     }
+    /* Explicit showroom filter. appendBranchScope is ANDed on top, so a
+       non-admin asking for a branch outside their own scope gets an empty
+       page rather than a leak. */
+    if (branchId) {
+        params.push(branchId);
+        where.push(`o.branch_id = $${params.length}`);
+    }
     const branchScope = actor ? appendBranchScope({ actor, params }).replace(/^AND\s+/, '') : '';
     if (branchScope) where.push(branchScope);
     const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
@@ -1097,7 +1334,14 @@ export const listOrders = async ({
                o.order_type, o.source_batch_id,
                o.branch_id, b.code AS branch_code, b.name AS branch_name,
                o.status, o.manager_remarks, o.vendor_remarks,
-               o.created_at, o.sent_at, o.confirmed_at, o.rejected_at, o.cancelled_at, o.completed_at,
+               o.created_at, o.submitted_at, o.sent_at, o.confirmed_at, o.rejected_at,
+               o.cancelled_at, o.completed_at,
+               o.created_by_type, o.created_by_id, o.approval_reason,
+               /* Joined, not denormalised: no backfill of existing rows, names
+                  stay right after a rename, and the role comes free. */
+               COALESCE(ca.full_name, ce.full_name) AS created_by_name,
+               COALESCE(ca.role,      ce.role)      AS created_by_role,
+               COALESCE(aa.full_name, ae.full_name) AS approved_by_name,
                (SELECT COUNT(*)::int FROM vendors.order_items WHERE order_id = o.id) AS item_count,
                /* Cover thumb: pick the first current photo (any) of the order's first
                   item's product. We resolve via product_id → product_photos.id so
@@ -1119,6 +1363,10 @@ export const listOrders = async ({
           FROM vendors.orders o
           JOIN vendors.accounts v ON v.id = o.vendor_id
      LEFT JOIN core.branches b ON b.id = o.branch_id
+     LEFT JOIN identity.admins ca ON o.created_by_type  = 'admin'    AND ca.id = o.created_by_id
+     LEFT JOIN hr.employees    ce ON o.created_by_type  = 'employee' AND ce.id = o.created_by_id
+     LEFT JOIN identity.admins aa ON o.approved_by_type = 'admin'    AND aa.id = o.approved_by_id
+     LEFT JOIN hr.employees    ae ON o.approved_by_type = 'employee' AND ae.id = o.approved_by_id
           ${w}
          ORDER BY o.created_at DESC, o.id DESC
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
@@ -1165,7 +1413,7 @@ export const listOrders = async ({
  * is honoured for both admin and branch-scoped views.
  */
 export const ordersAnalytics = async ({
-    actor = null, vendorId = null,
+    actor = null, vendorId = null, vendorSafe = false,
     days = 30, dateFrom = '', dateTo = '',
 } = {}) => {
     const params = [];
@@ -1176,6 +1424,11 @@ export const ordersAnalytics = async ({
     }
     const branchScope = actor ? appendBranchScope({ actor, params }).replace(/^AND\s+/, '') : '';
     if (branchScope) where.push(branchScope);
+
+    /* Same floor the vendor list and stats use: analytics must never count
+       orders the vendor was never sent. Explicit flag, not inferred from
+       vendorId — staff pass vendorId as an ordinary filter. */
+    if (vendorSafe) where.push('o.sent_at IS NOT NULL');
 
     /* Date window: explicit range wins, else last N days. */
     const explicitRange = (dateFrom && String(dateFrom).trim()) || (dateTo && String(dateTo).trim());
@@ -1232,7 +1485,7 @@ export const ordersAnalytics = async ({
                     COUNT(*) FILTER (WHERE o.status = 'sent_to_vendor')::int                                          AS sent,
                     COUNT(*) FILTER (WHERE o.status = 'confirmed_by_vendor')::int                                     AS confirmed,
                     COUNT(*) FILTER (WHERE o.status = 'completed')::int                                               AS completed,
-                    COUNT(*) FILTER (WHERE o.status IN ('rejected_by_vendor','cancelled_by_manager'))::int            AS dropped
+                    COUNT(*) FILTER (WHERE o.status IN ('rejected_by_vendor','cancelled_by_manager','rejected_by_approver'))::int AS dropped
                FROM vendors.orders o
                ${w}
               GROUP BY day
@@ -1248,8 +1501,8 @@ export const ordersAnalytics = async ({
     ]);
 
     const counts = {
-        draft_cart: 0, sent_to_vendor: 0, confirmed_by_vendor: 0,
-        rejected_by_vendor: 0, cancelled_by_manager: 0, completed: 0,
+        draft_cart: 0, pending_approval: 0, sent_to_vendor: 0, confirmed_by_vendor: 0,
+        rejected_by_vendor: 0, rejected_by_approver: 0, cancelled_by_manager: 0, completed: 0,
     };
     let total = 0;
     for (const row of byStatus.rows) {
@@ -1284,12 +1537,17 @@ export const ordersAnalytics = async ({
     };
 };
 
-export const statsOrders = async ({ vendorId = null, actor = null } = {}) => {
+export const statsOrders = async ({ vendorId = null, branchId = null, actor = null, vendorSafe = false } = {}) => {
     const params = [];
     const where = [];
     if (vendorId) {
         params.push(vendorId);
         where.push(`o.vendor_id = $${params.length}`);
+    }
+    if (vendorSafe) where.push('o.sent_at IS NOT NULL');
+    if (branchId) {
+        params.push(branchId);
+        where.push(`o.branch_id = $${params.length}`);
     }
     const branchScope = actor ? appendBranchScope({ actor, params }).replace(/^AND\s+/, '') : '';
     if (branchScope) where.push(branchScope);
@@ -1302,8 +1560,8 @@ export const statsOrders = async ({ vendorId = null, actor = null } = {}) => {
          GROUP BY o.status`;
     const r = await pool.query(sql, params);
     const counts = {
-        draft_cart: 0, sent_to_vendor: 0, confirmed_by_vendor: 0,
-        rejected_by_vendor: 0, cancelled_by_manager: 0, completed: 0,
+        draft_cart: 0, pending_approval: 0, sent_to_vendor: 0, confirmed_by_vendor: 0,
+        rejected_by_vendor: 0, rejected_by_approver: 0, cancelled_by_manager: 0, completed: 0,
     };
     let total = 0;
     for (const row of r.rows) {
@@ -1316,7 +1574,8 @@ export const statsOrders = async ({ vendorId = null, actor = null } = {}) => {
 export const getOrderTimeline = async (id, { vendorId, actor } = {}) => {
     /* Scope check first — vendor sees only their orders. */
     if (vendorId) {
-        const own = await pool.query(`SELECT 1 FROM vendors.orders WHERE id = $1 AND vendor_id = $2`,
+        const own = await pool.query(
+            `SELECT 1 FROM vendors.orders WHERE id = $1 AND vendor_id = $2 AND sent_at IS NOT NULL`,
             [id, vendorId]);
         if (!own.rowCount) return null;
     }
@@ -1326,12 +1585,17 @@ export const getOrderTimeline = async (id, { vendorId, actor } = {}) => {
         const own = await pool.query(`SELECT 1 FROM vendors.orders o WHERE o.id = $1 ${branchScope}`, params);
         if (!own.rowCount) return null;
     }
+    /* Everything before the order was sent is an internal conversation: who
+       raised it, who approved it, and the approver's remarks. The vendor sees
+       their own order's life from sent_to_vendor onwards. */
+    const INTERNAL_STATUSES = ['draft_cart', 'pending_approval', 'rejected_by_approver'];
     const r = await pool.query(
         `SELECT id, from_status, to_status, actor_type, actor_id, actor_name, remarks, created_at
            FROM vendors.order_status_history
           WHERE order_id = $1
+            AND ($2::boolean IS NOT TRUE OR to_status <> ALL($3::text[]))
           ORDER BY created_at ASC, id ASC`,
-        [id],
+        [id, !!vendorId, INTERNAL_STATUSES],
     );
     return r.rows.map((row) => ({
         ...row,

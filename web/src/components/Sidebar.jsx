@@ -19,6 +19,7 @@ import {
     usePendingVendorOrdersCount,
     useStaffPendingOrdersCount,
 } from '../context/PendingApprovalProvider.jsx';
+import { canApproveVendorOrders } from '../utils/permissions.js';
 import { useVendorAdvanceCount } from '../hooks/useVendorAdvanceCount.js';
 import { useStaffAdvanceOrderActionCount } from '../hooks/useStaffAdvanceOrderActionCount.js';
 
@@ -57,7 +58,7 @@ const NAV = [
         label: 'Stock',
         icon: IconBox,
         match: '/stock',
-        rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager'],   // not 'user'
+        rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager'],   // not 'user'
         children: [
             { type: 'item', to: '/stock/dashboard', label: 'Stock Dashboard', icon: IconChartBars },
             { type: 'item', to: '/stock/daily-ledger', label: 'Daily Ledger', icon: IconBookOpen, rolesOnly: ['super_admin'] },
@@ -154,22 +155,22 @@ const NAV = [
         // Group visible to all staff so References (all staff) + Google Reviews
         // (showroom mgmt) show; the analytics children stay super_admin via
         // their own rolesOnly. Data is row-scoped server-side regardless.
-        rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'],
+        rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'],
         children: [
             { type: 'item', to: '/crm/dashboard',      label: 'CRM Dashboard',     icon: IconChartBars, rolesOnly: ['super_admin'] },
             { type: 'item', to: '/crm/scheme-calling', label: 'Scheme Calling',    icon: IconPhone,
-              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'] },
+              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'] },
             { type: 'item', to: '/crm/conversion',     label: 'Conversion Funnel', icon: IconFunnel,    rolesOnly: ['super_admin'] },
             { type: 'item', to: '/crm/non-conversion', label: 'Non-Conversion',    icon: IconUserX,     rolesOnly: ['super_admin'] },
             { type: 'item', to: '/crm/returns',        label: 'Returns Analysis',  icon: IconReturn,    rolesOnly: ['super_admin'] },
             { type: 'item', to: '/customer-references', label: 'Customer References', icon: IconSend,
-              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'] },
+              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'] },
             { type: 'item', to: '/crm/celebrations',    label: 'Celebrations',      icon: IconCake,
-              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'] },
+              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'] },
             { type: 'item', to: '/google-reviews',      label: 'Google Reviews',    icon: IconStar,
-              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'] },
+              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'] },
             { type: 'item', to: '/crm/data-fill',       label: 'Data Fill Rate',    icon: IconCheckCircle,
-              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'] },
+              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'] },
         ],
     },
     {
@@ -200,11 +201,19 @@ const NAV = [
         label: 'Vendors',
         icon: IconTruck,
         match: '/vendors',
-        rolesOnly: ['super_admin', 'admin'],   // not branch_manager / manager
+        /* Showroom staff get Catalog + Orders only; every other child carries
+           its own rolesOnly. isAllowed() is evaluated per node, so the group
+           can open without opening what is inside it. Inventory has its own
+           INVENTORY_NAV tree and never reads this one. */
+        rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager'],
         children: [
-            { type: 'item', to: '/vendors/dashboard', label: 'Dashboard',       icon: IconChartBars },
+            { type: 'item', to: '/vendors/dashboard', label: 'Dashboard',       icon: IconChartBars,
+              rolesOnly: ['super_admin', 'admin'] },
+            /* Was ['super_admin','admin','branch_manager'] while the route gate
+               is VENDOR_MANAGE_ROLES — a branch manager saw the link and got
+               /unauthorized. Dormant only because the group was closed. */
             { type: 'item', to: '/vendors/list',      label: 'Vendor List',     icon: IconList,
-              rolesOnly: ['super_admin', 'admin', 'branch_manager'] },
+              rolesOnly: ['super_admin', 'admin'] },
             { type: 'item', to: '/vendors/products',  label: 'Catalog',         icon: IconImage },
             { type: 'item', to: '/vendors/approval-queue', label: 'Approval Queue', icon: IconCheckCircle,
               rolesOnly: ['super_admin', 'admin', 'inventory'] },
@@ -408,7 +417,7 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
     const { count: pendingApproval }     = usePendingApprovalCount();
     const { counts: myCounts }           = useMyProductCounts();
     const { count: vendorOrdersPending } = usePendingVendorOrdersCount();
-    const { count: staffOrdersPending }  = useStaffPendingOrdersCount();
+    const { count: staffOrdersPending, pendingApproval: orderApprovals } = useStaffPendingOrdersCount();
     const { total: vendorAdvancePending } = useVendorAdvanceCount();
     const { count: staffAdvanceActions } = useStaffAdvanceOrderActionCount();
 
@@ -457,7 +466,20 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
                     srLabel: `${pendingApproval} pending approval${pendingApproval === 1 ? '' : 's'}`,
                 };
             }
-            if (staffOrdersPending > 0) {
+            /* Orders needing approval outrank "awaiting vendor response" on the
+               same nav item: one is somebody's action, the other is just news.
+               A showroom user sees the same number as information, not as a
+               task — it is head office that has to act on it. */
+            if (orderApprovals > 0) {
+                const approver = canApproveVendorOrders(user);
+                m['/vendors/orders'] = {
+                    count:   orderApprovals,
+                    tone:    approver ? 'warn' : 'info',
+                    srLabel: approver
+                        ? `${orderApprovals} showroom order${orderApprovals === 1 ? '' : 's'} awaiting your approval`
+                        : `${orderApprovals} of your order${orderApprovals === 1 ? '' : 's'} awaiting head-office approval`,
+                };
+            } else if (staffOrdersPending > 0) {
                 m['/vendors/orders'] = {
                     count:   staffOrdersPending,
                     tone:    'info',
@@ -469,7 +491,8 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
     }, [
         user?.role,
         myCounts?.draft, myCounts?.rejected,
-        pendingApproval, vendorOrdersPending, staffOrdersPending, vendorAdvancePending, staffAdvanceActions,
+        pendingApproval, vendorOrdersPending, staffOrdersPending, orderApprovals,
+        vendorAdvancePending, staffAdvanceActions,
     ]);
 
     const activeNav = useMemo(

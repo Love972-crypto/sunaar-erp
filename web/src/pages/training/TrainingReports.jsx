@@ -45,6 +45,7 @@ const ROLE_OPTIONS = [
     { value: 'admin', label: 'Admin' },
     { value: 'branch_manager', label: 'Branch Manager' },
     { value: 'manager', label: 'Manager' },
+    { value: 'floor_manager', label: 'Floor Manager' },
     { value: 'inventory', label: 'Inventory' },
     { value: 'user', label: 'User' },
 ];

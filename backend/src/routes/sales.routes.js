@@ -18,7 +18,7 @@ router.post('/heal-queue/run-now', allowAdmin, ctrl.runHealNow);
 
 /* Analytics endpoints — all authenticated roles; data is branch-scoped
  * server-side for non-admins. */
-const allowRead = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
+const allowRead = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user');
 const allowReplenishment = requireRole('super_admin', 'admin', 'inventory');
 
 /* Central replenishment queue — deliberately unscoped across showrooms. */

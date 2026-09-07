@@ -39,9 +39,10 @@ export const create = async (req, res) => {
 export const list = async (req, res) => {
     try {
         const { page, perPage, limit, offset } = operationalPagination(req.query);
-        const { q = '', status = '', vendor_id = '', date_from = '', date_to = '' } = req.query;
+        const { q = '', status = '', vendor_id = '', branch_id = '', date_from = '', date_to = '' } = req.query;
         const { rows, total } = await svc.listOrders({
             vendorId: vendor_id ? Number(vendor_id) : null,
+            branchId: branch_id ? Number(branch_id) : null,
             q, status, date_from, date_to, actor: req.user, limit, offset,
         });
         ok(res, {
@@ -53,9 +54,10 @@ export const list = async (req, res) => {
 
 export const stats = async (req, res) => {
     try {
-        const { vendor_id = '' } = req.query;
+        const { vendor_id = '', branch_id = '' } = req.query;
         const result = await svc.statsOrders({
             vendorId: vendor_id ? Number(vendor_id) : null,
+            branchId: branch_id ? Number(branch_id) : null,
             actor: req.user,
         });
         ok(res, result);
@@ -82,6 +84,7 @@ export const analyticsMine = async (req, res) => {
         const { days = 30, date_from = '', date_to = '' } = req.query;
         const result = await svc.ordersAnalytics({
             vendorId: req.user.sub,
+            vendorSafe: true,
             days:     Number(days) || 30,
             dateFrom: date_from,
             dateTo:   date_to,
@@ -104,6 +107,24 @@ export const detail = async (req, res) => {
 export const send = async (req, res) => {
     try {
         const row = await svc.sendOrderToVendor(Number(req.params.id), { actor: req.user, remarks: req.body?.remarks });
+        ok(res, { data: row });
+    } catch (err) { fail(res, err); }
+};
+
+export const approve = async (req, res) => {
+    try {
+        const row = await svc.approveOrder(Number(req.params.id), {
+            actor: req.user, remarks: req.body?.remarks,
+        });
+        ok(res, { data: row });
+    } catch (err) { fail(res, err); }
+};
+
+export const rejectApproval = async (req, res) => {
+    try {
+        const row = await svc.rejectOrder(Number(req.params.id), {
+            actor: req.user, reason: req.body?.reason ?? req.body?.remarks,
+        });
         ok(res, { data: row });
     } catch (err) { fail(res, err); }
 };
@@ -150,7 +171,10 @@ export const listMine = async (req, res) => {
 export const statsMine = async (req, res) => {
     try {
         requireVendor(req);
-        const result = await svc.statsOrders({ vendorId: req.user.sub });
+        /* vendorSafe is explicit, never inferred from "actor is absent" —
+           staff calls pass both vendorId and actor, and that coupling is
+           exactly the kind of thing that silently rots. */
+        const result = await svc.statsOrders({ vendorId: req.user.sub, vendorSafe: true });
         ok(res, result);
     } catch (err) { fail(res, err); }
 };

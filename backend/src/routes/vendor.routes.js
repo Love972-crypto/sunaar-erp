@@ -17,7 +17,7 @@ const router = Router();
 
 router.use(requireAuth);
 const allowManage = requireRole('super_admin', 'admin', 'branch_manager', 'inventory');
-const allowLookup = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'inventory');
+const allowLookup = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'inventory');
 const allowExport = requireRole('super_admin', 'admin', 'inventory');
 
 router.get  ('/',            allowManage, c.listVendors);

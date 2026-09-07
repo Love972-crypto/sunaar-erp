@@ -32,9 +32,13 @@ import {
     IconArrowR, IconCheck, IconRefresh, IconX,
 } from '../ui/Icons.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { canApproveVendorOrders, isShowroomOrderRole } from '../../utils/permissions.js';
+import { ConfirmWithReasonDialog } from '../ui/ConfirmWithReasonDialog.jsx';
 
 const STATUS_TONE = {
     draft_cart:           'pill-muted',
+    pending_approval:     'pill-info',
+    rejected_by_approver: 'pill-danger',
     sent_to_vendor:       'pill-mid',
     confirmed_by_vendor:  'pill-success',
     rejected_by_vendor:   'pill-danger',
@@ -43,11 +47,21 @@ const STATUS_TONE = {
 };
 
 const ORDER_EVENT_TYPES = [
+    'order.pending_approval',
+    'order.approved',
+    'order.rejected_by_approver',
     'order.sent_to_vendor',
     'order.confirmed_by_vendor',
     'order.rejected_by_vendor',
     'order.cancelled_by_manager',
     'order.completed',
+];
+
+const ORDER_REJECT_PRESETS = [
+    'Stock already available at the showroom — order not required.',
+    'Quantity is too high for current sales at this branch.',
+    'Wrong vendor for these items — raise with the assigned vendor.',
+    'This month\u2019s buying budget is already committed.',
 ];
 
 const fmtDateTime = (iso) => {
@@ -183,6 +197,24 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
         setActionRemarks('');
     };
 
+    /* Approval rejection is terminal and needs a typed reason, so it goes
+       through the shared reason dialog rather than the plain confirm. */
+    const [rejectApprovalOpen, setRejectApprovalOpen] = useState(false);
+    const doRejectApproval = async (reason) => {
+        if (!order) return;
+        setActionBusy(true);
+        try {
+            await vendorOrderApi.rejectApproval(order.id, reason);
+            toast.success('Order rejected.');
+            await load(true);
+            onAfterMutation?.();
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Could not reject the order.'));
+        } finally {
+            setActionBusy(false);
+        }
+    };
+
     const onConfirmAction = async () => {
         const kind = actionModal.kind;
         if (!kind || !order) return;
@@ -195,6 +227,7 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
             const remarks = actionRemarks.trim() || null;
             const map = {
                 send:     () => vendorOrderApi.send(order.id, remarks),
+                approve:  () => vendorOrderApi.approve(order.id, remarks),
                 cancel:   () => vendorOrderApi.cancel(order.id, remarks),
                 complete: () => vendorOrderApi.complete(order.id, remarks),
                 confirm:  () => vendorOrderApi.confirmMine(order.id, remarks),
@@ -213,12 +246,22 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
     };
 
     /* Action availability — mirrors VendorOrderDetail.jsx exactly. */
-    const canSend     = order && !isVendor && order.status === 'draft_cart';
-    const canCancel   = order && !isVendor && ['draft_cart', 'sent_to_vendor'].includes(order.status);
-    const canComplete = order && !isVendor && order.status === 'confirmed_by_vendor';
+    const isApprover = canApproveVendorOrders(user);
+    const isShowroom = isShowroomOrderRole(user);
+    /* !isShowroom on send/complete is load-bearing: a showroom user must never
+       be handed a button that puts an order in front of the vendor directly. */
+    const canSend     = order && !isVendor && !isShowroom && order.status === 'draft_cart';
+    /* draft_cart included for the showroom too: if create succeeded but the
+       send call did not, they own a stuck draft and must be able to clear it
+       themselves rather than wait on an admin. */
+    const canCancel   = order && !isVendor && (isShowroom
+        ? ['draft_cart', 'pending_approval'].includes(order.status)
+        : ['draft_cart', 'pending_approval', 'sent_to_vendor'].includes(order.status));
+    const canComplete = order && !isVendor && !isShowroom && order.status === 'confirmed_by_vendor';
+    const canApprove  = order && !isVendor && isApprover && order.status === 'pending_approval';
     const canConfirm  = order && isVendor  && order.status === 'sent_to_vendor';
     const canReject   = order && isVendor  && order.status === 'sent_to_vendor';
-    const hasActions  = canSend || canCancel || canComplete || canConfirm || canReject;
+    const hasActions  = canSend || canCancel || canComplete || canApprove || canConfirm || canReject;
 
     const totalPcs = (order?.items || []).reduce((sum, item) => sum + itemQuantity(item.quantity), 0);
     const vendorInstructions = order?.order_type === 'replacement'
@@ -242,6 +285,19 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                     <AppButton variant="primary" size="sm" icon={<IconCheck size={13} />}
                                onClick={() => openAction('send')}>
                         Send to vendor
+                    </AppButton>
+                )}
+                {canApprove && (
+                    <AppButton variant="primary" size="sm" icon={<IconCheck size={13} />}
+                               onClick={() => openAction('approve')}>
+                        Approve &amp; send to vendor
+                    </AppButton>
+                )}
+                {canApprove && (
+                    <AppButton variant="secondary" size="sm" icon={<IconX size={13} />}
+                               className="is-danger-subtle"
+                               onClick={() => setRejectApprovalOpen(true)}>
+                        Reject
                     </AppButton>
                 )}
                 {canComplete && (
@@ -331,6 +387,29 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                             </span>
                         </div>
 
+                        {/* ── Catalog drift ──────────────────────────────
+                            Between submit and approve a product can be pulled
+                            or run down. Shown, never blocking — the approver
+                            decides (rejection is terminal, so a hard block
+                            would strand the order). */}
+                        {!isVendor && (order.item_warnings || []).length > 0 && (
+                            <div className="opd-warn" role="status">
+                                <strong>
+                                    {order.item_warnings.length} item{order.item_warnings.length === 1 ? '' : 's'} changed since this was raised
+                                </strong>
+                                <ul>
+                                    {order.item_warnings.map((w) => (
+                                        <li key={w.product_id}>
+                                            {w.name || 'Item'} — {w.issue === 'not_approved'
+                                                ? 'no longer available in the catalog'
+                                                : `only ${w.stock_pcs} left, ${w.requested} requested`}
+                                        </li>
+                                    ))}
+                                </ul>
+                                <span>Approve anyway, or reject with a reason.</span>
+                            </div>
+                        )}
+
                         {/* ── Vendor ─────────────────────────────────────── */}
                         <section className="opd-section">
                             <h4 className="opd-section__title">Vendor</h4>
@@ -348,19 +427,58 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                             </div>
                         </section>
 
-                        {/* ── Branch ─────────────────────────────────────── */}
-                        {order.branch_code && (
+                        {/* ── Showroom + who raised it ───────────────────── */}
+                        {(order.branch_code || order.created_by_name) && (
                             <section className="opd-section">
-                                <h4 className="opd-section__title">Branch</h4>
+                                <h4 className="opd-section__title">Showroom</h4>
                                 <div className="opd-section__body">
-                                    <div className="opd-row">
-                                        <span>Code</span>
-                                        <strong>{order.branch_code}</strong>
-                                    </div>
+                                    {order.branch_code && (
+                                        <div className="opd-row">
+                                            <span>Code</span>
+                                            <strong>{order.branch_code}</strong>
+                                        </div>
+                                    )}
                                     {order.branch_name && (
                                         <div className="opd-row">
                                             <span>Name</span>
                                             <span>{order.branch_name}</span>
+                                        </div>
+                                    )}
+                                    {!isVendor && order.created_by_name && (
+                                        <div className="opd-row">
+                                            <span>Requested by</span>
+                                            <strong>{order.created_by_name}</strong>
+                                        </div>
+                                    )}
+                                    {!isVendor && (
+                                        <div className="opd-row">
+                                            <span>Placed on</span>
+                                            <span>{fmtDateTime(order.created_at)}</span>
+                                        </div>
+                                    )}
+                                </div>
+                            </section>
+                        )}
+
+                        {/* ── Approval ───────────────────────────────────────
+                            Only rendered once there is something to say, so an
+                            admin's own direct order keeps the drawer short. */}
+                        {!isVendor && order.approved_by_name && (
+                            <section className="opd-section">
+                                <h4 className="opd-section__title">Approval</h4>
+                                <div className="opd-section__body">
+                                    <div className="opd-row">
+                                        <span>{order.status === 'rejected_by_approver' ? 'Rejected by' : 'Approved by'}</span>
+                                        <strong>{order.approved_by_name}</strong>
+                                    </div>
+                                    <div className="opd-row">
+                                        <span>Decided on</span>
+                                        <span>{fmtDateTime(order.status === 'rejected_by_approver' ? order.rejected_at : order.sent_at)}</span>
+                                    </div>
+                                    {order.approval_reason && (
+                                        <div className="opd-row">
+                                            <span>{order.status === 'rejected_by_approver' ? 'Reason' : 'Note'}</span>
+                                            <span>{order.approval_reason}</span>
                                         </div>
                                     )}
                                 </div>
@@ -448,6 +566,7 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                 tone={actionModal.kind === 'reject' || actionModal.kind === 'cancel' ? 'danger' : 'primary'}
                 title={
                     actionModal.kind === 'send'     ? 'Send order to vendor?' :
+                    actionModal.kind === 'approve'  ? `Approve order ${order?.order_no || ''}?` :
                     actionModal.kind === 'cancel'   ? 'Cancel this order?'    :
                     actionModal.kind === 'complete' ? 'Mark order as completed?' :
                     actionModal.kind === 'confirm'  ? 'Confirm this order?'   :
@@ -458,7 +577,9 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                         <span style={{ display: 'block', marginBottom: 8 }}>
                             {actionModal.kind === 'reject'
                                 ? 'Tell the manager why you are rejecting. They will see this reason.'
-                                : 'Add optional remarks (visible to the other side).'}
+                                : actionModal.kind === 'approve'
+                                    ? `This sends it to ${order?.vendor_name || 'the vendor'} right away${order?.branch_code ? ` on behalf of ${order.branch_code}` : ''}. Remarks are optional and visible to the vendor.`
+                                    : 'Add optional remarks (visible to the other side).'}
                         </span>
                         <textarea
                             value={actionRemarks}
@@ -479,10 +600,24 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                     actionModal.kind === 'cancel'   ? 'Cancel order' :
                     actionModal.kind === 'complete' ? 'Mark completed' :
                     actionModal.kind === 'confirm'  ? 'Confirm' :
-                    actionModal.kind === 'send'     ? 'Send' : 'OK'
+                    actionModal.kind === 'send'     ? 'Send' :
+                    actionModal.kind === 'approve'  ? 'Approve & send' : 'OK'
                 }
                 onCancel={() => !actionBusy && setActionModal({ open: false, kind: null })}
                 onConfirm={onConfirmAction}
+            />
+
+            <ConfirmWithReasonDialog
+                open={rejectApprovalOpen}
+                title={`Reject order ${order?.order_no || ''}?`}
+                message={`This is final — ${order?.branch_code || 'the showroom'} has to raise a fresh order. ${order?.vendor_name || 'The vendor'} is never notified.`}
+                reasonLabel="Reason for rejection"
+                presets={ORDER_REJECT_PRESETS}
+                confirmLabel="Reject order"
+                tone="danger"
+                busy={actionBusy}
+                onCancel={() => !actionBusy && setRejectApprovalOpen(false)}
+                onConfirm={async (reason) => { setRejectApprovalOpen(false); await doRejectApproval(reason); }}
             />
 
             {/* Inline styles — kept local so the drawer is portable.
@@ -519,6 +654,18 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                     gap: var(--space-2);
                     margin-bottom: var(--space-2);
                 }
+                .opd-warn {
+                    display: flex; flex-direction: column; gap: 4px;
+                    padding: 10px 12px;
+                    border: 1px solid rgba(217, 119, 6, 0.28);
+                    border-radius: 10px;
+                    background: rgba(245, 158, 11, 0.08);
+                    font-size: 12.5px; color: #7c4a03;
+                }
+                .opd-warn strong { font-size: 13px; font-weight: 600; }
+                .opd-warn ul { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; }
+                .opd-warn > span { color: #8a6534; }
+
                 .opd-section__title {
                     margin: 0 0 var(--space-2);
                     font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;

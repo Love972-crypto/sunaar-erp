@@ -74,7 +74,7 @@ export const VendorProductReview = () => {
     const { user } = useAuth();
     const cart = useCart();
     const [cartOpen, setCartOpen] = useState(false);
-    const canFilterVendors = ['super_admin', 'admin', 'branch_manager', 'inventory'].includes(user?.role);
+    const canFilterVendors = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'inventory'].includes(user?.role);
     const isApprover = APPROVAL_ROLES.includes(user?.role);
     /* Live count of submitted products waiting on this user. The provider
      * lives in AppShell so the value is shared with the sidebar badge —

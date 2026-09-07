@@ -12,6 +12,7 @@ import toast from 'react-hot-toast';
 
 import { vendorOrderApi } from '../../api/vendorOrder.api.js';
 import { vendorApi } from '../../api/vendor.api.js';
+import { orgApi } from '../../api/org.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
@@ -21,7 +22,7 @@ import {
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
     IconRefresh, IconBox,
-    IconClock, IconRotate, IconCheck, IconX,
+    IconClock, IconRotate, IconCheck, IconX, IconShield,
 } from '../../components/ui/Icons.jsx';
 import { compactN, fullN } from '../../utils/numberFormat.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
@@ -29,14 +30,17 @@ import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
 import { OrderPeekDrawer } from '../../components/vendor/OrderPeekDrawer.jsx';
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { canApproveVendorOrders, isShowroomOrderRole } from '../../utils/permissions.js';
 
 import '../../styles/vendors-pages.css';
 
 const STATUS_OPTIONS = [
+    { value: 'pending_approval',     label: 'Pending Approval' },
     { value: 'draft_cart',           label: 'Draft Cart' },
     { value: 'sent_to_vendor',       label: 'Sent to Vendor' },
     { value: 'confirmed_by_vendor',  label: 'Confirmed' },
-    { value: 'rejected_by_vendor',   label: 'Rejected' },
+    { value: 'rejected_by_vendor',   label: 'Rejected by Vendor' },
+    { value: 'rejected_by_approver', label: 'Rejected' },
     { value: 'cancelled_by_manager', label: 'Cancelled' },
     { value: 'completed',            label: 'Completed' },
 ];
@@ -44,6 +48,9 @@ const STATUS_OPTIONS = [
 /* Locked order-state tones (vnx-pill): draft slate · sent amber ·
    confirmed indigo · completed emerald · rejected rose · cancelled slate */
 const STATUS_TONE = {
+    /* violet was the one free tone in the locked set. */
+    pending_approval:     'violet',
+    rejected_by_approver: 'rose',
     draft_cart:           'slate',
     sent_to_vendor:       'amber',
     confirmed_by_vendor:  'indigo',
@@ -52,10 +59,31 @@ const STATUS_TONE = {
     completed:            'emerald',
 };
 
+/* Roles as a person would say them, for the "Placed by" second line. */
+const ROLE_LABEL = {
+    super_admin: 'Super Admin', admin: 'Admin', inventory: 'Inventory',
+    branch_manager: 'Branch Manager', manager: 'Manager',
+    floor_manager: 'Floor Manager', user: 'RSO',
+};
+
+const fmtDay = (v) => (v
+    ? new Date(v).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
+    : '—');
+
+/* Date AND time: "when did the showroom raise this" is half the question the
+   Orders page now has to answer, and a bare date cannot answer it. */
+const fmtDayTime = (v) => {
+    if (!v) return '—';
+    const d = new Date(v);
+    return `${d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })} · ${d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false })}`;
+};
+
 export const VendorOrdersList = () => {
     const { user } = useAuth();
     const isVendor = user?.role === 'vendor';
-    const canFilterVendors = ['super_admin', 'admin', 'branch_manager', 'inventory'].includes(user?.role);
+    const isApprover = canApproveVendorOrders(user);
+    const isShowroom = isShowroomOrderRole(user);
+    const canFilterVendors = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'inventory'].includes(user?.role);
     const navigate = useNavigate();
 
     usePageHeaderSet({
@@ -63,12 +91,15 @@ export const VendorOrdersList = () => {
         title: isVendor ? 'Orders Received' : 'Vendor Orders',
         tag: isVendor
             ? 'Orders sent to you by showroom managers. Confirm or reject — they wait on your action.'
-            : 'Catalog drafts and What Is Sold replacement orders across vendors, with confirmation through completion.',
+            : isShowroom
+                ? 'Orders raised by your showroom. Head office approves each one before the vendor is notified.'
+                : 'Catalog drafts and What Is Sold replacement orders across vendors. Showroom orders wait here for your approval before the vendor sees them.',
     });
 
     const [q, setQ]             = useState('');
     const [statusF, setStatusF] = useState([]);
     const [vendorF, setVendorF] = useState([]);
+    const [branchF, setBranchF] = useState([]);
     const [dateFrom, setDateFrom] = useState('');
     const [dateTo, setDateTo]     = useState('');
     const [page, setPage]       = useState(1);
@@ -90,6 +121,26 @@ export const VendorOrdersList = () => {
     );
     const vendors = canFilterVendors ? (vendorsQ.data?.data || []) : [];
 
+    /* Showroom list for the branch filter. orgApi.branchesLookup is the
+       roster (is_active branches, already RBAC-scoped server-side), not a
+       DISTINCT over vendors.orders — a showroom that has never ordered still
+       appears, and picking it shows the empty state rather than vanishing. */
+    const branchesQ = useApiQuery(
+        ['org', 'branches', 'lookup'],
+        () => orgApi.branchesLookup(),
+        { enabled: !isVendor },
+    );
+    const branchOptions = useMemo(
+        () => (branchesQ.data || []).map((b) => ({
+            value: String(b.id),
+            label: b.name ? `${b.code} · ${b.name}` : b.code,
+        })),
+        [branchesQ.data],
+    );
+    /* Derived from the roster, not the role: a manager with one showroom sees
+       no filter, an admin over many does. */
+    const canFilterBranches = !isVendor && branchOptions.length > 1;
+
     /* Orders list read (React Query). Key carries every param that changes
        the response; placeholderData keeps the current page visible (never
        null-flashed) during the silent refetches the SSE handler + peek
@@ -101,6 +152,7 @@ export const VendorOrdersList = () => {
             q,
             status: statusF,
             vendor_id: isVendor ? null : vendorF,
+            branch_id: isVendor ? null : branchF,
             dateFrom,
             dateTo,
             page,
@@ -117,6 +169,7 @@ export const VendorOrdersList = () => {
                 date_to: dateTo,
             };
             if (!isVendor && vendorF.length) params.vendor_id = vendorF[0];
+            if (!isVendor && branchF.length) params.branch_id = branchF[0];
             return fn(params);
         },
         { placeholderData: (prev) => prev },
@@ -130,11 +183,20 @@ export const VendorOrdersList = () => {
 
     /* Status-tile counts (silent — tiles just show 0 on failure). */
     const statsQ = useApiQuery(
-        ['vendors', 'order-stats', { mine: isVendor, vendor_id: isVendor ? null : (vendorF[0] || null) }],
+        ['vendors', 'order-stats', {
+            mine: isVendor,
+            vendor_id: isVendor ? null : (vendorF[0] || null),
+            branch_id: isVendor ? null : (branchF[0] || null),
+        }],
         () => {
             const fn = isVendor ? vendorOrderApi.statsMine : vendorOrderApi.stats;
-            const params = !isVendor && vendorF.length ? { vendor_id: vendorF[0] } : undefined;
-            return fn(params);
+            if (isVendor) return fn();
+            /* The tiles must carry the same filters as the table, or the two
+               disagree the moment someone picks a showroom. */
+            const params = {};
+            if (vendorF.length) params.vendor_id = vendorF[0];
+            if (branchF.length) params.branch_id = branchF[0];
+            return fn(Object.keys(params).length ? params : undefined);
         },
     );
     const stats = statsQ.data ?? { counts: {}, total: 0 };
@@ -170,22 +232,42 @@ export const VendorOrdersList = () => {
             } else if (type === 'order.cancelled_by_manager') {
                 toast(`Order ${orderNo} was cancelled — review the reason.`, { duration: 6000 });
             }
+        } else if (isShowroom) {
+            /* staff:orders is NOT branch-scoped, so an EGM manager hears about
+               a JMI order. Drop anything that is not this showroom's. */
+            const mine = payload.branch_id == null
+                || (user?.branch_ids || []).map(Number).includes(Number(payload.branch_id));
+            if (!mine) return;
+            if (type === 'order.approved') {
+                toast.success(`Order ${orderNo} approved — sent to ${payload.vendor_name || 'the vendor'}.`, { duration: 6000 });
+            } else if (type === 'order.rejected_by_approver') {
+                toast(`Order ${orderNo} was not approved — open it to read the reason.`, { duration: 7000 });
+            } else if (type === 'order.confirmed_by_vendor') {
+                toast.success(`Vendor confirmed order ${orderNo}`, { duration: 5000 });
+            }
         } else {
-            if (type === 'order.confirmed_by_vendor') {
+            if (type === 'order.pending_approval') {
+                toast(`${payload.branch_code || 'A showroom'} raised order ${orderNo} — needs approval.`, { duration: 6000 });
+            } else if (type === 'order.confirmed_by_vendor') {
                 toast.success(`Vendor confirmed order ${orderNo}`, { duration: 5000 });
             } else if (type === 'order.rejected_by_vendor') {
                 toast(`Vendor rejected order ${orderNo} — review the reason.`, { duration: 6000 });
             }
+            /* approve / reject are silent here: the action handler already
+               toasted, and staff:orders echoes the event back to the actor. */
         }
 
         /* Silent refresh — every status transition can affect counts
            and ordering. The drawer manages its own refetch on the
            same event when it's open. */
         load();
-    }, [isVendor]); /* eslint-disable-line react-hooks/exhaustive-deps */
+    }, [isVendor, isShowroom, user?.branch_ids]); /* eslint-disable-line react-hooks/exhaustive-deps */
 
     useRealTimeEvents(
         [
+            'order.pending_approval',
+            'order.approved',
+            'order.rejected_by_approver',
             'order.sent_to_vendor',
             'order.confirmed_by_vendor',
             'order.rejected_by_vendor',
@@ -211,7 +293,7 @@ export const VendorOrdersList = () => {
     const closePeek = () => setPeekId(null);
 
     const rows = data.data || [];
-    const hasFilters = q.trim() || statusF.length || vendorF.length || dateFrom || dateTo;
+    const hasFilters = q.trim() || statusF.length || vendorF.length || branchF.length || dateFrom || dateTo;
     /* loader only when nothing is cached yet (first visit); a revisit
        within the cache window renders instantly. */
     const showLoader = listQ.loading && !loadError;
@@ -238,7 +320,14 @@ export const VendorOrdersList = () => {
             selected: vendorF,
             onChange: (next) => { setPage(1); setVendorF(next); },
         }] : []),
-    ], [statusF, vendorF, vendors, canFilterVendors]);
+        ...(canFilterBranches ? [{
+            key: 'branch_id', label: 'Showroom', shortLabel: 'Showroom',
+            options: branchOptions, selected: branchF,
+            /* Only one branch_id reaches the API, so collapse to the latest
+               pick — otherwise a second chip appears and is quietly ignored. */
+            onChange: (next) => { setPage(1); setBranchF(next.slice(-1)); },
+        }] : []),
+    ], [statusF, vendorF, vendors, canFilterVendors, branchF, branchOptions, canFilterBranches]);
 
     const baseDetailPath = isVendor ? '/vendor/orders' : '/vendors/orders';
 
@@ -249,8 +338,12 @@ export const VendorOrdersList = () => {
     const allCount = isVendor
         ? (Number(c.sent_to_vendor || 0) + Number(c.confirmed_by_vendor || 0)
             + Number(c.completed || 0) + Number(c.rejected_by_vendor || 0))
-        : (Number(c.draft_cart || 0) + Number(c.sent_to_vendor || 0)
-            + Number(c.confirmed_by_vendor || 0) + Number(c.completed || 0));
+        : isShowroom
+            ? (Number(c.pending_approval || 0) + Number(c.sent_to_vendor || 0)
+                + Number(c.confirmed_by_vendor || 0) + Number(c.completed || 0))
+            : (Number(c.pending_approval || 0) + Number(c.draft_cart || 0)
+                + Number(c.sent_to_vendor || 0) + Number(c.confirmed_by_vendor || 0)
+                + Number(c.completed || 0));
 
     /* Each tile = a clickable shared KpiCard. `key === '__all__'` clears
        the status filter. Accents follow the locked order-state tones. */
@@ -262,9 +355,19 @@ export const VendorOrdersList = () => {
             { key: 'completed',           label: 'Completed',          accent: 'emerald', value: c.completed || 0,           Icon: IconCheck,  hint: 'Delivered and closed' },
             { key: 'rejected_by_vendor',  label: 'Rejected',           accent: 'rose',    value: c.rejected_by_vendor || 0,  Icon: IconX,      hint: 'Declined — reason on file' },
           ]
+        : isShowroom
+        ? [
+            { key: '__all__',             label: 'All Orders',         accent: 'indigo',  value: allCount,                   Icon: IconBox,    hint: 'Every order your showroom raised' },
+            { key: 'pending_approval',    label: 'Awaiting Approval',  accent: 'violet',  value: c.pending_approval || 0,    Icon: IconShield, hint: 'Waiting on head office' },
+            { key: 'sent_to_vendor',      label: 'Sent to Vendor',     accent: 'amber',   value: c.sent_to_vendor || 0,      Icon: IconClock,  hint: 'Approved — now with the vendor' },
+            { key: 'confirmed_by_vendor', label: 'Confirmed',          accent: 'blue',    value: c.confirmed_by_vendor || 0, Icon: IconRotate, hint: 'Vendor in production' },
+            { key: 'completed',           label: 'Completed',          accent: 'emerald', value: c.completed || 0,           Icon: IconCheck,  hint: 'Fulfilled and closed' },
+          ]
         : [
             { key: '__all__',             label: 'All Orders',         accent: 'indigo',  value: allCount,                   Icon: IconBox,    hint: 'Every order across vendors' },
-            { key: 'draft_cart',          label: 'Draft Carts',        accent: 'violet',  value: c.draft_cart || 0,          Icon: IconBox,    hint: 'Being built — not sent yet' },
+            { key: 'pending_approval',    label: 'Pending Approval',   accent: 'violet',  value: c.pending_approval || 0,    Icon: IconShield, hint: 'Showroom orders waiting on you' },
+            /* teal, not violet — the actionable tile owns that colour now */
+            { key: 'draft_cart',          label: 'Draft Carts',        accent: 'teal',    value: c.draft_cart || 0,          Icon: IconBox,    hint: 'Being built — not sent yet' },
             { key: 'sent_to_vendor',      label: 'Sent · Pending',     accent: 'amber',   value: c.sent_to_vendor || 0,      Icon: IconClock,  hint: 'Waiting on vendor action' },
             { key: 'confirmed_by_vendor', label: 'Confirmed',          accent: 'blue',    value: c.confirmed_by_vendor || 0, Icon: IconRotate, hint: 'Vendor in production' },
             { key: 'completed',           label: 'Completed',          accent: 'emerald', value: c.completed || 0,           Icon: IconCheck,  hint: 'Fulfilled and closed' },
@@ -374,13 +477,15 @@ export const VendorOrdersList = () => {
                             ? 'Try a shorter search or clear one of the filters.'
                             : (isVendor
                                 ? 'Orders sent to you by showroom managers will appear here.'
-                                : 'Send eligible sold pieces from What Is Sold, or add approved products from the Vendor Catalog.')}
+                                : isShowroom
+                                    ? 'Orders you raise from the Vendor Catalog appear here — head office approves them before they reach the vendor.'
+                                    : 'Send eligible sold pieces from What Is Sold, or add approved products from the Vendor Catalog.')}
                     </div>
                 )}
 
                 {rows.length > 0 && (
                     <div
-                        className={`vnx-table vnx-table--orders${busy ? ' is-busy' : ''}`}
+                        className={`vnx-table vnx-table--orders${isVendor ? ' vnx-table--orders-v' : ''}${busy ? ' is-busy' : ''}`}
                         role="table"
                         aria-label="Vendor orders"
                         aria-busy={busy || undefined}
@@ -388,10 +493,12 @@ export const VendorOrdersList = () => {
                         <div className="vnx-tr vnx-tr--head" role="row">
                             <span role="columnheader" aria-label="Photo" />
                             <span role="columnheader">Order</span>
-                            <span role="columnheader" className="hide-md">Branch</span>
+                            <span role="columnheader" className="hide-md">Showroom</span>
+                            {/* Internal attribution — stripped from every vendor
+                                response, so the column would be all em-dashes. */}
+                            {!isVendor && <span role="columnheader" className="hide-md">Placed by</span>}
                             <span role="columnheader" className="num">Items</span>
-                            <span role="columnheader" className="num">Created</span>
-                            <span role="columnheader" className="hide-sm">Sent</span>
+                            <span role="columnheader" className="num hide-sm">When</span>
                             <span role="columnheader" style={{ textAlign: 'right' }}>Status</span>
                         </div>
                         {rows.map((row) => (
@@ -401,7 +508,7 @@ export const VendorOrdersList = () => {
                                 className="vnx-tr vnx-tr--click"
                                 role="row"
                                 onClick={() => openPeek(row.id)}
-                                aria-label={`Open peek for ${row.order_no}`}
+                                aria-label={`Open ${row.order_no} — ${row.branch_code || 'no showroom'}${isVendor ? '' : `, placed by ${row.created_by_name || 'unknown'}`}, ${row.status_display}`}
                             >
                                 <span role="cell" className="vnx-thumb" aria-hidden>
                                     {row.cover_photo_url
@@ -421,20 +528,29 @@ export const VendorOrdersList = () => {
                                         </span>
                                     )}
                                 </span>
-                                <span role="cell" className="hide-md">
+                                <span role="cell" className="vnx-entity__col hide-md">
                                     {row.branch_code
-                                        ? <span className="vnx-code vnx-code--soft" title={row.branch_name}>{row.branch_code}</span>
+                                        ? <span className="vnx-code vnx-code--soft">{row.branch_code}</span>
                                         : <span className="vnx-muted">—</span>}
+                                    {row.branch_name && (
+                                        <span className="vnx-entity__sub" title={row.branch_name}>{row.branch_name}</span>
+                                    )}
                                 </span>
+                                {!isVendor && (
+                                    <span role="cell" className="vnx-entity__col hide-md">
+                                        {row.created_by_name
+                                            ? <span className="vnx-entity__name" title={row.created_by_name}>{row.created_by_name}</span>
+                                            : <span className="vnx-muted">—</span>}
+                                        {row.created_by_role && (
+                                            <span className="vnx-entity__sub">{ROLE_LABEL[row.created_by_role] || row.created_by_role}</span>
+                                        )}
+                                    </span>
+                                )}
                                 <span role="cell" className="num strong">{fullN(row.item_count)}</span>
-                                <span role="cell" className="num">
-                                    <span className="vnx-when">{new Date(row.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</span>
-                                </span>
-                                <span role="cell" className="hide-sm">
-                                    <span className="vnx-when">
-                                        {row.sent_at
-                                            ? new Date(row.sent_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
-                                            : '—'}
+                                <span role="cell" className="num vnx-entity__col hide-sm">
+                                    <span className="vnx-when">{fmtDayTime(row.created_at)}</span>
+                                    <span className="vnx-entity__sub">
+                                        {row.sent_at ? `Sent ${fmtDay(row.sent_at)}` : '—'}
                                     </span>
                                 </span>
                                 <span role="cell" style={{ textAlign: 'right' }}>

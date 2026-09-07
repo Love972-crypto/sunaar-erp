@@ -31,7 +31,7 @@ import * as crmDataFill from './crmDataFill.service.js';   // Phase-3 scoring: D
 
 /* ─── role / scope helpers ─────────────────────────────────────────── */
 const ADMIN_ROLES = ['super_admin', 'admin'];
-const SET_ROLES   = ['super_admin', 'admin', 'branch_manager', 'manager'];
+const SET_ROLES   = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager'];
 
 export const canSet     = (u) => SET_ROLES.includes(u?.role);
 const seesAllBranches   = (u) => ADMIN_ROLES.includes(u?.role);
@@ -967,7 +967,9 @@ const pickStaffIdx = (ladder, val) => {
  *    · antique → by antique-as-%-of-total-sale; flat ₹ OR % of antique value
  *    · kitty   → by kitty achievement %; flat ₹ OR % of collection
  *  Gate: store total sale < 80% → one slab DOWN on diamond & antique.
- *  Roster: store_manager = hr.employees role 'manager'; floor/other = hr.staff.
+ *  Roster: store_manager = hr.employees role 'manager'; floor_manager lives in
+ *  hr.employees too since it became a login role (2026-09); other_staff is
+ *  still hr.staff. See the roster query below for why it UNIONs both.
  *  Role-scoped: admin = all · branch_manager/manager = own branch(es) ·
  *  user (RSO) = none. Always live (no snapshot — RSO finalize is separate). */
 export const computeStaffPayout = async ({ month, staffClass, user }) => {
@@ -994,11 +996,28 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
     const allow = allowedBranchIds(user);                      // null = all branches
     if (allow !== null && !allow.length) return empty();
     const params = [];
-    let sql = staffClass === 'store_manager'
-        ? `SELECT emp_code, full_name, branch_id FROM employees WHERE role='manager' AND is_active=TRUE AND branch_id IS NOT NULL`
-        : `SELECT emp_code, full_name, branch_id FROM staff WHERE staff_role=$1 AND is_active=TRUE`;
-    if (staffClass !== 'store_manager') params.push(staffClass);
-    if (allow !== null) { params.push(allow); sql += ` AND branch_id = ANY($${params.length}::int[])`; }
+    let inner;
+    if (staffClass === 'store_manager') {
+        inner = `SELECT emp_code, full_name, branch_id FROM employees
+                  WHERE role='manager' AND is_active=TRUE AND branch_id IS NOT NULL`;
+    } else {
+        /* floor_manager became a LOGIN role in 2026-09 and its people moved to
+           hr.employees; other_staff never logs in and stays in hr.staff. Read
+           BOTH so the roster never depends on which side a person currently
+           sits on — a payout that silently returns an empty roster looks
+           exactly like "nobody earned anything" and raises no error. UNION,
+           not UNION ALL: a row present in both tables must be paid once. */
+        params.push(staffClass);
+        inner = `SELECT emp_code, full_name, branch_id FROM employees
+                  WHERE role=$1 AND is_active=TRUE AND branch_id IS NOT NULL
+                 UNION
+                 SELECT emp_code, full_name, branch_id FROM staff
+                  WHERE staff_role=$1 AND is_active=TRUE`;
+    }
+    /* The branch filter wraps the UNION — appended with AND it would bind to
+       the last SELECT only, quietly leaking other branches into the roster. */
+    let sql = `SELECT emp_code, full_name, branch_id FROM (${inner}) roster`;
+    if (allow !== null) { params.push(allow); sql += ` WHERE branch_id = ANY($${params.length}::int[])`; }
     const { rows: roster } = await pool.query(sql + ' ORDER BY full_name', params);
 
     const headPay = (head, thresholdVal, baseValue, gate) => {

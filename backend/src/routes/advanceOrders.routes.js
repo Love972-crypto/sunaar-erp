@@ -15,10 +15,10 @@ import * as ful from '../controllers/fulfilment.controller.js';
 const router = Router();
 router.use(requireAuth);
 
-const allowRead  = requireRole('super_admin', 'admin', 'inventory', 'branch_manager', 'manager', 'user');
-const allowReadV = requireRole('super_admin', 'admin', 'inventory', 'branch_manager', 'manager', 'user', 'vendor'); // + vendor (own order enforced in service)
+const allowRead  = requireRole('super_admin', 'admin', 'inventory', 'branch_manager', 'manager', 'floor_manager', 'user');
+const allowReadV = requireRole('super_admin', 'admin', 'inventory', 'branch_manager', 'manager', 'floor_manager', 'user', 'vendor'); // + vendor (own order enforced in service)
 const allowInv   = requireRole('super_admin', 'admin', 'inventory');
-const allowBM    = requireRole('super_admin', 'admin', 'inventory', 'branch_manager', 'manager');
+const allowBM    = requireRole('super_admin', 'admin', 'inventory', 'branch_manager', 'manager', 'floor_manager');
 const allowVendor = requireRole('vendor');
 const allowAdmin = requireRole('super_admin', 'admin');
 

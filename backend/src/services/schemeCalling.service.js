@@ -89,7 +89,7 @@ const scopeFor = (user, alias, startIndex) => {
     if (user && ['super_admin', 'admin'].includes(user.role)) {
         return { sql: '', params: [], nextIndex: startIndex };
     }
-    if (user && ['branch_manager', 'manager'].includes(user.role)) {
+    if (user && ['branch_manager', 'manager', 'floor_manager'].includes(user.role)) {
         const branchIds = Array.isArray(user.branch_ids)
             ? user.branch_ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0)
             : [];

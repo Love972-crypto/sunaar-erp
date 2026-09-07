@@ -28,6 +28,10 @@ export const vendorOrderApi = {
     timeline:  (id)                => api.get(`/vendors/orders/${id}/timeline`).then((r) => r.data),
     send:      (id, remarks)       => api.post(`/vendors/orders/${id}/send`,     { remarks }).then((r) => r.data),
     cancel:    (id, remarks)       => api.post(`/vendors/orders/${id}/cancel`,   { remarks }).then((r) => r.data),
+    approve:   (id, remarks)       => api.post(`/vendors/orders/${id}/approve`,  { remarks }).then((r) => r.data),
+    /* Named rejectApproval, never reject — rejectMine() a few lines below is
+       the vendor refusing an order, an entirely different thing. */
+    rejectApproval: (id, reason)   => api.post(`/vendors/orders/${id}/reject-approval`, { reason }).then((r) => r.data),
     complete:  (id, remarks)       => api.post(`/vendors/orders/${id}/complete`, { remarks }).then((r) => r.data),
     exportPdf:      (id)           => blobGet(`/vendors/orders/${id}/export.pdf`),
     exportItemsZip: (id)           => blobGet(`/vendors/orders/${id}/items.zip`),

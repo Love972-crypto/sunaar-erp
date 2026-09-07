@@ -215,8 +215,9 @@ CREATE TABLE IF NOT EXISTS vendors.orders (
     order_type        VARCHAR(20) NOT NULL DEFAULT 'catalog',
     source_batch_id   UUID,
     status            VARCHAR(30) NOT NULL DEFAULT 'draft_cart'
-                      CHECK (status IN ('draft_cart','sent_to_vendor','confirmed_by_vendor',
-                                        'rejected_by_vendor','cancelled_by_manager','completed')),
+                      CHECK (status IN ('draft_cart','pending_approval','sent_to_vendor',
+                                        'confirmed_by_vendor','rejected_by_vendor',
+                                        'rejected_by_approver','cancelled_by_manager','completed')),
     vendor_instructions TEXT,
     manager_remarks   TEXT,
     vendor_remarks    TEXT,
@@ -272,6 +273,68 @@ BEGIN
             CHECK (order_type IN ('catalog', 'replacement'));
     END IF;
 END $$;
+/* ─── Showroom approval gate (2026-09) ──────────────────────────────────
+   Orders raised by a showroom role (manager / branch_manager /
+   floor_manager) land in 'pending_approval' and only reach the vendor once
+   an admin or inventory user approves. Rejection is terminal and carries a
+   required reason.
+
+   submitted_at doubles as the durable "this order went through approval"
+   marker: appendBranchScope keys off it so an approver keeps sight of a
+   showroom's order even when that branch is not in their own branch_ids.
+
+   approved_by_* records whoever DECIDED — approve or reject. There is no
+   approved_at on purpose: the decision time is sent_at when approved and
+   rejected_at when rejected, and status tells the two apart. */
+ALTER TABLE vendors.orders
+    ADD COLUMN IF NOT EXISTS submitted_at     TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS approved_by_type VARCHAR(10),
+    ADD COLUMN IF NOT EXISTS approved_by_id   INTEGER,
+    ADD COLUMN IF NOT EXISTS approval_reason  TEXT;
+
+DO $vo_approval$
+BEGIN
+    /* The inline CHECK from CREATE TABLE is auto-named orders_status_check;
+       a previous run of this block leaves vendors_orders_status_check. Drop
+       whichever exists, then re-add under the stable name. Guarded on the
+       definition so a boot migrate on an already-widened DB skips the
+       ACCESS EXCLUSIVE lock and the full re-validation scan. */
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conrelid = 'vendors.orders'::regclass
+           AND contype  = 'c'
+           AND conname  = 'vendors_orders_status_check'
+           AND pg_get_constraintdef(oid) LIKE '%pending_approval%'
+           AND pg_get_constraintdef(oid) LIKE '%rejected_by_approver%'
+    ) THEN
+        ALTER TABLE vendors.orders DROP CONSTRAINT IF EXISTS orders_status_check;
+        ALTER TABLE vendors.orders DROP CONSTRAINT IF EXISTS vendors_orders_status_check;
+        ALTER TABLE vendors.orders
+            ADD CONSTRAINT vendors_orders_status_check
+            CHECK (status IN ('draft_cart','pending_approval','sent_to_vendor',
+                              'confirmed_by_vendor','rejected_by_vendor',
+                              'rejected_by_approver','cancelled_by_manager','completed'));
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conname  = 'vendors_orders_approved_by_type_check'
+           AND conrelid = 'vendors.orders'::regclass
+    ) THEN
+        ALTER TABLE vendors.orders
+            ADD CONSTRAINT vendors_orders_approved_by_type_check
+            CHECK (approved_by_type IS NULL OR approved_by_type IN ('admin','employee'));
+    END IF;
+END
+$vo_approval$;
+
+/* The approval queue and its sidebar badge both hit exactly this predicate.
+   Partial, so it only ever holds live pending rows — the COUNT is an
+   index-only scan. Ordering matches listOrders (created_at DESC, id DESC). */
+CREATE INDEX IF NOT EXISTS idx_vo_pending_approval
+    ON vendors.orders (created_at DESC, id DESC)
+    WHERE status = 'pending_approval';
+
 CREATE INDEX IF NOT EXISTS idx_vo_branch_created ON vendors.orders (branch_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_vo_type_created
     ON vendors.orders (order_type, created_at DESC);

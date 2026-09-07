@@ -42,7 +42,7 @@ const referralScope = (user, startIdx) => {
     if (!user || ['super_admin', 'admin'].includes(role)) {
         return { sql: '', params: [], nextIdx: startIdx };
     }
-    if (['branch_manager', 'manager'].includes(role)) {
+    if (['branch_manager', 'manager', 'floor_manager'].includes(role)) {
         const ids = Array.isArray(user.branch_ids) ? user.branch_ids.map(Number).filter(Boolean) : [];
         if (!ids.length) return { sql: 'AND 1=0', params: [], nextIdx: startIdx };
         return { sql: `AND r.branch_id = ANY($${startIdx}::int[])`, params: [ids], nextIdx: startIdx + 1 };
@@ -183,7 +183,7 @@ export const list = async ({
 export const formOptions = async ({ user } = {}) => {
     const role = user?.role;
     const admin = !user || ['super_admin', 'admin'].includes(role);
-    const isManager = ['branch_manager', 'manager'].includes(role);
+    const isManager = ['branch_manager', 'manager', 'floor_manager'].includes(role);
     const ids = Array.isArray(user?.branch_ids) ? user.branch_ids.map(Number).filter(Boolean) : [];
     const scopedIds = ids.length ? ids : [0];
     const emp = parseInt(String(user?.emp_code ?? '').replace(/\D/g, ''), 10);
@@ -233,7 +233,7 @@ export const createReferral = async ({
             throw e;
         }
         // RSO ('user'): can only log references under their OWN emp code.
-        if (!['branch_manager', 'manager'].includes(role)) {
+        if (!['branch_manager', 'manager', 'floor_manager'].includes(role)) {
             const ownEmp = parseInt(String(user.emp_code ?? '').replace(/\D/g, ''), 10);
             const reqEmp = parseInt(String(empCode ?? '').replace(/\D/g, ''), 10);
             if (!Number.isFinite(ownEmp) || reqEmp !== ownEmp) {

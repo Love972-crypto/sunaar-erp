@@ -54,13 +54,13 @@ const AchieveBar = ({ pct }) => (
 
 const QUICK_LINKS = [
     { to: '/sales/dashboard', label: 'Sales Overview', desc: 'Total, showrooms, vendors, RSOs', icon: IconTrendUp,
-      roles: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'] },
+      roles: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'] },
     { to: '/stock/dashboard', label: 'Stock', desc: 'House stock posture', icon: IconBox,
-      roles: ['super_admin', 'admin', 'branch_manager', 'manager', 'inventory'] },
+      roles: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'inventory'] },
     { to: '/targets', label: 'Target vs Achievement', desc: 'Who is on pace this month', icon: IconTarget,
-      roles: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'] },
+      roles: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'] },
     { to: '/targets/incentive-payout', label: 'RSO Incentive (₹)', desc: 'Payout estimate for the month', icon: IconRupee,
-      roles: ['super_admin', 'admin', 'branch_manager', 'manager', 'user'] },
+      roles: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'] },
     { to: '/crm/dashboard', label: 'CRM', desc: 'Walk-ins, conversion, returns', icon: IconUserCheck,
       roles: ['super_admin'] },
     { to: '/payments/dashboard', label: 'Payment Method', desc: 'GEP, SLS, advance, booking', icon: IconCard,

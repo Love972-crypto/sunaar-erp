@@ -7,9 +7,9 @@ const router = Router();
 router.use(requireAuth);
 const allow         = requireRole('super_admin', 'admin');                       // Org-wide gating (Branches, Users, Categories)
 const allowSuperAdmin = requireRole('super_admin');                              // Admin accounts — Super Admin only
-const allowNormsView = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'inventory', 'user'); // view norms
+const allowNormsView = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'inventory', 'user'); // view norms
 const allowNormsEdit = requireRole('super_admin', 'admin', 'branch_manager', 'inventory');    // edit norms
-const allowBranchLookup = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'inventory', 'user');
+const allowBranchLookup = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'inventory', 'user');
 
 // Dashboard
 router.get('/dashboard', allow, c.dashboard);

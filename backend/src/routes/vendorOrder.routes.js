@@ -5,7 +5,12 @@ import * as c from '../controllers/vendorOrder.controller.js';
 /* Manager-side router — mounted at /api/vendors/orders */
 export const managerOrdersRouter = Router();
 managerOrdersRouter.use(requireAuth);
-const managerScope = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'inventory');
+const managerScope = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'inventory');
+/* Approvers only — the same set that approves vendor PRODUCTS. Showroom roles
+   raise orders; they must never be able to sign one off. The service repeats
+   this check (assertCanApprove) because managerOrdersRouter is shared: one
+   mistyped guard here would otherwise be a silent privilege escalation. */
+const approvalScope = requireRole('super_admin', 'admin', 'inventory');
 
 managerOrdersRouter.post  ('/',                  managerScope, c.create);
 managerOrdersRouter.get   ('/',                  managerScope, c.list);
@@ -19,6 +24,11 @@ managerOrdersRouter.get   ('/:id/items/:line.pdf',   managerScope, c.exportItemP
 managerOrdersRouter.get   ('/:id',               managerScope, c.detail);
 managerOrdersRouter.get   ('/:id/timeline',      managerScope, c.timeline);
 managerOrdersRouter.post  ('/:id/send',          managerScope, c.send);
+/* reject-approval, not reject: /api/vendors/orders/:id/reject and
+   /api/vendor/orders/:id/reject would differ by one character while meaning
+   approver-refusal vs vendor-refusal. */
+managerOrdersRouter.post  ('/:id/approve',           approvalScope, c.approve);
+managerOrdersRouter.post  ('/:id/reject-approval',   approvalScope, c.rejectApproval);
 managerOrdersRouter.post  ('/:id/cancel',        managerScope, c.cancel);
 managerOrdersRouter.post  ('/:id/complete',      managerScope, c.complete);
 

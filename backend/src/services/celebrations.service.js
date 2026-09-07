@@ -82,7 +82,7 @@ const scopeFor = (user, startIdx) => {
     if (!user || ['super_admin', 'admin'].includes(user.role)) {
         return { sql: '', params: [], nextIdx: startIdx };
     }
-    if (['branch_manager', 'manager'].includes(user.role)) {
+    if (['branch_manager', 'manager', 'floor_manager'].includes(user.role)) {
         const ids = Array.isArray(user.branch_ids) ? user.branch_ids.map(Number).filter(Boolean) : [];
         if (!ids.length) return { sql: 'AND 1=0', params: [], nextIdx: startIdx };
         return { sql: `AND c.branch_id = ANY($${startIdx}::int[])`, params: [ids], nextIdx: startIdx + 1 };

@@ -8,8 +8,8 @@ const router = Router();
 // controllers scope the data to req.user.branch_ids for non-admin roles
 // so branch-scoped roles see only their assigned branches.
 router.use(requireAuth);
-const allow = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'inventory', 'user');
-const allowNormExport = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'inventory');
+const allow = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'inventory', 'user');
+const allowNormExport = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'inventory');
 
 router.get('/summary',            allow, ctrl.summary);
 router.get('/overview-insights',  allow, ctrl.overview);

@@ -144,7 +144,7 @@ const stageFor = (row) => row.stage || (row.status === 'closed' ? 'delivered' : 
 const nextActionFor = (row, user) => {
     const stage = stageFor(row);
     const inventory = INVENTORY_ROLES.includes(user?.role);
-    const branchManager = [...INVENTORY_ROLES, 'branch_manager', 'manager'].includes(user?.role);
+    const branchManager = [...INVENTORY_ROLES, 'branch_manager', 'manager', 'floor_manager'].includes(user?.role);
     if (inventory && row.notification_status === 'failed') return 'Retry vendor email';
     if (inventory && ['pending_send', 'rejected_by_vendor'].includes(stage)) return 'Send to vendor';
     if (inventory && stage === 'cancelled') return 'Re-send to vendor';

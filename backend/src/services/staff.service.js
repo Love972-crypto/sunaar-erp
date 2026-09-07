@@ -1,11 +1,13 @@
 /* ───────────────────────────────────────────────────────────────────────
-   Staff service — non-login staff (Floor Managers + Other Staff).
+   Staff service — non-login staff (Other Staff).
 
-   RSO (role 'user') + Manager (role 'manager') are LOGIN accounts and live in
-   hr.employees (see user.service.js). Floor Managers + Other Staff do NOT log
-   in but still need an incentive / scoring payout, so they live in hr.staff —
-   keyed by emp_code, the same identity the incentive engine matches on
-   (rso_key = 'E:<emp_code>'). The engine UNIONs employees + staff.
+   RSO ('user'), Manager ('manager') and Floor Manager ('floor_manager') are
+   LOGIN accounts and live in hr.employees (see user.service.js). Floor
+   Managers moved there in 2026-09; only Other Staff still lives here — people
+   who never log in but still need an incentive / scoring payout. Keyed by
+   emp_code, the same identity the incentive engine matches on. The payout
+   roster UNIONs employees + staff so it does not care which side a person is
+   on — see computeStaffPayout in targets.service.js.
 
    `staff` / `branches` are unqualified — the pool search_path resolves them to
    hr.staff / core.branches (same as user.service.js uses `employees`).

@@ -36,13 +36,13 @@ import { addClient, removeClient, connectedCount } from '../realtime/eventBus.js
 const router = Router();
 
 const APPROVAL_ROLES = new Set(['super_admin', 'admin', 'inventory']);
-const CATALOG_ROLES  = new Set(['manager', 'branch_manager']);
+const CATALOG_ROLES  = new Set(['manager', 'floor_manager', 'branch_manager']);
 /* Roles that need to hear about order status transitions. Kept as a
    separate set because the overlap with APPROVAL_ROLES isn't 1:1 —
    branch managers and managers care about orders even though they
    don't approve products. */
 // inventory drives advance-order fulfilment now, so it subscribes to staff:orders too.
-const ORDER_ROLES    = new Set(['super_admin', 'admin', 'inventory', 'manager', 'branch_manager']);
+const ORDER_ROLES    = new Set(['super_admin', 'admin', 'inventory', 'manager', 'floor_manager', 'branch_manager']);
 
 const channelsForUser = (user) => {
     if (!user) return ['all'];

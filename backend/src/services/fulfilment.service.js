@@ -110,7 +110,7 @@ const assertOrderAccess = (user, order, ful) => {
         throw fail(403, 'Not your order.');
     }
     const ids = Array.isArray(user.branch_ids) ? user.branch_ids.map(Number) : [];
-    if (['branch_manager', 'manager'].includes(user.role) && order?._branch_id && ids.includes(Number(order._branch_id))) return;
+    if (['branch_manager', 'manager', 'floor_manager'].includes(user.role) && order?._branch_id && ids.includes(Number(order._branch_id))) return;
     if (user.role === 'user') {
         const emp = String(user.emp_code ?? '').match(/\d+/)?.[0];
         if (emp && order?.rso_key === `E:${Number(emp)}`) return;
@@ -582,7 +582,7 @@ export const branchReceive = async ({ actor, key }) => {
         access: (user, order, ful) => {
             if (isInventoryActor(user)) return;
             const ids = Array.isArray(user.branch_ids) ? user.branch_ids.map(Number) : [];
-            if (['branch_manager', 'manager'].includes(user.role) && ful.dest_branch_id && ids.includes(Number(ful.dest_branch_id))) return;
+            if (['branch_manager', 'manager', 'floor_manager'].includes(user.role) && ful.dest_branch_id && ids.includes(Number(ful.dest_branch_id))) return;
             throw fail(403, 'Only the destination branch manager can confirm receiving.');
         },
         extra: async (client, ful) => { await client.query(`UPDATE orders.fulfilment_tags SET bm_confirmed_at=NOW() WHERE fulfilment_id=$1`, [ful.id]); },

@@ -12,12 +12,17 @@ import { pool } from '../config/db.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 
 const ADMIN_ROLES = new Set(['super_admin', 'admin']);
-const EMP_ROLES   = new Set(['branch_manager', 'manager', 'user', 'inventory']);
+/* floor_manager joined this set in 2026-09, when floor managers moved out of
+   the non-login hr.staff roster and became real login accounts with a
+   manager's rights. Their incentive still pays under staff_class
+   'floor_manager' — see computeStaffPayout's roster query. */
+const EMP_ROLES   = new Set(['branch_manager', 'manager', 'floor_manager', 'user', 'inventory']);
 const ROLE_DISPLAY = {
     super_admin:    'Super Admin',
     admin:          'Admin',
     branch_manager: 'Branch Manager',
     manager:        'Manager',
+    floor_manager:  'Floor Manager',
     inventory:      'Inventory',
     user:           'User',
 };
@@ -169,9 +174,26 @@ const validateUserInput = (data, { isUpdate = false } = {}) => {
     return errors;
 };
 
+/** GUARD (mirror of staff.service.js's empCodeInUsers): an emp_code that
+ *  already belongs to a Staff row (hr.staff — Other Staff) must NOT also
+ *  become a Users account. Postgres cannot catch this: the two UNIQUE
+ *  constraints are per-table, so the same person would end up in both
+ *  rosters and be paid twice by computeStaffPayout. staff.service.js has
+ *  guarded the Staff -> Users direction since day one; this is the
+ *  return leg, which started mattering when floor managers moved across. */
+const empCodeInStaff = async (empCode) => {
+    if (!empCode) return false;
+    const { rows } = await pool.query(
+        `SELECT 1 FROM staff WHERE UPPER(TRIM(emp_code)) = UPPER(TRIM($1)) LIMIT 1`, [empCode]);
+    return rows.length > 0;
+};
+
 export const createUser = async (data) => {
     const errs = validateUserInput(data);
     if (errs.length) throw Object.assign(new Error(errs.join(' ')), { status: 422, errors: errs });
+
+    if (EMP_ROLES.has(data.role) && await empCodeInStaff(data.emp_code))
+        throw Object.assign(new Error('This Employee Code already belongs to a Staff record. Remove it from Staff first.'), { status: 409 });
 
     const hash = await bcrypt.hash(data.password, 12);
 
@@ -200,6 +222,12 @@ export const createUser = async (data) => {
 export const updateUser = async (accountType, id, data) => {
     const errs = validateUserInput(data, { isUpdate: true });
     if (errs.length) throw Object.assign(new Error(errs.join(' ')), { status: 422, errors: errs });
+
+    /* Same guard as createUser. Without it the block is trivially bypassed:
+       create with a free emp_code, then edit it to the one that belongs to a
+       Staff row — and that person is now on both payout rosters. */
+    if (EMP_ROLES.has(data.role) && await empCodeInStaff(data.emp_code))
+        throw Object.assign(new Error('This Employee Code already belongs to a Staff record. Remove it from Staff first.'), { status: 409 });
 
     const passwordHash = data.password ? await bcrypt.hash(data.password, 12) : null;
 

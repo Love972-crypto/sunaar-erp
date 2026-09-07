@@ -553,14 +553,27 @@
 .vnx .vnx-catfilter { min-width: 168px; }
 .vnx .vnx-catfilter .app-field { margin: 0; }
 
+/* AppDropdown ships as a full form field (44px+ from the base .ss-trigger
+   rules). Dropped into the toolbar as-is it towers over the 36px search bar
+   and Filters button beside it. Same treatment .vnx-toolbar already gets
+   above, and .sov-toolbar__shop / .crx-shopfilter get on their own pages. */
+.vnx .entity-toolbar .vnx-catfilter .app-dropdown__trigger,
+.vnx .entity-toolbar .vnx-catfilter .ss-trigger {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 10px;
+    border-radius: 9px;
+    font-size: var(--fs-sm);
+}
+
 .vnx .vnx-rangefilter {
     display: flex;
     align-items: center;
     gap: 6px;
     padding: 0 8px 0 10px;
-    height: 34px;
+    height: 36px;
     border: 1px solid rgba(18, 28, 60, 0.10);
-    border-radius: 10px;
+    border-radius: 9px;
     background: #ffffff;
 }
 
@@ -575,8 +588,16 @@
 
 .vnx .vnx-rangefilter .app-field { margin: 0; width: 62px; }
 
-.vnx .vnx-rangefilter .app-input {
-    height: 24px;
+/* These two sit INSIDE the 36px pill, so they must not take the toolbar's
+   36px .app-input-shell height — that overflowed the pill by 2px. */
+.vnx .entity-toolbar .vnx-rangefilter .app-input-shell {
+    min-height: 26px;
+    border-radius: 6px;
+}
+
+.vnx .entity-toolbar .vnx-rangefilter .app-input {
+    height: 26px;
+    min-height: 26px;
     padding: 0 6px;
     border-radius: 6px;
     font-size: var(--fs-xs);
@@ -662,7 +683,13 @@
 }
 
 /* column templates */
-.vnx-table--orders   .vnx-tr { grid-template-columns: 52px minmax(170px, 1.6fr) minmax(130px, 1.1fr) 64px 96px minmax(130px, 1fr) 118px; }
+/* photo | order | showroom | placed by | items | when | status.
+   Showroom AND Placed by both carry hide-md, so the 5-track ≤1100 rule
+   below finally matches the number of visible cells — before this the
+   status pill wrapped to a second row on tablets. */
+.vnx-table--orders   .vnx-tr { grid-template-columns: 52px minmax(160px, 1.5fr) minmax(112px, 1fr) minmax(124px, 1.1fr) 64px minmax(104px, 0.9fr) 118px; }
+/* Vendor view drops "Placed by" (internal attribution they never receive). */
+.vnx-table--orders-v .vnx-tr { grid-template-columns: 52px minmax(170px, 1.6fr) minmax(120px, 1fr) 64px minmax(112px, 0.9fr) 118px; }
 .vnx-table--vendlist .vnx-tr { grid-template-columns: minmax(180px, 1.5fr) minmax(170px, 1.2fr) 110px minmax(160px, 1.2fr) 92px 92px; }
 .vnx-table--topprod  .vnx-tr { grid-template-columns: minmax(170px, 1.6fr) minmax(110px, 1fr) 64px 70px; }
 
@@ -2242,7 +2269,8 @@
 
 @media (max-width: 760px) {
     .vnx .vnx-tr .hide-sm { display: none; }
-    .vnx-table--orders   .vnx-tr { grid-template-columns: 44px minmax(120px, 1.6fr) 96px; }
+    /* hide-sm also drops When → photo | order | items | status = 4. */
+    .vnx-table--orders   .vnx-tr { grid-template-columns: 44px minmax(110px, 1.6fr) 44px 92px; }
     .vnx-table--vendlist .vnx-tr { grid-template-columns: minmax(140px, 1.6fr) 86px 86px; }
     .vnx-table--topprod  .vnx-tr { grid-template-columns: minmax(120px, 1.6fr) 56px 60px; }
 
@@ -2296,7 +2324,7 @@
    270px card interior — shrink tracks/gap/padding so the grids fit. */
 @media (max-width: 374px) {
     .vnx .vnx-tr { gap: 6px; padding-left: 8px; padding-right: 8px; }
-    .vnx-table--orders   .vnx-tr { grid-template-columns: 36px minmax(104px, 1.6fr) 84px; }
+    .vnx-table--orders   .vnx-tr { grid-template-columns: 36px minmax(96px, 1.6fr) 40px 80px; }
     .vnx-table--vendlist .vnx-tr { grid-template-columns: minmax(100px, 1.6fr) 70px 70px; }
     .vnx-table--topprod  .vnx-tr { grid-template-columns: minmax(96px, 1.6fr) 48px 52px; }
 }

@@ -456,7 +456,8 @@ export const listVendorProducts = async ({
                (SELECT COUNT(*)::int FROM vendors.order_items oi
                   JOIN vendors.orders o ON o.id = oi.order_id
                  WHERE oi.product_id = p.id
-                   AND o.status NOT IN ('cancelled_by_manager','rejected_by_vendor')) AS active_order_count
+                   AND o.status NOT IN ('cancelled_by_manager','rejected_by_vendor',
+                                        'rejected_by_approver')) AS active_order_count
           FROM vendors.products p
           ${w}
          ORDER BY p.created_at DESC, p.id DESC
@@ -1373,7 +1374,8 @@ const assertNotInActiveOrder = async (client, productId) => {
            FROM vendors.order_items oi
            JOIN vendors.orders o ON o.id = oi.order_id
           WHERE oi.product_id = $1
-            AND o.status NOT IN ('cancelled_by_manager','rejected_by_vendor','completed')
+            AND o.status NOT IN ('cancelled_by_manager','rejected_by_vendor',
+                                 'rejected_by_approver','completed')
           LIMIT 1`,
         [productId],
     );

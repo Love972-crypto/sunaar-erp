@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS hr.employees (
     email         VARCHAR(180) UNIQUE NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
     role          VARCHAR(20)  NOT NULL
-                  CHECK (role IN ('branch_manager', 'manager', 'user', 'inventory')),
+                  CHECK (role IN ('branch_manager', 'manager', 'floor_manager', 'user', 'inventory')),
     branch_id     INTEGER      NOT NULL REFERENCES core.branches(id),
     is_active     BOOLEAN      NOT NULL DEFAULT TRUE,
     last_login_at TIMESTAMPTZ,
@@ -101,7 +101,7 @@ CREATE INDEX IF NOT EXISTS idx_employees_branch      ON hr.employees (branch_id)
 ALTER TABLE hr.employees DROP CONSTRAINT IF EXISTS employees_role_check;
 ALTER TABLE hr.employees
     ADD CONSTRAINT employees_role_check
-    CHECK (role IN ('branch_manager', 'manager', 'user', 'inventory'));
+    CHECK (role IN ('branch_manager', 'manager', 'floor_manager', 'user', 'inventory'));
 
 -- Multi-branch access: every employee carries a normalized array of branches.
 -- For manager / user / single-branch staff it'll have one element.
@@ -114,14 +114,17 @@ CREATE INDEX IF NOT EXISTS idx_employees_branch_ids ON hr.employees USING GIN (b
 UPDATE hr.employees SET branch_ids = ARRAY[branch_id]
  WHERE branch_id IS NOT NULL AND (branch_ids IS NULL OR cardinality(branch_ids) = 0);
 
--- ─── Non-login staff: Floor Managers + Other Staff ──────────────────────
+-- ─── Non-login staff: Other Staff ───────────────────────────────────────
 --   These people do NOT log in (no email / password) but must be tracked so
---   their incentive / scoring can be calculated. RSO (role 'user') + Manager
---   (role 'manager') come from hr.employees (login accounts); THIS table
---   supplies floor_manager + other_staff. Kept out of hr.employees so the
+--   their incentive / scoring can be calculated. RSO (role 'user'), Manager
+--   (role 'manager') and — since 2026-09 — Floor Manager (role 'floor_manager')
+--   are all LOGIN accounts in hr.employees; THIS table now supplies
+--   other_staff only. 'floor_manager' stays legal in the CHECK below so any
+--   row predating that move still reads back, and computeStaffPayout UNIONs
+--   employees + staff for exactly that reason. Kept out of hr.employees so the
 --   auth table stays pure. Keyed by emp_code — the same identity the incentive
---   engine matches on (rso_key = 'E:<emp_code>'); the engine UNIONs
---   employees + staff. emp_code should be globally unique across both tables.
+--   engine matches on. emp_code must be globally unique across both tables
+--   (guarded in code, both directions: staff.service.js + user.service.js).
 CREATE TABLE IF NOT EXISTS hr.staff (
     id          SERIAL PRIMARY KEY,
     emp_code    VARCHAR(40)  UNIQUE NOT NULL,

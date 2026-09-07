@@ -17,8 +17,8 @@ router.use(requireAuth);
 /* All core staff reach this — but data is row-scoped server-side
    (referralScope): RSO sees only their own, managers their branch,
    admins everything. So a plain 'user' is safe to allow. */
-const allowRead   = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
-const allowSubmit = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
+const allowRead   = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user');
+const allowSubmit = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user');
 const allowBulk   = requireRole('super_admin', 'admin');   // historical Excel upload — owner-locked
 
 router.get('/overview',     allowRead,   ctrl.getOverview);

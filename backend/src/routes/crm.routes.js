@@ -19,15 +19,15 @@ const allowRead = requireRole('super_admin');
 
 /* Data Fill Rate — per-RSO / per-showroom fill %. Managers see their branch;
    RSOs ('user') see ONLY their own (scoped server-side in crmDataFill). */
-const allowDataFill = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
+const allowDataFill = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user');
 
 /* Celebrations (birthday/anniversary wishing). RSOs ('user') may VIEW their own
    customers + set call status / mark celebration / add a photo. Correcting a
    wrong DOB/DOA and the data-issues analysis are a manager+ tool — RSO does
    nothing else (owner 2026-06-13). Branch/own scope is in celebrations.service. */
-const allowCeleb       = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
-const allowCelebManage = requireRole('super_admin', 'admin', 'branch_manager', 'manager');
-const allowSchemeCalling = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
+const allowCeleb       = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user');
+const allowCelebManage = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager');
+const allowSchemeCalling = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user');
 
 router.get('/scheme-calling/filter-options', allowSchemeCalling, schemeCalling.filterOptions);
 router.get('/scheme-calling',                allowSchemeCalling, schemeCalling.list);

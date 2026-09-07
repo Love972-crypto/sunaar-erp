@@ -63,7 +63,7 @@ export default function GoogleReviews() {
     /* Plain 'user' (RSO) is VIEW-ONLY — they see their own reviews but cannot
        assign/edit. Managers can map until the review is locked once; admins
        always (server is the source of truth — this just gates the UI). */
-    const canManage = ['super_admin', 'admin', 'branch_manager', 'manager'].includes(user?.role);
+    const canManage = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager'].includes(user?.role);
     const canEdit = (row) => canManage && (isAdmin || !row.rso_manager_locked);
 
     const [searchParams, setSearchParams] = useSearchParams();

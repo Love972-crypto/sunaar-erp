@@ -41,7 +41,9 @@ import '../../styles/vendors-pages.css';
    sent amber, confirmed indigo, completed emerald, rejected rose,
    cancelled slate(teal). */
 const STATUS_TILES = [
-    { key: 'draft_cart',           label: 'Draft Carts',    accent: 'violet',  Icon: IconBox,    hint: 'Being built — not sent yet' },
+    { key: 'pending_approval',     label: 'Pending Approval', accent: 'violet', Icon: IconShield, hint: 'Showroom orders awaiting sign-off' },
+    { key: 'rejected_by_approver', label: 'Not Approved',   accent: 'rose',    Icon: IconShield, hint: 'Refused by head office' },
+    { key: 'draft_cart',           label: 'Draft Carts',    accent: 'teal',    Icon: IconBox,    hint: 'Being built — not sent yet' },
     { key: 'sent_to_vendor',       label: 'Sent · Pending', accent: 'amber',   Icon: IconSend,   hint: 'Waiting on vendor action' },
     { key: 'confirmed_by_vendor',  label: 'Confirmed',      accent: 'indigo',  Icon: IconCheck,  hint: 'Vendor in production' },
     { key: 'completed',            label: 'Completed',      accent: 'emerald', Icon: IconLayers, hint: 'Fulfilled and closed' },
@@ -51,7 +53,10 @@ const STATUS_TILES = [
 
 /* Vendor side never sees draft_cart (those exist only on the manager
    side until "sent"). */
-const VENDOR_STATUS_TILES = STATUS_TILES.filter((t) => t.key !== 'draft_cart');
+/* The vendor sees nothing that happens before an order is sent — drafts and
+   the whole approval step are internal. */
+const VENDOR_STATUS_TILES = STATUS_TILES.filter(
+    (t) => !['draft_cart', 'pending_approval', 'rejected_by_approver'].includes(t.key));
 
 const WINDOW_PRESETS = [
     { value: '',    label: 'Custom range' },

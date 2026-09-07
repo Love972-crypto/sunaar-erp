@@ -274,7 +274,7 @@ export const unassigned = async ({ user } = {}) => {
 export const assignRso = async ({ user, id, empCode } = {}) => {
     const role = user?.role;
     const admin = ['super_admin', 'admin'].includes(role);
-    const isManager = ['branch_manager', 'manager'].includes(role);
+    const isManager = ['branch_manager', 'manager', 'floor_manager'].includes(role);
     if (!admin && !isManager) { const e = new Error('Not allowed.'); e.status = 403; throw e; }
 
     const reviewId = parseInt(String(id).replace(/\D/g, ''), 10);

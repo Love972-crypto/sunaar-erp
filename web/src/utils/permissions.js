@@ -6,9 +6,24 @@ export const ROLES = {
     ADMIN:          'admin',
     BRANCH_MANAGER: 'branch_manager',
     MANAGER:        'manager',
+    FLOOR_MANAGER:  'floor_manager',
     INVENTORY:      'inventory',
     USER:           'user',
 };
+
+/* Vendor orders raised from a showroom need head-office sign-off before the
+   vendor is told. These two sets are disjoint on purpose — an approver's own
+   order goes straight out, so self-approval cannot arise. */
+export const VENDOR_ORDER_APPROVER_ROLES = [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.INVENTORY];
+export const SHOWROOM_ORDER_ROLES = [ROLES.BRANCH_MANAGER, ROLES.MANAGER, ROLES.FLOOR_MANAGER];
+
+/** Can approve / reject a showroom's vendor order. */
+export const canApproveVendorOrders = (user) =>
+    !!user && VENDOR_ORDER_APPROVER_ROLES.includes(user.role);
+
+/** Raises vendor orders that must be approved before they reach the vendor. */
+export const isShowroomOrderRole = (user) =>
+    !!user && SHOWROOM_ORDER_ROLES.includes(user.role);
 
 /** Can edit norms (Product Norms / Category Norms / Slabs / Values). */
 export const canEditNorms = (user) =>

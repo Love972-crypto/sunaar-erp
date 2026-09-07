@@ -20,8 +20,8 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 *
 const router = Router();
 router.use(requireAuth);
 
-const allowView = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
-const allowSet  = requireRole('super_admin', 'admin', 'branch_manager', 'manager');
+const allowView = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user');
+const allowSet  = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager');
 const allowAdmin = requireRole('super_admin', 'admin');
 
 /* meta */

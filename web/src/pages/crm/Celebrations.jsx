@@ -96,7 +96,7 @@ export default function Celebrations() {
     const { user } = useAuth(); // staff-only via the route; data scoped server-side
     /* RSO ('user') may VIEW their own customers + set call status / mark celebration
        / add photo. Correcting a wrong date + the Data Issues analysis = manager+. */
-    const canManage = ['super_admin', 'admin', 'branch_manager', 'manager'].includes(user?.role);
+    const canManage = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager'].includes(user?.role);
 
     const [sp, setSp] = useSearchParams();
     const [from, setFrom] = useState(sp.get('from') || todayYMD());

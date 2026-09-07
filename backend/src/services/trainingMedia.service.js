@@ -6,6 +6,7 @@ export const INTERNAL_TRAINING_ROLES = Object.freeze([
     'admin',
     'branch_manager',
     'manager',
+    'floor_manager',
     'inventory',
     'user',
 ]);

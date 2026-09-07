@@ -70,25 +70,38 @@ const VendorOrderDetail      = lazy(() => import('./pages/vendors/VendorOrderDet
 const VendorOrdersDashboard  = lazy(() => import('./pages/vendors/VendorOrdersDashboard.jsx'));
 const VendorAdvanceOrders    = lazy(() => import('./pages/vendors/VendorAdvanceOrders.jsx'));
 
+import { useAuth }        from './context/AuthContext.jsx';
 import { AppShell }       from './components/AppShell.jsx';
 import { ProtectedRoute } from './components/ProtectedRoute.jsx';
 import { BrandLoader }    from './components/shared/BrandLoader.jsx';
 
-const CORE_STAFF_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', 'user'];
+const CORE_STAFF_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'];
 const INVENTORY_ROLE = 'inventory';
 const STAFF_ROLES  = [...CORE_STAFF_ROLES, INVENTORY_ROLE]; // vendors are explicitly OUT
-const STOCK_VIEW_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', INVENTORY_ROLE]; // not 'user'
+const STOCK_VIEW_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', INVENTORY_ROLE]; // not 'user'
 const SUPER_ADMIN_ONLY = ['super_admin'];
 const PRIV_ROLES   = ['super_admin', 'admin'];
 const TARGET_SET_ROLES = ['super_admin', 'admin'];   // BM/manager/user are view-only
 const REFERENCE_VIEW_ROLES = CORE_STAFF_ROLES; // all staff — data is row-scoped server-side (RSO=own, mgr=branch, admin=all)
 const REVIEW_VIEW_ROLES = CORE_STAFF_ROLES; // Google Reviews + Data Fill: RSO ('user') sees only their own (scoped server-side); managers their branch; RSO is view-only on reviews
 const CELEBRATION_VIEW_ROLES = CORE_STAFF_ROLES; // all staff — RSO sees own customers, mgr own branch, admin all (scoped server-side)
-const VENDOR_MANAGE_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];          // not branch_manager / manager
-const VENDOR_ORDER_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];           // not branch_manager / manager
+const VENDOR_MANAGE_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];          // vendor CRUD — not showroom staff
+const VENDOR_ANALYTICS_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];      // cross-vendor dashboard
+/* Showroom staff browse the catalog, raise carts and track their OWN branch's
+   orders (the backend already branch-scopes them). They never manage vendors,
+   never approve products, and never see cross-vendor analytics. */
+const VENDOR_ORDER_ROLES = [...VENDOR_ANALYTICS_ROLES, 'branch_manager', 'manager', 'floor_manager'];
 const VENDOR_APPROVAL_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];
 const WHAT_IS_SOLD_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];
 const VENDOR_ONLY  = ['vendor'];
+
+/* /vendors used to redirect straight to /vendors/list, which showroom staff
+   cannot enter — they would land on /unauthorized instead of the page the
+   menu just sent them to. Send each role to the first page it actually has. */
+const VendorsIndexRedirect = () => {
+    const { user } = useAuth();
+    return <Navigate to={VENDOR_MANAGE_ROLES.includes(user?.role) ? '/vendors/list' : '/vendors/products'} replace />;
+};
 
 export default function App() {
     return (
@@ -303,8 +316,9 @@ export default function App() {
                     <ProtectedRoute roles={SUPER_ADMIN_ONLY}><PaymentMethodPage /></ProtectedRoute>
                 }/>
 
-                {/* Vendors — Super Admin / Admin / Branch Manager only. */}
-                <Route path="/vendors"            element={<Navigate to="/vendors/list" replace />} />
+                {/* Vendors. Catalog + Orders are open to showroom staff; vendor
+                    CRUD, the product approval queue and analytics are not. */}
+                <Route path="/vendors"            element={<VendorsIndexRedirect />} />
                 {/* Approval Queue must come BEFORE /vendors/:something catch-alls. */}
                 <Route path="/vendors/approval-queue" element={
                     <ProtectedRoute roles={VENDOR_APPROVAL_ROLES}><VendorApprovalQueue /></ProtectedRoute>
@@ -316,7 +330,7 @@ export default function App() {
                     <ProtectedRoute roles={VENDOR_ORDER_ROLES}><VendorProductReview /></ProtectedRoute>
                 }/>
                 <Route path="/vendors/dashboard"  element={
-                    <ProtectedRoute roles={VENDOR_ORDER_ROLES}><VendorOrdersDashboard /></ProtectedRoute>
+                    <ProtectedRoute roles={VENDOR_ANALYTICS_ROLES}><VendorOrdersDashboard /></ProtectedRoute>
                 }/>
                 <Route path="/vendors/orders"     element={
                     <ProtectedRoute roles={VENDOR_ORDER_ROLES}><VendorOrdersList /></ProtectedRoute>

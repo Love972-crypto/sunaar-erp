@@ -14,6 +14,7 @@ router.use(requireRole(
     'admin',
     'branch_manager',
     'manager',
+    'floor_manager',
     'inventory',
     'user',
 ));

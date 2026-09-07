@@ -39,6 +39,7 @@ const ROLE_OPTIONS = [
     { value: 'inventory',      label: 'Inventory'      },
     { value: 'branch_manager', label: 'Branch Manager' },
     { value: 'manager',        label: 'Manager'        },
+    { value: 'floor_manager',  label: 'Floor Manager'  },
     { value: 'user',           label: 'User'           },
 ];
 
@@ -53,6 +54,7 @@ const ROLE_TONE = {
     admin: 'indigo',
     branch_manager: 'violet',
     manager: 'violet',
+    floor_manager: 'violet',
     user: 'slate',
     vendor: 'amber',
     inventory: 'teal',
@@ -64,7 +66,7 @@ const initialsOf = (name) => {
     return chars.toUpperCase() || 'U';
 };
 
-const isEmployeeRole = (role) => ['branch_manager', 'manager', 'inventory', 'user'].includes(role);
+const isEmployeeRole = (role) => ['branch_manager', 'manager', 'floor_manager', 'inventory', 'user'].includes(role);
 const allowsMultiBranch = (role) => ['branch_manager', 'inventory'].includes(role);
 
 const EMPTY = {

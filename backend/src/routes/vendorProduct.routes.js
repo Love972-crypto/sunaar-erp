@@ -48,7 +48,7 @@ export const vendorProductReviewRouter = Router();
 
 vendorProductReviewRouter.use(requireAuth);
 
-const staffCatalogScope = requireRole('super_admin', 'admin', 'inventory', 'manager', 'branch_manager');
+const staffCatalogScope = requireRole('super_admin', 'admin', 'inventory', 'manager', 'floor_manager', 'branch_manager');
 const approvalScope     = requireRole('super_admin', 'admin', 'inventory');
 const deleteScope       = requireRole('super_admin', 'admin');
 

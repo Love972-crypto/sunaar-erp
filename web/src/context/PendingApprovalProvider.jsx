@@ -212,6 +212,9 @@ const PendingVendorOrdersContext = createContext({
 /* The set of order events that could shift the "needs vendor action"
    count. We refetch counts on any of them (it's a single cheap GET). */
 const VENDOR_ORDER_EVENT_TYPES = [
+    'order.pending_approval',
+    'order.approved',
+    'order.rejected_by_approver',
     'order.sent_to_vendor',
     'order.confirmed_by_vendor',
     'order.rejected_by_vendor',
@@ -285,10 +288,13 @@ const StaffOrdersCountContext = createContext({
     refetch: () => {},
 });
 
-const ORDER_STAFF_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager'];
+const ORDER_STAFF_ROLES = ['super_admin', 'admin', 'inventory', 'branch_manager', 'manager', 'floor_manager'];
 
 const StaffOrdersCountProvider = ({ children }) => {
     const [count,   setCount]   = useState(0);
+    /* Orders a showroom raised that head office has not signed off yet — the
+       same GET as the existing count, one more field off the response. */
+    const [pendingApproval, setPendingApproval] = useState(0);
     const [loading, setLoading] = useState(true);
     const mountedRef = useRef(true);
     const reqIdRef   = useRef(0);
@@ -300,8 +306,8 @@ const StaffOrdersCountProvider = ({ children }) => {
         try {
             const res = await vendorOrderApi.stats();
             if (!mountedRef.current || myReq !== reqIdRef.current) return;
-            const n = Number(res?.counts?.sent_to_vendor) || 0;
-            setCount(n);
+            setCount(Number(res?.counts?.sent_to_vendor) || 0);
+            setPendingApproval(Number(res?.counts?.pending_approval) || 0);
         } catch (err) {
             if (mountedRef.current && myReq === reqIdRef.current) {
                 console.warn('[staff-orders-count] fetch failed:', err?.message || err);
@@ -323,8 +329,8 @@ const StaffOrdersCountProvider = ({ children }) => {
     useRealTimeEvents(VENDOR_ORDER_EVENT_TYPES, fetchCount);
 
     const value = useMemo(
-        () => ({ count, loading, refetch: fetchCount }),
-        [count, loading, fetchCount],
+        () => ({ count, pendingApproval, loading, refetch: fetchCount }),
+        [count, pendingApproval, loading, fetchCount],
     );
 
     return (
@@ -355,7 +361,7 @@ const NoopVendorOrdersCountProvider = ({ children }) => (
 );
 
 const NoopStaffOrdersCountProvider = ({ children }) => (
-    <StaffOrdersCountContext.Provider value={{ count: 0, loading: false, refetch: () => {} }}>
+    <StaffOrdersCountContext.Provider value={{ count: 0, pendingApproval: 0, loading: false, refetch: () => {} }}>
         {children}
     </StaffOrdersCountContext.Provider>
 );

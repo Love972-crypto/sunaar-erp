@@ -16,9 +16,9 @@ router.use(requireAuth);
 
 /* RSO ('user') may VIEW their own reviews (reviewScope → own emp); managers/
    admins see their branch/all. Editing (RSO assignment) stays manager+ only. */
-const allowRead = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'user');
+const allowRead = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user');
 // Same role gate; the once-per-review rule for managers is enforced in the service.
-const allowEdit = requireRole('super_admin', 'admin', 'branch_manager', 'manager');
+const allowEdit = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager');
 
 router.get('/overview',     allowRead, ctrl.getOverview);
 router.get('/unassigned',   allowRead, ctrl.getUnassigned);
