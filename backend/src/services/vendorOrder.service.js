@@ -692,10 +692,14 @@ export const sendOrderToVendor = async (id, { actor, remarks }) => {
         const nextStatus = needsApproval ? 'pending_approval' : 'sent_to_vendor';
 
         await client.query(
+            /* $3::text on EVERY occurrence, not just the CASEs. Without the
+               casts Postgres deduces the parameter twice — varchar from
+               "status = $3", text from the literal comparison — and refuses
+               the whole statement with 42P08 "inconsistent types deduced". */
             `UPDATE vendors.orders SET
-                 status = $3,
-                 sent_at      = CASE WHEN $3 = 'sent_to_vendor'   THEN NOW() ELSE sent_at      END,
-                 submitted_at = CASE WHEN $3 = 'pending_approval' THEN NOW() ELSE submitted_at END,
+                 status = $3::text,
+                 sent_at      = CASE WHEN $3::text = 'sent_to_vendor'   THEN NOW() ELSE sent_at      END,
+                 submitted_at = CASE WHEN $3::text = 'pending_approval' THEN NOW() ELSE submitted_at END,
                  manager_remarks = COALESCE($1, manager_remarks),
                  updated_at = NOW()
               WHERE id = $2 AND status = 'draft_cart'`,
