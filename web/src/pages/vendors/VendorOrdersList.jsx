@@ -30,7 +30,7 @@ import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
 import { OrderPeekDrawer } from '../../components/vendor/OrderPeekDrawer.jsx';
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
-import { canApproveVendorOrders, isShowroomOrderRole } from '../../utils/permissions.js';
+import { isShowroomOrderRole } from '../../utils/permissions.js';
 
 import '../../styles/vendors-pages.css';
 
@@ -81,7 +81,6 @@ const fmtDayTime = (v) => {
 export const VendorOrdersList = () => {
     const { user } = useAuth();
     const isVendor = user?.role === 'vendor';
-    const isApprover = canApproveVendorOrders(user);
     const isShowroom = isShowroomOrderRole(user);
     const canFilterVendors = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'inventory'].includes(user?.role);
     const navigate = useNavigate();
