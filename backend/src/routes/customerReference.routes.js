@@ -12,6 +12,13 @@ import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
 import * as ctrl from '../controllers/customerReference.controller.js';
 
 const router = Router();
+/* Referral rows carry a prospect's name and mobile, and /check-mobile puts the
+   number in the query string. Nothing here may sit in a shared HTTP cache,
+   including the access-denied and error replies — hence before requireAuth. */
+router.use((_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+});
 router.use(requireAuth);
 
 /* All core staff reach this — but data is row-scoped server-side

@@ -9,10 +9,15 @@ import * as dataFill from '../services/crmDataFill.service.js';
 import { operationalPagination } from '../utils/pagination.js';
 
 const ok   = (res, body) => res.json(body);
+/* A 4xx message is one this module wrote and is safe to show. A 5xx message
+   comes from the driver and can carry SQL, a relation name, a host or the
+   customer's own search text, so it is logged server-side and never returned. */
 const fail = (res, err, status = 500) => {
-    console.error('crm controller error:', err.message);
-    res.status(err.status || status)
-       .json({ message: 'CRM analytics request failed.', detail: err.message });
+    const code = err.status || status;
+    if (code >= 500) console.error('crm controller error:', err.message);
+    res.status(code).json(code < 500
+        ? { message: err.message, detail: err.message }
+        : { message: 'CRM analytics request failed. Try again.' });
 };
 
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;

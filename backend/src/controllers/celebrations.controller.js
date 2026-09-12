@@ -6,10 +6,15 @@
 import * as celeb from '../services/celebrations.service.js';
 import { operationalPagination } from '../utils/pagination.js';
 
+/* A 4xx message is one this module wrote and is safe to show. Anything else is
+   a driver/database string — it can carry SQL, a relation name or a host — so
+   it is logged server-side and answered generically. */
 const fail = (res, err, status = 500) => {
-    console.error('celebrations controller error:', err.message);
-    res.status(err.status || status)
-       .json({ message: 'Celebrations request failed.', detail: err.message });
+    const code = err.status || status;
+    if (code >= 500) console.error('celebrations controller error:', err.message);
+    res.status(code).json(code < 500
+        ? { message: err.message, detail: err.message }
+        : { message: 'Celebrations request failed. Try again.' });
 };
 
 // ─── GET /api/crm/celebrations?from&to&branchId&q&page&perPage ──────────
@@ -21,6 +26,7 @@ export const list = async (req, res) => {
             from:     req.query.from,
             to:       req.query.to,
             branchId: req.query.branchId ? Number(req.query.branchId) : null,
+            custId:   req.query.custId,
             q:        req.query.q,
             rso:      req.query.rso,
             callStatus: req.query.callStatus,
@@ -54,6 +60,7 @@ export const report = async (req, res) => {
             from:     req.query.from,
             to:       req.query.to,
             branchId: req.query.branchId ? Number(req.query.branchId) : null,
+            custId:   req.query.custId,
         }));
     } catch (err) { fail(res, err); }
 };
@@ -93,7 +100,10 @@ export const getPhoto = async (req, res) => {
         const out = await celeb.getPhoto({ user: req.user, id: req.params.id });
         if (!out) return res.status(404).end();
         res.setHeader('Content-Type', out.mime);
-        res.setHeader('Cache-Control', 'private, max-age=3600');
+        /* A customer's own photograph on a shared showroom terminal must not
+           outlive the session that was entitled to see it. The previous
+           one-hour private cache survived sign-out and user switching. */
+        res.setHeader('Cache-Control', 'no-store');
         res.setHeader('Content-Length', out.data.length);
         return res.end(out.data);
     } catch (err) { fail(res, err); }
