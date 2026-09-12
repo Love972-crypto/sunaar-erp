@@ -689,6 +689,10 @@ export const customerProfile = async ({ user, uniqueCustomerId } = {}) => {
         SELECT
             COALESCE(s._main_category, 'others')                                                       AS cat,
             SUM(GREATEST(COALESCE(s.qty, 0), 0))::int                                                  AS pieces,
+            /* Returned pieces were previously clamped away by the GREATEST
+               above, so a fully-returned category still read as pieces sold.
+               Reported separately; the value split already worked this way. */
+            SUM(GREATEST(-COALESCE(s.qty, 0), 0))::int                                                 AS return_pieces,
             COALESCE(SUM(CASE WHEN s.qty > 0 THEN s.finalsalepricewithtax ELSE 0 END), 0)::float       AS gross_value,
             COALESCE(SUM(CASE WHEN s.qty < 0 THEN ABS(s.finalsalepricewithtax) ELSE 0 END), 0)::float  AS return_value
           FROM sales.v_transactions s
