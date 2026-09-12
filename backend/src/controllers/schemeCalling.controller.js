@@ -55,6 +55,9 @@ export const appendCall = async (req, res) => {
             status: req.body?.status,
             remark: req.body?.remark,
             followUpDate: req.body?.followUpDate,
+            // Optional: when the client sends one, a retry replays instead of
+            // appending a second event for the same conversation.
+            idempotencyKey: req.body?.idempotencyKey,
         }));
     } catch (error) { fail(res, error); }
 };
