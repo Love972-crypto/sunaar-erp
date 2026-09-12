@@ -3242,13 +3242,13 @@ a:hover { color: var(--gold); }
 
 /* Totals row inverts: stack uses high-contrast light-on-dark */
 .ng-totals-row .ng-stack-norm-ro {
-    color: #ffffff !important;
+    color: var(--color-text-inverse) !important;
     background: transparent !important;
     font-weight: 800;
     font-size: 13px;
 }
 .ng-totals-row .ng-stack-act {
-    color: #ffffff !important;
+    color: var(--color-text-inverse) !important;
     background: rgba(39, 90, 130, 0.80) !important;
     border-color: rgba(255, 255, 255, 0.16) !important;
     font-weight: 800;
@@ -3259,11 +3259,11 @@ a:hover { color: var(--gold); }
     font-size: 11px !important;
 }
 .ng-totals-row .ng-stack-diff.is-pos {
-    color: #ffffff !important;
+    color: var(--color-text-inverse) !important;
     background: rgba(46, 139, 87, 0.78) !important;
 }
 .ng-totals-row .ng-stack-diff.is-neg {
-    color: #ffffff !important;
+    color: var(--color-text-inverse) !important;
     background: rgba(192, 57, 43, 0.78) !important;
 }
 .ng-totals-row .ng-stack-diff.is-zero {
@@ -6527,11 +6527,11 @@ textarea {
     font-weight: 800;
 }
 .stock-norms-page .ng-totals-row .ng-stack-diff.is-pos {
-    color: #ffffff !important;
+    color: var(--color-text-inverse) !important;
     background: var(--emerald) !important;
 }
 .stock-norms-page .ng-totals-row .ng-stack-diff.is-neg {
-    color: #ffffff !important;
+    color: var(--color-text-inverse) !important;
     background: #c0392b !important;
 }
 .stock-norms-page .ng-totals-row .ng-stack-diff.is-zero {
@@ -13714,7 +13714,7 @@ table td.empty {
 
 .kpi-card {
     position: relative;
-    color: #ffffff !important;
+    color: var(--color-text-inverse) !important;
     border: 0 !important;
     background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
     box-shadow:
@@ -13758,7 +13758,7 @@ table td.empty {
     text-transform: uppercase;
 }
 .kpi-card .value {
-    color: #ffffff !important;
+    color: var(--color-text-inverse) !important;
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
     font-weight: 600 !important;
 }

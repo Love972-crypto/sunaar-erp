@@ -227,7 +227,7 @@
 .orgx .pill-deep {
     background: linear-gradient(135deg, #4f46e5, #7c3aed);
     border: 0;
-    color: #ffffff;
+    color: var(--color-text-inverse);
 }
 
 .orgx .pill-mid {

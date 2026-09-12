@@ -989,7 +989,7 @@ body:has(.shell)::after,
 
     .mobile-picker-head button {
         border: 1px solid rgba(18, 28, 60, 0.10) !important;
-        background: #ffffff !important;
+        background: var(--color-surface) !important;
         color: #3c4357 !important;
         box-shadow: 0 1px 2px rgba(18, 28, 60, 0.05) !important;
     }
@@ -1007,7 +1007,7 @@ body:has(.shell)::after,
 
     .mobile-product-picker .ss.is-open .ss-trigger,
     .mobile-branch-switch .ss.is-open .ss-trigger {
-        background: #ffffff !important;
+        background: var(--color-surface) !important;
         border-color: #6366f1 !important;
         box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13) !important;
     }
@@ -1016,7 +1016,7 @@ body:has(.shell)::after,
     .mobile-branch-switch .ss-panel {
         border: 1px solid rgba(18, 28, 60, 0.08) !important;
         border-radius: 14px !important;
-        background: #ffffff !important;
+        background: var(--color-surface) !important;
         box-shadow: 0 24px 64px -24px rgba(18, 28, 60, 0.40) !important;
     }
 
@@ -1030,7 +1030,7 @@ body:has(.shell)::after,
     .mobile-branch-switch .ss-search input {
         border: 1px solid rgba(18, 28, 60, 0.12) !important;
         border-radius: 9px !important;
-        background: #ffffff !important;
+        background: var(--color-surface) !important;
         color: #101426 !important;
         font-size: var(--fs-sm) !important;
         font-weight: 400 !important;

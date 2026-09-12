@@ -311,7 +311,7 @@
     --glass-border: rgba(18, 28, 60, 0.10);
     --text-muted: #8a93a8;
     --surface: #ffffff;
-    background: #ffffff;
+    background: var(--color-surface);
     border: 1px solid rgba(18, 28, 60, 0.07);
     border-radius: 12px;
     box-shadow: none;
@@ -329,7 +329,7 @@
 .sales-page.sdx .sales-trend-line-chart__head span b { color: #101426; font-weight: 600; }
 
 .sales-page.sdx .sales-trend-line-chart__tooltip {
-    background: #ffffff;
+    background: var(--color-surface);
     border: 1px solid rgba(18, 28, 60, 0.10);
     border-radius: 12px;
     box-shadow: 0 18px 40px -18px rgba(18, 28, 60, 0.35);
