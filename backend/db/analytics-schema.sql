@@ -216,8 +216,14 @@ CREATE TABLE IF NOT EXISTS analytics.ledger_sync_log (
     started_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     finished_at   TIMESTAMPTZ,
     source        TEXT,                                       -- 'backfill' | 'daily-cron' | 'manual' | 'healing'
+    /* 'partial' = rows were written but a trading showroom was missing from
+       the closing snapshot. It is a real outcome, not a failure: without it
+       the audit UPDATE throws and takes the whole ledger run down, which is
+       exactly the case this table exists to record. Existing databases are
+       widened by migrations/2026_09_12_ledger_partial_status.sql — this
+       CREATE is IF NOT EXISTS and only shapes a fresh one. */
     status        TEXT         NOT NULL DEFAULT 'running'
-                               CHECK (status IN ('running','success','failed')),
+                               CHECK (status IN ('running','success','failed','partial')),
     error         TEXT,
     rows_written  INTEGER                                     -- master rollup rows upserted
 );

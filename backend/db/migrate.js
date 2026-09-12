@@ -42,6 +42,16 @@ const run = async () => {
            After the roster because call_tasks/call_events/contact_preferences
            reference core.branches(id). */
         'migrations/2026_09_11_crm_general_calling.sql',
+        /* Replay guard for the scheme/kitty calling register: one nullable
+           column + a partial unique index on crm.scheme_call_events. Additive
+           and idempotent; existing rows keep a NULL key and stay valid. */
+        'migrations/2026_09_12_scheme_call_idempotency.sql',
+        /* Lets the daily ledger record a PARTIAL run. Widens one CHECK
+           constraint on analytics.ledger_sync_log; drops nothing and every
+           existing row stays valid. Without it a single missing showroom
+           throws on the audit UPDATE and takes the whole ledger run down,
+           which is precisely the case the ledger exists to report. */
+        'migrations/2026_09_12_ledger_partial_status.sql',
     ];
     for (const f of files) {
         const fullPath = path.join(__dirname, f);

@@ -1,0 +1,80 @@
+name: CI
+
+# Until now nothing ran automatically, so a red test could sit unnoticed
+# between manual runs — which is exactly how two of them stayed red for weeks.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  # A new push supersedes an in-flight run on the same ref.
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+        working-directory: backend
+      # No .env is created on purpose. src/config/db.js loads dotenv, so with
+      # no file the database variables stay undefined and the handful of
+      # PostgreSQL-fixture tests skip themselves. Everything else stubs
+      # pool.query and needs no server. Measured: 577 pass, 8 skip, 0 fail.
+      - name: Run the suite
+        run: npm test
+        working-directory: backend
+        env:
+          # Only for the route-boundary tests, which sign their own tokens.
+          JWT_SECRET: ci-only-not-a-deployment-secret-0123456789
+
+  web:
+    name: Web build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - name: Production build
+        run: npm run build
+        working-directory: web
+
+  # Browser checks are NOT part of the required gate yet. They intercept every
+  # API call, so they are safe to run, but at least one assertion currently
+  # fails at mobile widths against the Customer MIS contribution table — a
+  # pre-existing failure that only became visible once Playwright was actually
+  # installed. Kept runnable and off the critical path until those assertions
+  # are corrected, so this job never blocks a merge on a known issue.
+  browser:
+    name: Browser regressions (advisory)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: Run browser checks
+        run: npm run test:browser
+        working-directory: web
