@@ -50,8 +50,16 @@ export const createAiRouter = ({
     router.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store, private'); next(); });
     router.use(auth, actor);
 
+    /* A provider outage, timeout or misconfiguration must not spend the user's
+       question budget: otherwise a few failed attempts lock them out for ten
+       minutes without ever producing an answer. Server failures (5xx) are not
+       counted; successful answers and client errors still are, so the budget
+       remains a real cost guard. Keyed by account, never by IP — a showroom
+       puts 14-20 staff behind one NAT'd address. */
     const chatLimiter = rateLimit({
-        windowMs: 10 * 60000, max: 12, keyGenerator: ownerKey,
+        windowMs: 10 * 60000, max: 30, keyGenerator: ownerKey,
+        skipFailedRequests: true,
+        requestWasSuccessful: (_req, res) => res.statusCode < 500,
         standardHeaders: true, legacyHeaders: false, handler: rejectRate,
     });
     const historyLimiter = rateLimit({

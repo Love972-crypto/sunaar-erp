@@ -217,6 +217,16 @@ export const StockDrilldownModal = ({
                     <div className="stock-drill-state">Loading tag-level rows...</div>
                 )}
 
+                {!busy && loadError && data && (
+                    /* A failed RELOAD used to be invisible because this block was
+                       gated on `!data` — the operator kept reading the previous
+                       rows with no hint they were stale. */
+                    <div className="stx-alert is-warn" role="status">
+                        <span>Refresh failed. These are the last loaded rows.</span>
+                        <AppButton variant="secondary" size="sm" loading={busy} onClick={() => loadRows(page)}>Try again</AppButton>
+                    </div>
+                )}
+
                 {!busy && loadError && !data && (
                     <div className="stock-drill-state" role="alert">
                         <p>{loadError}</p>

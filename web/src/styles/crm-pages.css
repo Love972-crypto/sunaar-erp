@@ -826,3 +826,25 @@
     color: var(--color-text);
     font-size: var(--fs-caption);
 }
+
+/* Failed celebration photo — a static, labelled, retryable placeholder. The
+   shimmering --loading state must never be the terminal state. */
+.crx .celeb-thumb--failed {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-0);
+    border: var(--app-border-width) dashed var(--color-border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface-inset);
+    color: var(--color-text-muted);
+    font-family: var(--font);
+    font-size: var(--fs-caption);
+    cursor: pointer;
+    animation: none;
+}
+
+.crx .celeb-thumb--failed:focus-visible {
+    outline: var(--app-border-width) solid var(--color-focus);
+    box-shadow: 0 0 0 var(--app-focus-width) var(--color-focus-ring);
+}

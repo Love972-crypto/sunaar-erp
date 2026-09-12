@@ -2599,3 +2599,26 @@
     position: relative;
     z-index: 1;
 }
+
+/* Timeline states in the order sidebar. "Unavailable" must not look like
+   "empty" — an absent history and a failed request mean different things. */
+.order-side-card__meta.order-timeline-empty { margin-top: var(--space-1-5); }
+
+.order-side-card__meta.order-timeline-error {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+    margin-top: var(--space-1-5);
+    color: var(--color-danger);
+}
+
+/* "Photos could not be loaded" must not look like "no photos" — on an approval
+   screen that difference changes the decision. */
+.vaq-card__photos-empty.vaq-card__photos-error {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+    color: var(--color-danger);
+}

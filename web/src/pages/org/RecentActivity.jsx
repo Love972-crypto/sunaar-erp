@@ -72,6 +72,10 @@ export const RecentActivity = () => {
     const res = activityQ.data;
     const busy = activityQ.isFetching;
     const error = activityQ.error || '';
+    /* useApiQuery only fills `error` while data is null; once a page has
+       loaded every later failure lands in backgroundError and was dropped
+       here, leaving stale rows with no signal. */
+    const stale = activityQ.backgroundError || '';
     const load = activityQ.refetch;
 
     /* Persist both-tab totals across tab/page switches (mirrors the old
@@ -141,6 +145,13 @@ export const RecentActivity = () => {
                     </>
                 )}
             />
+
+            {stale && !error && (
+                <div className="act-stale" role="status">
+                    <span>Could not refresh. Showing the last successful load.</span>
+                    <AppButton variant="ghost" size="sm" loading={busy} onClick={load}>Refresh now</AppButton>
+                </div>
+            )}
 
             <div className="act-tabs" role="tablist">
                 {TABS.map((t) => (

@@ -78,13 +78,33 @@ const ageText = (o) =>
 /* Auth-scoped photo → object URL; revoked on unmount. */
 function CelebPhoto({ id, className, onClick, alt = 'Celebration photo' }) {
     const [url, setUrl] = useState(null);
+    /* The catch was empty, so a failed photo fetch left the shimmering
+       `--loading` placeholder on screen forever — an infinite spinner, which
+       STATE_PATTERNS forbids. Show a static, labelled placeholder instead, with
+       a retry (bumping `nonce` re-runs the effect). */
+    const [failed, setFailed] = useState(false);
+    const [nonce, setNonce] = useState(0);
     useEffect(() => {
         let alive = true; let made = null;
+        setFailed(false);
         celebrationsApi.photoObjectUrl(id)
             .then((u) => { if (alive) { setUrl(u); made = u; } else URL.revokeObjectURL(u); })
-            .catch(() => {});
+            .catch(() => { if (alive) setFailed(true); });
         return () => { alive = false; if (made) URL.revokeObjectURL(made); };
-    }, [id]);
+    }, [id, nonce]);
+    if (failed) {
+        return (
+            <button
+                type="button"
+                className={`celeb-thumb celeb-thumb--failed ${className || ''}`}
+                title="Photo could not be loaded. Select to try again."
+                aria-label="Photo could not be loaded. Try again."
+                onClick={(event) => { event.stopPropagation(); setNonce((n) => n + 1); }}
+            >
+                <span aria-hidden>!</span>
+            </button>
+        );
+    }
     if (!url) return <span className={`celeb-thumb celeb-thumb--loading ${className || ''}`} aria-hidden />;
     return <img src={url} alt={alt} className={`celeb-thumb ${className || ''}`} onClick={onClick} />;
 }
@@ -486,9 +506,11 @@ export default function Celebrations() {
     const celebDirty = () => Boolean(celebRow) && (
         Boolean(file) || (notes || '') !== (celebRow.notes || '') || celChecked !== Boolean(celebRow.celebrated)
     );
+    /* Native window.confirm is forbidden (ANTI_PATTERNS / owner rule). The
+       shared FormDrawer `isDirty` guard raises the app ConfirmDialog on all
+       three dismissal paths; this runs only once the user has confirmed. */
     const closeCeleb = () => {
         if (saving) return;
-        if (celebDirty() && !window.confirm('Discard this celebration note and photo?')) return;
         if (preview) URL.revokeObjectURL(preview);
         setCelebRow(null); setFile(null); setPreview(null);
     };
@@ -551,12 +573,12 @@ export default function Celebrations() {
     const [savingEdit, setSavingEdit] = useState(false);
 
     const openEdit = (row) => { setEditRow(row); setEditBday(row.birthday || ''); setEditAnniv(row.anniversary || ''); };
+    /* A corrected date is a deliberate edit; don't drop it on a stray click.
+       The dirty test is shared with the FormDrawer guard below. */
+    const editDirty = () => Boolean(editRow) && ((editBday || '') !== (editRow.birthday || '')
+        || (editAnniv || '') !== (editRow.anniversary || ''));
     const closeEdit = () => {
         if (savingEdit) return;
-        // A corrected date is a deliberate edit; don't drop it on a stray click.
-        const changed = editRow && ((editBday || '') !== (editRow.birthday || '')
-            || (editAnniv || '') !== (editRow.anniversary || ''));
-        if (changed && !window.confirm('Discard the corrected date?')) return;
         setEditRow(null);
     };
     const saveEdit = async () => {
@@ -900,6 +922,9 @@ export default function Celebrations() {
             <FormDrawer
                 open={!!celebRow} title="Celebrate" sub="Mark celebrated and add a celebration photo."
                 onClose={closeCeleb} width={460}
+                isDirty={!!celebRow && celebDirty() && !saving}
+                discardTitle="Discard this celebration note?"
+                discardMessage="The note and the selected photo have not been saved. Closing now will lose them."
                 footer={(
                     <div className="entity-form-foot">
                         <div className="entity-form-foot__actions">
@@ -987,6 +1012,9 @@ export default function Celebrations() {
                 open={!!editRow} title="Correct dates"
                 sub="Fix a wrong birthday / anniversary. Saved as an override + exportable to fix the source."
                 onClose={closeEdit} width={440}
+                isDirty={!!editRow && editDirty() && !savingEdit}
+                discardTitle="Discard the corrected date?"
+                discardMessage="This date correction has not been saved. Closing now will lose it."
                 footer={(
                     <div className="entity-form-foot">
                         <div className="entity-form-foot__actions">

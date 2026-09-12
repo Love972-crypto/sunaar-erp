@@ -209,7 +209,15 @@ body {
     overflow-x: hidden;
     overflow-x: clip;
     font-family: var(--font-ui);
-    font-size: var(--fs-body);
+    /* Canonical fluid base: clamp(13px -> 14.5px). Owner decision 12-Sep-2026.
+       This rule is now the SINGLE owner of body size. globals.css had grown
+       three competing declarations (a raw 15px, `--fs-body-2` 12.5px, and
+       `--fs-body-3` 12px / 11.5px <=720px); the last of those carried
+       !important, which is how it beat this rule and pinned the whole app to
+       12px. Those are gone, so this line governs again.
+       `--fs-body` (1rem) is deliberately NOT changed — a dozen role selectors
+       (.text-body, .modal-body, .drawer-head p, .dt-sub …) still use it. */
+    font-size: var(--fs-base);
     font-weight: var(--fw-body);
     line-height: var(--lh-body);
     letter-spacing: var(--ls-normal);

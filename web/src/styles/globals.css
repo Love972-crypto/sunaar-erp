@@ -3964,9 +3964,14 @@ body {
     min-width: 320px;
     color: var(--text);
     font-family: var(--font);
-    font-weight: 400;
-    font-size: 15px;
-    letter-spacing: 0;
+    font-weight: var(--font-weight-regular);
+    /* Canonical fluid base (theme.css): clamp(13px -> 14.5px). Owner decision
+       12-Sep-2026. This replaces FOUR competing generations of body size that
+       had accumulated here: a raw 15px (this rule), `--fs-body-2` (12.5px) and
+       `--fs-body-3` (12px, 11.5px <=720px) which won via !important and made the
+       whole responsive type scale dead at the body level. */
+    font-size: var(--fs-base);
+    letter-spacing: var(--letter-spacing-normal);
 }
 
 a {
@@ -9927,8 +9932,6 @@ textarea {
    so it wins over fragmented earlier rules without !important spam.
    ──────────────────────────────────────────────────────────────────────── */
 :root {
-    /* Reduced base scale (was 15px → 12.5px ≈ 17% smaller) */
-    --fs-body-2: 12.5px;
     --fs-h1-2:   28px;
     --fs-h2-2:   18px;
     --fs-h3-2:   14px;
@@ -9938,7 +9941,6 @@ textarea {
     --fs-small-2: 11px;
 }
 
-body { font-size: var(--fs-body-2); }
 
 /* Section / page titles */
 .page h1,
@@ -10052,7 +10054,6 @@ body { font-size: var(--fs-body-2); }
     --fs-h2-3:   15px;          /* was 18 */
     --fs-h3-3:   12px;          /* was 14 */
     --fs-kpi-3:  24px;          /* was 28 */
-    --fs-body-3: 12px;          /* was 12.5 */
     --fs-small-3: 10px;
     --fs-label-3: 9.5px;
 }
@@ -10099,13 +10100,12 @@ body { font-size: var(--fs-body-2); }
 .field-input,
 .date-field input,
 .search-control input,
-body { font-size: var(--fs-body-3) !important; }
+body { font-size: var(--fs-base); }
 
 @media (max-width: 720px) {
     :root {
         --fs-h1-3:   19px;
         --fs-kpi-3:  20px;
-        --fs-body-3: 11.5px;
     }
     .panel-head p {
         -webkit-line-clamp: 3;

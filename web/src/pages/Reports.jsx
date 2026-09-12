@@ -431,6 +431,31 @@ export const Reports = () => {
                         </div>
                     )}
 
+                    {/* Source / staleness disclosure. The API returns `warning`
+                        and `source` (reports.controller.js), and the service sets
+                        `_source: 'postgres-crm-cache'` with a warning when the
+                        live source is unreachable. Dropping that presented cached
+                        rows as a live report — a decision could be made on stale
+                        figures with no way to tell. */}
+                    {result && !busy && (result.warning || (result.source && result.source !== 'mssql')) && (
+                        <div className="pmx-source-warning" role="status">
+                            <strong>
+                                {result.source && result.source !== 'mssql'
+                                    ? 'This report was not served from the live source.'
+                                    : 'Source notice'}
+                            </strong>
+                            {result.warning && <span>{result.warning}</span>}
+                            {result.source && result.source !== 'mssql' && (
+                                <span>
+                                    Served from <code>{result.source}</code>
+                                    {result.cached && Number.isFinite(result.cacheAgeMs)
+                                        ? ` · ${Math.round(result.cacheAgeMs / 1000)}s old` : ''}
+                                    . Re-run once the live source is reachable before acting on these figures.
+                                </span>
+                            )}
+                        </div>
+                    )}
+
                     {/* Result meta */}
                     {result && !busy && (
                         <div className="pmx-runmeta">
