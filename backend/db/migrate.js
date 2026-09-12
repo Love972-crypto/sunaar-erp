@@ -16,6 +16,7 @@ const run = async () => {
         'payments-views.sql',
         'crm-schema.sql',
         'integrations-schema.sql', // encrypted external-service connections (WhatsApp Business)
+        'ai-chat-schema.sql',      // owner-approved integrations schema; fixed seven-day chat retention
         'vendors-schema.sql',       // vendor module: accounts, products, orders, audit
         'targets-schema.sql',       // Target vs Achievement: schemes, heads, store/rso targets
         'collections-schema.sql',   // RSO collection pipeline (SP_RSO_Daily_Performance)
@@ -35,6 +36,12 @@ const run = async () => {
            roster, Stock Norms coverage and Targets all query it, and a
            deploy that skipped it would 500 those pages. */
         'migrations/2026_08_19_branch_roster.sql',
+        /* General CRM calling persistence — crm.call_tasks / call_events /
+           contact_preferences / call_rules. Additive and idempotent; drops
+           nothing and leaves crm.scheme_call_* and crm.celebrations untouched.
+           After the roster because call_tasks/call_events/contact_preferences
+           reference core.branches(id). */
+        'migrations/2026_09_11_crm_general_calling.sql',
     ];
     for (const f of files) {
         const fullPath = path.join(__dirname, f);
