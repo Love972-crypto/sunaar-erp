@@ -1,6 +1,10 @@
 import { useId } from 'react';
 import { SearchableSelect } from '../ui/SearchableSelect.jsx';
 
+/* `optionsError`, `optionsErrorLabel` and `onRetryOptions` flow through
+   ...selectProps to SearchableSelect: pass them when the option list comes from
+   a request that can fail, so a broken fetch reads as a failure with a Retry
+   rather than "No matches." */
 export const AppDropdown = ({
     id,
     label,

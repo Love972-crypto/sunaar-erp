@@ -470,7 +470,7 @@
     min-width: 0;
 }
 
-.sdx .sdx-tablewrap.is-busy { opacity: 0.55; pointer-events: none; }
+.sdx .sdx-tablewrap.is-busy { opacity: 0.88; }
 
 /* NOTE: globals.css ships gold-tinted `.sales-page .data-table …`
    zebra/hover rules at (0,3,3) — every selector below is keyed on

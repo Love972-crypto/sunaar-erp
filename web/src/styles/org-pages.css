@@ -618,7 +618,7 @@
    zebra stays stable while a panel is open. */
 
 .orgx .orgx-list { display: flex; flex-direction: column; }
-.orgx .orgx-list.is-busy { opacity: 0.55; pointer-events: none; }
+.orgx .orgx-list.is-busy { opacity: 0.88; }
 
 .orgx .orgx-gr {
     display: grid;

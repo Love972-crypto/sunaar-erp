@@ -74,6 +74,14 @@ export const SearchableSelect = ({
     emptyLabel = 'No matches.',
     loading = false,
     loadingLabel = 'Loading options...',
+    /* A FAILED options fetch is not an empty result. Without this the caller
+       passes options=[] and the listbox says "No matches." — telling the
+       operator there are no branches/vendors when the request actually failed
+       (STATE_PATTERNS: a failed request shows a message + Retry, never a
+       silent empty state). */
+    optionsError = null,
+    optionsErrorLabel = 'Options could not be loaded.',
+    onRetryOptions,
     onCreateOption,
     createOptionLabel = (query) => `Add “${query}”`,
     createActionLabel = 'Add new option',
@@ -150,7 +158,8 @@ export const SearchableSelect = ({
     const canCreate = supportsCreate
         && Boolean(trimmedQuery)
         && !hasExactMatch
-        && !loading;
+        && !loading
+        && !optionsError;
 
     const filteredSelectedCount = multi
         ? filtered.reduce((count, option) => count + (arrValSet.has(option.value) ? 1 : 0), 0)
@@ -558,7 +567,17 @@ export const SearchableSelect = ({
                         aria-label={ariaLabel || 'Options'}
                     >
                         {loading && <li className="ss-empty" role="presentation">{loadingLabel}</li>}
-                        {!loading && filtered.length === 0 && (
+                        {!loading && optionsError && (
+                            <li className="ss-empty ss-empty--error" role="alert">
+                                <span>{typeof optionsError === 'string' ? optionsError : optionsErrorLabel}</span>
+                                {onRetryOptions && (
+                                    <button type="button" className="ss-retry" onClick={onRetryOptions}>
+                                        Try again
+                                    </button>
+                                )}
+                            </li>
+                        )}
+                        {!loading && !optionsError && filtered.length === 0 && (
                             <li className="ss-empty" role="presentation">
                                 {canCreate ? 'No existing matches.' : emptyLabel}
                             </li>

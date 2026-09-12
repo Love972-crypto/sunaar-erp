@@ -319,3 +319,31 @@
     color: var(--color-text-muted);
     cursor: not-allowed;
 }
+
+/* Failed options fetch — distinct from "no matches" so an operator can tell a
+   broken request from a genuinely empty list, with a way back. */
+.ss-empty--error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    color: var(--color-danger);
+}
+
+.ss-retry {
+    min-height: var(--touch-target);
+    padding-inline: var(--space-2);
+    border: var(--app-border-width) solid var(--color-border-control, var(--color-border));
+    border-radius: var(--radius-sm);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-family: var(--font);
+    font-size: var(--fs-caption);
+    cursor: pointer;
+}
+
+.ss-retry:focus-visible {
+    outline: var(--app-border-width) solid var(--color-focus);
+    box-shadow: 0 0 0 var(--app-focus-width) var(--color-focus-ring);
+}
