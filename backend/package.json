@@ -1,15 +1,17 @@
 {
   "name": "sunaar-erp-backend",
   "version": "1.0.0",
-  "description": "Sunaar The Jeweller ERP — Auth + Reports backend",
+  "description": "Sunaar The Jeweller ERP \u2014 Auth + Reports backend",
   "main": "server.js",
   "type": "module",
   "scripts": {
     "start": "node server.js",
+    "test": "node scripts/run-tests.mjs",
     "dev": "nodemon server.js",
     "migrate": "node db/migrate.js",
     "seed": "node db/seed.js",
-    "postinstall": "node scripts/patch-xlsx-tsconfig.js"
+    "postinstall": "node scripts/patch-xlsx-tsconfig.js",
+    "test:ai": "node --test test/aiCalculations.test.js test/aiContext.test.js test/aiConversationStore.test.js test/aiRoutes.test.js test/aiSecurity.test.js"
   },
   "dependencies": {
     "archiver": "^8.0.0",
