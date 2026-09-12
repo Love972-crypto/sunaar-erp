@@ -34,6 +34,12 @@ test('scheme calling list is fixed at 15 and applies manager branch scope to KPI
             if (/FROM kitty\.scheme_calling_branch_sync/i.test(sql)) {
                 return { rows: [{ branch_id: 7 }] };
             }
+            /* Historical cycles resolve their covered showrooms from the tasks
+               that actually exist for that month, scoped to the caller. The
+               stub predated this read, which failed the whole case. */
+            if (/SELECT DISTINCT t\.branch_id/i.test(sql)) {
+                return { rows: [{ branch_id: 7 }] };
+            }
             throw new Error(`Unexpected query: ${sql}`);
         };
 
@@ -73,9 +79,10 @@ test('scheme calling list is fixed at 15 and applies manager branch scope to KPI
 
 test('call update appends an actor-attributed event and never updates an old event', async () => {
     const originalQuery = pool.query;
+    const originalConnect = pool.connect;
     const calls = [];
     try {
-        pool.query = async (sql, params = []) => {
+        const respond = async (sql, params = []) => {
             calls.push({ sql, params });
             if (/FROM crm\.scheme_call_tasks t/i.test(sql) && /WHERE t\.id=\$1/i.test(sql)) {
                 return { rows: [{
@@ -85,6 +92,11 @@ test('call update appends an actor-attributed event and never updates an old eve
                     customer_id: 'C-9',
                     source_active: true,
                 }] };
+            }
+            /* The write re-asserts the month and source guard on the LOCKED
+               row, inside the same transaction as the insert. */
+            if (/FROM crm\.scheme_call_tasks WHERE id=\$1 FOR UPDATE/i.test(sql)) {
+                return { rows: [{ id: 99, cycle_month: currentCycleMonth(), source_active: true }] };
             }
             if (/INSERT INTO crm\.scheme_call_events/i.test(sql)) {
                 return { rows: [{
@@ -98,8 +110,18 @@ test('call update appends an actor-attributed event and never updates an old eve
                     created_at: '2026-08-23T10:00:00.000Z',
                 }] };
             }
+            // Latest-event read-back: the caller is told what is persisted.
+            if (/FROM crm\.scheme_call_events\s+WHERE task_id=\$1 ORDER BY created_at DESC/i.test(sql)) {
+                return { rows: [{
+                    call_status: 'payment_promised', remark: 'Will pay tomorrow',
+                    follow_up_date: null, created_at: '2026-08-23T10:00:00.000Z', actor_name: 'RSO One',
+                }] };
+            }
+            if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [] };
             throw new Error(`Unexpected query: ${sql}`);
         };
+        pool.query = respond;
+        pool.connect = async () => ({ query: respond, release() {} });
 
         const result = await appendCall({
             user: { sub: 12, role: 'user', emp_code: 158, name: 'RSO One' },
@@ -116,8 +138,48 @@ test('call update appends an actor-attributed event and never updates an old eve
             12, 'RSO One', 'user', 158,
         ]);
         assert.equal(calls.some(({ sql }) => /UPDATE crm\.scheme_call_events/i.test(sql)), false);
+        /* The guard must be re-checked on the locked row and the write must
+           commit — otherwise a month rollover or a source retirement between
+           the scope read and the insert goes unnoticed. */
+        assert.ok(calls.some(({ sql }) => /FOR UPDATE/i.test(sql)), 'task row is locked before the insert');
+        assert.equal(calls[0].sql !== 'BEGIN' ? calls.find(({ sql }) => sql === 'BEGIN') !== undefined : true, true);
+        assert.ok(calls.some(({ sql }) => sql === 'COMMIT'), 'the append commits');
+        assert.equal(calls.some(({ sql }) => sql === 'ROLLBACK'), false);
     } finally {
         pool.query = originalQuery;
+        pool.connect = originalConnect;
+    }
+});
+
+test('a source retirement between the scope read and the write is caught on the locked row', async () => {
+    const originalQuery = pool.query;
+    const originalConnect = pool.connect;
+    const calls = [];
+    try {
+        const respond = async (sql, params = []) => {
+            calls.push({ sql, params });
+            if (/FROM crm\.scheme_call_tasks t/i.test(sql) && /WHERE t\.id=\$1/i.test(sql)) {
+                // Scope read still sees an active current-cycle task …
+                return { rows: [{ task_id: 99, cycle_month: currentCycleMonth(), branch_id: 7, customer_id: 'C-9', source_active: true }] };
+            }
+            if (/FOR UPDATE/i.test(sql)) {
+                // … but by the time the row is locked, the sync retired it.
+                return { rows: [{ id: 99, cycle_month: currentCycleMonth(), source_active: false }] };
+            }
+            if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [] };
+            throw new Error(`Unexpected query: ${sql}`);
+        };
+        pool.query = respond;
+        pool.connect = async () => ({ query: respond, release() {} });
+        await assert.rejects(appendCall({
+            user: { sub: 12, role: 'user', emp_code: 158, name: 'RSO One' },
+            taskId: 99, status: 'payment_promised', remark: 'x',
+        }), (error) => error.status === 409);
+        assert.equal(calls.some(({ sql }) => /INSERT INTO crm\.scheme_call_events/i.test(sql)), false);
+        assert.ok(calls.some(({ sql }) => sql === 'ROLLBACK'));
+    } finally {
+        pool.query = originalQuery;
+        pool.connect = originalConnect;
     }
 });
 

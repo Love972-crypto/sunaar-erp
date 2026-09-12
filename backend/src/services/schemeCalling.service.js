@@ -475,28 +475,63 @@ export const appendCall = async ({
     const actorId = Number(user?.id ?? user?.sub);
     const actorEmpCode = Number(user?.emp_code);
     const actorName = user?.name || user?.full_name || user?.username || user?.email || null;
-    const { rows } = await pool.query(`
-        INSERT INTO crm.scheme_call_events (
-            task_id, call_status, remark, follow_up_date,
-            actor_id, actor_name, actor_role, actor_emp_code
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-        RETURNING id AS event_id, task_id, call_status, remark,
-                  to_char(follow_up_date,'YYYY-MM-DD') AS follow_up_date,
-                  actor_id, actor_name, actor_role, actor_emp_code, created_at`, [
-        task.task_id, status, remarkText || null, followUpDate,
-        Number.isSafeInteger(actorId) && actorId > 0 ? actorId : null,
-        actorName, user?.role || null,
-        Number.isSafeInteger(actorEmpCode) && actorEmpCode > 0 ? actorEmpCode : null,
-    ]);
-    return {
-        event: rows[0],
-        task: {
-            task_id: task.task_id,
-            call_status: status,
-            remark: remarkText || null,
-            follow_up_date: followUpDate,
-            last_called_at: rows[0].created_at,
-            last_called_by: actorName,
-        },
-    };
+
+    /* The scope read above is a separate statement, so the month boundary and
+       a source retirement could both move between it and the insert. Lock the
+       task and re-assert the guard inside the SAME transaction, then read the
+       persisted latest event back rather than reporting an assumed state. */
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const locked = await client.query(`
+            SELECT id, to_char(cycle_month,'YYYY-MM') AS cycle_month, source_active
+              FROM crm.scheme_call_tasks WHERE id=$1 FOR UPDATE`, [task.task_id]);
+        const current = locked.rows[0];
+        if (!current) fail('Scheme calling task not found.', 404);
+        if (current.cycle_month !== currentCycleMonth()) {
+            fail('Previous-month scheme calling records are read-only.', 403);
+        }
+        if (current.source_active !== true) {
+            fail('This scheme account is no longer active in the source. Refresh the list.', 409);
+        }
+        const { rows } = await client.query(`
+            INSERT INTO crm.scheme_call_events (
+                task_id, call_status, remark, follow_up_date,
+                actor_id, actor_name, actor_role, actor_emp_code
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+            RETURNING id AS event_id, task_id, call_status, remark,
+                      to_char(follow_up_date,'YYYY-MM-DD') AS follow_up_date,
+                      actor_id, actor_name, actor_role, actor_emp_code, created_at`, [
+            task.task_id, status, remarkText || null, followUpDate,
+            Number.isSafeInteger(actorId) && actorId > 0 ? actorId : null,
+            actorName, user?.role || null,
+            Number.isSafeInteger(actorEmpCode) && actorEmpCode > 0 ? actorEmpCode : null,
+        ]);
+        /* Latest-event-wins is the register's contract. Reading it back means a
+           concurrent save cannot leave the caller showing a status that is not
+           actually current. */
+        const latest = await client.query(`
+            SELECT call_status, remark, to_char(follow_up_date,'YYYY-MM-DD') AS follow_up_date,
+                   created_at, actor_name
+              FROM crm.scheme_call_events
+             WHERE task_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1`, [task.task_id]);
+        await client.query('COMMIT');
+        const state = latest.rows[0] || {};
+        return {
+            event: rows[0],
+            task: {
+                task_id: task.task_id,
+                call_status: state.call_status ?? status,
+                remark: state.remark ?? (remarkText || null),
+                follow_up_date: state.follow_up_date ?? followUpDate,
+                last_called_at: state.created_at ?? rows[0].created_at,
+                last_called_by: state.actor_name ?? actorName,
+            },
+        };
+    } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw error;
+    } finally {
+        client.release();
+    }
 };

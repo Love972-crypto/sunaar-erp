@@ -205,12 +205,20 @@ test('Celebrations register rejects invalid RSO, call-status, and photo filters 
         };
         console.error = () => {};
 
+        /* A rejected filter tells the operator which filter was wrong. These
+           messages are written in this module, so they are safe to show —
+           unlike a 5xx, which is a driver string and stays generic. */
         const invalidQueries = [
             { rso: '0' },
             { rso: 'not-an-rso' },
             { callStatus: 'called' },
             { photoSubmitted: 'true' },
         ];
+        const expected = {
+            rso: 'rso must be a positive numeric employee code or "unassigned".',
+            callStatus: 'Invalid callStatus.',
+            photoSubmitted: 'photoSubmitted must be "yes" or "no".',
+        };
         for (const invalid of invalidQueries) {
             const { res, state } = responseHarness();
             await list({
@@ -222,7 +230,10 @@ test('Celebrations register rejects invalid RSO, call-status, and photo filters 
                 },
             }, res);
             assert.equal(state.status, 400);
-            assert.equal(state.body.message, 'Celebrations request failed.');
+            const field = Object.keys(invalid)[0];
+            assert.equal(state.body.message, expected[field], JSON.stringify(invalid));
+            // Nothing driver-shaped may ride along on a rejected filter.
+            assert.doesNotMatch(JSON.stringify(state.body), /SELECT|relation|password|host=/i);
         }
         assert.equal(queryCount, 0);
     } finally {
