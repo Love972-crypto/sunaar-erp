@@ -1,0 +1,215 @@
+.customer360-workspace {
+    display: flex;
+    flex-direction: column;
+    gap: var(--section-gap);
+    color: var(--color-text);
+}
+
+.customer360-toolbar,
+.customer360-tabs {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.customer360-toolbar {
+    justify-content: space-between;
+}
+
+.customer360-tabs {
+    overflow-x: auto;
+    padding: var(--space-1);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
+}
+
+.customer360-tabs .app-button {
+    flex: 1;
+    min-height: var(--touch-target);
+    white-space: nowrap;
+}
+
+.customer360-tabs [aria-pressed="true"] {
+    color: var(--color-primary);
+    background: var(--color-primary-soft);
+}
+
+.customer360-sections,
+.customer360-detail {
+    display: grid;
+    gap: var(--space-4);
+    min-width: 0;
+}
+
+.customer360-detail {
+    padding: var(--space-4);
+    background: var(--color-surface-muted);
+}
+
+.customer360-fact,
+.customer360-cell {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.customer360-fact > span,
+.customer360-cell small {
+    color: var(--color-text-muted);
+    font-size: var(--fs-caption);
+    font-weight: var(--fw-label);
+}
+
+.customer360-fact > strong {
+    font-size: var(--fs-body);
+    font-weight: var(--fw-label);
+}
+
+.customer360-note,
+.customer360-notices {
+    margin: 0;
+    color: var(--color-text-soft);
+    font-size: var(--fs-body-sm);
+    line-height: var(--lh-body);
+}
+
+.customer360-notices {
+    padding-inline-start: var(--space-5);
+}
+
+.customer360-notices li + li {
+    margin-block-start: var(--space-2);
+}
+
+.customer360-remark {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.customer360-detail h3 {
+    margin: 0;
+    font-size: var(--fs-card-title);
+    font-weight: var(--fw-label);
+}
+
+.customer360-payment-documents > .app-data-table__content {
+    min-block-size: calc(var(--control-h) * 8);
+}
+
+.customer360-opportunities,
+.customer360-opportunity-omissions {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.customer360-opportunity-table .app-data-table__table td {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.customer360-call-pending {
+    color: var(--color-text-muted);
+    font-size: var(--fs-body-sm);
+}
+
+.customer360-opportunity-table > .app-data-table__content {
+    min-block-size: calc(var(--control-h) * 7);
+}
+
+@media (min-width: 48rem) {
+    .customer360-opportunity-table > .app-data-table__content {
+        max-block-size: calc(var(--control-h) * 10);
+        overflow: auto;
+        scrollbar-gutter: stable;
+    }
+}
+
+@media (max-width: 47.9375rem) {
+    .customer360-opportunity-table .mobile-data-card__row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--space-1);
+    }
+
+    .customer360-opportunity-table .mobile-data-card__row dd {
+        text-align: left;
+    }
+    .customer360-bill-detail {
+        padding: var(--space-0);
+    }
+
+    .customer360-payment-documents .app-data-table__expanded-content--mobile {
+        padding: var(--space-0);
+    }
+
+    .customer360-payment-documents .customer360-detail {
+        padding: var(--space-3);
+    }
+
+    .customer360-payment-documents .mobile-data-card__row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--space-1);
+    }
+
+    .customer360-payment-documents .mobile-data-card__row dd {
+        text-align: left;
+    }
+
+    .customer360-tabs {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        overflow: visible;
+    }
+
+    .customer360-toolbar {
+        align-items: stretch;
+    }
+}
+
+/* ── First-paint and failure states ─────────────────────────────────── */
+
+.customer360-boot {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    margin-bottom: var(--space-4);
+}
+.customer360-boot__identity {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+.customer360-boot__identity span {
+    height: 1.25rem;
+    flex: 1 1 8rem;
+    border-radius: var(--radius-xs);
+    background: var(--color-surface-inset);
+}
+.customer360-boot__kpi {
+    height: 4.5rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--color-surface-inset);
+}
+/* The shimmer is decoration; a reduced-motion reader still sees the shape. */
+.customer360-boot__identity span,
+.customer360-boot__kpi { animation: customer360-pulse 1.4s ease-in-out infinite; }
+@keyframes customer360-pulse { 50% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) {
+    .customer360-boot__identity span,
+    .customer360-boot__kpi { animation: none; }
+}
+
+.customer360-failure {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    color: var(--color-text-soft);
+}
+.customer360-failure p { margin: 0; }

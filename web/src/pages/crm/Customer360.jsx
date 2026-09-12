@@ -1,87 +1,73 @@
-/* Customer 360 — ek customer ki poori kahani.
- *
- * Identity (mobile/email/RSO/walk-in), lifetime money (gross → returns
- * → net), category mix, fir har bill ka detail + payment-mode split.
- *
- * Data: /crm/customer/:uniqueCustomerId where the id is the RAW
- * "branch_id/customer_id" splat (slashes intact — never encode the
- * route param when linking here).
- *
- * UI contract: .sov toolbar/tables + master KpiCard/SectionCard, ONE
- * BrandLoader gated on data EXISTENCE, state reset on param change
- * (mounted component switching customers must re-fire the loader).
- * Styles: styles/crm-pages.css.
+/* Customer relationship workspace: verified purchases, kitty lifecycles,
+ * occasions, orders and existing call activity. Route identity is the raw
+ * "branch_id/customer_id" splat; the API client encodes it for transport.
+ * Existing bill calculations remain owned by the CRM insight service.
  */
 
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { crmApi } from '../../api/crm.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
-import { BrandLoader, SectionCard as Section, AppPagination } from '../../components/shared/index.js';
-import { useClientPager } from '../../components/shared/useClientPager.js';
+import { SectionCard as Section, PageContainer, ResponsiveGrid } from '../../components/shared/index.js';
 import { IconArrowL, IconRefresh, IconReceipt, IconReports, IconReturn, IconRupee } from '../../components/ui/Icons.jsx';
 import {
     CrmKpiCard, CrmErrorBanner, CrmEmptyState,
-    CrmMetrics, CrmBars, ChevCell, SoftChip, RsoCell,
-    TONES, CATS,
-    fmtN, fmtRs, fmtRsFull, fmtRsLoss, safePct, pctStr, formatDate,
+    CrmMetrics, CrmBars, SoftChip, RsoCell,
+    CATS,
+    safePct, formatDate,
 } from './components/CrmShared.jsx';
 import '../../styles/crm-pages.css';
+import { AppButton } from '../../components/shared/AppButton.jsx';
+import CustomerPurchases from './components/CustomerPurchases.jsx';
+import { CustomerActivity, CustomerKittyAccounts, CustomerOverview } from './components/CustomerRelationship.jsx';
+import { CustomerCallRecords, useCustomerCallLog } from './components/CustomerCallLog.jsx';
+import './CrmCalling.css';
+import './Customer360.css';
 
-const PAYMENT_MODES = [
-    { key: 'cash', label: 'Cash' },
-    { key: 'cc', label: 'CC' },
-    { key: 'cheque', label: 'Cheque' },
-    { key: 'cn', label: 'CN' },
-    { key: 'neft', label: 'NEFT' },
-    { key: 'upi', label: 'UPI' },
-    { key: 'app', label: 'App' },
-    { key: 'adv', label: 'Advance' },
-    { key: 'bok', label: 'Booking' },
-    { key: 'gep', label: 'GEP' },
-    { key: 'sls', label: 'SLS' },
-    { key: 'credit', label: 'Credit' },
-];
-
-const MODE_TONES = { cash: TONES.emerald, upi: TONES.sky, cc: TONES.indigo, credit: TONES.rose };
-
-const billStatus = (bill) => {
-    if (bill.sale_fully_returned) return { label: 'Full return', cls: 'crx-pill--full' };
-    if (bill.is_partial_return) return { label: 'Partial', cls: 'crx-pill--partial' };
-    return { label: 'Closed', cls: 'crx-pill--closed' };
-};
+const VIEWS = [['overview', 'Overview'], ['purchases', 'Purchases'], ['kitty', 'Kitty Accounts'], ['activity', 'Call History']];
+const numberFormatter = new Intl.NumberFormat('en-IN', { notation: 'compact', maximumFractionDigits: 2 });
+const moneyFormatter = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', notation: 'compact', maximumFractionDigits: 2 });
+const fullMoneyFormatter = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const percentFormatter = new Intl.NumberFormat('en-IN', { style: 'percent', maximumFractionDigits: 1 });
+const fmtN = (value) => value == null ? 'No data' : numberFormatter.format(Number(value));
+const fmtRs = (value) => value == null ? 'No data' : moneyFormatter.format(Number(value));
+const fmtRsFull = (value) => value == null ? 'No data' : fullMoneyFormatter.format(Number(value));
+const fmtRsLoss = (value) => value == null ? 'No data' : fmtRs(Number(value) === 0 ? 0 : -Math.abs(Number(value)));
+const pctStr = (value, total) => value == null || total == null ? 'Unknown share' : Number(total) > 0 ? percentFormatter.format(Number(value) / Number(total)) : '0%';
 
 export default function Customer360() {
     const navigate = useNavigate();
+    const location = useLocation();
     const params = useParams();
     const uniqueCustomerId = params['*'] || '';
-    const [openBills, setOpenBills] = useState({});
+    const [view, setView] = useState('overview');
 
     /* Keyed by the route param → switching customers refetches automatically
        (React Query handles the null-while-loading, so no manual setData(null)
-       reset effect is needed). The page-level BrandLoader gates on `!data`. */
+       reset effect is needed). Initial states stay inside the shared table. */
     const q = useApiQuery(
-        ['crm', 'customer', { id: uniqueCustomerId }],
-        () => crmApi.customer(uniqueCustomerId),
+        ['crm', 'customer360', { id: uniqueCustomerId }],
+        () => crmApi.customerOverview(uniqueCustomerId),
     );
     const data = q.data;
     const busy = q.isFetching;
     const err = q.error;
     const load = q.refetch;
+    /* Hiding a route is not authorization — the server decides. This only
+       changes what the page SAYS when the server has already refused. */
+    const forbidden = Boolean(err && /restricted to the owner|permission/i.test(err));
 
     const id = data?.identity || {};
     const lifetime = data?.lifetime || {};
     const bills = data?.bills || [];
     const categoryMix = data?.category_mix || [];
-    const {
-        page: billsPage,
-        setPage: setBillsPage,
-        pages: billsPages,
-        pageRows: visibleBills,
-    } = useClientPager(bills);
+
+    /* Persisted general calling for this exact customer. Suggestions stay
+       advisory until one is logged, which creates the real task first. */
+    const callLog = useCustomerCallLog(uniqueCustomerId);
 
     usePageHeaderSet({
         label: 'CRM',
@@ -94,9 +80,9 @@ export default function Customer360() {
     /* Param change on a mounted component → collapse any expanded bills so the
        new customer starts clean (the data swap itself is handled by the query). */
     useEffect(() => {
-        setOpenBills({});
-        setBillsPage(1);
-    }, [uniqueCustomerId, setBillsPage]);
+        const requestedView = location.state?.customerView;
+        setView(VIEWS.some(([key]) => key === requestedView) ? requestedView : 'overview');
+    }, [uniqueCustomerId, location.state?.customerView]);
 
     /* Surface load failures the way the old loader did (toast on error). */
     useEffect(() => { if (q.error) toast.error(q.error); }, [q.error]);
@@ -107,19 +93,19 @@ export default function Customer360() {
     );
 
     return (
-        <div className="page crx crm-customer-page">
+        <PageContainer className="crx crm-customer-page customer360-workspace">
 
             {/* ── Toolbar: back · flags · refresh ── */}
             <div className="sov-toolbar" role="group" aria-label="Customer profile">
-                <button
+                <AppButton variant="ghost" size="sm"
                     type="button"
                     className="sov-iconbtn"
-                    onClick={() => navigate(-1)}
+                    onClick={() => location.state?.from?.startsWith('/crm/') ? navigate(location.state.from) : navigate('/crm/customer-mis')}
                     aria-label="Back"
                     title="Back"
                 >
                     <IconArrowL size={15} />
-                </button>
+                </AppButton>
 
                 {id.customer_id && (
                     <SoftChip title="Customer ID">{`ID ${id.customer_id}`}</SoftChip>
@@ -129,9 +115,9 @@ export default function Customer360() {
                 )}
 
                 <div className="sov-toolbar__end">
-                    {data && id.kitty && <span className="crx-badge crx-badge--kitty">Kitty</span>}
+                    {data && (id.kitty || data.kitty?.accounts?.length > 0) && <span className="crx-badge crx-badge--kitty">Kitty</span>}
                     {data && id.billing && <span className="crx-badge crx-badge--billing">Billing</span>}
-                    <button
+                    <AppButton variant="ghost" size="sm"
                         type="button"
                         className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
                         onClick={load}
@@ -140,9 +126,42 @@ export default function Customer360() {
                         title="Refresh"
                     >
                         <IconRefresh size={15} />
-                    </button>
+                    </AppButton>
                 </div>
             </div>
+
+            {q.backgroundError && <CrmErrorBanner message={`Refresh failed. Showing the last loaded profile. ${q.backgroundError}`} onRetry={load} />}
+
+            {/* First paint used to be a section titled "Purchases" with no sign
+                the profile was still loading. */}
+            {!data && !err && (
+                <div className="customer360-boot" role="status" aria-live="polite">
+                    <span className="sr-only">Loading customer profile…</span>
+                    <div className="customer360-boot__identity" aria-hidden>
+                        <span /><span /><span />
+                    </div>
+                    <ResponsiveGrid mobile={2} tablet={2} desktop={4}>
+                        {[0, 1, 2, 3].map((index) => <div className="customer360-boot__kpi" key={index} aria-hidden />)}
+                    </ResponsiveGrid>
+                </div>
+            )}
+
+            {/* A failed profile load is a page-level failure. It used to be
+                reported inside a table captioned "Customer purchases". */}
+            {!data && err && (
+                <Section id="crx-error" title={forbidden ? 'Profile restricted' : 'Profile could not be loaded'}>
+                    <div className="customer360-failure" role="alert">
+                        <p>{err}</p>
+                        {forbidden ? (
+                            <p className="customer360-note">
+                                Customer profiles are limited to the owner. Ask for access if you need this customer.
+                            </p>
+                        ) : (
+                            <AppButton variant="secondary" onClick={load} disabled={busy}>Try again</AppButton>
+                        )}
+                    </div>
+                </Section>
+            )}
 
             {data && (
             <>
@@ -170,24 +189,24 @@ export default function Customer360() {
             </Section>
 
             {/* ── Lifetime KPIs ── */}
-            <div className="sov-kpis">
+            <ResponsiveGrid mobile={2} tablet={2} desktop={4}>
                 <CrmKpiCard
-                    accent="indigo"
+                    accent="neutral"
                     icon={<IconReceipt size={16} />}
                     label="Total Bills"
                     value={fmtN(lifetime.total_bills)}
-                    sub={`${fmtN(lifetime.bills_with_return)} with return · ${fmtN(lifetime.bills_fully_returned)} full`}
+                    sub={lifetime.total_bills == null ? 'Purchase source coverage is incomplete' : `${fmtN(lifetime.bills_with_return)} with return · ${fmtN(lifetime.bills_fully_returned)} full`}
                 />
                 <CrmKpiCard
-                    accent="amber"
+                    accent="neutral"
                     icon={<IconReports size={16} />}
                     label="Gross Purchase"
                     value={fmtRs(lifetime.lifetime_gross)}
                     title={fmtRsFull(lifetime.lifetime_gross)}
-                    sub={`lifetime · ${fmtN(lifetime.total_bills)} bills`}
+                    sub={lifetime.total_bills == null ? 'Available history is incomplete' : `available history · ${fmtN(lifetime.total_bills)} bills`}
                 />
                 <CrmKpiCard
-                    accent="rose"
+                    accent="neutral"
                     icon={<IconReturn size={16} />}
                     label="Return Value"
                     value={fmtRsLoss(lifetime.lifetime_return)}
@@ -195,17 +214,26 @@ export default function Customer360() {
                     sub={`${pctStr(lifetime.lifetime_return, lifetime.lifetime_gross)} of gross`}
                 />
                 <CrmKpiCard
-                    accent="emerald"
+                    accent="neutral"
                     icon={<IconRupee size={16} />}
                     label="Net Purchase"
                     value={fmtRs(lifetime.lifetime_net)}
                     title={fmtRsFull(lifetime.lifetime_net)}
-                    sub="lifetime gross minus returns"
+                    sub="Recorded gross minus returns"
                 />
+            </ResponsiveGrid>
+
+            <div className="customer360-tabs" role="group" aria-label="Customer profile sections">
+                {VIEWS.map(([key, label]) => <AppButton key={key} variant="ghost" aria-pressed={view === key} onClick={() => setView(key)}>{label}</AppButton>)}
             </div>
+            {view === 'overview' && <CustomerOverview key={uniqueCustomerId} data={data}
+                onLogCall={callLog.logSuggestion} preparingKey={callLog.preparing}
+                callRecords={<CustomerCallRecords log={callLog} />} />}
+            {view === 'kitty' && <CustomerKittyAccounts key={uniqueCustomerId} kitty={data.kitty} />}
+            {view === 'activity' && <CustomerActivity key={uniqueCustomerId} activity={data.activity} />}
 
             {/* ── Category mix ── */}
-            <Section
+            {view === 'overview' && <Section
                 id="crx-catmix"
                 title="Category Mix"
                 sub={categoryMix.length
@@ -222,7 +250,7 @@ export default function Customer360() {
                                 label: cat?.label || String(row.cat || 'others').replace(/-/g, ' '),
                                 value: fmtRs(gross),
                                 pct: safePct(gross, categoryTotal),
-                                tone: cat?.color || TONES.violet,
+                                tone: 'var(--color-primary)',
                                 meta: `${fmtN(row.pieces)} pcs${Number(row.return_value) > 0 ? ` · ${fmtRsLoss(row.return_value)} ret` : ''}`,
                                 title: fmtRsFull(gross),
                             };
@@ -231,126 +259,24 @@ export default function Customer360() {
                 ) : (
                     <CrmEmptyState>No category mix yet.</CrmEmptyState>
                 )}
-            </Section>
+            </Section>}
             </>
             )}
 
-            {/* ── Bills (expand a row for the payment-mode split) ── */}
-            <Section
-                id="crx-bills"
-                title="Bills"
-                sub={`${fmtN(bills.length)} bills · net ${fmtRs(lifetime.lifetime_net)} · returns ${fmtRs(lifetime.lifetime_return)}`}
-                footer={(
-                    <AppPagination
-                        page={billsPage}
-                        pageCount={data ? billsPages : 0}
-                        totalRecords={data ? bills.length : 0}
-                        onChange={setBillsPage}
-                        loading={busy}
-                        ariaControls="crx-bills-rows"
-                        ariaLabel="Customer bills pagination"
-                    />
-                )}
-            >
-                <div id="crx-bills-rows">
-                    {err && <CrmErrorBanner message={err} onRetry={load} />}
-                    {!data ? (
-                        !err && <BrandLoader label="Loading customer profile…" className="sov-pageloader" />
-                    ) : (
-                    <div className={`sov-table sov-table--exp sov-table--bills ${busy ? 'is-busy' : ''}`} role="table" aria-label="Customer bills">
-                    <div className="sov-tr sov-tr--head" role="row">
-                        <span role="columnheader">Bill</span>
-                        <span role="columnheader">Date</span>
-                        <span role="columnheader" className="hide-md">Branch</span>
-                        <span role="columnheader" className="hide-md">RSO</span>
-                        <span role="columnheader" className="num hide-sm">Gross</span>
-                        <span role="columnheader" className="num hide-sm">Return</span>
-                        <span role="columnheader" className="num">Net</span>
-                        <span role="columnheader">Status</span>
-                        <span role="columnheader" aria-hidden />
-                    </div>
+            {/* Purchases render on their own tab, and while the profile is
+                still loading. A failed load is reported above instead. */}
+            {((!data && !err) || (data && view === 'purchases')) && (
+                <Section id="crx-bills" title="Purchases" sub="Bills, item details, returns and payment methods">
+                    <CustomerPurchases key={uniqueCustomerId} customerId={uniqueCustomerId}
+                        bills={bills} billsPagination={data?.bills_pagination}
+                        loading={!data && !err} refreshing={busy && !!data}
+                        error={err} onRetry={load} financialUnknown={data?.source_quality?.financial_amount_basis === 'unknown'} />
+                </Section>
+            )}
 
-                    {visibleBills.map((bill) => {
-                        const gross = Number(bill.gross_amt) || 0;
-                        const returned = Number(bill.return_amt) || 0;
-                        const net = Number(bill.net_amt) || 0;
-                        const status = billStatus(bill);
-                        const open = !!openBills[bill.unique_bill_id];
-                        const modes = PAYMENT_MODES
-                            .map((mode) => ({ ...mode, amount: Number(bill[mode.key]) || 0 }))
-                            .filter((mode) => mode.amount > 0)
-                            .sort((a, b) => b.amount - a.amount);
-                        const paid = modes.reduce((acc, mode) => acc + mode.amount, 0);
-                        return (
-                            <Fragment key={bill.unique_bill_id}>
-                                <button
-                                    type="button"
-                                    className={`sov-tr sov-tr--click ${open ? 'is-open' : ''}`}
-                                    role="row"
-                                    aria-expanded={open}
-                                    onClick={() => setOpenBills((s) => ({
-                                        ...s,
-                                        [bill.unique_bill_id]: !s[bill.unique_bill_id],
-                                    }))}
-                                    title={`Bill ${bill.invoice_no || ''} — payment split`}
-                                >
-                                    <span role="cell">
-                                        <SoftChip title={`Bill ${bill.invoice_no || ''}`}>{bill.invoice_no || '—'}</SoftChip>
-                                    </span>
-                                    <span className="crx-plain" role="cell">{formatDate(bill.bill_first_date)}</span>
-                                    <span className="hide-md" role="cell">
-                                        <span className="sov-code">{bill.branch_code || '—'}</span>
-                                    </span>
-                                    <span className="hide-md" role="cell">
-                                        <RsoCell raw={bill.rso_name} />
-                                    </span>
-                                    <span className="num hide-sm" role="cell" title={fmtRsFull(gross)}>{fmtRs(gross)}</span>
-                                    <span className={`num hide-sm ${returned > 0 ? 'crx-neg' : ''}`} role="cell" title={fmtRsFull(returned)}>
-                                        {returned > 0 ? fmtRsLoss(returned) : '—'}
-                                    </span>
-                                    <span className="num strong" role="cell" title={fmtRsFull(net)}>{fmtRs(net)}</span>
-                                    <span role="cell"><span className={`crx-pill ${status.cls}`}>{status.label}</span></span>
-                                    <ChevCell />
-                                </button>
-                                {open && (
-                                    <div className="crx-exp" role="row">
-                                        <CrmMetrics
-                                            items={[
-                                                { label: 'Bill number', value: bill.invoice_no || '—' },
-                                                { label: 'Date', value: formatDate(bill.bill_first_date) },
-                                                { label: 'Branch', value: bill.branch_code || '—' },
-                                                { label: 'RSO', value: bill.rso_name ? <RsoCell raw={bill.rso_name} /> : '—' },
-                                                { label: 'Gross', value: fmtRs(gross), title: fmtRsFull(gross) },
-                                                { label: 'Return', value: returned > 0 ? fmtRsLoss(returned) : '—', title: fmtRsFull(returned), tone: returned > 0 ? '#be123c' : undefined },
-                                                { label: 'Net', value: fmtRs(net), title: fmtRsFull(net) },
-                                                { label: 'Status', value: status.label, tone: bill.sale_fully_returned ? '#be123c' : undefined },
-                                            ]}
-                                        />
-                                        {modes.length > 0 ? (
-                                            <CrmBars
-                                                rows={modes.map((mode) => ({
-                                                    key: mode.key,
-                                                    label: mode.label,
-                                                    value: fmtRs(mode.amount),
-                                                    pct: safePct(mode.amount, paid),
-                                                    tone: MODE_TONES[mode.key] || TONES.amber,
-                                                    title: fmtRsFull(mode.amount),
-                                                }))}
-                                            />
-                                        ) : (
-                                            <CrmEmptyState>No payment mode split for this bill.</CrmEmptyState>
-                                        )}
-                                    </div>
-                                )}
-                            </Fragment>
-                        );
-                    })}
-
-                    {!bills.length && <CrmEmptyState>No purchases yet. This customer is not converted.</CrmEmptyState>}
-                    </div>
-                    )}
-                </div>
-            </Section>
-        </div>
+            {/* Rendered once for the whole page so a second copy can never
+                open with a stale task snapshot. */}
+            {callLog.editor}
+        </PageContainer>
     );
 }
