@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useParams, Navigate } from 'react-router-dom';
+import { useParams, useSearchParams, Navigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { orgApi } from '../../api/org.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { queryClient } from '../../api/queryClient.js';
 import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
-import { DateDisplayField } from '../../components/ui/DateDisplayField.jsx';
+import { AppDatePicker } from '../../components/shared/AppDatePicker.jsx';
 import { StockDrilldownModal } from '../../components/stock/StockDrilldownModal.jsx';
 import {
     IconRotate,
@@ -14,13 +14,16 @@ import {
     IconLayers, IconBox, IconCircle,
 } from '../../components/ui/Icons.jsx';
 import { AppButton, EntityEmptyState } from '../../components/shared/index.js';
+import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
+import { buildNormCatalogUrl, normHasCoverage } from '../../utils/stockNormProcurement.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
-import { canEditNorms, canExportStock, filterAllowedBranches } from '../../utils/permissions.js';
+import { canEditNorms, canExportStock, filterAllowedBranches, canApproveVendorOrders, isShowroomOrderRole } from '../../utils/permissions.js';
 import { IconEye, IconEyeOff } from '../../components/ui/Icons.jsx';
 import { prettyDate } from '../../utils/numberFormat.js';
 import '../../styles/stock-pages.css';
+import '../../styles/norm-procurement.css';
 
 /* Maps norm main_category → stock drill cat (used by StockDrilldownModal). */
 const STOCK_CAT_BY_MAIN = {
@@ -49,11 +52,13 @@ const maxToday = () => new Date().toISOString().slice(0, 10);
 
 export const StockCategoryNorms = () => {
     const { main } = useParams();
+    const [searchParams] = useSearchParams();
     if (!CAT_META[main]) return <Navigate to="/stock/cat-norms/gold-plain" replace />;
     const meta = CAT_META[main];
 
     const { user } = useAuth();
     const canEdit  = canEditNorms(user);
+    const canOrder = canApproveVendorOrders(user) || isShowroomOrderRole(user);
 
     usePageHeaderSet({
         label: 'Stock',
@@ -92,6 +97,8 @@ export const StockCategoryNorms = () => {
     const [normType, setNormType] = useState('product');
     // Default = TODAY (local timezone). YYYY-MM-DD.
     const [asOfDate, setAsOfDate] = useState(() => {
+        const restored = searchParams.get('date');
+        if (/^\d{4}-\d{2}-\d{2}$/.test(restored || '')) return restored;
         const d = new Date();
         return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     });
@@ -99,7 +106,7 @@ export const StockCategoryNorms = () => {
     /* Cat-norms matrix (React Query). The branch ACL filter runs inside the
        fetcher so the cached grid is already scoped to the user's branches.
        Key carries main / date / norm-type — each variant caches on its own. */
-    const gridKey = ['stock', 'cat-norms', { main, asOfDate, normType }];
+    const gridKey = ['stock', 'cat-norms', { main, asOfDate, normType, userId: user?.id, role: user?.role, branchIds: user?.branch_ids, branchId: user?.branch_id }];
     const gridQ = useApiQuery(
         gridKey,
         async () => {
@@ -111,6 +118,9 @@ export const StockCategoryNorms = () => {
     const grid = gridQ.data;
     const busy = gridQ.isFetching;
     const loadErr = gridQ.error;
+    const isCovered = (branchId) => normHasCoverage(grid, branchId);
+    const catalogFor = (product, branch) => canOrder && normType === 'product'
+        ? buildNormCatalogUrl({ main, product, branch, date: asOfDate, source: 'category' }) : null;
     /* Manual reload also drops unsaved edits (matches the old loader, which
        reset `dirty` at the start of every fetch). */
     const load = () => { setDirty({}); return gridQ.refetch(); };
@@ -213,36 +223,43 @@ export const StockCategoryNorms = () => {
         onDrill,
         drillTitle,
         autoNormTitle,
+        branch,
+        product,
     }) => {
         const unit       = meta.unit;
         const isDiamondCt = isDiamond;
         const wtLabel     = isDiamondCt ? 'Carat' : 'Weight';
-        const saleQty     = Math.abs(Number(salesMetric?.qty || 0));
+        const saleQty     = Number(salesMetric?.qty || 0);
         const saleWt      = Number((isDiamondCt ? salesMetric?.carat : salesMetric?.netWeight) || 0);
         const d           = Number(divisor || 0);
         const turnQty     = d > 0 ? Math.ceil(saleQty / d) : 0;
         const turnWt      = d > 0 ? saleWt / d : 0;
         const salesZero   = saleQty <= 0 && Math.abs(saleWt) <= 0;
+        const covered = isCovered(branch?.id);
+        const catalogUrl = product && branch ? catalogFor(product, branch) : null;
         return (
             <div className="ng-stack ng-stack-2col is-viewing">
                 {/* LEFT — Stock side */}
                 <div className="ng-col ng-col-stock">
                     <div className="ng-row">
                         <span className="ng-row-label">AUTO NORM</span>
-                        <span className="ng-row-value ng-stack-norm-ro"
+                        {catalogUrl ? <AppButton variant="ghost" size="sm" className="ng-row-value ng-stack-norm-ro norm-procurement-link"
+                            to={catalogUrl} title={`Browse vendor products for ${product.name}; this target is a total ${unit}, not a per-item range`}>
+                            {fmt(autoNormV, 3)} {unit}
+                        </AppButton> : <span className="ng-row-value ng-stack-norm-ro"
                               title={autoNormTitle || `Auto norm = sum across slabs of (Product Norm pcs × avg weight). Computed from Product Norms.`}>
                             {fmt(autoNormV, 3)} {unit}
-                        </span>
+                        </span>}
                     </div>
                     <div className="ng-row">
                         <span className="ng-row-label">ACTUAL {wtLabel.toUpperCase()}</span>
-                        {onDrill ? (
-                            <button type="button"
+                        {!covered ? <span className="ng-row-value norm-no-data">No data</span> : onDrill ? (
+                            <AppButton variant="ghost" size="sm" type="button"
                                     className="ng-row-value ng-stack-act stock-metric-link"
                                     title={drillTitle || `Open tag-level actual stock — total ${fmt(actV, 3)} ${unit}`}
                                     onClick={onDrill}>
                                 {fmt(actV, 3)} {unit}
-                            </button>
+                            </AppButton>
                         ) : (
                             <span className="ng-row-value ng-stack-act"
                                   title={`Current stock ${wtLabel.toLowerCase()} = ${fmt(actV, 3)} ${unit}`}>
@@ -252,10 +269,15 @@ export const StockCategoryNorms = () => {
                     </div>
                     <div className="ng-row ng-row-diff-last">
                         <span className="ng-row-label">DIFFERENCE</span>
-                        <span className={`ng-row-value ng-stack-diff ${diffClass(diffV)}`}
+                        {!covered ? <span className="ng-row-value norm-no-data">No data</span> : catalogUrl && diffV < 0 ? (
+                            <AppButton variant="ghost" size="sm" className="ng-row-value ng-stack-diff is-neg norm-procurement-link"
+                                to={catalogUrl} title={`Browse ${product.name} vendor products to review this ${unit} shortage`}>
+                                {diffFmt(diffV, 3)} {unit} <span className="norm-procurement-cue">Browse</span>
+                            </AppButton>
+                        ) : <span className={`ng-row-value ng-stack-diff ${diffClass(diffV)}`}
                               title={`Actual ${wtLabel.toLowerCase()} − Auto Norm (same unit)`}>
                             {diffFmt(diffV, 3)} {unit}
-                        </span>
+                        </span>}
                     </div>
                 </div>
 
@@ -427,18 +449,19 @@ export const StockCategoryNorms = () => {
                         </div>
                         <div className="norms-main-actions">
                             <div className="norm-type-tabs">
-                                <button type="button"
+                                <AppButton variant="ghost" size="sm" type="button"
                                         className={`norm-type-tab ${normType === 'product' ? 'is-active' : ''}`}
                                         onClick={() => setNormType('product')}>
                                     Product Norms
-                                </button>
-                                <button type="button"
+                                </AppButton>
+                                <AppButton variant="ghost" size="sm" type="button"
                                         className={`norm-type-tab ${normType === 'mfg_type' ? 'is-active' : ''}`}
                                         onClick={() => setNormType('mfg_type')}>
                                     MFG Type Norms
-                                </button>
+                                </AppButton>
                             </div>
-                            <DateDisplayField
+                            <AppDatePicker
+                                label="Snapshot date"
                                 value={asOfDate}
                                 max={maxToday()}
                                 onChange={(value) => setAsOfDate(value || maxToday())}
@@ -472,12 +495,20 @@ export const StockCategoryNorms = () => {
                         </div>
                     </header>
 
-                    {busy && !grid && <div className="norms-grid-wrap is-loading-shell" aria-busy="true" />}
+                    <div className="norm-workflow-note">
+                        <p>{normType === 'product'
+                            ? 'Norm / shortage → exact vendor product. Category totals are not per-piece weight filters.'
+                            : 'Vendor uploads do not include manufacturing type. Match product and slab in Product Norms.'}</p>
+                        {grid && !isCovered() && <p>Missing snapshots show No data, not shortages.</p>}
+                    </div>
+                    {gridQ.backgroundError && <EntityEmptyState title="Could not refresh category norms" hint="The last loaded snapshot remains visible. Retry to confirm current stock."
+                        action={<AppButton variant="secondary" onClick={load}>Retry</AppButton>} />}
+                    {busy && !grid && <AsyncContentRegion busy ready={false} className="norms-grid-wrap" minHeight="var(--table-min)" />}
 
-                    {!busy && loadErr && (
+                    {!busy && !grid && (
                         <EntityEmptyState
                             title="Could not load the grid"
-                            hint={loadErr}
+                            hint={loadErr || 'Check your connection, then try again.'}
                             action={(
                                 <AppButton variant="secondary" size="sm" icon={<IconRotate size={12}/>} onClick={load}>
                                     Retry
@@ -518,12 +549,12 @@ export const StockCategoryNorms = () => {
                                                 <div key={p.id} className="cn-hidden-row">
                                                     <span>{p.name}</span>
                                                     {canEdit && (
-                                                        <button type="button"
+                                                        <AppButton variant="ghost" size="sm" type="button"
                                                                 className="cn-unhide-btn"
                                                                 onClick={() => toggleHide(p)}
                                                                 title="Unhide - show in matrix">
                                                             <IconEye size={12}/> Unhide
-                                                        </button>
+                                                        </AppButton>
                                                     )}
                                                 </div>
                                             ))}
@@ -553,7 +584,7 @@ export const StockCategoryNorms = () => {
                                                 const bOpen = !!openMobBranch[branch.id];
                                                 return (
                                                     <section key={branch.id} className={`mobile-branch-group ${bOpen ? 'is-open' : ''}`}>
-                                                        <button type="button"
+                                                        <AppButton variant="ghost" size="sm" contentLayout="grid" type="button"
                                                                 className="mobile-branch-group-head mobile-branch-toggle"
                                                                 aria-expanded={bOpen}
                                                                 onClick={() => toggleMobBranch(branch.id)}>
@@ -564,11 +595,11 @@ export const StockCategoryNorms = () => {
                                                             <span className="mobile-branch-chev" aria-hidden>
                                                                 <IconExpand open={bOpen} />
                                                             </span>
-                                                        </button>
+                                                        </AppButton>
                                                         <div className="mobile-norm-total is-branch">
                                                             <span><em>Norm</em>{fmt(bNorm)}</span>
-                                                            <span><em>Actual</em>{fmt(bAct)}</span>
-                                                            <span className={diffClass(bDiff)}><em>Diff</em>{diffFmt(bDiff)}</span>
+                                                            <span><em>Actual</em>{isCovered(branch.id) ? fmt(bAct) : 'No data'}</span>
+                                                            <span className={isCovered(branch.id) ? diffClass(bDiff) : ''}><em>Diff</em>{isCovered(branch.id) ? diffFmt(bDiff) : 'No data'}</span>
                                                         </div>
                                                         {bOpen && (
                                                         <div className="mobile-norm-list">
@@ -584,19 +615,13 @@ export const StockCategoryNorms = () => {
                                                                                 <strong>{p.name}</strong>
                                                                             </div>
                                                                         </div>
-                                                                        <div className="mobile-norm-metrics">
-                                                                            <span><em>Auto Norm</em>{fmt(autoNormV, 3)} {meta.unit}</span>
-                                                                            <button type="button"
-                                                                                    className="mobile-norm-act-btn"
-                                                                                    onClick={() => openMatrixDrill({ product: p, branch })}>
-                                                                                <em>Actual</em>{fmt(actV)}
-                                                                            </button>
-                                                                            <span className={diffClass(diffV)}><em>Diff</em>{diffFmt(diffV)}</span>
-                                                                        </div>
-                                                                        <div className={`mobile-norm-sales ng-stack-sales ${getSalesValue(p.id, branch.id) <= 0 ? 'is-zero' : ''}`}
-                                                                             title={productDivisor(p.id) > 0 ? `${salesWinLabel(p.id)} (raw / ${productDivisor(p.id)})` : salesWinLabel(p.id)}>
-                                                                            <span className="ng-sales-label">{salesWinLabel(p.id)}</span>
-                                                                            <span className="ng-sales-wt">{fmt(getSalesValue(p.id, branch.id), 3)} {meta.unit}</span>
+                                                                        <div className="mobile-norm-decision">
+                                                                            {renderCatNormCell({
+                                                                                product: p, branch, autoNormV, actV, diffV,
+                                                                                salesMetric: getSalesMetric(p.id, branch.id),
+                                                                                divisor: productDivisor(p.id),
+                                                                                onDrill: () => openMatrixDrill({ product: p, branch }),
+                                                                            })}
                                                                         </div>
                                                                     </article>
                                                                 );
@@ -637,12 +662,12 @@ export const StockCategoryNorms = () => {
                                                         {p.name}
                                                     </span>
                                                     {canEdit && (
-                                                        <button type="button"
+                                                        <AppButton variant="ghost" size="sm" type="button"
                                                                 className="cn-hide-btn"
                                                                 onClick={() => toggleHide(p)}
                                                                 title="Hide from matrix (kept in 'Show hidden' panel)">
                                                             <IconEyeOff size={11}/>
-                                                        </button>
+                                                        </AppButton>
                                                     )}
                                                 </div>
                                             </td>
@@ -653,6 +678,7 @@ export const StockCategoryNorms = () => {
                                                 return (
                                                     <td key={b.id} className="ng-cell is-readonly">
                                                         {renderCatNormCell({
+                                                            product: p, branch: b,
                                                             autoNormV,
                                                             actV,
                                                             diffV,
@@ -681,7 +707,7 @@ export const StockCategoryNorms = () => {
                                                         let qty = 0, nw = 0, ct = 0;
                                                         for (const b of grid.branches) {
                                                             const m = getSalesMetric(p.id, b.id);
-                                                            qty += Math.abs(Number(m.qty || 0));
+                                                            qty += Number(m.qty || 0);
                                                             nw  += Number(m.netWeight || 0);
                                                             ct  += Number(m.carat || 0);
                                                         }
@@ -706,7 +732,7 @@ export const StockCategoryNorms = () => {
                                                 let qty = 0, nw = 0, ct = 0;
                                                 for (const p of visibleProducts) {
                                                     const m = getSalesMetric(p.id, b.id);
-                                                    qty += Math.abs(Number(m.qty || 0));
+                                                    qty += Number(m.qty || 0);
                                                     nw  += Number(m.netWeight || 0);
                                                     ct  += Number(m.carat || 0);
                                                 }
@@ -715,6 +741,7 @@ export const StockCategoryNorms = () => {
                                             return (
                                                 <td key={b.id} className="ng-total ng-total-decision">
                                                     {renderCatNormCell({
+                                                        branch: b,
                                                         autoNormV: n,
                                                         actV: a,
                                                         diffV: d,
@@ -738,7 +765,7 @@ export const StockCategoryNorms = () => {
                                                     for (const p of visibleProducts) {
                                                         for (const b of grid.branches) {
                                                             const m = getSalesMetric(p.id, b.id);
-                                                            qty += Math.abs(Number(m.qty || 0));
+                                                            qty += Number(m.qty || 0);
                                                             nw  += Number(m.netWeight || 0);
                                                             ct  += Number(m.carat || 0);
                                                         }

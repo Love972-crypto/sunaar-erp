@@ -29,6 +29,7 @@ vendorSelfRouter.get   ('/bulk/template',     vendorOnly, c.downloadBulkTemplate
 vendorSelfRouter.post  ('/bulk',              vendorOnly, c.bulkUploader.single('file'), c.bulkUpload);
 vendorSelfRouter.post  ('/bulk/photos',       vendorOnly, c.bulkPhotosUploader.array('photos', 50), c.bulkUploadPhotos);
 vendorSelfRouter.post  ('/submit-bulk',       vendorOnly, c.submitBulkMine);
+vendorSelfRouter.post  ('/delete-bulk',       vendorOnly, c.deleteBulkMine);
 vendorSelfRouter.post  ('/',                  vendorOnly, c.createMine);
 vendorSelfRouter.get   ('/:id',               vendorOnly, c.getMine);
 vendorSelfRouter.put   ('/:id',               vendorOnly, c.updateMine);

@@ -8,6 +8,7 @@ import {
     notifyReplacementOrderSent,
 } from '../src/services/vendorOrder.service.js';
 import { pool } from '../src/config/db.js';
+import { capacityQueryFixture } from './helpers/normCapacityFixture.js';
 
 const actor = {
     account_type: 'admin',
@@ -43,6 +44,8 @@ test('replacement order is created sent, snapshots custom lines, and stays notif
     const client = {
         query: async (sql, params = []) => {
             sqlSeen.push(sql);
+            const capacity = capacityQueryFixture(sql, typeof params === 'undefined' ? [] : params);
+            if (capacity) return capacity;
             if (sql.includes("hashtext('vendors.replacement')")) return { rows: [{}], rowCount: 1 };
             if (sql.includes("o.order_type = 'replacement'")) return empty;
             if (sql.includes('FROM core.branches')) return { rows: [{ id: 4 }], rowCount: 1 };
@@ -143,6 +146,8 @@ test('same source batch, vendor, and branch replays only when the full vendor pa
     const client = {
         query: async (sql) => {
             sqlSeen.push(sql);
+            const capacity = capacityQueryFixture(sql, typeof params === 'undefined' ? [] : params);
+            if (capacity) return capacity;
             if (sql.includes("hashtext('vendors.replacement')")) return { rows: [{}], rowCount: 1 };
             if (sql.includes("o.order_type = 'replacement'")) {
                 return { rows: [existingOrder], rowCount: 1 };
@@ -201,6 +206,8 @@ test('replacement creation rejects inactive vendors and malformed custom lines b
     const inactiveClient = {
         query: async (sql) => {
             sqlSeen.push(sql);
+            const capacity = capacityQueryFixture(sql, typeof params === 'undefined' ? [] : params);
+            if (capacity) return capacity;
             if (sql.includes("hashtext('vendors.replacement')")) return { rows: [{}], rowCount: 1 };
             if (sql.includes("o.order_type = 'replacement'")) return empty;
             if (sql.includes('FROM core.branches')) return { rows: [{ id: 4 }], rowCount: 1 };

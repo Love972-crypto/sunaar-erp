@@ -16,8 +16,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 
 import { reportsApi, runReport } from '../api/reports.js';
+import { useApiQuery } from '../hooks/useApiQuery.js';
 import { usePageHeaderSet } from '../context/PageHeaderContext.jsx';
-import { AppPagination, BrandLoader, AppButton, SectionCard as Section } from '../components/shared/index.js';
+import { AppInput, AppPagination, BrandLoader, AppButton, EntityEmptyState, SectionCard as Section } from '../components/shared/index.js';
 import {
     IconBox, IconCard, IconCart, IconCoins, IconFile, IconPlay, IconRefresh, IconReports,
     IconRotate, IconStop, IconTags, IconUserCheck, IconUsers,
@@ -83,10 +84,9 @@ export const Reports = () => {
         tag: 'Choose a report and date range, then run live business results when you need them.',
     });
 
-    const [catalog, setCatalog]     = useState([]);
-    /* True once the catalog request settles — gates the ONE Brand loader so
-       the page never sits blank (empty chip strip) while the list loads. */
-    const [catalogReady, setCatalogReady] = useState(false);
+    const catalogQ = useApiQuery(['reports', 'catalog'], () => reportsApi.catalog());
+    const catalog = useMemo(() => catalogQ.data?.reports || [], [catalogQ.data]);
+    const catalogReady = !catalogQ.loading;
     const [activeKey, setActiveKey] = useState(null);
     const [from, setFrom]           = useState('');
     const [to,   setTo]             = useState('');
@@ -101,16 +101,11 @@ export const Reports = () => {
 
     const abortRef = useRef(null);
     const timerRef = useRef(null);
+    const runSequence = useRef(0);
 
     useEffect(() => {
-        reportsApi.catalog()
-            .then((d) => {
-                setCatalog(d.reports || []);
-                if (d.reports?.length) setActiveKey(d.reports[0].key);
-            })
-            .catch((err) => toast.error(getApiErrorMessage(err, 'Could not load reports.')))
-            .finally(() => setCatalogReady(true));
-    }, []);
+        if (catalog.length) setActiveKey(current => catalog.some(report => report.key === current) ? current : catalog[0].key);
+    }, [catalog]);
 
     const active = useMemo(
         () => catalog.find((r) => r.key === activeKey) || null,
@@ -130,6 +125,7 @@ export const Reports = () => {
 
     // Cleanup on unmount: abort any in-flight request + clear timer.
     useEffect(() => () => {
+        runSequence.current += 1;
         abortRef.current?.abort();
         if (timerRef.current) clearInterval(timerRef.current);
     }, []);
@@ -144,7 +140,7 @@ export const Reports = () => {
     }, [result, page]);
 
     const onRun = async (opts = {}) => {
-        if (!active) return;
+        if (!active || abortRef.current) return;
 
         if (active.needsDates) {
             const bothSet   = from && to;
@@ -162,6 +158,7 @@ export const Reports = () => {
 
         // Set up abort + elapsed timer
         const controller = new AbortController();
+        const sequence = ++runSequence.current;
         abortRef.current = controller;
 
         const t0 = performance.now();
@@ -169,9 +166,10 @@ export const Reports = () => {
         setResult(null);
         setError(null);
         setElapsed(0);
-        timerRef.current = setInterval(() => {
+        const timer = setInterval(() => {
             setElapsed(Math.round(performance.now() - t0));
         }, 250);
+        timerRef.current = timer;
 
         try {
             const data = await runReport(active.key, {
@@ -182,9 +180,11 @@ export const Reports = () => {
                 signal:   controller.signal,
                 ...opts,
             });
+            if (sequence !== runSequence.current || controller.signal.aborted) return;
             const totalMs = Math.round(performance.now() - t0);
             setResult({ ...data, _totalMs: totalMs });
         } catch (err) {
+            if (sequence !== runSequence.current) return;
             if (err.name === 'CanceledError' || err.code === 'ERR_CANCELED') {
                 toast('Cancelled.', { icon: '!' });
             } else {
@@ -199,14 +199,25 @@ export const Reports = () => {
                 toast.error(detail);
             }
         } finally {
-            clearInterval(timerRef.current);
-            timerRef.current = null;
-            abortRef.current = null;
-            setBusy(false);
+            clearInterval(timer);
+            if (sequence === runSequence.current) {
+                timerRef.current = null;
+                abortRef.current = null;
+                setBusy(false);
+            }
         }
     };
 
     const onCancel = () => abortRef.current?.abort();
+    const selectReport = (key) => {
+        if (key === activeKey) return;
+        runSequence.current += 1;
+        abortRef.current?.abort();
+        abortRef.current = null;
+        if (timerRef.current) clearInterval(timerRef.current);
+        timerRef.current = null;
+        setBusy(false); setActiveKey(key); setResult(null); setError(null);
+    };
     const clearDates = () => { setFrom(''); setTo(''); };
 
     const ActiveIcon = (active && REPORT_ICONS[active.key]) || IconFile;
@@ -226,8 +237,14 @@ export const Reports = () => {
                 <BrandLoader label="Loading reports…" className="sov-pageloader" />
             ) : (
             <>
-            {catalog.length === 0 && (
-                <div className="sov-empty">No reports available for your role.</div>
+            {(catalogQ.error || catalogQ.backgroundError) && <div role="alert">
+                <EntityEmptyState title={catalog.length ? 'Report list could not refresh' : 'Could not load reports'}
+                    hint={catalog.length ? 'Your previous report list is still available.' : (catalogQ.error || catalogQ.backgroundError)}
+                    action={<AppButton variant="secondary" onClick={catalogQ.refetch} loading={catalogQ.isFetching}>Retry reports</AppButton>} />
+            </div>}
+            {catalog.length === 0 && !catalogQ.error && (
+                <EntityEmptyState title="No reports available" hint="No reports are currently assigned to your role."
+                    action={<AppButton variant="secondary" onClick={catalogQ.refetch} loading={catalogQ.isFetching}>Refresh reports</AppButton>} />
             )}
 
             {/* Catalog — sov-chip row (was the old tab strip) */}
@@ -235,16 +252,16 @@ export const Reports = () => {
                 <div className="sov-toolbar" role="tablist" aria-label="Report catalog">
                     <div className="sov-toolbar__presets">
                         {catalog.map((r) => (
-                            <button
+                            <AppButton variant="ghost" contentLayout="grid"
                                 key={r.key}
                                 type="button"
                                 role="tab"
                                 aria-selected={r.key === activeKey}
                                 className={`sov-chip ${r.key === activeKey ? 'is-on' : ''}`}
-                                onClick={() => { setActiveKey(r.key); setResult(null); setError(null); }}
+                                onClick={() => selectReport(r.key)}
                             >
                                 {r.name}
-                            </button>
+                            </AppButton>
                         ))}
                     </div>
                 </div>
@@ -292,20 +309,20 @@ export const Reports = () => {
                                 <>
                                     <div className="pmx-field">
                                         <label htmlFor="pmx-rpt-from">From</label>
-                                        <input
+                                        <AppInput layout="inline"
                                             id="pmx-rpt-from"
                                             type="date" className="sov-date" value={from}
                                             disabled={busy}
-                                            onChange={(e) => setFrom(e.target.value)}
+                                            onChange={(_value, e) => setFrom(e.target.value)}
                                         />
                                     </div>
                                     <div className="pmx-field">
                                         <label htmlFor="pmx-rpt-to">To</label>
-                                        <input
+                                        <AppInput layout="inline"
                                             id="pmx-rpt-to"
                                             type="date" className="sov-date" value={to}
                                             disabled={busy}
-                                            onChange={(e) => setTo(e.target.value)}
+                                            onChange={(_value, e) => setTo(e.target.value)}
                                         />
                                     </div>
                                 </>
@@ -313,7 +330,7 @@ export const Reports = () => {
                             {active.needsPrematuredInstNo && (
                                 <div className="pmx-field">
                                     <label htmlFor="pmx-rpt-inst">Pre-matured inst. no.</label>
-                                    <input
+                                    <AppInput layout="inline"
                                         id="pmx-rpt-inst"
                                         type="number"
                                         className="sov-date pmx-numinput"
@@ -321,7 +338,7 @@ export const Reports = () => {
                                         step={1}
                                         value={instNo}
                                         disabled={busy}
-                                        onChange={(e) => {
+                                        onChange={(_value, e) => {
                                             const v = e.target.value;
                                             setInstNo(v === '' ? '' : Math.max(1, parseInt(v, 10) || 1));
                                         }}
@@ -332,7 +349,7 @@ export const Reports = () => {
                             {active.needsBoid && (
                                 <div className="pmx-field">
                                     <label htmlFor="pmx-rpt-boid">BOID (optional)</label>
-                                    <input
+                                    <AppInput layout="inline"
                                         id="pmx-rpt-boid"
                                         type="number"
                                         className="sov-date pmx-numinput"
@@ -340,7 +357,7 @@ export const Reports = () => {
                                         placeholder="all"
                                         value={boid}
                                         disabled={busy}
-                                        onChange={(e) => setBoid(e.target.value)}
+                                        onChange={(_value, e) => setBoid(e.target.value)}
                                         aria-label="Branch office id (BOID)"
                                     />
                                 </div>
@@ -362,9 +379,9 @@ export const Reports = () => {
                                 To view a specific financial year, enter any date from that year.
                             </span>
                             {(from || to) && (
-                                <button type="button" onClick={clearDates}>
+                                <AppButton variant="ghost" contentLayout="grid" type="button" onClick={clearDates}>
                                     Clear - use current FY
-                                </button>
+                                </AppButton>
                             )}
                         </div>
                     )}
@@ -373,9 +390,9 @@ export const Reports = () => {
                         <div className="pmx-hint">
                             <span><strong>Tip:</strong> {active.boidHint}</span>
                             {boid !== '' && (
-                                <button type="button" onClick={() => setBoid('')}>
+                                <AppButton variant="ghost" contentLayout="grid" type="button" onClick={() => setBoid('')}>
                                     Clear - use SP default
-                                </button>
+                                </AppButton>
                             )}
                         </div>
                     )}
@@ -450,14 +467,14 @@ export const Reports = () => {
                                                     return (
                                                         <td key={c} className={isImg ? 'img' : (numericCols[c] ? 'num' : '')}>
                                                             {isImg ? (
-                                                                <button
+                                                                <AppButton variant="ghost" contentLayout="grid"
                                                                     type="button"
                                                                     className="pmx-thumbbtn"
                                                                     onClick={() => setZoomSrc(val)}
                                                                     title="Click to enlarge"
                                                                 >
                                                                     <img className="pmx-thumb" src={val} alt="Product" loading="lazy" />
-                                                                </button>
+                                                                </AppButton>
                                                             ) : fmtCellValue(val)}
                                                         </td>
                                                     );

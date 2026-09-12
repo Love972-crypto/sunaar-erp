@@ -25,7 +25,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
 import { FormDrawer } from '../ui/FormDrawer.jsx';
 import { ConfirmDialog } from '../ui/ConfirmDialog.jsx';
-import { AppButton, AppPagination, EntityEmptyState, EntitySkeletonList } from '../shared/index.js';
+import { AppTextarea, AppButton, AppPagination, EntityEmptyState, EntitySkeletonList } from '../shared/index.js';
 import { useClientPager } from '../shared/useClientPager.js';
 import { SafeProductImg } from './SafeProductImg.jsx';
 import {
@@ -47,6 +47,7 @@ const STATUS_TONE = {
 };
 
 const ORDER_EVENT_TYPES = [
+    'order.items_removed',
     'order.pending_approval',
     'order.approved',
     'order.rejected_by_approver',
@@ -573,7 +574,7 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                     actionModal.kind === 'reject'   ? 'Reject this order?'    : ''
                 }
                 message={(
-                    <span style={{ display: 'block' }}>
+                    <div style={{ display: 'block' }}>
                         <span style={{ display: 'block', marginBottom: 8 }}>
                             {actionModal.kind === 'reject'
                                 ? 'Tell the manager why you are rejecting. They will see this reason.'
@@ -581,19 +582,14 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                                     ? `This sends it to ${order?.vendor_name || 'the vendor'} right away${order?.branch_code ? ` on behalf of ${order.branch_code}` : ''}. Remarks are optional and visible to the vendor.`
                                     : 'Add optional remarks (visible to the other side).'}
                         </span>
-                        <textarea
+                        <AppTextarea autoGrow={false}
                             value={actionRemarks}
-                            onChange={(e) => setActionRemarks(e.target.value)}
+                            onChange={(_value, e) => setActionRemarks(e.target.value)}
                             rows={3}
                             placeholder={actionModal.kind === 'reject' ? 'Reason (required)' : 'Optional remarks'}
-                            style={{
-                                width: '100%', padding: 'var(--space-2, 12px)',
-                                fontFamily: 'inherit', fontSize: 13,
-                                border: '1px solid var(--glass-border)', borderRadius: 8,
-                                background: 'var(--surface)', resize: 'vertical', minHeight: 70,
-                            }}
+                            style={{ resize: 'vertical' }}
                         />
-                    </span>
+                    </div>
                 )}
                 confirmLabel={
                     actionModal.kind === 'reject'   ? 'Reject' :

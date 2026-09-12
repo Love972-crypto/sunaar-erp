@@ -11,6 +11,16 @@ export const ROLES = {
     USER:           'user',
 };
 
+/* Landing route per role. `/dashboard` is gated to CORE_STAFF_ROLES in App.jsx,
+   so sending an `inventory` or `vendor` user there bounces them straight back to
+   /unauthorized — which is why this must be shared rather than re-derived.
+   Keep in sync with the route guards in App.jsx. */
+export const homeForRole = (role) => {
+    if (role === 'vendor') return '/vendor/dashboard';
+    if (role === 'inventory') return '/stock/dashboard';
+    return '/dashboard';
+};
+
 /* Vendor orders raised from a showroom need head-office sign-off before the
    vendor is told. These two sets are disjoint on purpose — an approver's own
    order goes straight out, so self-approval cannot arise. */

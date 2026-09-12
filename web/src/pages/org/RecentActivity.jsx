@@ -5,7 +5,7 @@ import { useSearchParams } from 'react-router-dom';
 import { orgApi } from '../../api/org.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
-    AppButton, AppPagination, AppSearchBar, BrandLoader, EntityEmptyState, EntityToolbar, SectionCard,
+    AppDatePicker, AppButton, AppPagination, AppSearchBar, BrandLoader, EntityEmptyState, EntityToolbar, SectionCard,
 } from '../../components/shared/index.js';
 import { IconDownload, IconUsers, IconCheckCircle, IconRefresh } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
@@ -51,7 +51,11 @@ export const RecentActivity = () => {
         nextParams.set('page', String(positivePage(nextPage)));
         setSearchParams(nextParams, { replace: true });
     }, [searchParams, setSearchParams]);
-    const [counts, setCounts] = useState({ logged_in: 0, never: 0 });
+    /* null until the API reports counts. Seeding 0 fabricated a real count —
+       "0 accounts logged in" is a business claim, not a placeholder
+       (STATE_PATTERNS: missing is not zero). The persistence in the effect
+       below still keeps the chips stable across tab switches. */
+    const [counts, setCounts] = useState(null);
 
     useEffect(() => {
         if (searchParams.get('page') === String(page)) return;
@@ -88,7 +92,13 @@ export const RecentActivity = () => {
         if (page !== validPage) setPage(validPage);
     }, [activityQ.isFetching, page, pg.page, pg.pages, res, setPage]);
 
+    /* `fetchAllPages` walks EVERY page. Without a busy guard a second click
+       starts a second full crawl and writes a second file (STATE_PATTERNS:
+       a submitting action is disabled to prevent double-submit). */
+    const [downloading, setDownloading] = useState(false);
     const download = async () => {
+        if (downloading) return;
+        setDownloading(true);
         try {
             const all = await fetchAllPages(
                 async (args) => {
@@ -112,7 +122,11 @@ export const RecentActivity = () => {
             ];
             downloadCsv(`recent-activity-${status}-${from}-to-${to}.csv`, toCsv(all.rows, cols));
             toast.success(`${all.rows.length} rows downloaded.`);
-        } catch (e) { toast.error(getApiErrorMessage(e, 'Download failed.')); }
+        } catch (e) {
+            toast.error(getApiErrorMessage(e, 'Download failed.'));
+        } finally {
+            setDownloading(false);
+        }
     };
 
     return (
@@ -121,21 +135,23 @@ export const RecentActivity = () => {
                 search={<AppSearchBar placeholder="Search name, email or emp code…" value={q} onChange={(value) => { setPage(1); setQ(value); }} width="100%" />}
                 actions={(
                     <>
-                        <input type="date" className="orgx-pp" value={from} max={to} onChange={(e) => { setPage(1); setFrom(e.target.value); }} aria-label="From date" />
-                        <input type="date" className="orgx-pp" value={to} max={todayYMD()} onChange={(e) => { setPage(1); setTo(e.target.value); }} aria-label="To date" />
-                        <AppButton variant="secondary" size="sm" icon={<IconDownload size={13} />} onClick={download} disabled={!rows.length}>Download</AppButton>
+                        <AppDatePicker value={from} max={to} onChange={(value) => { setPage(1); setFrom(value); }} label="From date" />
+                        <AppDatePicker value={to} max={todayYMD()} onChange={(value) => { setPage(1); setTo(value); }} label="To date" />
+                        <AppButton variant="secondary" size="sm" icon={<IconDownload size={13} />} onClick={download} loading={downloading} disabled={!rows.length || downloading}>Download</AppButton>
                     </>
                 )}
             />
 
             <div className="act-tabs" role="tablist">
                 {TABS.map((t) => (
-                    <button key={t.v} type="button" role="tab" aria-selected={status === t.v}
+                    <AppButton variant="ghost" contentLayout="grid" key={t.v} type="button" role="tab" aria-selected={status === t.v}
                         className={`act-tab${status === t.v ? ' is-active' : ''}`} onClick={() => { setPage(1); setStatus(t.v); }}>
                         {t.v === 'logged_in' ? <IconCheckCircle size={14} /> : <IconUsers size={14} />}
                         {t.label}
-                        <span className="act-tab__count">{fullN(counts[t.v] || 0)}</span>
-                    </button>
+                        <span className="act-tab__count">
+                            {counts && counts[t.v] != null ? fullN(counts[t.v]) : '—'}
+                        </span>
+                    </AppButton>
                 ))}
             </div>
 

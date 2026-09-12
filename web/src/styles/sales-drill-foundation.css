@@ -1,0 +1,141 @@
+/* Shared Pearl controls for the analytical sales pages. */
+.page.sdx {
+    gap: var(--space-4);
+    min-width: 0;
+}
+
+.sdx .sdx-filters {
+    padding: var(--space-3) var(--space-4);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
+}
+
+.sdx-filters .app-filter-bar__fields {
+    flex: 1;
+    align-items: flex-end;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.sdx .sov-toolbar__presets,
+.sdx .sov-toolbar__end,
+.sdx .sov-toolbar__dates,
+.sdx .sdx-tools {
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.sdx .sov-toolbar__dates { align-items: flex-end; }
+.sdx .sov-toolbar__arrow { display: none; }
+.sdx .sdx-date-field { flex: 1; min-width: 0; }
+
+.sdx .app-button.sov-chip {
+    min-height: var(--control-height-md);
+    padding: var(--space-2) var(--space-3);
+    border: var(--app-border-width) solid var(--color-border-control);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-size: var(--fs-caption);
+    letter-spacing: var(--letter-spacing-normal);
+    text-transform: none;
+    box-shadow: var(--elevation-0);
+}
+
+.sdx .app-button.sov-chip.is-on {
+    background: var(--color-primary-soft);
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+}
+
+.sdx .app-button.sov-chip:hover {
+    background: var(--color-surface-inset);
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+}
+
+.sdx .app-button.sov-iconbtn,
+.sdx .app-button.sov-search__clear {
+    width: var(--touch-target);
+    min-width: var(--touch-target);
+    height: var(--touch-target);
+    padding: 0;
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    color: var(--color-primary);
+    box-shadow: var(--elevation-0);
+}
+
+.sdx .sov-search { min-width: 0; max-width: 100%; }
+.sdx .app-button.sov-card__toggle { min-height: var(--touch-target); }
+.sdx .sov-search .app-input {
+    height: var(--control-height-md);
+    min-width: 0;
+    width: 100%;
+    padding-right: var(--touch-target);
+    border-color: var(--color-border-control);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    color: var(--color-text);
+}
+
+.sdx .app-button.sov-search__clear { right: 0; background: transparent; }
+.sdx .app-button.sov-card__toggle > .app-button__label {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    text-align: left;
+    min-width: 0;
+}
+
+.sdx .sdx-noteform { gap: var(--space-2); flex-wrap: wrap; }
+.sdx .sdx-noteform .app-input { flex: 1; min-width: var(--control-height-md); }
+
+.sdx .sov-code {
+    background: var(--color-primary-soft);
+    color: var(--color-primary);
+    border-radius: var(--radius-sm);
+    letter-spacing: var(--letter-spacing-normal);
+}
+
+/* Range totals lead; comparable-growth context stays in a compact row. */
+.sales-category-page.sdx > .sov-kpis {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: var(--space-3);
+}
+.sales-category-page.sdx > .sov-kpis > .kpi { grid-column: span 2; }
+.sales-category-page.sdx > .sov-kpis > .kpi:nth-child(n+4) {
+    grid-column: span 3;
+    background: transparent;
+    border: 0;
+    border-top: var(--app-border-width) solid var(--color-border);
+    border-radius: 0;
+    padding: var(--space-3) var(--space-1);
+    gap: var(--space-2);
+}
+.sales-category-page.sdx > .sov-kpis > .kpi:nth-child(n+4) .kpi__value { font-size: var(--fs-xl); }
+
+@media (min-width: 1024px) {
+    .sales-branch-detail-page.sdx > .sov-kpis,
+    .sales-rso-detail-page.sdx > .sov-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 767px) {
+    .sdx .sdx-filters { padding: var(--space-3); }
+    .sdx-filters .app-filter-bar__mobile { flex-direction: row; flex-wrap: wrap; }
+    .sdx-filters .app-filter-bar__mobile > .app-button { flex: 1; }
+    .sdx-filters .app-filter-bar__mobile-actions { width: auto; flex: 0 1 auto; }
+    .sdx-filters .app-filter-drawer__body > .sov-toolbar__dates { width: 100%; }
+    .sdx-filters .sov-toolbar__presets { flex-wrap: wrap; }
+    .sdx .sov-toolbar__end { margin: 0; flex-wrap: wrap; }
+    .sdx .sdx-tools { width: 100%; }
+    .sdx .sov-search { width: 100%; }
+    .sdx .sdx-noteform .app-input { flex-basis: 100%; }
+    .sales-category-page.sdx > .sov-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .sales-category-page.sdx > .sov-kpis > .kpi { grid-column: auto; }
+    .sales-category-page.sdx > .sov-kpis > .kpi:first-child { grid-column: 1 / -1; }
+    .sales-category-page.sdx > .sov-kpis > .kpi:nth-child(n+4) { grid-column: auto; }
+}

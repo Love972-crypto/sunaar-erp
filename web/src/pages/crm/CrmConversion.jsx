@@ -1,6 +1,6 @@
 /* CRM Conversion Funnel — kitni jaldi convert hote hain.
  *
- * Answers, in order: cohort kitna walked-in, kitne EVER converted
+ * Answers, in order: cohort me kitne NAYE customer ID bane, kitne EVER converted
  * (bill ya kitty), 30-din ki bill conversion, kitty-only commitment —
  * fir time-to-first-purchase histogram aur month-wise cohort grid.
  *
@@ -23,7 +23,7 @@ import { prettyMonth } from '../../utils/numberFormat.js';
 import { BrandLoader, SectionCard as Section } from '../../components/shared/index.js';
 import { IconUsers, IconUserCheck, IconClock, IconCoins } from '../../components/ui/Icons.jsx';
 import {
-    CrmToolbar, CrmKpiCard, CrmErrorBanner, CrmEmptyState,
+    CrmToolbar, CrmKpiCard, CrmErrorBanner, CrmStaleNotice, CrmEmptyState,
     CrmBars, ShareBar, SoftChip,
     TONES, firstOfMonthYMD, todayYMD,
     fmtN, safePct, pctStr, formatDate,
@@ -37,7 +37,7 @@ const BUCKET_LABEL = {
     '31_to_90': '31-90 days',
     '91_to_365': '91-365 days',
     '365_plus': '365+ days',
-    pre_walkin: 'Bought before walk-in',
+    pre_walkin: 'Bought before registration',
     kitty_only: 'Kitty-only',
     never: 'Never bought',
 };
@@ -59,7 +59,7 @@ export default function CrmConversion() {
     usePageHeaderSet({
         label: 'CRM',
         title: 'Conversion Funnel',
-        tag: 'Walk-in cohorts, time-to-first-purchase and kitty conversion split.',
+        tag: 'New-customer cohorts, time-to-first-purchase and kitty conversion split.',
     });
 
     const [searchParams, setSearchParams] = useSearchParams();
@@ -79,10 +79,14 @@ export default function CrmConversion() {
     const q = useApiQuery(
         ['crm', 'conversion', { from, to }],
         () => crmApi.conversion({ from, to }),
+        /* Date-window-only key — keep the previous cohort visible while the new
+           window loads instead of blanking the page to the loader. */
+        { placeholderData: (previous) => previous },
     );
     const data = q.data;
     const busy = q.isFetching;
     const err  = q.error;
+    const stale = q.backgroundError;
     const load = q.refetch;
 
     /* Surface load failures the way the old loader did (toast on error). */
@@ -117,10 +121,11 @@ export default function CrmConversion() {
             <CrmToolbar
                 from={from} to={to} onFrom={setFrom} onTo={setTo}
                 onRefresh={load} busy={busy}
-                ariaLabel="Walk-in window"
+                ariaLabel="Registration window"
             />
 
             {err && <CrmErrorBanner message={err} onRetry={load} />}
+            {stale && !err && <CrmStaleNotice message={stale} onRetry={load} busy={busy} />}
 
             {/* ONE Brand loader until data EXISTS — the KPI strip sums the
                cohort and would flash zeros during the first load. */}
@@ -133,9 +138,9 @@ export default function CrmConversion() {
                 <CrmKpiCard
                     accent="indigo"
                     icon={<IconUsers size={16} />}
-                    label="Walked-in Cohort"
+                    label="New-Customer Cohort"
                     value={fmtN(totals.walked)}
-                    sub={`${cohort.length} walk-in months`}
+                    sub={`${cohort.length} registration months`}
                 />
                 <CrmKpiCard
                     accent="emerald"
@@ -159,6 +164,14 @@ export default function CrmConversion() {
                     sub="committed, not redeemed yet"
                 />
             </div>
+
+            {/* Source disclosure (owner rule): the cohort denominator is customer
+                IDs created, not counted reception visits. */}
+            <p className="crx-source-note" role="note">
+                Each cohort is the customer IDs registered in that month, not reception walk-ins.
+                Conversion percentages are a share of those new IDs. Actual visit counts live in
+                the Reception register and are not connected to this report.
+            </p>
 
             {/* ── Time-to-first-purchase — the speed read ── */}
             <Section
@@ -188,12 +201,12 @@ export default function CrmConversion() {
             <Section
                 id="crx-cohort"
                 title="Cohort Cadence"
-                sub={`${cohort.length} walk-in months · conversion by window`}
+                sub={`${cohort.length} registration months · conversion by window`}
             >
-                <div className={`sov-table sov-table--cohort ${busy ? 'is-busy' : ''}`} role="table" aria-label="Walk-in cohort conversion">
+                <div className={`sov-table sov-table--cohort ${busy ? 'is-busy' : ''}`} role="table" aria-label="Registration cohort conversion">
                     <div className="sov-tr sov-tr--head" role="row">
                         <span role="columnheader">Cohort</span>
-                        <span role="columnheader" className="num">Walked</span>
+                        <span role="columnheader" className="num">New IDs</span>
                         <span role="columnheader" className="num hide-sm">Ever</span>
                         <span role="columnheader" className="num">Ever %</span>
                         <span role="columnheader" className="num hide-md">Bill</span>

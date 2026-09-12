@@ -11,6 +11,28 @@ const trim = (n, places) => {
     return fixed.replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1');
 };
 
+/* MISSING IS NOT ZERO (AGENTS.md rule 28).
+ *
+ * These formatters used to do `Number(value || 0)`, so a null / undefined /
+ * empty per-branch or per-source metric rendered as "0" or "₹0" — a fabricated
+ * measurement, and for money a fabricated financial figure. They now return the
+ * em-dash sentinel the app already uses elsewhere for absent data (Dashboard's
+ * `count()`, formatPct, the ledger cells).
+ *
+ * A REAL numeric zero is untouched and still renders "0" / "₹0": we measured and
+ * got zero, which is a fact worth showing. Only genuinely absent input changes,
+ * i.e. only output that was previously wrong.
+ *
+ * `—` is deliberate over a phrase like "No data": these run inside dense numeric
+ * table cells, KPI tiles and `title` tooltips where a long string would break
+ * alignment. Where a page wants prose, it should guard before calling (see
+ * `hasNumber` in Dashboard.jsx / `founderNumber` in FounderCustomerInsights). */
+export const MISSING = '—';
+
+export const isMissing = (value) => value === null || value === undefined
+    || (typeof value === 'string' && value.trim() === '')
+    || !Number.isFinite(Number(value));
+
 /* Lakh/Crore compact format. Worked example for an exact value:
  *   2,579,332 → 2579332 / 100000 = 25.79332
  *              → round to 2 dp   = 25.79
@@ -18,10 +40,13 @@ const trim = (n, places) => {
  *   So the headline ALWAYS reflects rounded-to-precision lakhs/crores.
  *   Hover the value (title="₹XX,XX,XXX") to see the exact rupee figure. */
 export const compactN = (value, precision = 2) => {
-    const num = Number(value || 0);
-    if (!Number.isFinite(num)) return '0';
+    if (isMissing(value)) return MISSING;
+    const num = Number(value);
     const abs  = Math.abs(num);
-    const sign = num < 0 ? '-' : '';
+    /* U+2212 MINUS SIGN, not an ASCII hyphen (UX_RULES Law 12). compactRsLoss
+       already used the correct glyph. formatPct is fixed the same way below, so
+       the `.replace('-', '−')` calls in Dashboard.jsx become no-ops. */
+    const sign = num < 0 ? '−' : '';
 
     if (abs >= 1_00_00_000) return `${sign}${trim(abs / 1_00_00_000, precision)} Cr`;
     if (abs >= 1_00_000)    return `${sign}${trim(abs / 1_00_000, precision)} L`;
@@ -29,13 +54,15 @@ export const compactN = (value, precision = 2) => {
     return `${sign}${trim(abs, 0)}`;
 };
 
-export const compactRs = (value, precision = 2) =>
-    `₹${compactN(value, precision)}`;
+export const compactRs = (value, precision = 2) => (isMissing(value)
+    ? MISSING
+    : `₹${compactN(value, precision)}`);
 
-export const fullN = (value, digits = 0) =>
-    Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: digits });
+export const fullN = (value, digits = 0) => (isMissing(value)
+    ? MISSING
+    : Number(value).toLocaleString('en-IN', { maximumFractionDigits: digits }));
 
-export const fullRs = (value) => `₹${fullN(value, 0)}`;
+export const fullRs = (value) => (isMissing(value) ? MISSING : `₹${fullN(value, 0)}`);
 
 /* compactRsLoss — always render the magnitude with a leading "−" so
  * losses / returns / refunds read unambiguously (e.g. "−₹1.10 Cr").
@@ -44,22 +71,32 @@ export const fullRs = (value) => `₹${fullN(value, 0)}`;
  * regardless of whether the underlying number happens to be positive
  * (magnitude) or already-negative. */
 export const compactRsLoss = (value, precision = 2) => {
-    const num = Number(value || 0);
-    if (!Number.isFinite(num) || num === 0) return '₹0';
+    if (isMissing(value)) return MISSING;
+    const num = Number(value);
+    if (num === 0) return '₹0';                  // a real, measured zero loss
     return `−${compactRs(Math.abs(num), precision)}`;
 };
 
-/* formatPct — apply the dashboard's tiered percentage display:
- *   pct == 0               → "—"
- *   0 < pct < 0.1          → "<0.1%"
- *   0.1 <= pct              → "X.X%"  (one decimal by default)
- * Never displays a misleading "0.0%" for a non-zero value. */
+/* formatPct — tiered percentage display:
+ *   absent (null/undefined/NaN) → "—"   (missing, not measured)
+ *   pct == 0                    → "0%"  (measured zero — a real fact)
+ *   0 < |pct| < 0.1             → "<0.1%" / ">−0.1%"
+ *   otherwise                   → "X.X%" (one decimal by default)
+ * Never displays a misleading "0.0%" for a small non-zero value, and never
+ * hides a real 0% behind the missing sentinel. */
 export const formatPct = (value, precision = 1) => {
-    const num = Number(value || 0);
-    if (!Number.isFinite(num) || num === 0) return '—';
+    if (isMissing(value)) return MISSING;
+    const num = Number(value);
+    /* A measured 0% is a fact — show it. Previously this returned the missing
+       sentinel for a real zero, the mirror of the missing-is-zero bug, which is
+       why Dashboard.jsx wraps this call with its own `Number(v) === 0` check. */
+    if (num === 0) return '0%';
     if (num > 0 && num < 0.1) return '<0.1%';
     if (num < 0 && num > -0.1) return '>−0.1%';
-    return `${num.toFixed(precision)}%`;
+    /* toFixed emits an ASCII hyphen; swap in U+2212 (UX_RULES Law 12). This is
+       what the `.replace('-', '−')` calls in Dashboard.jsx were compensating
+       for — they are now no-ops. */
+    return `${num.toFixed(precision).replace('-', '−')}%`;
 };
 
 export const prettyMonth = (yyyyMM) => {

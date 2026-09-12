@@ -6,7 +6,7 @@
  * original handlers, payloads and validation preserved.
  * Styles: styles/vendors-pages.css (.vnx namespace).
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
@@ -175,7 +175,7 @@ const VendorRow = ({ row, labelFor, isOpen, onToggle, onEdit, onConfirmStatus })
                     </span>
                 </span>
                 <span role="cell" className="vnx-acts" onClick={(e) => e.stopPropagation()}>
-                    <button
+                    <AppButton variant="ghost" contentLayout="grid"
                         type="button"
                         className="vnx-act"
                         title="Edit vendor"
@@ -183,8 +183,8 @@ const VendorRow = ({ row, labelFor, isOpen, onToggle, onEdit, onConfirmStatus })
                         onClick={() => onEdit(row)}
                     >
                         <IconEdit size={13} />
-                    </button>
-                    <button
+                    </AppButton>
+                    <AppButton variant="ghost" contentLayout="grid"
                         type="button"
                         className={`vnx-act${active ? ' vnx-act--danger' : ''}`}
                         title={active ? 'Deactivate vendor' : 'Activate vendor'}
@@ -192,7 +192,7 @@ const VendorRow = ({ row, labelFor, isOpen, onToggle, onEdit, onConfirmStatus })
                         onClick={() => onConfirmStatus(row)}
                     >
                         {active ? <IconStop size={12} /> : <IconPlay size={12} />}
-                    </button>
+                    </AppButton>
                 </span>
             </div>
             <AnimatePresence initial={false}>
@@ -261,6 +261,11 @@ export const VendorsList = () => {
     const [touched, setTouched] = useState({});
     const [submitAttempted, setSubmitAttempted] = useState(false);
     const [saving, setSaving]   = useState(false);
+    /* `saving` is state, so it does not update until the next render — two
+       Enter keypresses in the same tick both pass a `if (saving) return` test.
+       The ref flips synchronously, which is what actually blocks the second
+       submit. Same guard as AddProductDrawer in VendorMyProducts.jsx. */
+    const savingRef = useRef(false);
     const [confirm, setConfirm] = useState({ open: false, row: null });
     const [statusBusy, setStatusBusy] = useState(false);
     const [openIds, setOpenIds] = useState(() => new Set());
@@ -402,6 +407,7 @@ export const VendorsList = () => {
         };
         if (form.password) payload.password = form.password;
 
+        savingRef.current = true;
         setSaving(true);
         try {
             if (isEdit) {
@@ -428,12 +434,14 @@ export const VendorsList = () => {
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Save failed.'));
         } finally {
+            savingRef.current = false;
             setSaving(false);
         }
     };
 
     const onSubmit = async (event) => {
         event?.preventDefault?.();
+        if (savingRef.current) return;
         setSubmitAttempted(true);
         const errs = validate(form, { isEdit: !!drawer.editing });
         if (Object.keys(errs).length) return;

@@ -16,7 +16,7 @@ import { orgApi } from '../../api/org.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
-    AppButton, AppPagination, AppSearchBar, BrandLoader, KpiCard, SectionCard,
+    AppDatePicker, AppButton, AppPagination, AppSearchBar, BrandLoader, KpiCard, SectionCard,
     EntityActiveFilters, EntityFilterPopover, EntityToolbar,
 } from '../../components/shared/index.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
@@ -264,6 +264,7 @@ export const VendorOrdersList = () => {
 
     useRealTimeEvents(
         [
+            'order.items_removed',
             'order.pending_approval',
             'order.approved',
             'order.rejected_by_approver',
@@ -383,7 +384,7 @@ export const VendorOrdersList = () => {
                         : (statusF.length === 1 && statusF[0] === t.key);
                     const v = Number(t.value || 0);
                     return (
-                        <button
+                        <AppButton variant="ghost" contentLayout="grid"
                             key={t.key}
                             type="button"
                             className={`vnx-kpibtn${active ? ' is-on' : ''}`}
@@ -395,11 +396,11 @@ export const VendorOrdersList = () => {
                                 accent={t.accent}
                                 icon={<t.Icon size={16} />}
                                 label={t.label}
-                                value={compactN(v)}
+                              value={compactN(v)}
                                 title={fullN(v)}
                                 sub={t.hint}
                             />
-                        </button>
+                        </AppButton>
                     );
                 })}
             </div>
@@ -416,19 +417,15 @@ export const VendorOrdersList = () => {
                 )}
                 actions={(
                     <>
-                        <input
-                            type="date"
-                            className="vnx-date"
-                            value={dateFrom}
-                            onChange={(e) => { setPage(1); setDateFrom(e.target.value); }}
-                            aria-label="From date"
+                        <AppDatePicker
+                          value={dateFrom}
+                            onChange={(value) => { setPage(1); setDateFrom(value); }}
+                            label="From date"
                         />
-                        <input
-                            type="date"
-                            className="vnx-date"
-                            value={dateTo}
-                            onChange={(e) => { setPage(1); setDateTo(e.target.value); }}
-                            aria-label="To date"
+                        <AppDatePicker
+                          value={dateTo}
+                            onChange={(value) => { setPage(1); setDateTo(value); }}
+                            label="To date"
                         />
                         <EntityFilterPopover
                             title="Filter orders"
@@ -501,7 +498,7 @@ export const VendorOrdersList = () => {
                             <span role="columnheader" style={{ textAlign: 'right' }}>Status</span>
                         </div>
                         {rows.map((row) => (
-                            <button
+                            <AppButton variant="ghost" contentLayout="grid"
                                 type="button"
                                 key={row.id}
                                 className="vnx-tr vnx-tr--click"
@@ -557,7 +554,7 @@ export const VendorOrdersList = () => {
                                         {row.status_display}
                                     </span>
                                 </span>
-                            </button>
+                            </AppButton>
                         ))}
                     </div>
                 )}

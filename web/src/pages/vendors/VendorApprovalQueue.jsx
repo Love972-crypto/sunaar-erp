@@ -24,6 +24,7 @@ import toast from 'react-hot-toast';
 import { vendorProductApi } from '../../api/vendorProduct.api.js';
 import { vendorApi } from '../../api/vendor.api.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
 import { queryClient } from '../../api/queryClient.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
@@ -156,15 +157,27 @@ const computeKpis = (rows, total) => {
 const ApprovalCard = ({
     row, isOpen, onToggle, isSelected, onSelect,
     selectionDisabled,
-    canDelete, busyAction, lastReason,
+    canDelete, busyAction, lastReason, actionDisabled,
     onApprove, onReject, onDelete, onOpenTimeline,
     onOpenPhoto,
 }) => {
     const cardRef = useRef(null);
+    /* Permission comes from the SERVER, per row. `canDelete` (the actor's role)
+       is only a coarse pre-check so the control is hidden entirely for roles
+       that can never delete; whether THIS product may be deleted is
+       `row.can_delete`, which listAllVendorProducts already returns together
+       with `delete_blocked_reason` (active order, already deleted, unknown
+       status, stale order count). Never infer it from row presence or role. */
+    const rowDeletable = row.can_delete === true;
+    const deleteBlockedReason = row.delete_blocked_reason
+        || (row.can_delete === undefined
+            ? 'Delete availability is unavailable. Refresh the queue.'
+            : 'This product cannot be deleted.');
 
     /* Keyboard shortcuts when the card is focused: A=approve, R=reject,
        D=delete. Skip when typing into an input/textarea. */
     const handleKey = (e) => {
+        if (busyAction || actionDisabled) return;
         const target = e.target;
         const tag = (target?.tagName || '').toLowerCase();
         if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) return;
@@ -172,7 +185,7 @@ const ApprovalCard = ({
         const k = (e.key || '').toLowerCase();
         if (k === 'a') { e.preventDefault(); onApprove(); }
         else if (k === 'r') { e.preventDefault(); onReject(); }
-        else if (k === 'd' && canDelete) { e.preventDefault(); onDelete(); }
+        else if (k === 'd' && canDelete && rowDeletable) { e.preventDefault(); onDelete(); }
     };
 
     const submittedRel = fmtRelative(row.submitted_at);
@@ -204,7 +217,7 @@ const ApprovalCard = ({
                     <span aria-hidden />
                 </label>
 
-                <button
+                <AppButton variant="ghost" contentLayout="grid"
                     type="button"
                     className="vaq-card__thumb"
                     onClick={() => row.primary_photo_url
@@ -217,9 +230,9 @@ const ApprovalCard = ({
                     ) : (
                         <span className="vaq-card__thumb-empty">No photo</span>
                     )}
-                </button>
+                </AppButton>
 
-                <button
+                <AppButton variant="ghost" contentLayout="grid"
                     type="button"
                     className="vaq-card__main"
                     onClick={onToggle}
@@ -244,7 +257,7 @@ const ApprovalCard = ({
                             </>
                         )}
                     </span>
-                </button>
+                </AppButton>
 
                 <div className="vaq-card__actions" onClick={(e) => e.stopPropagation()}>
                     <AppButton
@@ -252,7 +265,7 @@ const ApprovalCard = ({
                         variant="primary"
                         icon={<IconCheck size={12} />}
                         loading={busyAction === 'approve'}
-                        disabled={!!busyAction}
+                        disabled={!!busyAction || actionDisabled}
                         onClick={onApprove}
                         title="Approve (A)"
                     >
@@ -263,7 +276,7 @@ const ApprovalCard = ({
                         variant="secondary"
                         icon={<IconX size={12} />}
                         loading={busyAction === 'reject'}
-                        disabled={!!busyAction}
+                        disabled={!!busyAction || actionDisabled}
                         onClick={onReject}
                         title="Reject (R)"
                     >
@@ -275,21 +288,21 @@ const ApprovalCard = ({
                             variant="ghost"
                             icon={<IconTrash size={12} />}
                             loading={busyAction === 'delete'}
-                            disabled={!!busyAction}
+                            disabled={!!busyAction || actionDisabled || !rowDeletable}
                             onClick={onDelete}
-                            title="Delete (D)"
+                            title={rowDeletable ? 'Delete (D)' : deleteBlockedReason}
                         >
                             Delete
                         </AppButton>
                     )}
-                    <button
+                    <AppButton variant="ghost" contentLayout="grid"
                         type="button"
                         className="vaq-card__chev"
                         onClick={onToggle}
                         aria-label={isOpen ? 'Collapse' : 'Expand'}
                     >
                         <IconChevD size={14} />
-                    </button>
+                    </AppButton>
                 </div>
             </div>
 
@@ -321,7 +334,7 @@ const ApprovalCard = ({
                                 </AppButton>
                                 <span className="vaq-card__kbd-hint">
                                     Shortcuts: <kbd>A</kbd> approve · <kbd>R</kbd> reject
-                                    {canDelete ? <> · <kbd>D</kbd> delete</> : null}
+                                    {canDelete && rowDeletable ? <> · <kbd>D</kbd> delete</> : null}
                                 </span>
                             </div>
                         </div>
@@ -361,7 +374,7 @@ const ExpandedDetails = ({ row, onOpenPhoto }) => {
                     </div>
                 )}
                 {visiblePhotos.map((p) => (
-                    <button
+                    <AppButton variant="ghost" contentLayout="grid"
                         key={p.id}
                         type="button"
                         className="vaq-card__photo-thumb"
@@ -369,7 +382,7 @@ const ExpandedDetails = ({ row, onOpenPhoto }) => {
                         aria-label="Open photo"
                     >
                         <img src={p.url} alt="" />
-                    </button>
+                    </AppButton>
                 ))}
             </div>
 
@@ -443,6 +456,10 @@ export const VendorApprovalQueue = () => {
     const [selectionSnapshot, setSelectionSnapshot] = useState(null);
     const [selectingAll, setSelectingAll] = useState(false);
     const [bulkApproving, setBulkApproving] = useState(false);
+    const [reasonBusy, setReasonBusy] = useState(false);
+    const [reasonError, setReasonError] = useState('');
+    const reasonMutationRef = useRef(false);
+    const queueToggleRef = useRef(null);
     const [busyAction, setBusyAction] = useState({});   // { [id]: 'approve'|'reject'|'delete' }
     const [lastReason, setLastReason] = useState({});   // { [id]: 'reason text' }
     const [exitingIds, setExitingIds] = useState(() => new Set());
@@ -478,6 +495,7 @@ export const VendorApprovalQueue = () => {
             q: dQ,
             vendor_id: vendorF,
             master_category: catF,
+            sort: sortBy,
             page,
             perPage: PAGINATION_PAGE_SIZE,
         }],
@@ -485,6 +503,7 @@ export const VendorApprovalQueue = () => {
             q: dQ,
             vendor_id: vendorF,
             master_category: catF,
+            sort: sortBy,
             page,
             perPage: PAGINATION_PAGE_SIZE,
         }),
@@ -554,6 +573,8 @@ export const VendorApprovalQueue = () => {
         'product.approved',
         'product.rejected',
         'product.deleted_by_staff',
+        'product.deleted_by_vendor',
+        'product.bulk.deleted',
         'product.bulk.approved',
         'product.bulk.rejected',
     ], (envelope) => {
@@ -568,22 +589,9 @@ export const VendorApprovalQueue = () => {
         load();
     });
 
-    /* ─── Sort visible rows client-side. Backend orders by created_at
-         DESC; we re-sort here so the user's choice applies to the page
-         they actually see. */
-    const sortedRows = useMemo(() => {
-        const rows = [...(data.data || [])];
-        if (sortBy === 'oldest') {
-            rows.sort((a, b) => new Date(a.submitted_at || a.created_at || 0) - new Date(b.submitted_at || b.created_at || 0));
-        } else if (sortBy === 'newest') {
-            rows.sort((a, b) => new Date(b.submitted_at || b.created_at || 0) - new Date(a.submitted_at || a.created_at || 0));
-        } else if (sortBy === 'vendor') {
-            rows.sort((a, b) => String(a.vendor_name || '').localeCompare(String(b.vendor_name || '')));
-        } else if (sortBy === 'pieces') {
-            rows.sort((a, b) => (b.stock_pcs ?? 0) - (a.stock_pcs ?? 0));
-        }
-        return rows;
-    }, [data.data, sortBy]);
+    /* The server sorts the complete queue before pagination. Preserve that
+       order, including its stable ID tie-break, on every page. */
+    const sortedRows = useMemo(() => data.data || [], [data.data]);
 
     const total = data.pagination?.total ?? 0;
     const kpis = useMemo(() => computeKpis(data.data || [], total), [data.data, total]);
@@ -617,6 +625,7 @@ export const VendorApprovalQueue = () => {
     }, [someOnPageSelected]);
 
     const toggleSelect = (id, checked) => {
+        if (reasonMutationRef.current || bulkApproving) return;
         if (checked && selectionSnapshot && !selectionSnapshot.ids.has(id)) return;
         setSelected((cur) => {
             const next = new Set(cur);
@@ -625,6 +634,7 @@ export const VendorApprovalQueue = () => {
         });
     };
     const togglePageSelection = (checked) => {
+        if (reasonMutationRef.current || bulkApproving) return;
         setSelected((cur) => {
             const next = new Set(cur);
             for (const id of selectablePageIds) {
@@ -646,7 +656,7 @@ export const VendorApprovalQueue = () => {
     }, [selected.size, selectionSnapshot]);
 
     const selectAllMatching = async () => {
-        if (!total || searchSettling || selectingAll || bulkApproving) return;
+        if (!total || searchSettling || selectingAll || bulkApproving || reasonMutationRef.current) return;
         const requestedKey = approvalSelectionKey;
         setSelectingAll(true);
         try {
@@ -714,6 +724,7 @@ export const VendorApprovalQueue = () => {
     };
 
     const doApprove = async (id) => {
+        if (reasonMutationRef.current || bulkApproving || busyAction[id]) return;
         setActionFor(id, 'approve');
         try {
             await vendorProductApi.approve(id);
@@ -726,9 +737,13 @@ export const VendorApprovalQueue = () => {
     };
 
     const doReject = async (id, reason) => {
+        if (reasonMutationRef.current || bulkApproving || busyAction[id]) return;
+        reasonMutationRef.current = true;
+        setReasonBusy(true); setReasonError('');
         setActionFor(id, 'reject');
         try {
             await vendorProductApi.reject(id, reason);
+            setRejectOne(null);
             toast.success('Rejected.');
             setLastReason((cur) => ({ ...cur, [id]: reason }));
             setTimeout(() => {
@@ -736,26 +751,36 @@ export const VendorApprovalQueue = () => {
             }, 800);
             setTimeout(() => animateRemove(id), 800);
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Reject failed.'));
+            setReasonError(getApiErrorMessage(err, 'Reject failed. Your reason is kept; try again.'));
             clearActionFor(id);
+        } finally {
+            reasonMutationRef.current = false;
+            setReasonBusy(false);
         }
     };
 
     const doDelete = async (id, reason) => {
+        if (reasonMutationRef.current || bulkApproving || busyAction[id]) return;
+        reasonMutationRef.current = true;
+        setReasonBusy(true); setReasonError('');
         setActionFor(id, 'delete');
         try {
             await vendorProductApi.deleteByStaff(id, reason);
+            setDeleteOne(null);
             toast.success('Deleted.');
             animateRemove(id);
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Delete failed.'));
+            setReasonError(getApiErrorMessage(err, 'Delete failed. Your reason is kept; try again.'));
             clearActionFor(id);
+        } finally {
+            reasonMutationRef.current = false;
+            setReasonBusy(false);
         }
     };
 
     /* ─── Bulk mutations ─── */
     const doBulkApprove = async (ids, operationId) => {
-        if (!ids.length || bulkApproving) return;
+        if (!ids.length || bulkApproving || reasonMutationRef.current) return;
         setBulkApproving(true);
         const t = toast.loading(`Approving ${ids.length}…`);
         try {
@@ -777,33 +802,37 @@ export const VendorApprovalQueue = () => {
         }
     };
 
-    const doBulkReject = async (ids, reason) => {
-        const t = toast.loading(`Rejecting ${ids.length}…`);
+    const doBulkReasonAction = async (kind, ids, reason) => {
+        if (!ids?.length || reasonMutationRef.current || bulkApproving) return;
+        const requestedIds = [...ids];
+        reasonMutationRef.current = true;
+        setReasonBusy(true); setReasonError('');
+        const verb = kind === 'delete' ? 'deleted' : 'rejected';
         try {
-            const res = await vendorProductApi.rejectBulk(ids, reason);
-            const ok = res?.rejected?.length ?? ids.length;
-            const skipped = res?.skipped?.length ?? 0;
-            toast.success(`${ok} rejected${skipped ? ` · ${skipped} skipped` : ''}.`, { id: t });
-            clearSelection();
+            const res = kind === 'delete'
+                ? await vendorProductApi.deleteBulk(requestedIds, reason)
+                : await vendorProductApi.rejectBulk(requestedIds, reason);
+            const completed = new Set((res?.[verb] || []).map(Number)
+                .filter((id) => requestedIds.includes(id)));
+            const remaining = requestedIds.filter((id) => !completed.has(id));
+            // Keep failed/skipped IDs and unrelated selections. A retry never repeats successes.
+            setSelected((current) => new Set([...current].filter((id) => !completed.has(id))));
             queryClient.invalidateQueries({ queryKey: ['vendors', 'approval-queue'] });
             queryClient.invalidateQueries({ queryKey: ['vendors', 'products'] });
+            if (remaining.length) {
+                setBulkConfirm((current) => current ? { ...current, ids: remaining } : current);
+                const skipped = (res?.skipped || []).filter((item) => remaining.includes(Number(item.id)));
+                const detail = skipped.map((item) => `Product ${item.id}: ${getApiErrorMessage({ message: item.reason }, 'not changed')}`).join('; ');
+                setReasonError(`${completed.size} ${verb}; ${remaining.length} not changed. Your remaining selection and reason are kept. ${detail || 'Review these products before retrying.'}`);
+            } else {
+                setBulkConfirm(null);
+                toast.success(`${completed.size} ${verb}.`);
+            }
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Bulk reject failed.'), { id: t });
-        }
-    };
-
-    const doBulkDelete = async (ids, reason) => {
-        const t = toast.loading(`Deleting ${ids.length}…`);
-        try {
-            const res = await vendorProductApi.deleteBulk(ids, reason);
-            const ok = res?.deleted?.length ?? ids.length;
-            const skipped = res?.skipped?.length ?? 0;
-            toast.success(`${ok} deleted${skipped ? ` · ${skipped} skipped` : ''}.`, { id: t });
-            clearSelection();
-            queryClient.invalidateQueries({ queryKey: ['vendors', 'approval-queue'] });
-            queryClient.invalidateQueries({ queryKey: ['vendors', 'products'] });
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Bulk delete failed.'), { id: t });
+            setReasonError(getApiErrorMessage(err, 'Could not update the selected products. Your selection and reason are kept; try again.'));
+        } finally {
+            reasonMutationRef.current = false;
+            setReasonBusy(false);
         }
     };
 
@@ -817,6 +846,7 @@ export const VendorApprovalQueue = () => {
             const all = await fetchAllPages(async (args) => {
                 const r = await vendorProductApi.listAll({
                     q: dQ, vendor_id: vendorF, master_category: catF,
+                    sort: sortBy,
                     page: args.page, perPage: args.perPage,
                 });
                 return {
@@ -868,6 +898,7 @@ export const VendorApprovalQueue = () => {
     const showLoader = queueQ.loading && !loadError;
     const showError = !!loadError && rows.length === 0;
     const showEmpty = !!queueQ.data && !busy && !showError && rows.length === 0;
+    const reasonFeedback = reasonError && <span role="alert" style={{ display: 'block', marginTop: 'var(--space-3)', color: 'var(--color-danger)' }}>{reasonError}</span>;
 
     const canOfferAllMatching = !selectionSnapshot
         && allOnPageSelected
@@ -880,7 +911,7 @@ export const VendorApprovalQueue = () => {
             icon: <IconCheck size={13} />,
             variant: 'primary',
             loading: bulkApproving,
-            disabled: selectingAll,
+            disabled: selectingAll || reasonBusy,
             onClick: (ids) => setApproveConfirm({
                 ids: [...ids],
                 operationId: createBulkOperationId(),
@@ -896,8 +927,8 @@ export const VendorApprovalQueue = () => {
             label: 'Reject selected',
             icon: <IconX size={13} />,
             variant: 'secondary',
-            disabled: bulkApproving || selectingAll,
-            onClick: (ids) => setBulkConfirm({ kind: 'reject', ids }),
+            disabled: bulkApproving || selectingAll || reasonBusy,
+            onClick: (ids) => { setReasonError(''); setBulkConfirm({ kind: 'reject', ids: [...ids] }); },
         });
         if (canDelete) {
             bulkActions.push({
@@ -905,8 +936,8 @@ export const VendorApprovalQueue = () => {
                 label: 'Delete selected',
                 icon: <IconTrash size={13} />,
                 variant: 'danger',
-                disabled: bulkApproving || selectingAll,
-                onClick: (ids) => setBulkConfirm({ kind: 'delete', ids }),
+                disabled: bulkApproving || selectingAll || reasonBusy,
+                onClick: (ids) => { setReasonError(''); setBulkConfirm({ kind: 'delete', ids: [...ids] }); },
             });
         }
     }
@@ -987,7 +1018,7 @@ export const VendorApprovalQueue = () => {
                                 options: SORT_OPTIONS,
                                 onChange: (next) => {
                                     const pick = next[next.length - 1];
-                                    if (pick) setSortBy(pick);
+                                    if (pick) { setSortBy(pick); setPage(1); }
                                 },
                             }]}
                         />
@@ -1020,6 +1051,7 @@ export const VendorApprovalQueue = () => {
             <SectionCard
                 id="vnx-approval-queue"
                 title="Queue"
+                toggleRef={queueToggleRef}
                 right={rows.length > 0 ? (
                     <label className="vaq-page-select">
                         <input
@@ -1027,7 +1059,7 @@ export const VendorApprovalQueue = () => {
                             type="checkbox"
                             checked={allOnPageSelected}
                             onChange={(event) => togglePageSelection(event.target.checked)}
-                            disabled={busy || selectingAll || bulkApproving || !selectablePageIds.length}
+                            disabled={busy || selectingAll || bulkApproving || reasonBusy || !selectablePageIds.length}
                             aria-label={`Select all ${selectablePageIds.length} eligible approvals on this page`}
                         />
                         <span>
@@ -1084,14 +1116,15 @@ export const VendorApprovalQueue = () => {
                                         onToggle={() => toggleCard(row.id)}
                                         isSelected={selected.has(row.id)}
                                         onSelect={(checked) => toggleSelect(row.id, checked)}
-                                        selectionDisabled={!!selectionSnapshot
-                                            && !selectionSnapshot.ids.has(row.id)}
+                                        selectionDisabled={reasonBusy || bulkApproving || selectingAll || !!busyAction[row.id]
+                                            || (!!selectionSnapshot && !selectionSnapshot.ids.has(row.id))}
                                         canDelete={canDelete}
+                                        actionDisabled={reasonBusy || bulkApproving || selectingAll}
                                         busyAction={busyAction[row.id]}
                                         lastReason={lastReason[row.id]}
                                         onApprove={() => doApprove(row.id)}
-                                        onReject={() => setRejectOne(row)}
-                                        onDelete={() => setDeleteOne(row)}
+                                        onReject={() => { setReasonError(''); setRejectOne(row); }}
+                                        onDelete={() => { setReasonError(''); setDeleteOne(row); }}
                                         onOpenTimeline={(id) => setTimelineFor(id)}
                                         onOpenPhoto={(url, alt) => setPhotoView({ url, alt })}
                                     />
@@ -1107,7 +1140,7 @@ export const VendorApprovalQueue = () => {
             <BulkActionBar
                 selected={selected}
                 totalAvailable={selectionSnapshot?.count ?? total}
-                onClear={clearSelection}
+                onClear={reasonBusy || bulkApproving ? undefined : clearSelection}
                 actions={bulkActions}
             >
                 {(canOfferAllMatching || selectionSnapshot) && (
@@ -1121,7 +1154,7 @@ export const VendorApprovalQueue = () => {
                                     variant="text"
                                     size="sm"
                                     loading={selectingAll}
-                                    disabled={bulkApproving}
+                                    disabled={bulkApproving || reasonBusy}
                                     onClick={selectAllMatching}
                                 >
                                     Select all {fullN(total)} matching approvals
@@ -1159,36 +1192,32 @@ export const VendorApprovalQueue = () => {
             <ConfirmWithReasonDialog
                 open={!!rejectOne}
                 title={`Reject "${rejectOne?.name || ''}"?`}
-                message="The vendor will see this note in their dashboard."
+                message={<>The vendor will see this note in their dashboard.
+                    {reasonFeedback}</>}
                 reasonLabel="Reason for rejection"
                 presets={REJECT_PRESETS}
                 confirmLabel="Reject product"
                 tone="danger"
-                busy={busyAction[rejectOne?.id] === 'reject'}
-                onCancel={() => setRejectOne(null)}
-                onConfirm={async (reason) => {
-                    const id = rejectOne.id;
-                    setRejectOne(null);
-                    await doReject(id, reason);
-                }}
+                busy={reasonBusy}
+                fallbackFocusRef={queueToggleRef}
+                onCancel={() => !reasonMutationRef.current && setRejectOne(null)}
+                onConfirm={(reason) => doReject(rejectOne.id, reason)}
             />
 
             {/* ─── Single-item delete dialog (admin only) ─── */}
             <ConfirmWithReasonDialog
                 open={!!deleteOne}
                 title={`Delete "${deleteOne?.name || ''}"?`}
-                message="Soft-deletes the product. Audit-logged."
+                message={<>Removes the product from the catalogue and retains its history.
+                    {reasonFeedback}</>}
                 reasonLabel="Reason for deletion"
                 presets={DELETE_PRESETS}
                 confirmLabel="Delete product"
                 tone="danger"
-                busy={busyAction[deleteOne?.id] === 'delete'}
-                onCancel={() => setDeleteOne(null)}
-                onConfirm={async (reason) => {
-                    const id = deleteOne.id;
-                    setDeleteOne(null);
-                    await doDelete(id, reason);
-                }}
+                busy={reasonBusy}
+                fallbackFocusRef={queueToggleRef}
+                onCancel={() => !reasonMutationRef.current && setDeleteOne(null)}
+                onConfirm={(reason) => doDelete(deleteOne.id, reason)}
             />
 
             {/* ─── Bulk confirm dialog ─── */}
@@ -1197,19 +1226,20 @@ export const VendorApprovalQueue = () => {
                 title={bulkConfirm?.kind === 'delete'
                     ? `Delete ${bulkConfirm?.ids?.length || 0} products?`
                     : `Reject ${bulkConfirm?.ids?.length || 0} products?`}
-                message={bulkConfirm?.kind === 'delete'
-                    ? 'Soft-deletes all selected products. Audit-logged.'
+                message={<>{bulkConfirm?.kind === 'delete'
+                    ? 'Removes the selected products from the catalogue and retains their history.'
                     : 'All selected vendors will see this note in their dashboards.'}
+                    {reasonFeedback}</>}
                 reasonLabel="Reason"
                 presets={bulkConfirm?.kind === 'delete' ? DELETE_PRESETS : REJECT_PRESETS}
                 confirmLabel={bulkConfirm?.kind === 'delete' ? 'Delete all' : 'Reject all'}
                 tone="danger"
-                onCancel={() => setBulkConfirm(null)}
+                busy={reasonBusy}
+                fallbackFocusRef={queueToggleRef}
+                onCancel={() => !reasonMutationRef.current && setBulkConfirm(null)}
                 onConfirm={async (reason) => {
                     const { kind, ids } = bulkConfirm || {};
-                    setBulkConfirm(null);
-                    if (kind === 'reject') await doBulkReject(ids, reason);
-                    else if (kind === 'delete') await doBulkDelete(ids, reason);
+                    if (kind === 'reject' || kind === 'delete') await doBulkReasonAction(kind, ids, reason);
                 }}
             />
 
@@ -1224,31 +1254,12 @@ export const VendorApprovalQueue = () => {
                 {timelineFor && <ProductActivityTimeline productId={timelineFor} />}
             </FormDrawer>
 
-            {/* ─── Photo preview (lightweight inline scrim — avoids adding
-                  PhotoLightbox here so the page stays self-contained) ─── */}
-            {photoView && (
-                <div
-                    className="modal-scrim"
-                    onClick={() => setPhotoView(null)}
-                    role="dialog"
-                    aria-label="Photo preview"
-                >
-                    <div
-                        className="vnx-photo-modal"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <button
-                            type="button"
-                            className="modal-x"
-                            onClick={() => setPhotoView(null)}
-                            aria-label="Close"
-                        >
-                            <IconX size={16} />
-                        </button>
-                        <img src={photoView.url} alt={photoView.alt || ''} />
-                    </div>
-                </div>
-            )}
+            <PhotoLightbox
+                open={Boolean(photoView)}
+                src={photoView?.url}
+                alt={photoView?.alt || ''}
+                onClose={() => setPhotoView(null)}
+            />
         </div>
     );
 };

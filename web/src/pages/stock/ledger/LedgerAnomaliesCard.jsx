@@ -4,7 +4,8 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { IconChevD } from '../../../components/ui/Icons.jsx';
 import { AppButton } from '../../../components/shared/AppButton.jsx';
 import { api } from '../../../api/client.js';
-import { compactRs, fullN } from '../../../utils/numberFormat.js';
+import { compactRs, fullN, fullRs } from '../../../utils/numberFormat.js';
+import { getApiErrorMessage } from '../../../utils/errorText.js';
 
 /* Inline warning icon — Icons.jsx has no IconWarning yet and adding a
  * token-system icon is a design-system change. We render a self-contained
@@ -76,9 +77,11 @@ const SectionList = ({ title, hint, items, ledgerDate, kind, onReviewed }) => {
 const AnomalyRow = ({ item, ledgerDate, kind, onReviewed }) => {
     const [busy, setBusy] = useState(false);
     const [reviewed, setReviewed] = useState(false);
+    const [reviewError, setReviewError] = useState('');
 
     const markReviewed = useCallback(async () => {
         setBusy(true);
+        setReviewError('');
         try {
             await api.post('/stock/daily-ledger/anomaly-review', {
                 ledger_date: ledgerDate,
@@ -88,22 +91,21 @@ const AnomalyRow = ({ item, ledgerDate, kind, onReviewed }) => {
             setReviewed(true);
             onReviewed?.(item);
         } catch (err) {
-            // Surface failure but don't crash the card — the next ledger
-            // refresh will re-list the item, the user can retry.
+            setReviewError(getApiErrorMessage(err, 'Could not mark this anomaly reviewed. Try again.'));
+        } finally {
             setBusy(false);
-            console.warn('[LedgerAnomaliesCard] review failed', err);
         }
     }, [item, ledgerDate, kind, onReviewed]);
 
     return (
         <li className={`ledger-anomalies-row${reviewed ? ' is-reviewed' : ''}`}>
             <div className="ledger-anomalies-row__id">
-                <span className="ledger-anomalies-row__tag">{item.tag_id || '—'}</span>
+                <span className="ledger-anomalies-row__tag" title={item.tag_id}>{item.tag_id || '—'}</span>
                 {item.branch_name && (
-                    <span className="ledger-anomalies-row__branch">{item.branch_name}</span>
+                    <span className="ledger-anomalies-row__branch" title={item.branch_name}>{item.branch_name}</span>
                 )}
             </div>
-            <div className="ledger-anomalies-row__value">
+            <div className="ledger-anomalies-row__value" title={item.value != null ? fullRs(item.value) : undefined}>
                 {item.value != null ? compactRs(item.value) : '—'}
             </div>
             <div className="ledger-anomalies-row__action">
@@ -120,6 +122,7 @@ const AnomalyRow = ({ item, ledgerDate, kind, onReviewed }) => {
                     </AppButton>
                 )}
             </div>
+            {reviewError && <p className="ledger-anomalies-row__error" role="alert">{reviewError}</p>}
         </li>
     );
 };
@@ -160,7 +163,7 @@ export const LedgerAnomaliesCard = ({ anomalies, ledgerDate }) => {
                 `ledger-anomalies-card${open ? ' is-open' : ''}${hasIssues ? ' has-issues' : ''}`
             }
         >
-            <button
+            <AppButton variant="ghost" size="sm" contentLayout="grid"
                 type="button"
                 className="ledger-anomalies-card__head"
                 onClick={() => setOpen((o) => (hasIssues ? !o : false))}
@@ -181,7 +184,7 @@ export const LedgerAnomaliesCard = ({ anomalies, ledgerDate }) => {
                         <IconChevD size={14} />
                     </span>
                 )}
-            </button>
+            </AppButton>
 
             <AnimatePresence initial={false}>
                 {open && hasIssues && (

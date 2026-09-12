@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
+import { AppInput } from '../../components/shared/AppInput.jsx';
 import { targetsApi } from '../../api/targets.js';
 import { PageContainer, AppButton, AppPagination, KpiCard, SectionCard, BrandLoader } from '../../components/shared/index.js';
 import { IconChevR, IconChevD, IconTarget, IconGem, IconSparkle, IconStore, IconDownload } from '../../components/ui/Icons.jsx';
@@ -12,6 +13,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { compactRs, prettyMonth } from '../../utils/numberFormat.js';
 import { toCsv, downloadCsv } from '../../utils/csv.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { useAiPageContext } from '../../hooks/useAiPageContext.js';
 import '../../styles/targets.css';
 import '../../styles/targets-pages.css';
 
@@ -120,7 +122,7 @@ const PerfRow = ({ row, kind, heads, open, onToggle }) => {
     const name = kind === 'store' ? (row.branch_name || row.branch_code) : row.rso_name;
     return (
         <div className={`tva-rso-card ${open ? 'is-open' : ''}`}>
-            <button
+            <AppButton variant="ghost" size="sm" contentLayout="grid"
                 type="button"
                 className={`tva-perf-head tva-perf-head--${kind}`}
                 onClick={onToggle}
@@ -154,7 +156,7 @@ const PerfRow = ({ row, kind, heads, open, onToggle }) => {
                 </span>
                 <span className="tva-perf-bar">{salePct != null && <Bar pct={salePct} />}</span>
                 <span className="tva-rso-chev">{open ? <IconChevD size={16} /> : <IconChevR size={16} />}</span>
-            </button>
+            </AppButton>
             <AnimatePresence initial={false}>
                 {open && (
                     <motion.div key="body" className="tva-rso-body"
@@ -328,6 +330,15 @@ export default function TargetDashboard() {
         (page - 1) * PAGINATION_PAGE_SIZE,
         page * PAGINATION_PAGE_SIZE,
     );
+    // Scope selected-record help to an expanded row that is actually visible.
+    const selectedAiRows = pageRows.filter((row) => openKeys.has(tab === 'showrooms' ? `s:${row.branch_id}` : `r:${row.rso_key}`));
+    const selectedAiEntity = selectedAiRows.length === 1
+        ? { type: tab === 'showrooms' ? 'showroom' : 'rso', id: String(tab === 'showrooms' ? selectedAiRows[0].branch_id : selectedAiRows[0].rso_key) }
+        : null;
+    useAiPageContext({
+        pageKey: 'targets.achievement', title: 'Achievement',
+        filters: { month, tab, search: q, selectedEntity: selectedAiEntity },
+    });
     const heads = tab === 'showrooms' ? STORE_HEADS : RSO_HEADS;
     const onTrack = stores.filter((s) => (s.heads?.sale?.achievement_pct ?? 0) >= 100).length;
 
@@ -351,17 +362,17 @@ export default function TargetDashboard() {
     };
 
     return (
-        <PageContainer className="tgx">
+        <PageContainer as="section" className="tgx">
             <div className="tva-toolbar">
-                <input type="month" className="sov-date"
-                    value={month} max={currentMonth()} onChange={(e) => setMonth(e.target.value)} aria-label="Select month" />
+                <AppInput layout="inline" type="month" className="sov-date"
+                    value={month} max={currentMonth()} onChange={(_value, e) => setMonth(e.target.value)} aria-label="Select month" />
                 {scheme && (
                     <span className={`tva-status tva-status--${scheme.status}`}>
                         {scheme.status === 'locked' ? 'Locked' : 'Draft'} · {prettyMonth(month)}
                     </span>
                 )}
                 <span className="tva-toolbar__spacer" />
-                {canSet && <Link to={`/targets/set/showroom?month=${month}`}><AppButton variant="primary" size="sm">Set Targets</AppButton></Link>}
+                {canSet && <AppButton to={`/targets/set/showroom?month=${month}`} variant="primary" size="sm">Set Targets</AppButton>}
             </div>
 
             {loading && <BrandLoader label="Loading targets…" className="tgx-loader" />}
@@ -426,9 +437,10 @@ export default function TargetDashboard() {
                         sub={`${rows.length} ${tab === 'showrooms' ? 'showrooms' : 'RSOs'} · ${prettyMonth(month)}`}
                         right={
                             <div className="tgx-tools">
-                                <input type="search" className="tva-input tva-search"
+                                <AppInput layout="inline" type="search" className="tva-input tva-search"
                                     placeholder={tab === 'showrooms' ? 'Search showroom…' : 'Search name / emp code…'}
-                                    value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
+                                    value={q} onChange={(_value, e) => setQ(e.target.value)} aria-label="Search"
+                                    maxLength={120} />
                                 <AppButton variant="secondary" size="sm" onClick={exportPerf} disabled={!rows.length}
                                     icon={<IconDownload size={13} />} aria-label="Download CSV" title="Download CSV">
                                     CSV
@@ -450,16 +462,16 @@ export default function TargetDashboard() {
                         )}
                     >
                         <div className="tgx-tabs" role="tablist" aria-label="Performance view">
-                            <button type="button" role="tab" aria-selected={tab === 'showrooms'}
+                            <AppButton variant="ghost" size="sm" type="button" role="tab" aria-selected={tab === 'showrooms'}
                                 className={`sov-chip ${tab === 'showrooms' ? 'is-on' : ''}`}
                                 onClick={() => setTab('showrooms')}>
                                 Showrooms ({stores.length})
-                            </button>
-                            <button type="button" role="tab" aria-selected={tab === 'rsos'}
+                            </AppButton>
+                            <AppButton variant="ghost" size="sm" type="button" role="tab" aria-selected={tab === 'rsos'}
                                 className={`sov-chip ${tab === 'rsos' ? 'is-on' : ''}`}
                                 onClick={() => setTab('rsos')}>
                                 Salespeople ({allRsos.length})
-                            </button>
+                            </AppButton>
                         </div>
 
                         {rows.length === 0 ? (

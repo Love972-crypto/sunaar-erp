@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
 import * as ctrl from '../controllers/stock.controller.js';
+import { stockOperationsSummary } from '../controllers/stockOperations.controller.js';
 
 const router = Router();
 
@@ -12,6 +13,7 @@ const allow = requireRole('super_admin', 'admin', 'branch_manager', 'manager', '
 const allowNormExport = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'inventory');
 
 router.get('/summary',            allow, ctrl.summary);
+router.get('/operations-summary', allow, stockOperationsSummary);
 router.get('/overview-insights',  allow, ctrl.overview);
 router.get('/overview/branches',  allow, ctrl.overviewBranches);
 router.get('/overview/vendors',   allow, ctrl.overviewVendors);

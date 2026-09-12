@@ -37,18 +37,23 @@ export const parseSheet = (buffer, filename = '') => {
 };
 
 /** Generate a CSV string from rows + columns config. */
-export const rowsToCsv = (rows, columns) => {
-    const escape = (v) => {
+export const rowsToCsv = (rows, columns, { includeHeader = true, strictText = false } = {}) => {
+    const escape = (v, numeric = false) => {
         if (v === null || v === undefined) return '';
         const s = String(v);
         // Prevent formula injection by prefixing formula-like characters
-        const needsFormulaGuard = /^[=+\-@\t]/.test(s);
+        // Typed finite decimal values keep their sign/precision. Other values
+        // are text, including unexpected formula-like input in a numeric field.
+        const isNumber = numeric && /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(s);
+        const needsFormulaGuard = !isNumber && (strictText
+            ? /^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(s)
+            : /^[=+\-@\t]/.test(s));
         const guarded = needsFormulaGuard ? `'${s}` : s;
         // Apply CSV quoting if needed
         if (/[",\n\r]/.test(guarded)) return `"${guarded.replace(/"/g, '""')}"`;
         return guarded;
     };
     const header = columns.map((c) => escape(c.header || c.key)).join(',');
-    const body   = rows.map((r) => columns.map((c) => escape(r[c.key])).join(',')).join('\r\n');
-    return header + '\r\n' + body;
+    const body   = rows.map((r) => columns.map((c) => escape(r[c.key], c.type === 'number')).join(',')).join('\r\n');
+    return includeHeader ? header + '\r\n' + body : body;
 };

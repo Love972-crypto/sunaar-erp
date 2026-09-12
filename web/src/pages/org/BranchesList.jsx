@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
@@ -9,7 +9,7 @@ import { FormDrawer }       from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog }    from '../../components/ui/ConfirmDialog.jsx';
 import { BulkUploadDialog } from '../../components/ui/BulkUploadDialog.jsx';
 import {
-    AppButton, AppInput, AppPagination, AppSearchBar, BrandLoader, SectionCard,
+    EntityFilterPopover, AppTextarea, AppButton, AppInput, AppPagination, AppSearchBar, BrandLoader, SectionCard,
 } from '../../components/shared/index.js';
 import {
     IconPlus, IconUpload, IconDownload, IconCheck, IconX,
@@ -81,51 +81,7 @@ const IconExternal = ({ size = 14 }) => (
     </svg>
 );
 
-/* Local textarea wrapper that mirrors AppInput's shape (label, hint,
- * error, required, aria) so the address field is visually consistent
- * with the rest of the form. */
-const AppTextarea = ({
-    id, label, value, onChange, error, hint, required = false,
-    rows = 3, maxLength, onBlur, placeholder, className = '',
-}) => {
-    const generated = useId();
-    const inputId = id || generated;
-    const hintId = hint ? `${inputId}-hint` : undefined;
-    const errorId = error ? `${inputId}-error` : undefined;
-    const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined;
-    return (
-        <div className={[
-            'app-field',
-            'branches-form-multiline',
-            error ? 'is-error' : '',
-            className,
-        ].filter(Boolean).join(' ')}>
-            {label && (
-                <label className="app-field__label" htmlFor={inputId}>
-                    {label}
-                    {required && <span className="branches-form-req" aria-hidden> *</span>}
-                </label>
-            )}
-            <div className="app-input-shell branches-form-textarea-shell">
-                <textarea
-                    id={inputId}
-                    className="app-input branches-form-textarea"
-                    value={value}
-                    onChange={(e) => onChange?.(e.target.value, e)}
-                    onBlur={onBlur}
-                    rows={rows}
-                    required={required}
-                    maxLength={maxLength}
-                    placeholder={placeholder}
-                    aria-invalid={error ? 'true' : undefined}
-                    aria-describedby={describedBy}
-                />
-            </div>
-            {hint && !error && <p id={hintId} className="app-field__hint">{hint}</p>}
-            {error && <p id={errorId} className="app-field__error" role="alert">{error}</p>}
-        </div>
-    );
-};
+
 
 /* ─── Filter popover ─────────────────────────────────────────────────
  * Single trigger that opens a popover with toggle-chip sections for
@@ -133,237 +89,13 @@ const AppTextarea = ({
  * less visual weight, fully responsive (popover on desktop, bottom
  * sheet on mobile). */
 
-const toggleInList = (list, value) => {
-    const set = new Set(list);
-    if (set.has(value)) set.delete(value); else set.add(value);
-    return [...set];
-};
-
-const FilterSection = ({ label, options, selected, onToggle, query }) => {
-    const valSet = useMemo(() => new Set(selected), [selected]);
-    const visible = useMemo(() => {
-        if (!query) return options;
-        const t = query.toLowerCase();
-        return options.filter((o) =>
-            String(o.label || '').toLowerCase().includes(t) ||
-            String(o.value || '').toLowerCase().includes(t)
-        );
-    }, [options, query]);
-
-    /* Hide the whole section when filtering hides everything in it AND
-     * no value from this dimension is currently selected. If a selected
-     * value exists we keep the section so the user can still un-toggle. */
-    if (options.length === 0) return null;
-    if (visible.length === 0 && selected.length === 0 && query) return null;
-
-    return (
-        <div className="branches-filter-section">
-            <div className="branches-filter-section-head">
-                <span className="branches-filter-section-label">{label}</span>
-                <span className="branches-filter-section-count">
-                    {query
-                        ? `${visible.length} / ${options.length}`
-                        : `${options.length}`}
-                </span>
-            </div>
-            {visible.length === 0 ? (
-                <span className="branches-filter-section-empty">No matches in this section.</span>
-            ) : (
-                <div className="branches-filter-chips" role="group" aria-label={label}>
-                    {visible.map((opt) => {
-                        const active = valSet.has(opt.value);
-                        return (
-                            <button
-                                key={opt.value}
-                                type="button"
-                                className={`branches-filter-chip${active ? ' is-active' : ''}`}
-                                onClick={() => onToggle(opt.value)}
-                                aria-pressed={active}
-                            >
-                                {opt.label}
-                            </button>
-                        );
-                    })}
-                </div>
-            )}
-        </div>
-    );
-};
-
-const BranchesFilters = ({
-    codeOptions, locOptions, stateOptions,
-    fCode, fLoc, fState,
-    setFCode, setFLoc, setFState,
-}) => {
-    const [open, setOpen] = useState(false);
-    const [popQ, setPopQ] = useState('');
-    const anchorRef = useRef(null);
-    const popoverRef = useRef(null);
-    const searchRef = useRef(null);
-    const activeCount = fCode.length + fLoc.length + fState.length;
-    const totalOptions = codeOptions.length + locOptions.length + stateOptions.length;
-    const showSearch = totalOptions > 12;
-
-    /* Reset the in-popover search every time it reopens, and focus the
-     * search input shortly after open so users can type immediately. */
-    useEffect(() => {
-        if (!open) { setPopQ(''); return; }
-        if (showSearch) {
-            const t = setTimeout(() => searchRef.current?.focus(), 60);
-            return () => clearTimeout(t);
-        }
-    }, [open, showSearch]);
-
-    /* Close on outside click or Escape. */
-    useEffect(() => {
-        if (!open) return;
-        const onDown = (e) => {
-            if (
-                anchorRef.current && !anchorRef.current.contains(e.target) &&
-                popoverRef.current && !popoverRef.current.contains(e.target)
-            ) {
-                setOpen(false);
-            }
-        };
-        const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
-        document.addEventListener('mousedown', onDown);
-        document.addEventListener('keydown', onKey);
-        return () => {
-            document.removeEventListener('mousedown', onDown);
-            document.removeEventListener('keydown', onKey);
-        };
-    }, [open]);
-
-    const clearAll = () => {
-        setFCode([]);
-        setFLoc([]);
-        setFState([]);
-    };
-
-    return (
-        <div className="branches-filter-anchor" ref={anchorRef}>
-            <button
-                type="button"
-                className={`branches-filter-trigger${activeCount > 0 ? ' is-active' : ''}`}
-                onClick={() => setOpen((o) => !o)}
-                aria-expanded={open}
-                aria-haspopup="dialog"
-            >
-                <IconFilter size={13} />
-                FILTERS
-                {activeCount > 0 && <span className="branches-filter-badge">{activeCount}</span>}
-            </button>
-            <AnimatePresence>
-                {open && (
-                    <>
-                        <motion.div
-                            className="branches-filter-scrim"
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
-                            exit={{ opacity: 0 }}
-                            transition={{ duration: 0.15 }}
-                            onClick={() => setOpen(false)}
-                            aria-hidden
-                        />
-                        <motion.div
-                            ref={popoverRef}
-                            className="branches-filter-popover"
-                            role="dialog"
-                            aria-label="Filter branches"
-                            initial={{ opacity: 0, y: -6, scale: 0.98 }}
-                            animate={{ opacity: 1, y: 0, scale: 1 }}
-                            exit={{ opacity: 0, y: -6, scale: 0.98 }}
-                            transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
-                        >
-                            <div className="branches-filter-head">
-                                <h3>Filter branches</h3>
-                                <button
-                                    type="button"
-                                    className="branches-filter-close"
-                                    onClick={() => setOpen(false)}
-                                    aria-label="Close filters"
-                                >
-                                    <IconX size={14} />
-                                </button>
-                            </div>
-                            {/* Search input — only rendered when total options
-                                across all sections exceed ~12. Scales the
-                                popover to 50+ chips per section without
-                                forcing the user to scan visually. */}
-                            {showSearch && (
-                                <div className="branches-filter-search">
-                                    <span className="branches-filter-search-icon" aria-hidden>
-                                        <IconSearch size={13} />
-                                    </span>
-                                    <input
-                                        ref={searchRef}
-                                        type="text"
-                                        placeholder="Search options across all filters…"
-                                        value={popQ}
-                                        onChange={(e) => setPopQ(e.target.value)}
-                                        aria-label="Search filter options"
-                                    />
-                                    {popQ && (
-                                        <button
-                                            type="button"
-                                            className="branches-filter-search-clear"
-                                            onClick={() => { setPopQ(''); searchRef.current?.focus(); }}
-                                            aria-label="Clear search"
-                                        >
-                                            <IconX size={12} />
-                                        </button>
-                                    )}
-                                </div>
-                            )}
-                            <div className="branches-filter-body">
-                                <FilterSection
-                                    label="Showroom code"
-                                    options={codeOptions}
-                                    selected={fCode}
-                                    onToggle={(v) => setFCode((cur) => toggleInList(cur, v))}
-                                    query={popQ}
-                                />
-                                <FilterSection
-                                    label="Location"
-                                    options={locOptions}
-                                    selected={fLoc}
-                                    onToggle={(v) => setFLoc((cur) => toggleInList(cur, v))}
-                                    query={popQ}
-                                />
-                                <FilterSection
-                                    label="State"
-                                    options={stateOptions}
-                                    selected={fState}
-                                    onToggle={(v) => setFState((cur) => toggleInList(cur, v))}
-                                    query={popQ}
-                                />
-                            </div>
-                            <div className="branches-filter-foot">
-                                <button
-                                    type="button"
-                                    className="branches-filter-foot-clear"
-                                    onClick={clearAll}
-                                    disabled={activeCount === 0}
-                                >
-                                    Clear all
-                                </button>
-                                <AppButton
-                                    variant="primary"
-                                    size="sm"
-                                    onClick={() => setOpen(false)}
-                                >
-                                    Done
-                                </AppButton>
-                            </div>
-                        </motion.div>
-                    </>
-                )}
-            </AnimatePresence>
-        </div>
-    );
-};
-
-/* ─── Active filter chips row (shown below toolbar when any filter set) */
+const BranchesFilters = ({ codeOptions, locOptions, stateOptions, fCode, fLoc, fState, setFCode, setFLoc, setFState }) => (
+    <EntityFilterPopover title="Filter branches" sections={[
+        { key: 'code', label: 'Showroom code', options: codeOptions, selected: fCode, onChange: setFCode },
+        { key: 'location', label: 'Location', options: locOptions, selected: fLoc, onChange: setFLoc },
+        { key: 'state', label: 'State', options: stateOptions, selected: fState, onChange: setFState },
+    ]} />
+);
 
 const ActiveFiltersRow = ({
     fCode, fLoc, fState,
@@ -378,34 +110,34 @@ const ActiveFiltersRow = ({
             {fCode.map((v) => (
                 <span key={`c-${v}`} className="branches-active-chip">
                     <span className="branches-active-chip-kind">Code</span>{v}
-                    <button type="button" onClick={() => remove(setFCode)(v)} aria-label={`Remove code ${v}`}>
+                    <AppButton variant="ghost" contentLayout="grid" type="button" onClick={() => remove(setFCode)(v)} aria-label={`Remove code ${v}`}>
                         <IconX size={10} />
-                    </button>
+                    </AppButton>
                 </span>
             ))}
             {fLoc.map((v) => (
                 <span key={`l-${v}`} className="branches-active-chip">
                     <span className="branches-active-chip-kind">Loc</span>{v}
-                    <button type="button" onClick={() => remove(setFLoc)(v)} aria-label={`Remove location ${v}`}>
+                    <AppButton variant="ghost" contentLayout="grid" type="button" onClick={() => remove(setFLoc)(v)} aria-label={`Remove location ${v}`}>
                         <IconX size={10} />
-                    </button>
+                    </AppButton>
                 </span>
             ))}
             {fState.map((v) => (
                 <span key={`s-${v}`} className="branches-active-chip">
                     <span className="branches-active-chip-kind">State</span>{v}
-                    <button type="button" onClick={() => remove(setFState)(v)} aria-label={`Remove state ${v}`}>
+                    <AppButton variant="ghost" contentLayout="grid" type="button" onClick={() => remove(setFState)(v)} aria-label={`Remove state ${v}`}>
                         <IconX size={10} />
-                    </button>
+                    </AppButton>
                 </span>
             ))}
-            <button
+            <AppButton variant="ghost" contentLayout="grid"
                 type="button"
                 className="branches-active-clear"
                 onClick={() => { setFCode([]); setFLoc([]); setFState([]); }}
             >
                 Clear all
-            </button>
+            </AppButton>
         </div>
     );
 };
@@ -428,7 +160,7 @@ const BranchRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, to
                 aria-controls={detailId}
                 onClick={onToggle}
                 onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); }
+                    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onToggle(); }
                 }}
             >
                 <span role="cell"><span className="sov-code">{row.code}</span></span>
@@ -445,7 +177,7 @@ const BranchRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, to
                     </span>
                 </span>
                 <span role="cell" className="orgx-acts" onClick={(e) => e.stopPropagation()}>
-                    <button
+                    <AppButton variant="ghost" contentLayout="grid"
                         type="button"
                         className="orgx-act"
                         title="Edit branch"
@@ -453,8 +185,8 @@ const BranchRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, to
                         onClick={() => onEdit(row)}
                     >
                         <IconEdit size={13} />
-                    </button>
-                    <button
+                    </AppButton>
+                    <AppButton variant="ghost" contentLayout="grid"
                         type="button"
                         className="orgx-act"
                         disabled={toggling}
@@ -463,8 +195,8 @@ const BranchRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, to
                         onClick={() => onToggleActive(row)}
                     >
                         {active ? <IconStop size={12} /> : <IconPlay size={12} />}
-                    </button>
-                    <button
+                    </AppButton>
+                    <AppButton variant="ghost" contentLayout="grid"
                         type="button"
                         className="orgx-act orgx-act--danger"
                         title="Delete branch"
@@ -472,7 +204,7 @@ const BranchRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, to
                         onClick={() => onDelete(row)}
                     >
                         <IconTrash size={13} />
-                    </button>
+                    </AppButton>
                 </span>
             </div>
             <AnimatePresence initial={false}>
@@ -560,15 +292,22 @@ export const BranchesList = () => {
 
     const [q, setQ]             = useState('');
     const [page, setPage]       = useState(1);
-    const [facets, setFacets]   = useState({ codes: [], locations: [], states: [] });
+    const facetsQ = useApiQuery(['org', 'branches-facets'], () => orgApi.branchesFacets());
+    const facets = facetsQ.data || { codes: [], locations: [], states: [] };
     const [fCode, setFCode]     = useState([]);
     const [fLoc, setFLoc]       = useState([]);
     const [fState, setFState]   = useState([]);
     const [drawer, setDrawer]   = useState({ open: false, editing: null });
     const [form, setForm]       = useState(EMPTY);
+    /* Baseline of the form AS SEEDED (EMPTY for add, the row for edit). Dirty
+       means the operator actually changed something — so closing a drawer they
+       only looked at does not nag them. */
+    const [formBase, setFormBase] = useState(EMPTY);
     const [touched, setTouched] = useState({});
     const [submitAttempted, setSubmitAttempted] = useState(false);
     const [saving, setSaving]   = useState(false);
+    const mutationRef = useRef(false);
+    const [actionError, setActionError] = useState('');
 
     /* Live errors derived from form state. Field-level visibility is
      * gated by touched[field] || submitAttempted so users don't see
@@ -633,8 +372,7 @@ export const BranchesList = () => {
     }, [data.pagination.page, data.pagination.pages, listQ.data, listQ.isFetching, page]);
 
     // Pull facet values for the 3 filter dropdowns (refreshed when data changes)
-    const refreshFacets = () => orgApi.branchesFacets().then(setFacets).catch(() => {});
-    useEffect(() => { refreshFacets(); }, []);
+    const refreshFacets = facetsQ.refetch;
 
     const codeOptions  = useMemo(() => facets.codes.map((c)     => ({ value: c, label: c })), [facets.codes]);
     const locOptions   = useMemo(() => facets.locations.map((l) => ({ value: l, label: l })), [facets.locations]);
@@ -642,19 +380,22 @@ export const BranchesList = () => {
 
     const hasFilters = fCode.length > 0 || fLoc.length > 0 || fState.length > 0;
 
-    const openAdd  = () => { setDrawer({ open: true, editing: null }); setForm(EMPTY); };
-    const openEdit = (row) => {
+    const openAdd  = () => { setActionError(''); setDrawer({ open: true, editing: null }); setForm(EMPTY); setFormBase(EMPTY); };
+    const openEdit = (row) => { setActionError('');
         setDrawer({ open: true, editing: row });
-        setForm({
+        const seeded = {
             code:      row.code      || '',
             location:  row.location  || '',
             city:      row.city      || '',
             address:   row.address   || '',
             state:     row.state     || '',
             gmap_link: row.gmap_link || '',
-        });
+        };
+        setForm(seeded);
+        setFormBase(seeded);
     };
-    const close = () => { if (!saving) setDrawer({ open: false, editing: null }); };
+    const formDirty = JSON.stringify(form) !== JSON.stringify(formBase);
+    const close = () => { if (!mutationRef.current) setDrawer({ open: false, editing: null }); };
 
     /* Single update path used by every field. Auto-uppercases the
      * showroom code at the source so the user's typing always reflects
@@ -670,6 +411,8 @@ export const BranchesList = () => {
         setSubmitAttempted(true);
         const errs = validate(form);
         if (Object.keys(errs).length) return;
+        if (mutationRef.current) return;
+        mutationRef.current = true; setActionError('');
         setSaving(true);
         try {
             if (drawer.editing) {
@@ -682,14 +425,16 @@ export const BranchesList = () => {
             setDrawer({ open: false, editing: null });
             queryClient.invalidateQueries({ queryKey: ['org', 'branches'] }); refreshFacets();
         } catch (err) {
+            setActionError(getApiErrorMessage(err));
             toast.error(getApiErrorMessage(err, 'Save failed.'));
-        } finally { setSaving(false); }
+        } finally { mutationRef.current = false; setSaving(false); }
     };
 
     const canOpenMap = /^https?:\/\//i.test((form.gmap_link || '').trim());
 
     const onDelete = async () => {
-        if (!confirm.row) return;
+        if (!confirm.row || mutationRef.current) return;
+        mutationRef.current = true; setActionError('');
         setDelBusy(true);
         try {
             await orgApi.branchDelete(confirm.row.id);
@@ -697,8 +442,9 @@ export const BranchesList = () => {
             setConfirm({ open: false, row: null });
             queryClient.invalidateQueries({ queryKey: ['org', 'branches'] }); refreshFacets();
         } catch (err) {
+            setActionError(getApiErrorMessage(err));
             toast.error(getApiErrorMessage(err, 'Delete failed.'));
-        } finally { setDelBusy(false); }
+        } finally { mutationRef.current = false; setDelBusy(false); }
     };
 
     /* Activate / deactivate. The update endpoint validates ALL branch
@@ -706,7 +452,8 @@ export const BranchesList = () => {
      * flipped (no separate status endpoint exists). */
     const [tglBusyId, setTglBusyId] = useState(null);
     const onToggleActive = async (row) => {
-        if (tglBusyId) return;
+        if (mutationRef.current) return;
+        mutationRef.current = true; setActionError('');
         setTglBusyId(row.id);
         const nextActive = row.is_active === false;
         try {
@@ -722,20 +469,18 @@ export const BranchesList = () => {
             toast.success(`${row.code} ${nextActive ? 'activated' : 'deactivated'}.`);
             queryClient.invalidateQueries({ queryKey: ['org', 'branches'] }); refreshFacets();
         } catch (err) {
+            setActionError(getApiErrorMessage(err));
             toast.error(getApiErrorMessage(err, 'Could not update branch status.'));
-        } finally { setTglBusyId(null); }
+        } finally { mutationRef.current = false; setTglBusyId(null); }
     };
 
     const onBulkUpload = async (file) => {
-        try {
-            const result = await orgApi.branchesBulk(file);
-            toast.success(`Inserted ${result.inserted}, Updated ${result.updated}${result.errors?.length ? ', Errors ' + result.errors.length : ''}`);
-            if (result.errors?.length) console.warn('Bulk errors:', result.errors);
-            setBulkOpen(false);
-            queryClient.invalidateQueries({ queryKey: ['org', 'branches'] }); refreshFacets();
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Upload failed.'));
-        }
+        const result = await orgApi.branchesBulk(file);
+        const errors = result.errors || [];
+        const summary = `Inserted ${result.inserted || 0}, updated ${result.updated || 0}`;
+        if (!errors.length) toast.success(summary);
+        queryClient.invalidateQueries({ queryKey: ['org', 'branches'] }); refreshFacets();
+        return { summary, errors };
     };
 
     const rows = data.data || [];
@@ -745,6 +490,9 @@ export const BranchesList = () => {
 
     return (
         <div className="page orgx">
+            {facetsQ.error && <div className="orgx-recovery" role="alert">Could not load filter options.<AppButton variant="secondary" loading={facetsQ.isFetching} onClick={refreshFacets}>Retry filters</AppButton></div>}
+            {actionError && !drawer.open && !confirm.open && <p className="orgx-recovery" role="alert">{actionError}</p>}
+            {listQ.backgroundError && <div className="orgx-recovery" role="alert">Refresh failed. Previously loaded branches remain visible.<AppButton variant="secondary" onClick={load}>Retry</AppButton></div>}
             {/* Page header is rendered in the topbar via usePageHeaderSet
                 above. No inline greet block here — main content area
                 opens up. */}
@@ -874,7 +622,7 @@ export const BranchesList = () => {
                                 isOpen={openIds.has(row.id)}
                                 onToggle={() => toggleOpen(row.id)}
                                 onEdit={openEdit}
-                                onDelete={(r) => setConfirm({ open: true, row: r })}
+                                onDelete={(r) => { setActionError(''); setConfirm({ open: true, row: r }); }}
                                 onToggleActive={onToggleActive}
                                 toggling={tglBusyId === row.id}
                             />
@@ -890,6 +638,8 @@ export const BranchesList = () => {
                     ? `Updating "${drawer.editing.code}". All fields are required.`
                     : 'Add a new showroom. All fields are required.'}
                 onClose={close}
+                isDirty={drawer.open && formDirty && !mutationRef.current}
+                discardMessage="This branch form has unsaved changes. Closing now will lose them."
                 footer={
                     <div className="branches-form-foot">
                         {submitAttempted && !isValid && (
@@ -924,6 +674,8 @@ export const BranchesList = () => {
                 }
             >
                 <form onSubmit={onSubmit} className="branches-form" noValidate>
+                    {actionError && <p className="orgx-recovery" role="alert">{actionError}</p>}
+                    <fieldset className="orgx-form-lock" disabled={saving}>
                     <AppInput
                         label="Showroom code"
                         required
@@ -976,7 +728,7 @@ export const BranchesList = () => {
                             autoComplete="address-level1"
                         />
                     </div>
-                    <AppTextarea
+                    <AppTextarea autoGrow={false}
                         label="Address"
                         required
                         value={form.address}
@@ -1016,6 +768,7 @@ export const BranchesList = () => {
                             </a>
                         ) : null}
                     />
+                </fieldset>
                 </form>
             </FormDrawer>
 
@@ -1032,7 +785,7 @@ export const BranchesList = () => {
                 open={confirm.open}
                 busy={delBusy}
                 title="Delete branch?"
-                message={confirm.row ? `"${confirm.row.code} - ${confirm.row.location || confirm.row.city}" will be permanently deleted.` : ''}
+                message={<>{confirm.row ? `"${confirm.row.code} - ${confirm.row.location || confirm.row.city}" will be permanently deleted.` : ''}{actionError && <p role="alert">{actionError}</p>}</>}
                 confirmLabel="Delete"
                 onCancel={() => !delBusy && setConfirm({ open: false, row: null })}
                 onConfirm={onDelete}

@@ -22,7 +22,7 @@ import {
 import { IconDownload, IconUsers, IconCard, IconUserCheck } from '../../components/ui/Icons.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
-    CrmToolbar, CrmKpiCard, CrmErrorBanner, CrmEmptyState, CrmBars, RsoCell,
+    CrmToolbar, CrmKpiCard, CrmErrorBanner, CrmStaleNotice, CrmEmptyState, CrmBars, RsoCell,
     TONES, todayYMD, fmtN, safePct,
 } from './components/CrmShared.jsx';
 import '../../styles/crm-pages.css';
@@ -94,6 +94,7 @@ export default function CrmDataFillRate() {
     const data = q.data;
     const busy = q.isFetching;
     const err  = q.error;
+    const stale = q.backgroundError;
     const load = q.refetch;
 
     /* Surface load failures the way the old loader did (toast on error). */
@@ -258,6 +259,7 @@ export default function CrmDataFillRate() {
                         />
                     )}>
                     {err && <CrmErrorBanner message={err} onRetry={load} />}
+                    {stale && !err && <CrmStaleNotice message={stale} onRetry={load} busy={busy} />}
                     {!data ? (
                         !err && <BrandLoader label="Loading showroom data…" className="sov-pageloader" />
                     ) : showroomBars.length

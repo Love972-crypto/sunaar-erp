@@ -11,6 +11,15 @@ import * as heal     from '../services/salesHealing.service.js';
 import { runHealingNow } from '../cron/salesHealing.js';
 import { withCache, scopeKey, ANALYTICS_TTL_MS } from '../lib/responseCache.js';
 import { operationalPagination } from '../utils/pagination.js';
+import { createSalesExpansionService } from '../services/salesExpansion.service.js';
+import { rsoWiseNewPrematured } from '../services/reports.service.js';
+import { normaliseBranchCode } from '../services/kittyStorage.service.js';
+
+const salesExpansion = createSalesExpansionService({
+    query: (...args) => pool.query(...args),
+    runKittyReport: rsoWiseNewPrematured,
+    normalizeBranchCode: normaliseBranchCode,
+});
 
 const ok   = (res, body) => res.json(body);
 const fail = (res, err, status = 500) => {
@@ -93,6 +102,23 @@ const parseRange = (req) => ({
    to ANALYTICS_TTL_MS with no error to show for it. */
 const branchCodeParam = (req) =>
     String(req.query.branchCode || req.query.branch || '').trim().toUpperCase() || null;
+
+/* These detail reads deliberately bypass live-sync and schema initialization.
+   Missing upstream data stays explicit instead of becoming a financial zero. */
+const expansionResponse = async (res, read) => {
+    try { return res.json(await read()); }
+    catch (error) {
+        const status = [400, 403, 503].includes(error.status) ? error.status : 500;
+        return res.status(status).json({ message: status === 400 ? 'Choose a valid date range.'
+            : status === 403 ? 'You do not have access to this report.' : 'This report could not be loaded. Try again.' });
+    }
+};
+export const getDailyShowrooms = (req, res) => expansionResponse(res, () => salesExpansion.dailyShowrooms({
+    user: req.user, date: req.query.date, branchCode: branchCodeParam(req),
+}));
+export const getKittyRange = (req, res) => expansionResponse(res, () => salesExpansion.kittyRange({
+    user: req.user, from: req.query.from, to: req.query.to, branchCode: branchCodeParam(req),
+}));
 
 const LIVE_WINDOW_DAYS = Math.max(1, Number(process.env.SALES_INTRADAY_WINDOW_DAYS || 3));
 const addDaysYMD = (yyyyMMdd, days) => {

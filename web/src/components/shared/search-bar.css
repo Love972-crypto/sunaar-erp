@@ -1,64 +1,93 @@
 /* ============================================================
-   AppSearchBar — THE search input (36px, icon, clear, focus ring)
+   AppSearchBar — THE search input (icon, clear, focus ring).
+
+   Rebuilt on tokens. Previously this shipped ~18 hardcoded values: an
+   indigo focus ring (#6366f1) that contradicted the Pearl palette, a 36px
+   height that broke the COMPONENT_RULES "Toolbar Height Baseline"
+   (search inputs use --control-height-md, matching EntityToolbar across
+   Branch / Stock / Sales / Organisation / Payments), and a 22px clear
+   button under the 44px touch minimum.
    ============================================================ */
 
 .app-searchbar {
     position: relative;
     display: inline-flex;
     align-items: center;
-    width: clamp(180px, 24vw, 280px);
+    width: clamp(11.25rem, 24vw, 17.5rem);
 }
 
 .app-searchbar__icon {
     position: absolute;
-    left: 11px;
+    left: var(--space-3);
     display: inline-flex;
-    color: #8a93a8;
+    color: var(--color-text-muted);
     pointer-events: none;
 }
 
 .app-searchbar input {
     width: 100%;
-    height: 36px;
-    padding: 0 30px 0 33px;
-    border: 1px solid rgba(18, 28, 60, 0.12);
-    border-radius: 10px;
-    background: #fbfcfe;
+    height: var(--control-height-md);
+    /* Room for the leading icon and the trailing clear button. */
+    padding: 0 calc(var(--touch-target) + var(--space-1)) 0 calc(var(--space-3) + var(--space-5));
+    border: var(--app-border-width) solid var(--color-border-control, var(--color-border));
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
     font-family: var(--font);
     font-size: var(--fs-sm);
-    font-weight: 400;
-    letter-spacing: 0.02em;
-    color: #101426;
+    font-weight: var(--font-weight-regular);
+    letter-spacing: var(--letter-spacing-normal);
+    color: var(--color-text);
     outline: none;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+    transition:
+        border-color var(--duration-fast) var(--ease-standard),
+        box-shadow var(--duration-fast) var(--ease-standard),
+        background var(--duration-fast) var(--ease-standard);
 }
 
-.app-searchbar input::placeholder { color: #9aa3b5; font-weight: 300; }
-
-.app-searchbar input:hover { border-color: rgba(18, 28, 60, 0.22); }
-
-.app-searchbar input:focus {
-    background: #ffffff;
-    border-color: #6366f1;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
+.app-searchbar input::placeholder {
+    color: var(--color-text-faint);
+    font-weight: var(--font-weight-regular);
 }
 
-.app-searchbar:focus-within .app-searchbar__icon { color: #6366f1; }
+.app-searchbar input:hover { border-color: var(--color-border-strong); }
+
+.app-searchbar input:focus-visible {
+    background: var(--color-surface);
+    border-color: var(--color-focus);
+    box-shadow: 0 0 0 var(--app-focus-width) var(--color-focus-ring);
+}
+
+.app-searchbar:focus-within .app-searchbar__icon { color: var(--color-focus); }
 
 .app-searchbar__clear {
     position: absolute;
-    right: 6px;
+    right: var(--space-1);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
-    height: 22px;
+    /* Full touch target; the glyph inside stays small. */
+    width: var(--touch-target);
+    height: var(--touch-target);
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+    padding: var(--space-0);
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--radius-sm);
     background: transparent;
-    color: #8a93a8;
+    color: var(--color-text-muted);
     cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease;
+    transition:
+        background var(--duration-fast) var(--ease-standard),
+        color var(--duration-fast) var(--ease-standard);
 }
 
-.app-searchbar__clear:hover { background: rgba(18, 28, 60, 0.06); color: #3c4357; }
+.app-searchbar__clear:hover {
+    background: var(--color-surface-inset);
+    color: var(--color-text-soft);
+}
+
+.app-searchbar__clear:focus-visible {
+    outline: var(--app-border-width) solid var(--color-focus);
+    outline-offset: calc(var(--app-border-width) * -1);
+    box-shadow: 0 0 0 var(--app-focus-width) var(--color-focus-ring);
+}

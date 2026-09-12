@@ -84,7 +84,8 @@ export const vendorProductApi = {
     create:          (body)        => api.post('/vendor/products', body).then((r) => r.data),
     update:          (id, body)    => api.put(`/vendor/products/${id}`, body).then((r) => r.data),
     updateStock:     (id, stock)   => api.patch(`/vendor/products/${id}/stock`, { stock_pcs: stock }).then((r) => r.data),
-    cancel:          (id)          => api.delete(`/vendor/products/${id}`).then((r) => r.data),
+    cancel:          (id, reason)  => api.delete(`/vendor/products/${id}`, { data: { reason } }).then((r) => r.data),
+    deleteMineBulk:  (productIds, reason) => api.post('/vendor/products/delete-bulk', { productIds, reason }).then((r) => r.data),
 
     /* `publish` / `submit` are aliases — both call the submit-for-approval
        handler. Phase 4 should prefer `submit` in new code. */

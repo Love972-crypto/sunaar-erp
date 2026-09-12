@@ -533,14 +533,17 @@ export default function GoogleReviews() {
                                     />
                                 </span>
                             )}
-                            <select
-                                className="sov-date" value={rating}
-                                onChange={(e) => setRating(e.target.value)}
+                            <AppDropdown
+                                className="crx-rating-field" value={rating}
+                                onChange={(nextValue) => setRating(nextValue)}
+                                options={[
+                                    { value: '', label: 'All ratings' },
+                                    ...[5, 4, 3, 2, 1].map((n) => ({ value: String(n), label: `${n} ★ only` })),
+                                ]}
+                                searchable={false}
+                                allowClear={false}
                                 aria-label="Filter by rating"
-                            >
-                                <option value="">All ratings</option>
-                                {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} ★ only</option>)}
-                            </select>
+                            />
                         </div>
                     }
                     footer={(
@@ -607,14 +610,14 @@ export default function GoogleReviews() {
                                        Reviews with no RSO detected just show "—". */}
                                     {(row.rso_emp_code || row.ai_rso_name) && (
                                         canEdit(row) ? (
-                                            <button
+                                            <AppButton variant="ghost" size="sm"
                                                 type="button" className="gr-rso__btn"
                                                 onClick={() => openAssign(row)}
                                                 title={row.rso_emp_code ? 'Change RSO' : 'Assign RSO'}
                                                 aria-label={row.rso_emp_code ? 'Change RSO' : 'Assign RSO'}
                                             >
                                                 <IconEdit size={13} />
-                                            </button>
+                                            </AppButton>
                                         ) : row.rso_manager_locked ? (
                                             <span className="gr-rso__lock" title="Already updated once — ask an admin">
                                                 <IconLock size={12} />

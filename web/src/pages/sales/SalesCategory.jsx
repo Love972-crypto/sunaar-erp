@@ -19,8 +19,8 @@ import {
     IconX, IconChevD, IconChevR,
 } from '../../components/ui/Icons.jsx';
 import {
-    AnimatedRupee, AppButton, AppPagination, BrandLoader, KpiCard, SectionCard as Section,
-    AppSearchBar,
+    AnimatedRupee, AppButton, AppInput, AppDatePicker, AppDropdown, AppFilterBar, AppPagination, BrandLoader, KpiCard, SectionCard as Section,
+    AppSearchBar, EntityEmptyState,
 } from '../../components/shared/index.js';
 import { AsyncContentRegion, CardGridSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import { useApiQuery, useApiQueries } from '../../hooks/useApiQuery.js';
@@ -43,6 +43,7 @@ import { compactRs, fullRs, prettyMonth, prettyDate } from '../../utils/numberFo
 import { rsoDisplay, withoutAdminRso } from '../../utils/rso.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import '../../styles/sales-drill.css';
+import '../../styles/sales-drill-foundation.css';
 
 /* ─── Date helpers (IST) ──────────────────────────────────────────────── */
 const todayYMD = () => {
@@ -144,7 +145,8 @@ export const SalesCategory = () => {
     const [searchParams, setSearchParams] = useSearchParams();
     const [from, setFrom] = useState(searchParams.get('from') || firstOfMonth());
     const [to, setTo]     = useState(searchParams.get('to')   || todayYMD());
-    const preset = presetFor(from, to);
+    const [customPeriod, setCustomPeriod] = useState(false);
+    const preset = customPeriod ? 'custom' : presetFor(from, to);
     useEffect(() => {
         const sp = new URLSearchParams(searchParams);
         sp.set('from', from); sp.set('to', to);
@@ -188,7 +190,7 @@ export const SalesCategory = () => {
         navigate(`/sales/branch/${encodeURIComponent(code)}?from=${from}&to=${to}`);
     };
 
-    const applyPreset = (p) => { const r = p.range(); setFrom(r.from); setTo(r.to); };
+    const applyPreset = (p) => { const r = p.range(); setCustomPeriod(false); setFrom(r.from); setTo(r.to); };
 
     /* ─── Data (React Query: cached 60s, instant on revisit; keyed by
        cat/range/page/search so each variant caches independently, and a
@@ -202,7 +204,16 @@ export const SalesCategory = () => {
         { key: ['sales', 'pulse',          { from, to, cat }], fetcher: () => salesApi.pulse({ from, to, cat }) },
         { key: ['sales', 'category',       { from, to, cat }], fetcher: () => salesApi.category(cat, { from, to }) },
         { key: ['sales', 'branches-trend', { from, to, cat }], fetcher: () => salesApi.branchesTrend({ from, to, cat }) },
-    ]);
+    ], {
+        /* Shared option for all three: a from/to change previously nulled
+           pulse+range+grid at once, so the whole page fell back to the brand
+           loader and the cadence sections to skeletons. Keep the last result
+           while the new range loads; a CATEGORY switch still hard-gates
+           because the payload shape and meaning differ per category. */
+        placeholderData: (previous, previousQuery) => (
+            previousQuery?.queryKey?.[2]?.cat === cat ? previous : undefined
+        ),
+    });
     const [pulse, range, grid] = coreQ.results;
     const busy = coreQ.isFetching;
 
@@ -454,36 +465,9 @@ export const SalesCategory = () => {
         <div className="page sales-page sales-category-page sdx">
 
             {/* ── Toolbar: presets · dates · refresh ── */}
-            <div className="sov-toolbar" role="group" aria-label="Date range">
-                <div className="sov-toolbar__presets">
-                    {PRESETS.map((p) => (
-                        <button
-                            key={p.key}
-                            type="button"
-                            className={`sov-chip ${preset === p.key ? 'is-on' : ''}`}
-                            onClick={() => applyPreset(p)}
-                        >
-                            {p.label}
-                        </button>
-                    ))}
-                </div>
-
-                <div className="sov-toolbar__dates">
-                    <input
-                        type="date" className="sov-date" value={from} max={to}
-                        onChange={(e) => e.target.value && setFrom(e.target.value)}
-                        aria-label="From date"
-                    />
-                    <span className="sov-toolbar__arrow" aria-hidden>→</span>
-                    <input
-                        type="date" className="sov-date" value={to} min={from}
-                        onChange={(e) => e.target.value && setTo(e.target.value)}
-                        aria-label="To date"
-                    />
-                </div>
-
-                <div className="sov-toolbar__end">
-                    <button
+            <AppFilterBar className="sdx-filters" mobileTitle="Date range" applyLabel="Show results"
+                actions={<><div className="sov-toolbar__end">
+                    <AppButton variant="ghost"
                         type="button"
                         className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
                         onClick={coreQ.refetchAll}
@@ -492,15 +476,38 @@ export const SalesCategory = () => {
                         title="Refresh"
                     >
                         <IconRefresh size={15} />
-                    </button>
+                    </AppButton>
+                </div></>}>
+<AppDropdown label="Period" value={preset}
+                    options={[...PRESETS.map((p) => ({ value: p.key, label: p.label })), { value: 'custom', label: 'Custom' }]}
+                    allowClear={false} searchable={false}
+                    onChange={(key) => {
+                        if (key === 'custom') { setCustomPeriod(true); return; }
+                        const selected = PRESETS.find((p) => p.key === key);
+                        if (selected) applyPreset(selected);
+                    }} />
+<div className="sov-toolbar__dates">
+                    <AppDatePicker
+                         className="sdx-date-field" value={from} max={to}
+                        onChange={(value) => { if (value) { setCustomPeriod(true); setFrom(value); } }}
+                        label="From date"
+                    />
+                    <span className="sov-toolbar__arrow" aria-hidden>→</span>
+                    <AppDatePicker
+                         className="sdx-date-field" value={to} min={from}
+                        onChange={(value) => { if (value) { setCustomPeriod(true); setTo(value); } }}
+                        label="To date"
+                    />
                 </div>
-            </div>
+            </AppFilterBar>
 
             {/* ── Time Pulse — range vs LM vs LY (+ fair like-for-like) ──
                Gated on data EXISTING: gating on `busy` flashes ₹0 cards on
                the first paint (busy is still false there). */}
             {!pulse ? (
-                <BrandLoader label="Loading pulse…" className="sov-pageloader" />
+                coreQ.loading ? <BrandLoader label="Loading pulse…" className="sov-pageloader" /> :
+                <EntityEmptyState title="Sales pulse unavailable" hint={coreQ.error || 'Check your connection, then try again.'}
+                    action={<AppButton variant="secondary" onClick={coreQ.refetchAll}>Retry category reports</AppButton>} />
             ) : (
             <div className="sov-kpis">
                 <KpiCard
@@ -563,12 +570,12 @@ export const SalesCategory = () => {
                 sub={`${prettyDate(daily?.date || dailyDate)} vs ${prettyDate(daily?.compareDate || prevDateYMD(dailyDate))}`}
                 right={(
                     <div className="sdx-tools">
-                        <input
-                            type="date" className="sov-date" value={dailyDate} max={todayYMD()}
-                            onChange={(e) => e.target.value && setDailyDate(e.target.value)}
-                            aria-label="Pulse date"
+                        <AppDatePicker
+                             className="sdx-date-field" value={dailyDate} max={todayYMD()}
+                            onChange={(value) => value && setDailyDate(value)}
+                            label="Pulse date"
                         />
-                        <button
+                        <AppButton variant="ghost"
                             type="button"
                             className={`sov-iconbtn ${busyDaily ? 'is-busy' : ''}`}
                             onClick={() => loadDaily(dailyDate)}
@@ -577,7 +584,7 @@ export const SalesCategory = () => {
                             title="Refresh day"
                         >
                             <IconRefresh size={15} />
-                        </button>
+                        </AppButton>
                     </div>
                 )}
                 footer={(
@@ -593,8 +600,11 @@ export const SalesCategory = () => {
                 )}
             >
                 <div className="sdx-stack">
+                    {dailyQ.backgroundError && <div className="sdx-meta" role="status">Showroom pulse refresh failed. Showing the last loaded day; use Refresh day to retry.</div>}
                     {!daily ? (
-                        <CardGridSkeleton cards={2} />
+                        dailyQ.loading ? <CardGridSkeleton cards={2} /> :
+                        <EntityEmptyState title="Showroom pulse unavailable" hint={dailyQ.error || 'Check your connection, then try again.'}
+                            action={<AppButton variant="secondary" onClick={loadDaily}>Retry showroom pulse</AppButton>} />
                     ) : (
                     <div className="sov-kpis">
                         <KpiCard
@@ -622,7 +632,7 @@ export const SalesCategory = () => {
 
                     <AsyncContentRegion
                         busy={busyDaily}
-                        ready={!!daily}
+                        ready={!!daily || !dailyQ.loading}
                         minHeight={320}
                         skeleton={<CardGridSkeleton cards={4} />}
                     >
@@ -631,14 +641,14 @@ export const SalesCategory = () => {
                                 {visibleDailyRows.map((r) => (
                                     <article className="sales-daily-card" key={r.key || r.code || r.name || `row-${r.branchId ?? ''}`}>
                                         <div className="sales-daily-card-top">
-                                            <button
+                                            <AppButton variant="ghost"
                                                 type="button"
                                                 className="sdx-codebtn"
                                                 onClick={() => openBranchDetail(r.code)}
                                                 title={`Open ${r.code || r.name} profile`}
                                             >
                                                 {r.code || r.name}
-                                            </button>
+                                            </AppButton>
                                             <GrowthPill pct={r.growth} />
                                         </div>
                                         <div className="sales-daily-card-value">
@@ -731,7 +741,9 @@ export const SalesCategory = () => {
                         )}
                     </AnimatePresence>
 
-                    {!busy && !trendWithTotal.list.length && (
+                    {!range && !coreQ.loading && <EntityEmptyState title="Monthly cadence unavailable" hint={coreQ.error || 'Check your connection, then try again.'}
+                        action={<AppButton variant="secondary" onClick={coreQ.refetchAll}>Retry monthly cadence</AppButton>} />}
+                    {range && !busy && !trendWithTotal.list.length && (
                         <div className="sov-empty">No monthly trend data.</div>
                     )}
                 </div>
@@ -777,6 +789,8 @@ export const SalesCategory = () => {
                     )}
 
                     {busy && !grid && <CardGridSkeleton cards={6} />}
+                    {!grid && !coreQ.loading && <EntityEmptyState title="Showroom cadence unavailable" hint={coreQ.error || 'Check your connection, then try again.'}
+                        action={<AppButton variant="secondary" onClick={coreQ.refetchAll}>Retry showroom cadence</AppButton>} />}
 
                     {grid && showroomCadenceChart.length > 0 && (
                         <SalesTrendLineChart
@@ -910,7 +924,7 @@ export const SalesCategory = () => {
                 id="sc-vendors"
                 title="Vendor Pulse"
                 sub={`${meta.label} · whose stock moves fastest`}
-                data={vn} busy={busyVn}
+                data={vn} busy={busyVn} error={vendorsQ.error} backgroundError={vendorsQ.backgroundError}
                 page={vnPage} setPage={handleListPage('vendors', setVnPage)}
                 q={vnQ} setQ={setVnQ}
                 debouncedQ={vnDQ}
@@ -927,7 +941,7 @@ export const SalesCategory = () => {
                 id="sc-products"
                 title="Product Pulse"
                 sub={`${meta.label} · best-selling product types`}
-                data={pr} busy={busyPr}
+                data={pr} busy={busyPr} error={productsQ.error} backgroundError={productsQ.backgroundError}
                 page={prPage} setPage={handleListPage('products', setPrPage)}
                 q={prQ} setQ={setPrQ}
                 debouncedQ={prDQ}
@@ -944,7 +958,7 @@ export const SalesCategory = () => {
                 the table only fetches when shown. */}
             <section className={`sov-card ${showTx ? '' : 'is-closed'}`} aria-label="Tag-level sales drill-down">
                 <header className="sov-card__head">
-                    <button
+                    <AppButton variant="ghost"
                         type="button"
                         className="sov-card__toggle"
                         onClick={() => setShowTx((s) => !s)}
@@ -954,24 +968,24 @@ export const SalesCategory = () => {
                         <span className="sov-card__chev">{showTx ? <IconChevD size={14} /> : <IconChevR size={14} />}</span>
                         <span className="sov-card__title">Tag-level Drill-down</span>
                         <span className="sov-card__sub">every line item · bill, tag, RSO, vendor</span>
-                    </button>
+                    </AppButton>
                     {showTx && (
                         <div className="sov-card__right">
                             <div className="sdx-tools">
                                 <span className="sov-search">
-                                    <input
+                                    <AppInput layout="inline"
                                         value={txQ}
-                                        onChange={(e) => setTxQ(e.target.value)}
+                                        onChange={(_value, e) => setTxQ(e.target.value)}
                                         placeholder="Tag, invoice, RSO, vendor…"
                                         aria-label="Search transactions"
                                     />
                                     {txQ && (
-                                        <button type="button" className="sov-search__clear" onClick={() => setTxQ('')} aria-label="Clear search">
+                                        <AppButton variant="ghost" type="button" className="sov-search__clear" onClick={() => setTxQ('')} aria-label="Clear search">
                                             <IconX size={12} />
-                                        </button>
+                                        </AppButton>
                                     )}
                                 </span>
-                                <button
+                                <AppButton variant="ghost"
                                     type="button"
                                     className={`sov-iconbtn ${busyTx ? 'is-busy' : ''}`}
                                     onClick={() => loadTx(txPage)}
@@ -980,9 +994,9 @@ export const SalesCategory = () => {
                                     title="Reload"
                                 >
                                     <IconRefresh size={15} />
-                                </button>
+                                </AppButton>
                                 {allowExport && (
-                                    <button
+                                    <AppButton variant="ghost"
                                         type="button"
                                         className={`sov-iconbtn ${busyExport === 'transactions' ? 'is-busy' : ''}`}
                                         onClick={() => exportSection('transactions')}
@@ -991,7 +1005,7 @@ export const SalesCategory = () => {
                                         title="Download CSV"
                                     >
                                         <IconDownload size={15} />
-                                    </button>
+                                    </AppButton>
                                 )}
                             </div>
                         </div>
@@ -1000,6 +1014,7 @@ export const SalesCategory = () => {
                 {showTx && (
                     <div className="sov-card__body" id="sc-tx-body">
                         <div className="sdx-stack">
+                            {txQuery.backgroundError && <div className="sdx-meta" role="status">Transactions could not refresh. Showing the last loaded page.</div>}
                             {tx && (
                                 <div className="sdx-meta">
                                     <span><strong>{fmtN(tx.total)}</strong> sale rows</span>
@@ -1009,10 +1024,12 @@ export const SalesCategory = () => {
                             )}
                             <AsyncContentRegion
                                 busy={busyTx}
-                                ready={!!tx}
+                                ready={!!tx || !txQuery.loading}
                                 minHeight={400}
                                 skeleton={<CardGridSkeleton cards={10} />}
                             >
+                                {!tx && !txQuery.loading && <EntityEmptyState title="Transactions unavailable" hint={txQuery.error || 'Check your connection, then try again.'}
+                                    action={<AppButton variant="secondary" onClick={loadTx}>Retry transactions</AppButton>} />}
                                 {tx && (tx.rows || []).length > 0 && (
                                     <motion.div
                                         className="sales-tx-grid"
@@ -1071,7 +1088,7 @@ export const SalesCategory = () => {
 
 /* ─── Reusable paginated leaderboard section ──────────────────────────── */
 const PaginatedSection = ({
-    id, title, sub, data, busy, page, setPage, q, setQ, debouncedQ,
+    id, title, sub, data, busy, error, backgroundError, page, setPage, q, setQ, debouncedQ,
     sortBy, setSortBy, onReload, onExport, exportBusy, allowExport, groupLabel,
     onRowClick, rowClickableWhen,
     showCurrentBranch = false,
@@ -1094,7 +1111,7 @@ const PaginatedSection = ({
                     placeholder={`Search ${groupLabel.toLowerCase()}…`}
                     ariaLabel={`Search ${groupLabel}`}
                 />
-                <button
+                <AppButton variant="ghost"
                     type="button"
                     className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
                     onClick={onReload}
@@ -1103,9 +1120,9 @@ const PaginatedSection = ({
                     title="Reload"
                 >
                     <IconRefresh size={15} />
-                </button>
+                </AppButton>
                 {allowExport && (
-                    <button
+                    <AppButton variant="ghost"
                         type="button"
                         className={`sov-iconbtn ${exportBusy ? 'is-busy' : ''}`}
                         onClick={onExport}
@@ -1114,7 +1131,7 @@ const PaginatedSection = ({
                         title="Download CSV"
                     >
                         <IconDownload size={15} />
-                    </button>
+                    </AppButton>
                 )}
             </div>
         )}
@@ -1131,6 +1148,7 @@ const PaginatedSection = ({
         )}
     >
         <div id={`${id}-region`} className="sdx-stack">
+            {backgroundError && <div className="sdx-meta" role="status">{groupLabel} refresh failed. Showing the last loaded page; use Reload to retry.</div>}
             {data && (
                 <div className="sdx-meta">
                     <span><strong>{fmtN(data.total)}</strong> {groupLabel.toLowerCase()}s</span>
@@ -1140,10 +1158,12 @@ const PaginatedSection = ({
             )}
             <AsyncContentRegion
                 busy={busy}
-                ready={!!data}
+                ready={!!data || !busy}
                 minHeight={360}
                 skeleton={<CardGridSkeleton cards={10} />}
             >
+                {!data && !busy && <EntityEmptyState title={`${groupLabel} report unavailable`} hint={error || 'Check your connection, then try again.'}
+                    action={<AppButton variant="secondary" onClick={onReload}>Retry {groupLabel.toLowerCase()}s</AppButton>} />}
                 {data && visibleRows.length > 0 && (
                     <motion.div
                         className="sales-daily-rows"

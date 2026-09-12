@@ -41,6 +41,12 @@ export const salesApi = {
     day:          ({ date, cat } = {}) =>
         api.get(`/sales/day${buildQS({ date, cat })}`, { timeout: 60_000 }).then(r => r.data),
 
+    /* Separate gross new Kitty sales head; never merged into jewellery totals. */
+    kittyRange: ({ from, to, branchCode } = {}) =>
+        api.get(`/sales/kitty-range${buildQS({ from, to, branchCode })}`, { timeout: 120_000 }).then(r => r.data),
+    dailyShowrooms: ({ date, branchCode } = {}) =>
+        api.get(`/sales/daily-showrooms${buildQS({ date, branchCode })}`, { timeout: 60_000 }).then(r => r.data),
+
     /* Branch × 13-month grid + main-cat mix */
     branchesTrend: ({ from, to, cat } = {}) =>
         api.get(`/sales/branches-trend${buildQS({ from, to, cat })}`,

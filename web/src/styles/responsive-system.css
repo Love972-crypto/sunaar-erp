@@ -53,6 +53,14 @@
     --fs-error: 0.82rem;
     --fs-kpi: 2.45rem;
 
+    /* Aliases for role names that pages already referenced but that were never
+       defined. An undefined var() invalidates the whole declaration, so these
+       six font-size/border rules were silently dropped and the text inherited
+       its parent size. Mapped onto existing scale steps — no new values. */
+    --fs-small: var(--fs-caption);          /* targets.css branch/meta pills */
+    --fs-body-lg: var(--fs-card-title);     /* sales expansion-panel head value */
+    --fs-card-value: var(--fs-section-title); /* sales trend summary value */
+
     --page-pad-x: var(--space-8);
     --page-pad-y: var(--space-6);
     --section-gap: var(--space-5);
@@ -76,6 +84,9 @@
     --content-max: var(--container-page-max);
     --modal-w: var(--container-form);
     --drawer-w-responsive: 30rem;
+    --shell-sidebar-width: 14.5rem;
+    --shell-rail-width: 4.75rem;
+    --shell-header-height: 3.75rem;
     --table-min: 48rem;
     --table-min-wide: 64rem;
 

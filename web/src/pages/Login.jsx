@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from 'framer-motion';
+import { motion, useAnimationControls, useReducedMotion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { AuthLayout } from '../components/AuthLayout.jsx';
 import { IconLogin, IconKey, IconMail, IconLock } from '../components/ui/Icons.jsx';
-import { AppButton, AppInput, BrandLoader } from '../components/shared/index.js';
+import { AppButton, AppInput } from '../components/shared/index.js';
+import { homeForRole } from '../utils/permissions.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { getApiErrorMessage } from '../utils/errorText.js';
 
@@ -16,12 +17,6 @@ const validate = ({ email, password }) => {
     if (!password)                                      errors.password = 'Password required.';
     else if (password.length < 6)                       errors.password = 'Min. 6 characters.';
     return errors;
-};
-
-const homeForRole = (role) => {
-    if (role === 'vendor') return '/vendor/dashboard';
-    if (role === 'inventory') return '/stock/dashboard';
-    return '/dashboard';
 };
 
 export const Login = () => {
@@ -76,22 +71,6 @@ export const Login = () => {
             title="Welcome back"
             sub="Sign in to continue."
         >
-            {/* While the login API call is in flight, the brand loader takes
-               the center of the card (frosted veil over the form). */}
-            <AnimatePresence>
-                {busy && (
-                    <motion.div
-                        className="login-busy-veil"
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        transition={{ duration: 0.25, ease: [0.32, 0.72, 0, 1] }}
-                    >
-                        <BrandLoader label="Signing you in…" />
-                    </motion.div>
-                )}
-            </AnimatePresence>
-
             <form onSubmit={onSubmit} noValidate>
                 <motion.div animate={shake}>
                 <div className="login-form-grid">

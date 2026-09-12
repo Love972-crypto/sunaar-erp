@@ -31,7 +31,6 @@ import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import {
     saveVendorProductPhoto,
     deleteVendorProductPhoto,
-    deleteVendorProductDir,
     uploadUrlFor,
 } from '../utils/imagePipeline.js';
 import {
@@ -83,6 +82,23 @@ const STATUS_WHITELIST_BY_ROLE = {
 };
 
 const APPROVAL_ROLES = new Set(['super_admin', 'admin', 'inventory']);
+const PRODUCT_DELETE_ROLES = new Set(['super_admin', 'admin']);
+const PRODUCT_DELETE_LIMIT = 5000;
+const activeOrderCountSql = `(SELECT COUNT(*)::int FROM vendors.order_items oi
+    JOIN vendors.orders o ON o.id = oi.order_id
+    WHERE oi.product_id = p.id
+      AND o.status NOT IN ('cancelled_by_manager','rejected_by_vendor','rejected_by_approver','completed'))`;
+
+const deletionCapability = (row, allowed) => {
+    const reason = !allowed ? 'You do not have permission to delete this product.'
+        : row.status === 'cancelled' ? 'Product is already deleted.'
+        : Number(row.active_order_count) > 0 ? 'Product is part of an active order.'
+        : row.active_order_count == null || !Number.isInteger(Number(row.active_order_count))
+            ? 'Order availability is unavailable. Refresh the catalogue.'
+        : !Object.hasOwn(STATUS_DISPLAY, row.status) ? 'Product status does not allow deletion.'
+        : null;
+    return { can_delete: reason === null, delete_blocked_reason: reason };
+};
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
@@ -127,6 +143,7 @@ const rangeBound = (value) => {
 
 export const buildStaffProductFilter = ({
     q = '',
+    productName = '',
     vendorIds = [],
     statuses = [],
     masterCategories = [],
@@ -139,6 +156,7 @@ export const buildStaffProductFilter = ({
     netWeightMax = null,
     caratMin = null,
     caratMax = null,
+    rangeMaxExclusive = false,
 } = {}) => {
     const params = [];
     const where = [];
@@ -148,6 +166,15 @@ export const buildStaffProductFilter = ({
         params.push(`%${search}%`);
         const i = params.length;
         where.push(`(p.name ILIKE $${i} OR p.vendor_tag_id ILIKE $${i} OR v.vendor_name ILIKE $${i})`);
+    }
+    /* Norm rows use the same canonical product names as vendor uploads.
+       Keep this separate from free-text search: a norm must never match a
+       similarly named product, vendor, or tag. */
+    if (typeof productName !== 'string') throw fail(400, 'product_name must be a string.');
+    const exactName = productName.trim().toUpperCase();
+    if (exactName) {
+        params.push(exactName);
+        where.push(`UPPER(TRIM(p.name)) = $${params.length}`);
     }
     if (vendorIds.length) {
         params.push(vendorIds);
@@ -162,11 +189,14 @@ export const buildStaffProductFilter = ({
         where.push(`p.master_category = ANY($${params.length})`);
     }
 
+    /* Ordinary catalogue bounds remain inclusive. Norm slabs explicitly
+       opt into [min, max); their top/point slab keeps the inclusive max. */
+    const maxOperator = rangeMaxExclusive === true || rangeMaxExclusive === 'true' ? '<' : '<=';
     for (const [column, bound, operator] of [
         ['p.net_weight',    rangeBound(netWeightMin), '>='],
-        ['p.net_weight',    rangeBound(netWeightMax), '<='],
+        ['p.net_weight',    rangeBound(netWeightMax), maxOperator],
         ['p.diamond_carat', rangeBound(caratMin),     '>='],
-        ['p.diamond_carat', rangeBound(caratMax),     '<='],
+        ['p.diamond_carat', rangeBound(caratMax),     maxOperator],
     ]) {
         if (bound === null) continue;
         params.push(bound);
@@ -453,11 +483,7 @@ export const listVendorProducts = async ({
                  WHERE product_id = p.id ORDER BY sort_order, id LIMIT 1) AS primary_photo_id,
                (SELECT file_path FROM vendors.product_photos
                  WHERE product_id = p.id ORDER BY sort_order, id LIMIT 1) AS primary_photo,
-               (SELECT COUNT(*)::int FROM vendors.order_items oi
-                  JOIN vendors.orders o ON o.id = oi.order_id
-                 WHERE oi.product_id = p.id
-                   AND o.status NOT IN ('cancelled_by_manager','rejected_by_vendor',
-                                        'rejected_by_approver')) AS active_order_count
+                ${activeOrderCountSql} AS active_order_count
           FROM vendors.products p
           ${w}
          ORDER BY p.created_at DESC, p.id DESC
@@ -480,6 +506,7 @@ export const listVendorProducts = async ({
 
     const rows = r.rows.map((row) => ({
         ...row,
+        ...deletionCapability(row, true),
         status_display:   STATUS_DISPLAY[row.status] || row.status,
         category_display: CATEGORY_DISPLAY[row.master_category] || row.master_category,
         is_editable:      EDITABLE_STATUSES.has(row.status),
@@ -505,16 +532,29 @@ export const listVendorProducts = async ({
  *  `actorRole` MUST be passed (req.user.role). If not recognised,
  *  treated as a manager (most restrictive).
  */
+const STAFF_PRODUCT_SORT_SQL = new Map([
+    ['oldest', 'COALESCE(p.submitted_at, p.created_at) ASC, p.id ASC'],
+    ['newest', 'COALESCE(p.submitted_at, p.created_at) DESC, p.id DESC'],
+    ['vendor', "LOWER(COALESCE(v.vendor_name, '')) ASC, p.id ASC"],
+    ['pieces', 'COALESCE(p.stock_pcs, 0) DESC, p.id DESC'],
+]);
+
 export const listAllVendorProducts = async ({
-    q = '', vendor_id = '', status = '', master_category = '',
+    q = '', vendor_id = '', status = '', master_category = '', sort = '',
+    product_name = '', range_max_exclusive = false,
     net_weight_min = '', net_weight_max = '', carat_min = '', carat_max = '',
     limit = PAGINATION_PAGE_SIZE, offset = 0, actorRole = null,
 }) => {
     const statuses = resolveStaffStatusScope({ status, actorRole });
+    // Sort the complete filtered set before paging; never interpolate user SQL.
+    // Other catalogue callers keep their existing newest-created default.
+    const orderBy = STAFF_PRODUCT_SORT_SQL.get(sort) || 'p.created_at DESC, p.id DESC';
     const vendorIds = splitFilterValues(vendor_id).map(Number).filter(Boolean);
     const masterCategories = splitFilterValues(master_category);
     const { params, whereSql: w } = buildStaffProductFilter({
         q,
+        productName: product_name,
+        rangeMaxExclusive: range_max_exclusive,
         vendorIds,
         statuses,
         masterCategories,
@@ -534,11 +574,12 @@ export const listAllVendorProducts = async ({
                (SELECT id        FROM vendors.product_photos
                  WHERE product_id = p.id ORDER BY sort_order, id LIMIT 1) AS primary_photo_id,
                (SELECT file_path FROM vendors.product_photos
-                 WHERE product_id = p.id ORDER BY sort_order, id LIMIT 1) AS primary_photo
+                  WHERE product_id = p.id ORDER BY sort_order, id LIMIT 1) AS primary_photo,
+                ${activeOrderCountSql} AS active_order_count
           FROM vendors.products p
           JOIN vendors.accounts v ON v.id = p.vendor_id
           ${w}
-         ORDER BY p.created_at DESC, p.id DESC
+         ORDER BY ${orderBy}
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
     const countSql = `SELECT COUNT(*)::int AS total
                         FROM vendors.products p JOIN vendors.accounts v ON v.id = p.vendor_id
@@ -551,6 +592,7 @@ export const listAllVendorProducts = async ({
 
     const rows = r.rows.map((row) => ({
         ...row,
+        ...deletionCapability(row, PRODUCT_DELETE_ROLES.has(actorRole)),
         status_display:   STATUS_DISPLAY[row.status] || row.status,
         category_display: CATEGORY_DISPLAY[row.master_category] || row.master_category,
         is_editable:      EDITABLE_STATUSES.has(row.status),
@@ -597,7 +639,7 @@ export const resolveApprovalSelection = async (filters = {}) => {
 };
 
 /** Fetch single product + all photos. `vendorId` enforces vendor-scope when set. */
-export const getVendorProduct = async (id, { vendorId } = {}) => {
+export const getVendorProduct = async (id, { vendorId, actorRole } = {}) => {
     const params = [id];
     let where = 'p.id = $1';
     if (vendorId) {
@@ -605,7 +647,8 @@ export const getVendorProduct = async (id, { vendorId } = {}) => {
         where += ' AND p.vendor_id = $2';
     }
     const r = await pool.query(`
-        SELECT p.*, v.vendor_name, v.contact_person, v.email AS vendor_email, v.mobile AS vendor_mobile
+        SELECT p.*, v.vendor_name, v.contact_person, v.email AS vendor_email, v.mobile AS vendor_mobile,
+               ${activeOrderCountSql} AS active_order_count
           FROM vendors.products p
           JOIN vendors.accounts v ON v.id = p.vendor_id
          WHERE ${where}
@@ -619,7 +662,10 @@ export const getVendorProduct = async (id, { vendorId } = {}) => {
           ORDER BY sort_order, id`,
         [id],
     );
-    return decorate(r.rows[0], photos.rows);
+    return {
+        ...decorate(r.rows[0], photos.rows),
+        ...deletionCapability(r.rows[0], Boolean(vendorId) || PRODUCT_DELETE_ROLES.has(actorRole)),
+    };
 };
 
 /* ─── CREATE / UPDATE ───────────────────────────────────────────────── */
@@ -1306,191 +1352,165 @@ export const bulkRejectVendorProducts = async (productIds, { reason, actor }) =>
     return { rejected, skipped };
 };
 
-/* ─── UNPUBLISH (vendor) ────────────────────────────────────────────── */
+/* ─── CATALOGUE CORRECTIONS ─────────────────────────────────────────── */
 
-/**
- * Vendor pulls an approved product back to draft (e.g. to update photos
- * or specs). Only allowed when it is NOT inside an active order.
- */
-export const unpublishVendorProduct = async (id, { vendorId, actor } = {}) => {
-    const existing = await getVendorProduct(id, { vendorId });
-    if (!existing) throw fail(404, 'Product not found.');
-    if (existing.status === 'ordered')
-        throw fail(409, 'Cannot unpublish a product that is in an active order.');
-    if (existing.status === 'draft')
-        return existing; // no-op
+/** Strict IDs prevent a malformed selection from silently deleting a subset. */
+const deletionIds = (input) => {
+    if (!Array.isArray(input) || !input.length || input.length > PRODUCT_DELETE_LIMIT
+        || input.some((id) => typeof id !== 'number' || !Number.isInteger(id) || id <= 0 || id > 2147483647)
+        || new Set(input).size !== input.length) {
+        throw fail(400, `Choose between 1 and ${PRODUCT_DELETE_LIMIT} unique positive integer product IDs.`);
+    }
+    return [...input].sort((a, b) => a - b);
+};
 
-    const fromStatus = existing.status;
-    const client = await pool.connect();
-    try {
-        await client.query('BEGIN');
-        const { rows } = await client.query(
-            `UPDATE vendors.products SET
-                 status='draft',
-                 status_reason=NULL,
-                 review_reason=NULL,
-                 updated_at=NOW()
-              WHERE id=$1 AND vendor_id=$2
-          RETURNING *`,
-            [id, vendorId],
-        );
-        if (!rows.length) {
-            await client.query('ROLLBACK');
-            throw fail(404, 'Product not found.');
-        }
-        await insertProductHistory(client, {
-            productId: id,
-            eventType: 'unpublished',
-            fromStatus,
-            toStatus:   'draft',
-            actor:     actor || { account_type: 'vendor', sub: vendorId, role: 'vendor' },
-        });
-        await client.query('COMMIT');
-
-        broadcastEvent([`vendor:${rows[0].vendor_id}`, 'staff:catalog'], {
-            type:    'product.unpublished',
-            payload: {
-                product_id:  rows[0].id,
-                vendor_id:   rows[0].vendor_id,
-                name:        rows[0].name,
-                vendor_tag_id: rows[0].vendor_tag_id,
-            },
-        });
-        return decorate(rows[0], existing.photos);
-    } catch (err) {
-        try { await client.query('ROLLBACK'); } catch (_) {}
-        throw err;
-    } finally {
-        client.release();
+const assertVendorCorrectionActor = (vendorId, actor) => {
+    if (!Number.isInteger(Number(vendorId)) || Number(vendorId) <= 0
+        || actor?.account_type !== 'vendor' || actor?.role !== 'vendor'
+        || Number(actor.sub) !== Number(vendorId)) {
+        throw fail(403, 'You can only change your own catalogue products.');
     }
 };
 
-/* ─── DELETE (staff, soft) ──────────────────────────────────────────── */
-
-/** Helper: throw 409 if the product is part of any active order. */
-const assertNotInActiveOrder = async (client, productId) => {
+/** Caller holds these product row locks before checking order dependencies.
+ * createCartForVendor takes the same locks before validating/inserting its
+ * lines, so an order cannot be created from a stale approved-product read. */
+const assertNotInActiveOrder = async (client, productIds) => {
     const { rows } = await client.query(
         `SELECT o.id, o.order_no, o.status
            FROM vendors.order_items oi
            JOIN vendors.orders o ON o.id = oi.order_id
-          WHERE oi.product_id = $1
+          WHERE oi.product_id = ANY($1::int[])
             AND o.status NOT IN ('cancelled_by_manager','rejected_by_vendor',
                                  'rejected_by_approver','completed')
           LIMIT 1`,
-        [productId],
+        [productIds],
     );
-    if (rows.length) {
-        throw fail(409, `Product is part of active order ${rows[0].order_no}.`);
-    }
+    if (rows.length) throw fail(409, `Product is part of active order ${rows[0].order_no}. Refresh the catalogue and try again.`);
 };
 
-/**
- * Admin soft-deletes a product → status='cancelled' with a required
- * reason. Hard-blocks if the product is inside an active order
- * (anything not cancelled / rejected / completed).
- */
-export const deleteVendorProductByStaff = async (productId, { reason, actor }) => {
-    const id = Number(productId);
-    if (!Number.isFinite(id) || id <= 0) throw fail(400, 'Invalid product id.');
-    const cleanReason = validateReason(reason, 'Deletion reason');
-
-    const existing = await getVendorProduct(id);
-    if (!existing) throw fail(404, 'Product not found.');
-    if (existing.status === 'cancelled')
-        throw fail(409, 'Product is already cancelled.');
-
-    const fromStatus = existing.status;
+/** Vendor withdrawal preserves the legitimate approval pipeline, but cannot
+ * restore deleted products or withdraw products linked to a live order. */
+export const unpublishVendorProduct = async (id, { vendorId, actor } = {}) => {
+    deletionIds([id]);
+    assertVendorCorrectionActor(vendorId, actor);
     const client = await pool.connect();
+    let row, changed = false, photos = [];
     try {
         await client.query('BEGIN');
-        await assertNotInActiveOrder(client, id);
-        const { rows } = await client.query(
-            `UPDATE vendors.products SET
-                 status='cancelled',
-                 status_reason=$2,
-                 review_reason=$2,
-                 updated_at=NOW()
-              WHERE id=$1
-          RETURNING *`,
-            [id, cleanReason],
+        const locked = await client.query(
+            'SELECT * FROM vendors.products WHERE id = $1 AND vendor_id = $2 FOR UPDATE',
+            [id, vendorId],
         );
-        await insertProductHistory(client, {
-            productId: id,
-            eventType: 'deleted_by_staff',
-            fromStatus,
-            toStatus:   'cancelled',
-            actor,
-            reason:     cleanReason,
-        });
+        row = locked.rows[0];
+        if (!row) throw fail(404, 'Product not found.');
+        if (!['draft', 'submitted', 'under_review', 'approved', 'rejected'].includes(row.status))
+            throw fail(409, 'This product cannot be unpublished. Deleted products cannot be restored.');
+        await assertNotInActiveOrder(client, [id]);
+        photos = (await client.query(
+            'SELECT id, file_path, mime_type, file_size, sort_order FROM vendors.product_photos WHERE product_id = $1 ORDER BY sort_order, id',
+            [id],
+        )).rows;
+        if (row.status !== 'draft') {
+            const fromStatus = row.status;
+            const updated = await client.query(
+                `UPDATE vendors.products SET status='draft', status_reason=NULL,
+                     review_reason=NULL, updated_at=NOW()
+                  WHERE id=$1 AND vendor_id=$2 RETURNING *`,
+                [id, vendorId],
+            );
+            row = updated.rows[0];
+            await insertProductHistory(client, {
+                productId: id, eventType: 'unpublished', fromStatus, toStatus: 'draft', actor,
+            });
+            changed = true;
+        }
         await client.query('COMMIT');
-
-        broadcastEvent([`vendor:${rows[0].vendor_id}`, 'staff:approval', 'staff:catalog'], {
-            type:    'product.deleted_by_staff',
-            payload: {
-                product_id:  rows[0].id,
-                vendor_id:   rows[0].vendor_id,
-                name:        rows[0].name,
-                vendor_tag_id: rows[0].vendor_tag_id,
-                reason:      cleanReason,
-            },
-        });
-        return decorate(rows[0], existing.photos);
     } catch (err) {
         try { await client.query('ROLLBACK'); } catch (_) {}
         throw err;
     } finally {
         client.release();
     }
+    if (changed) {
+        const identity = { product_id: row.id, vendor_id: row.vendor_id };
+        broadcastEvent([`vendor:${row.vendor_id}`, 'staff:approval'], {
+            type: 'product.unpublished',
+            payload: { ...identity, name: row.name, vendor_tag_id: row.vendor_tag_id },
+        });
+        broadcastEvent(['staff:catalog'], { type: 'product.unpublished', payload: identity });
+    }
+    return { ...decorate(row, photos), active_order_count: 0, ...deletionCapability({ ...row, active_order_count: 0 }, true) };
 };
 
-/** Bulk soft-delete with shared reason. Stops the FIRST product that is
- *  in an active order — that's a 409 for the whole batch (deliberate;
- *  partial deletes are too dangerous). */
-export const bulkDeleteVendorProductsByStaff = async (productIds, { reason, actor }) => {
-    const ids = [...new Set((productIds || []).map(Number).filter((n) => Number.isFinite(n) && n > 0))];
-    if (!ids.length) throw fail(422, 'At least one product id is required.');
+/** Keep catalogue rows, photos and historical order references intact.
+ * Vendor selections are all-or-nothing. Staff bulk keeps its existing skip
+ * contract for missing/already-deleted records; any active order aborts all.
+ * Stable sorted locks serialize deletion, approval, withdrawal and cart reads. */
+const softDeleteProducts = async (productIds, { vendorId, reason, actor, bulk = false } = {}) => {
+    const isVendor = vendorId !== undefined;
+    if (isVendor) assertVendorCorrectionActor(vendorId, actor);
+    else if (actor?.account_type === 'vendor' || !PRODUCT_DELETE_ROLES.has(actor?.role))
+        throw fail(403, 'Only authorised catalogue staff can delete products.');
+    const ids = deletionIds(productIds);
+    if (typeof reason !== 'string') throw fail(400, 'Deletion reason must be text.');
     const cleanReason = validateReason(reason, 'Deletion reason');
-
-    const { rows: fetched } = await pool.query(
-        `SELECT id, vendor_id, status FROM vendors.products WHERE id = ANY($1::int[])`,
-        [ids],
-    );
-    const byId = new Map(fetched.map((r) => [r.id, r]));
-
-    const deleted = [];
-    const skipped = [];
-    const byVendor = new Map();
-
+    const eventType = isVendor ? 'deleted_by_vendor' : 'deleted_by_staff';
     const client = await pool.connect();
+    const deleted = [], skipped = [], changedRows = [];
+    const photosByProduct = new Map();
     try {
         await client.query('BEGIN');
+        const locked = await client.query(
+            `SELECT * FROM vendors.products WHERE id = ANY($1::int[])
+             ${isVendor ? 'AND vendor_id = $2' : ''}
+             ORDER BY id FOR UPDATE`,
+            isVendor ? [ids, vendorId] : [ids],
+        );
+        const byId = new Map(locked.rows.map((row) => [Number(row.id), row]));
+        const eligible = [];
         for (const id of ids) {
             const row = byId.get(id);
-            if (!row)                        { skipped.push({ id, reason: 'not_found' });      continue; }
-            if (row.status === 'cancelled')  { skipped.push({ id, reason: 'invalid_status' }); continue; }
-            /* Active-order check is a HARD stop — abort the whole batch. */
-            await assertNotInActiveOrder(client, id);
-            const upd = await client.query(
-                `UPDATE vendors.products SET
-                     status='cancelled', status_reason=$2, review_reason=$2, updated_at=NOW()
-                  WHERE id=$1 AND status <> 'cancelled'
-              RETURNING id, vendor_id`,
-                [id, cleanReason],
+            if (!row) {
+                if (isVendor || !bulk) throw fail(404, 'One or more products were not found.');
+                skipped.push({ id, reason: 'not_found' });
+                continue;
+            }
+            if (row.status === 'cancelled') {
+                if (isVendor || !bulk) throw fail(409, 'Product is already deleted. Refresh the catalogue and try again.');
+                skipped.push({ id, reason: 'invalid_status' });
+                continue;
+            }
+            if (!Object.hasOwn(STATUS_DISPLAY, row.status)) throw fail(409, 'Product status does not allow deletion.');
+            eligible.push(row);
+        }
+        if (eligible.length) {
+            await assertNotInActiveOrder(client, eligible.map((row) => row.id));
+            const photos = await client.query(
+                'SELECT id, product_id, file_path, mime_type, file_size, sort_order FROM vendors.product_photos WHERE product_id = ANY($1::int[]) ORDER BY product_id, sort_order, id',
+                [eligible.map((row) => row.id)],
             );
-            if (!upd.rowCount) { skipped.push({ id, reason: 'invalid_status' }); continue; }
+            for (const photo of photos.rows) {
+                const list = photosByProduct.get(Number(photo.product_id)) || [];
+                list.push(photo);
+                photosByProduct.set(Number(photo.product_id), list);
+            }
+        }
+        for (const row of eligible) {
+            const updated = await client.query(
+                `UPDATE vendors.products SET status='cancelled',
+                     status_reason=$2, review_reason=$2, updated_at=NOW()
+                  WHERE id=$1 AND status <> 'cancelled' RETURNING *`,
+                [row.id, cleanReason],
+            );
+            if (!updated.rows.length) throw fail(409, 'Product changed. Refresh the catalogue and try again.');
             await insertProductHistory(client, {
-                productId: id,
-                eventType: 'deleted_by_staff',
-                fromStatus: row.status,
-                toStatus:   'cancelled',
-                actor,
-                reason:    cleanReason,
-                metadata:  { bulk: true },
+                productId: row.id, eventType, fromStatus: row.status, toStatus: 'cancelled',
+                actor, reason: cleanReason,
+                metadata: { bulk, snapshot: row, photos: photosByProduct.get(Number(row.id)) || [] },
             });
-            deleted.push(id);
-            const list = byVendor.get(row.vendor_id) || [];
-            list.push(id);
-            byVendor.set(row.vendor_id, list);
+            deleted.push(Number(row.id));
+            changedRows.push(updated.rows[0]);
         }
         await client.query('COMMIT');
     } catch (err) {
@@ -1501,17 +1521,53 @@ export const bulkDeleteVendorProductsByStaff = async (productIds, { reason, acto
     }
 
     if (deleted.length) {
-        const vendorChannels = [...byVendor.keys()].map((vid) => `vendor:${vid}`);
-        broadcastEvent(['staff:approval', 'staff:catalog', ...vendorChannels], {
-            type:    'product.bulk.deleted',
-            payload: {
-                count:       deleted.length,
-                product_ids: deleted,
-                reason:      cleanReason,
-                by_vendor:   Object.fromEntries(byVendor),
-            },
-        });
+        const byVendor = {};
+        for (const row of changedRows) (byVendor[row.vendor_id] ||= []).push(Number(row.id));
+        if (bulk) {
+            const payload = { count: deleted.length, product_ids: deleted, reason: cleanReason, by_vendor: byVendor };
+            broadcastEvent(['staff:approval'], { type: 'product.bulk.deleted', payload });
+            // Catalogue-only staff cannot read draft details or private deletion reasons.
+            broadcastEvent(['staff:catalog'], {
+                type: 'product.bulk.deleted', payload: { count: deleted.length, product_ids: deleted },
+            });
+            // A vendor receives only its own IDs, even for a cross-vendor staff batch.
+            for (const [vid, ownIds] of Object.entries(byVendor)) broadcastEvent([`vendor:${vid}`], {
+                type: 'product.bulk.deleted',
+                payload: { ...payload, count: ownIds.length, product_ids: ownIds, by_vendor: { [vid]: ownIds } },
+            });
+        } else {
+            const row = changedRows[0];
+            broadcastEvent([`vendor:${row.vendor_id}`, 'staff:approval'], {
+                type: `product.${eventType}`,
+                payload: { product_id: row.id, vendor_id: row.vendor_id, name: row.name, vendor_tag_id: row.vendor_tag_id, reason: cleanReason },
+            });
+            broadcastEvent(['staff:catalog'], {
+                type: `product.${eventType}`, payload: { product_id: row.id, vendor_id: row.vendor_id },
+            });
+        }
     }
+    return {
+        deleted, skipped,
+        rows: changedRows.map((row) => ({
+            ...decorate(row, photosByProduct.get(Number(row.id)) || []),
+            active_order_count: 0, ...deletionCapability(row, true),
+        })),
+    };
+};
+
+export const deleteVendorProductByStaff = async (id, options) => {
+    const result = await softDeleteProducts([id], options);
+    return result.rows[0];
+};
+
+export const bulkDeleteVendorProductsByStaff = async (productIds, options) => {
+    const { deleted, skipped } = await softDeleteProducts(productIds, { ...options, bulk: true });
+    return { deleted, skipped };
+};
+
+export const bulkDeleteVendorProducts = async (productIds, options) => {
+    assertVendorCorrectionActor(options?.vendorId, options?.actor);
+    const { deleted, skipped } = await softDeleteProducts(productIds, { ...options, bulk: true });
     return { deleted, skipped };
 };
 
@@ -1548,20 +1604,18 @@ export const getProductHistory = async (productId, { user }) => {
           ORDER BY created_at DESC, id DESC`,
         [id],
     );
-    return rows;
+    return rows.map((row) => ({
+        ...row,
+        ...(['deleted_by_vendor', 'deleted_by_staff'].includes(row.event_type)
+            ? { event_display: row.event_type === 'deleted_by_vendor' ? 'Deleted by vendor' : 'Deleted by staff' }
+            : {}),
+    }));
 };
 
-/* ─── VENDOR DRAFT DELETE (existing) ────────────────────────────────── */
-
-/** Vendor-side delete (HARD delete — only for drafts). */
-export const cancelVendorProduct = async (id, { vendorId }) => {
-    const existing = await getVendorProduct(id, { vendorId });
-    if (!existing) throw fail(404, 'Product not found.');
-    if (existing.status !== 'draft')
-        throw fail(409, 'Only draft products can be deleted.');
-
-    await pool.query(`DELETE FROM vendors.products WHERE id = $1`, [id]);
-    await deleteVendorProductDir(vendorId, id);
+/** Legacy vendor DELETE route now retains its catalogue/audit history. */
+export const cancelVendorProduct = async (id, options) => {
+    assertVendorCorrectionActor(options?.vendorId, options?.actor);
+    await softDeleteProducts([id], options);
     return { ok: true };
 };
 
@@ -1869,12 +1923,13 @@ const validateBulkRow = (row, allowedCategories = null) => {
     };
 };
 
-export const bulkInsertVendorProducts = async (rows, { vendorId, fileName, dryRun = false }) => {
+export const bulkInsertVendorProducts = async (rows, { vendorId, fileName, dryRun = false, actor }) => {
     const result = {
         totalRows: rows.length,
         successRows: 0,
         failedRows: 0,
         errors: [],
+        importedIds: [],
         dryRun,
     };
     if (!rows.length) return result;
@@ -1964,15 +2019,16 @@ export const bulkInsertVendorProducts = async (rows, { vendorId, fileName, dryRu
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
-        for (const data of validated) {
+        for (const { data, rowNum } of validatedWithRow) {
+            await client.query('SAVEPOINT catalogue_import_row');
             try {
-                await client.query(
+                const inserted = await client.query(
                     `INSERT INTO vendors.products
                          (vendor_id, vendor_tag_id, name, master_category,
                           gross_weight, net_weight, diamond_carat, stock_pcs,
                           diamond_color, diamond_clarity, diamond_pcs, stone_weight, color_stones_carat,
                           status)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'draft')`,
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'draft') RETURNING id`,
                     [
                         vendorId, data.vendor_tag_id, data.name, data.master_category,
                         data.gross_weight, data.net_weight, data.diamond_carat,
@@ -1982,12 +2038,32 @@ export const bulkInsertVendorProducts = async (rows, { vendorId, fileName, dryRu
                         data.color_stones_carat,
                     ],
                 );
+                const id = Number(inserted.rows[0].id);
+                await insertProductHistory(client, {
+                    productId: id, eventType: 'created', fromStatus: null, toStatus: 'draft',
+                    actor: actor || { account_type: 'vendor', sub: vendorId, role: 'vendor' },
+                    metadata: { imported: true, row: rowNum, file_name: String(fileName || 'upload').slice(0, 250) },
+                });
+                await client.query('RELEASE SAVEPOINT catalogue_import_row');
+                result.importedIds.push(id);
                 result.successRows += 1;
             } catch (err) {
-                result.errors.push({ row: 0, message: err.message });
+                await client.query('ROLLBACK TO SAVEPOINT catalogue_import_row');
+                await client.query('RELEASE SAVEPOINT catalogue_import_row');
+                result.errors.push({ row: rowNum, message: err.code === '23505'
+                    ? `Design Code "${data.vendor_tag_id}" already exists in your account.`
+                    : 'This row could not be imported. Check the values and try again.' });
                 result.failedRows += 1;
             }
         }
+        const log = await client.query(
+            `INSERT INTO vendors.bulk_upload_logs
+                 (vendor_id, file_name, total_rows, success_rows, failed_rows, errors_json)
+             VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+            [vendorId, String(fileName || 'upload').slice(0, 250),
+             result.totalRows, result.successRows, result.failedRows, JSON.stringify(result.errors)],
+        );
+        result.log_id = log.rows[0].id;
         await client.query('COMMIT');
     } catch (err) {
         await client.query('ROLLBACK');
@@ -1996,16 +2072,6 @@ export const bulkInsertVendorProducts = async (rows, { vendorId, fileName, dryRu
         client.release();
     }
 
-    const log = await pool.query(
-        `INSERT INTO vendors.bulk_upload_logs
-             (vendor_id, file_name, total_rows, success_rows, failed_rows, errors_json)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING id`,
-        [vendorId, String(fileName || 'upload').slice(0, 250),
-         result.totalRows, result.successRows, result.failedRows,
-         JSON.stringify(result.errors)],
-    );
-    result.log_id = log.rows[0].id;
     return result;
 };
 

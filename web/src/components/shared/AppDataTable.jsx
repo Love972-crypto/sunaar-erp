@@ -5,6 +5,7 @@ import { IconExpand } from '../ui/Icons.jsx';
 import { AppButton } from './AppButton.jsx';
 import { MobileDataCard } from './MobileDataCard.jsx';
 import { AppPagination } from './AppPagination.jsx';
+import { useInitialPageLoad } from '../../context/PageLoadingContext.jsx';
 
 const selectedSetFrom = (selected) => {
     if (selected instanceof Set) return selected;
@@ -67,6 +68,7 @@ export const AppDataTable = ({
     className = '',
     ...legacyTableProps
 }) => {
+    useInitialPageLoad(loading && !error && rows.length === 0, 'region');
     const generatedPaginationContentId = useId();
     const generatedExpansionId = useId().replace(/:/g, '');
     const compactTableView = useCompactTableView();

@@ -287,6 +287,7 @@ export const VendorDashboard = () => {
         'product.rejected',
         'product.submitted',
         'product.deleted_by_staff',
+        'product.deleted_by_vendor',
         'product.bulk.approved',
         'product.bulk.rejected',
         'product.bulk.submitted',
@@ -548,13 +549,13 @@ export const VendorDashboard = () => {
                     title="Recent Product Activity"
                     sub="latest changes across your catalog"
                     right={(
-                        <button
+                        <AppButton variant="ghost" contentLayout="grid"
                             type="button"
                             className="vnx-link"
                             onClick={() => navigate('/vendor/products')}
                         >
                             Open My Products →
-                        </button>
+                        </AppButton>
                     )}
                 >
                     <ul className="vnx-actlist">

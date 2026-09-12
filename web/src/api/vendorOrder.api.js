@@ -21,13 +21,18 @@ const blobGet = (path) => api
 export const vendorOrderApi = {
     // Manager
     create:    (body)              => api.post('/vendors/orders', body).then((r) => r.data),
+    capacity:  (body)              => api.post('/vendors/orders/capacity', body).then((r) => r.data),
+    verifyStockReceipt: (id, body) => api.post(`/vendors/orders/${id}/verify-stock-receipt`, body).then((r) => r.data),
+    assignBranch: (id, body)       => api.post(`/vendors/orders/${id}/assign-branch`, body).then((r) => r.data),
     list:      (params)            => api.get(`/vendors/orders${qs(params)}`).then((r) => r.data),
     stats:     (params)            => api.get(`/vendors/orders/stats${qs(params)}`).then((r) => r.data),
+    currentCommitments: ()         => api.get('/vendors/orders/current-commitments').then((r) => r.data),
     analytics: (params)            => api.get(`/vendors/orders/analytics${qs(params)}`).then((r) => r.data),
     get:       (id)                => api.get(`/vendors/orders/${id}`).then((r) => r.data),
     timeline:  (id)                => api.get(`/vendors/orders/${id}/timeline`).then((r) => r.data),
     send:      (id, remarks)       => api.post(`/vendors/orders/${id}/send`,     { remarks }).then((r) => r.data),
     cancel:    (id, remarks)       => api.post(`/vendors/orders/${id}/cancel`,   { remarks }).then((r) => r.data),
+    removeItems: (id, itemIds, reason) => api.post(`/vendors/orders/${id}/remove-items`, { item_ids: itemIds, reason }).then((r) => r.data),
     approve:   (id, remarks)       => api.post(`/vendors/orders/${id}/approve`,  { remarks }).then((r) => r.data),
     /* Named rejectApproval, never reject — rejectMine() a few lines below is
        the vendor refusing an order, an entirely different thing. */
@@ -35,7 +40,7 @@ export const vendorOrderApi = {
     complete:  (id, remarks)       => api.post(`/vendors/orders/${id}/complete`, { remarks }).then((r) => r.data),
     exportPdf:      (id)           => blobGet(`/vendors/orders/${id}/export.pdf`),
     exportItemsZip: (id)           => blobGet(`/vendors/orders/${id}/items.zip`),
-    exportItemPdf:  (id, line)     => blobGet(`/vendors/orders/${id}/items/${line}.pdf`),
+    exportItemPdf:  (id, line, itemId) => blobGet(`/vendors/orders/${id}/items/${line}.pdf${qs({ item_id: itemId })}`),
 
     // Vendor
     listMine:     (params)         => api.get(`/vendor/orders${qs(params)}`).then((r) => r.data),
@@ -49,7 +54,7 @@ export const vendorOrderApi = {
     }).then((r) => r.data),
     exportMinePdf:      (id)       => blobGet(`/vendor/orders/${id}/export.pdf`),
     exportMineItemsZip: (id)       => blobGet(`/vendor/orders/${id}/items.zip`),
-    exportMineItemPdf:  (id, line) => blobGet(`/vendor/orders/${id}/items/${line}.pdf`),
+    exportMineItemPdf:  (id, line, itemId) => blobGet(`/vendor/orders/${id}/items/${line}.pdf${qs({ item_id: itemId })}`),
     confirmMine:  (id, remarks)    => api.post(`/vendor/orders/${id}/confirm`, { remarks }).then((r) => r.data),
     rejectMine:   (id, remarks)    => api.post(`/vendor/orders/${id}/reject`,  { remarks }).then((r) => r.data),
 };

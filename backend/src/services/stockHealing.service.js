@@ -56,7 +56,9 @@ const MAX_HEALS_PER_CYCLE = Number(process.env.STOCK_HEAL_MAX_PER_CYCLE || 5);
 
 /** Find (snapshot_date, _branch_id) cells that look missing and upsert
  *  into the queue.  A cell is missing if ALL hold:
- *    - snapshot_date < today (today's snapshot is allowed to be in flight)
+ *    - snapshot_date <= today in IST. Peer rows are committed atomically
+ *      with the stock snapshot, so current-day gaps can be retried while
+ *      the source is still able to return that day's live stock.
  *    - branch is is_active in core.branches AND showed activity in the
  *      trailing ACTIVITY_WINDOW days in EITHER stock or sales (so it's
  *      normally active — not a closed showroom). Sales counts because a
@@ -119,17 +121,17 @@ export const detectAndQueueMissing = async () => {
                     EXISTS (SELECT 1 FROM inventory.branch_day_sync s
                              WHERE s._branch_id   = v.id
                                AND s.rows_count   > 0
-                               AND s.snapshot_date >= CURRENT_DATE - ($2 || ' days')::interval)
+                               AND s.snapshot_date >= $4::date - ($2 || ' days')::interval)
                  OR EXISTS (SELECT 1 FROM sales.transactions t
                              WHERE t._branch_id = v.id
-                               AND t.sale_date  >= CURRENT_DATE - ($2 || ' days')::interval)
+                               AND t.sale_date  >= $4::date - ($2 || ' days')::interval)
                )
         ),
         peer_dates AS (
             SELECT snapshot_date
               FROM inventory.branch_day_sync
-             WHERE snapshot_date BETWEEN CURRENT_DATE - ($1 || ' days')::interval
-                                     AND CURRENT_DATE - INTERVAL '1 day'
+             WHERE snapshot_date BETWEEN $4::date - ($1 || ' days')::interval
+                                     AND $4::date
                AND rows_count > 0
              GROUP BY snapshot_date
             HAVING COUNT(DISTINCT _branch_id) >= $3
@@ -161,7 +163,7 @@ export const detectAndQueueMissing = async () => {
                             branch_heal_queue.first_detected_at) < NOW() - INTERVAL '6 hours'
         RETURNING snapshot_date, _branch_id
     `;
-    const r = await pool.query(sql, [LOOKBACK_DAYS, ACTIVITY_WINDOW, MIN_PEERS_ON_DATE]);
+    const r = await pool.query(sql, [LOOKBACK_DAYS, ACTIVITY_WINDOW, MIN_PEERS_ON_DATE, todayLocalYMD()]);
     return { queued: r.rowCount || 0 };
 };
 

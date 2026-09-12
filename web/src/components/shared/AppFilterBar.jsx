@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IconX } from '../ui/Icons.jsx';
 import { AppButton } from './AppButton.jsx';
 
@@ -47,6 +47,28 @@ export const AppFilterBar = ({
         onApply?.();
         close();
     };
+
+    useLayoutEffect(() => {
+        if (!open) return undefined;
+
+        const previousInert = [];
+        let branch = panelRef.current?.closest('.app-filter-drawer');
+        // Keep the inline drawer active while isolating every background
+        // branch. Refresh after renders to include newly added filter chips.
+        while (branch && branch !== document.body) {
+            const parent = branch.parentElement;
+            if (!parent) break;
+            [...parent.children].forEach((sibling) => {
+                if (sibling === branch || !(sibling instanceof HTMLElement)) return;
+                previousInert.push([sibling, sibling.inert]);
+                sibling.inert = true;
+            });
+            branch = parent;
+        }
+        return () => {
+            previousInert.forEach(([element, wasInert]) => { element.inert = wasInert; });
+        };
+    });
 
     useEffect(() => {
         if (!keyboardShortcut) return undefined;
@@ -112,6 +134,7 @@ export const AppFilterBar = ({
 
         const onKeyDown = (event) => {
             if (event.key === 'Escape') {
+                if (event.defaultPrevented) return;
                 event.preventDefault();
                 close();
                 return;

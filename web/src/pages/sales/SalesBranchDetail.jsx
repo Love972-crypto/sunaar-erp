@@ -17,7 +17,7 @@ import {
     IconCircle, IconReports, IconFile, IconGrid, IconClock, IconHome,
 } from '../../components/ui/Icons.jsx';
 import {
-    AnimatedRupee, AppButton, AppPagination, BrandLoader, KpiCard, SectionCard as Section,
+    AnimatedRupee, AppButton, AppDatePicker, AppDropdown, AppFilterBar, AppPagination, BrandLoader, EntityEmptyState, KpiCard, SectionCard as Section,
 } from '../../components/shared/index.js';
 import { useClientPager } from '../../components/shared/useClientPager.js';
 import {
@@ -40,6 +40,7 @@ import { toCsv, downloadCsv } from '../../utils/csv.js';
 import { compactRs, fullRs, fullN, prettyMonth, prettyDate } from '../../utils/numberFormat.js';
 import { rsoDisplay, withoutAdminRso } from '../../utils/rso.js';
 import '../../styles/sales-drill.css';
+import '../../styles/sales-drill-foundation.css';
 
 const fmtN      = (n) => fullN(n, 0);
 const fmtRsFull = (n) => fullRs(n);
@@ -97,7 +98,8 @@ export const SalesBranchDetail = () => {
     const [searchParams, setSearchParams] = useSearchParams();
     const [from, setFrom] = useState(searchParams.get('from') || firstOfMonth());
     const [to, setTo]     = useState(searchParams.get('to')   || todayYMD());
-    const preset = presetFor(from, to);
+    const [customPeriod, setCustomPeriod] = useState(false);
+    const preset = customPeriod ? 'custom' : presetFor(from, to);
 
     useEffect(() => {
         const sp = new URLSearchParams(searchParams);
@@ -117,6 +119,16 @@ export const SalesBranchDetail = () => {
     const branchQuery = useApiQuery(
         ['sales', 'branch-detail', { code: decodeURIComponent(code || ''), from, to }],
         () => salesApi.branchDetail(decodeURIComponent(code), { from, to }),
+        {
+            /* Keep the loaded profile visible while a new DATE RANGE loads — a
+               filter change must not replay the page loader (STATE_PATTERNS).
+               A different SHOWROOM still hard-gates: carrying one branch's
+               figures under another branch's title would misreport data. */
+            placeholderData: (previous, previousQuery) => (
+                previousQuery?.queryKey?.[2]?.code === decodeURIComponent(code || '')
+                    ? previous : undefined
+            ),
+        },
     );
     const data = branchQuery.data;
     const busy = branchQuery.isFetching;
@@ -133,7 +145,7 @@ export const SalesBranchDetail = () => {
     /* Surface load failures the way the old loader did (toast on error). */
     useEffect(() => { if (branchQuery.error) toast.error(branchQuery.error); }, [branchQuery.error]);
 
-    const applyPreset = (p) => { const r = p.range(); setFrom(r.from); setTo(r.to); };
+    const applyPreset = (p) => { const r = p.range(); setCustomPeriod(false); setFrom(r.from); setTo(r.to); };
 
     const toggleMonth = (m) => setOpenMonths((s) => ({ ...s, [m]: !s[m] }));
     const toggleRso   = (k) => setOpenRsos((s) => ({ ...s, [k]: !s[k] }));
@@ -208,8 +220,8 @@ export const SalesBranchDetail = () => {
         <div className="page sales-page sales-branch-detail-page sdx">
 
             {/* ── Toolbar: back · presets · dates · refresh ── */}
-            <div className="sov-toolbar" role="group" aria-label="Date range">
-                <button
+            <AppFilterBar className="sdx-filters" mobileTitle="Date range" applyLabel="Show results"
+                actions={<><AppButton variant="ghost"
                     type="button"
                     className="sov-iconbtn"
                     onClick={() => navigate(-1)}
@@ -217,37 +229,8 @@ export const SalesBranchDetail = () => {
                     title="Back"
                 >
                     <IconArrowL size={15} />
-                </button>
-
-                <div className="sov-toolbar__presets">
-                    {PRESETS.map((p) => (
-                        <button
-                            key={p.key}
-                            type="button"
-                            className={`sov-chip ${preset === p.key ? 'is-on' : ''}`}
-                            onClick={() => applyPreset(p)}
-                        >
-                            {p.label}
-                        </button>
-                    ))}
-                </div>
-
-                <div className="sov-toolbar__dates">
-                    <input
-                        type="date" className="sov-date" value={from} max={to}
-                        onChange={(e) => e.target.value && setFrom(e.target.value)}
-                        aria-label="From date"
-                    />
-                    <span className="sov-toolbar__arrow" aria-hidden>→</span>
-                    <input
-                        type="date" className="sov-date" value={to} min={from}
-                        onChange={(e) => e.target.value && setTo(e.target.value)}
-                        aria-label="To date"
-                    />
-                </div>
-
-                <div className="sov-toolbar__end">
-                    <button
+                </AppButton><div className="sov-toolbar__end">
+                    <AppButton variant="ghost"
                         type="button"
                         className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
                         onClick={load}
@@ -256,14 +239,38 @@ export const SalesBranchDetail = () => {
                         title="Refresh"
                     >
                         <IconRefresh size={15} />
-                    </button>
+                    </AppButton>
+                </div></>}>
+<AppDropdown label="Period" value={preset}
+                    options={[...PRESETS.map((p) => ({ value: p.key, label: p.label })), { value: 'custom', label: 'Custom' }]}
+                    allowClear={false} searchable={false}
+                    onChange={(key) => {
+                        if (key === 'custom') { setCustomPeriod(true); return; }
+                        const selected = PRESETS.find((p) => p.key === key);
+                        if (selected) applyPreset(selected);
+                    }} />
+<div className="sov-toolbar__dates">
+                    <AppDatePicker
+                         className="sdx-date-field" value={from} max={to}
+                        onChange={(value) => { if (value) { setCustomPeriod(true); setFrom(value); } }}
+                        label="From date"
+                    />
+                    <span className="sov-toolbar__arrow" aria-hidden>→</span>
+                    <AppDatePicker
+                         className="sdx-date-field" value={to} min={from}
+                        onChange={(value) => { if (value) { setCustomPeriod(true); setTo(value); } }}
+                        label="To date"
+                    />
                 </div>
-            </div>
+            </AppFilterBar>
 
             {/* ONE brand loader until data EXISTS — gating on `busy` flashes
                ₹0 content on the first paint (busy is still false there). */}
+            {branchQuery.backgroundError && <div className="sdx-meta" role="status">Showroom refresh failed. Showing the last loaded report; use Refresh to retry.</div>}
             {!data ? (
-                <BrandLoader label="Loading showroom…" className="sov-pageloader" />
+                branchQuery.loading ? <BrandLoader label="Loading showroom…" className="sov-pageloader" /> :
+                <EntityEmptyState title="Showroom report unavailable" hint={branchQuery.error || 'Check your connection, then try again.'}
+                    action={<AppButton variant="secondary" onClick={load}>Retry showroom</AppButton>} />
             ) : (
             <>
             {/* ── KPI row (range-scoped) ── */}

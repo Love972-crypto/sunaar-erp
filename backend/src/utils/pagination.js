@@ -38,6 +38,22 @@ export const operationalPagination = (query = {}) => pagination(query, {
     fixedPerPage: PAGINATION_PAGE_SIZE,
 });
 
+/** Catalogue photo grids may fill their final row (user-approved exception).
+ * Only product-list controllers opt in, and only with layout=grid. Table/list
+ * callers retain fixed 15. Keep the bounded size in the response so offsets,
+ * page counts and client cache keys describe the same slice of products. */
+export const catalogueProductPagination = (query = {}) => {
+    if (query.layout !== 'grid') return operationalPagination(query);
+    const raw = query.perPage;
+    const numeric = typeof raw === 'number'
+        || (typeof raw === 'string' && /^\d+$/.test(raw.trim()));
+    const requested = numeric ? Number(raw) : NaN;
+    const perPage = Number.isSafeInteger(requested) && requested > 0
+        ? Math.min(30, Math.max(PAGINATION_PAGE_SIZE, requested))
+        : PAGINATION_PAGE_SIZE;
+    return pagination(query, { fixedPerPage: perPage, max: 30 });
+};
+
 /** Build a `{ data, pagination: {...} }` envelope. */
 export const paged = (rows, totalCount, { page, perPage }) => {
     const sanitizedTotal = Number.isFinite(Number(totalCount)) ? Number(totalCount) : 0;

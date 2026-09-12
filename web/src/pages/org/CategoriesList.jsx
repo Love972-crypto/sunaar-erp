@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 import { useSearchParams } from 'react-router-dom';
@@ -74,6 +74,7 @@ const CategoryRow = ({ row, isOpen, onToggle, onEdit, onDelete }) => {
                 aria-controls={detailId}
                 onClick={onToggle}
                 onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); }
                 }}
             >
@@ -88,7 +89,7 @@ const CategoryRow = ({ row, isOpen, onToggle, onEdit, onDelete }) => {
                     </span>
                 </span>
                 <span role="cell" className="orgx-acts" onClick={(e) => e.stopPropagation()}>
-                    <button
+                    <AppButton variant="ghost" contentLayout="grid"
                         type="button"
                         className="orgx-act"
                         title="Edit category"
@@ -96,8 +97,8 @@ const CategoryRow = ({ row, isOpen, onToggle, onEdit, onDelete }) => {
                         onClick={() => onEdit(row)}
                     >
                         <IconEdit size={13} />
-                    </button>
-                    <button
+                    </AppButton>
+                    <AppButton variant="ghost" contentLayout="grid"
                         type="button"
                         className="orgx-act orgx-act--danger"
                         title="Delete category"
@@ -105,7 +106,7 @@ const CategoryRow = ({ row, isOpen, onToggle, onEdit, onDelete }) => {
                         onClick={() => onDelete(row)}
                     >
                         <IconTrash size={13} />
-                    </button>
+                    </AppButton>
                 </span>
             </div>
             <AnimatePresence initial={false}>
@@ -175,6 +176,13 @@ export const CategoriesList = () => {
     }, [searchParams, setSearchParams]);
     const [drawer, setDrawer]   = useState({ open: false, editing: null });
     const [form, setForm]       = useState(EMPTY);
+    /* Snapshot the form AS SEEDED when the drawer opens (setForm and
+       setDrawer are batched in the same handler, so this render already
+       holds the seeded values). Dirty then means the operator actually
+       typed — closing a drawer they only looked at does not nag them. */
+    const [formBase, setFormBase] = useState(EMPTY);
+    useEffect(() => { if (drawer.open) setFormBase(form); }, [drawer.open]);
+    const formDirty = JSON.stringify(form) !== JSON.stringify(formBase);
     const [touched, setTouched] = useState({});
     const [submitAttempted, setSubmitAttempted] = useState(false);
     const [saving, setSaving]   = useState(false);
@@ -182,6 +190,9 @@ export const CategoriesList = () => {
     const [delBusy, setDelBusy] = useState(false);
     const [bulkOpen, setBulkOpen] = useState(false);
     const [openIds, setOpenIds] = useState(() => new Set());
+    const mutationRef = useRef(false);
+    const [saveError, setSaveError] = useState('');
+    const [deleteError, setDeleteError] = useState('');
 
     const errors = useMemo(() => validate(form), [form]);
     const showErr = (key) => (touched[key] || submitAttempted) ? errors[key] : undefined;
@@ -246,6 +257,8 @@ export const CategoriesList = () => {
     ));
 
     const openAdd = () => {
+        if (mutationRef.current) return;
+        setSaveError('');
         setDrawer({ open: true, editing: null });
         setForm(EMPTY);
         setTouched({});
@@ -253,6 +266,8 @@ export const CategoriesList = () => {
     };
 
     const openEdit = (row) => {
+        if (mutationRef.current) return;
+        setSaveError('');
         setDrawer({ open: true, editing: row });
         setForm({
             main_category: row.main_category || 'gold-plain',
@@ -263,11 +278,12 @@ export const CategoriesList = () => {
     };
 
     const close = () => {
-        if (!saving) setDrawer({ open: false, editing: null });
+        if (!mutationRef.current) setDrawer({ open: false, editing: null });
     };
 
     const onSubmit = async (event) => {
         event?.preventDefault?.();
+        if (mutationRef.current || !drawer.open) return;
         setSubmitAttempted(true);
         const errs = validate(form);
         if (Object.keys(errs).length) return;
@@ -277,6 +293,8 @@ export const CategoriesList = () => {
             category_name: form.category_name.trim(),
         };
 
+        mutationRef.current = true;
+        setSaveError('');
         setSaving(true);
         try {
             if (drawer.editing) {
@@ -289,14 +307,19 @@ export const CategoriesList = () => {
             setDrawer({ open: false, editing: null });
             queryClient.invalidateQueries({ queryKey: ['org', 'categories'] });
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Save failed.'));
+            const message = getApiErrorMessage(err, 'Save failed.');
+            setSaveError(message);
+            toast.error(message);
         } finally {
+            mutationRef.current = false;
             setSaving(false);
         }
     };
 
     const onDelete = async () => {
-        if (!confirm.row) return;
+        if (mutationRef.current || !confirm.open || !confirm.row) return;
+        mutationRef.current = true;
+        setDeleteError('');
         setDelBusy(true);
         try {
             await orgApi.categoryDelete(confirm.row.id);
@@ -304,8 +327,11 @@ export const CategoriesList = () => {
             setConfirm({ open: false, row: null });
             queryClient.invalidateQueries({ queryKey: ['org', 'categories'] });
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Delete failed.'));
+            const message = getApiErrorMessage(err, 'Delete failed.');
+            setDeleteError(message);
+            toast.error(message);
         } finally {
+            mutationRef.current = false;
             setDelBusy(false);
         }
     };
@@ -313,12 +339,15 @@ export const CategoriesList = () => {
     const onBulkUpload = async (file) => {
         try {
             const result = await orgApi.categoriesBulk(file);
-            toast.success(`Inserted ${result.inserted}, Updated ${result.updated}${result.errors?.length ? ', Errors ' + result.errors.length : ''}`);
-            if (result.errors?.length) console.warn('Bulk errors:', result.errors);
-            setBulkOpen(false);
+            const errs = result.errors || [];
+            const summary = `Inserted ${result.inserted || 0}, Updated ${result.updated || 0}. ${errs.length} row(s) not added.`;
+            if (result.inserted > 0 || result.updated > 0) toast.success(`Inserted ${result.inserted || 0}, Updated ${result.updated || 0}.`);
+            if (!errs.length) setBulkOpen(false);
             queryClient.invalidateQueries({ queryKey: ['org', 'categories'] });
+            return { summary, errors: errs };
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Upload failed.'));
+            throw err;
         }
     };
 
@@ -461,7 +490,7 @@ export const CategoriesList = () => {
                                 isOpen={openIds.has(row.id)}
                                 onToggle={() => toggleOpen(row.id)}
                                 onEdit={openEdit}
-                                onDelete={(r) => setConfirm({ open: true, row: r })}
+                                onDelete={(r) => { if (!mutationRef.current) { setDeleteError(''); setConfirm({ open: true, row: r }); } }}
                             />
                         ))}
                     </div>
@@ -475,6 +504,8 @@ export const CategoriesList = () => {
                     ? `Updating "${drawer.editing.category_name}". All fields are required.`
                     : 'Create a product category under a main bucket.'}
                 onClose={close}
+                isDirty={drawer.open && formDirty && !mutationRef.current}
+                discardMessage="This category form has unsaved changes. Closing now will lose them."
                 width={430}
                 footer={(
                     <div className="entity-form-foot">
@@ -509,7 +540,8 @@ export const CategoriesList = () => {
                     </div>
                 )}
             >
-                <form onSubmit={onSubmit} className="drawer-form" noValidate>
+                {saveError && <p className="app-field__error" role="alert">{saveError}</p>}
+                <form onSubmit={onSubmit} className="drawer-form" noValidate aria-busy={saving || undefined} inert={saving ? '' : undefined}>
                     <AppDropdown
                         label="Main category"
                         required
@@ -550,9 +582,9 @@ export const CategoriesList = () => {
                 open={confirm.open}
                 busy={delBusy}
                 title="Delete category?"
-                message={confirm.row ? `"${confirm.row.category_name}" will be permanently deleted.` : ''}
+                message={<>{confirm.row ? `"${confirm.row.category_name}" will be permanently deleted.` : ''}{deleteError && <p className="app-field__error" role="alert">{deleteError}</p>}</>}
                 confirmLabel="Delete"
-                onCancel={() => !delBusy && setConfirm({ open: false, row: null })}
+                onCancel={() => !mutationRef.current && setConfirm({ open: false, row: null })}
                 onConfirm={onDelete}
             />
         </div>

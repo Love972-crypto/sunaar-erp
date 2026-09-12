@@ -33,6 +33,8 @@ router.get('/insights',         allowRead, ctrl.getOverviewInsights);
 router.get('/insights/:cat',    allowRead, ctrl.getCategoryInsights);
 router.get('/pulse',            allowRead, ctrl.getPulse);
 router.get('/day',              allowRead, ctrl.getDay);
+router.get('/daily-showrooms',  allowRead, ctrl.getDailyShowrooms);
+router.get('/kitty-range',      allowRead, ctrl.getKittyRange);
 router.get('/branches-trend',   allowRead, ctrl.getBranchesTrend);
 router.get('/rso/:name',        allowRead, ctrl.getRsoDetail);
 router.get('/branch/:code',     allowRead, ctrl.getBranchDetail);

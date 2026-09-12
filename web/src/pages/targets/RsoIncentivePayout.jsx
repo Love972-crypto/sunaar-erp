@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
@@ -24,6 +24,9 @@ import { toCsv, downloadCsv } from '../../utils/csv.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import '../../styles/targets.css';
 import '../../styles/targets-pages.css';
+import { AppInput } from '../../components/shared/AppInput.jsx';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
+import { useTargetOperation } from './useTargetOperation.js';
 
 const currentMonth = () =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
@@ -349,7 +352,7 @@ const PayRow = ({ row, open, onToggle, headDefs }) => {
 
     return (
         <div className={`tva-rso-card ${open ? 'is-open' : ''}`}>
-            <button
+            <AppButton variant="ghost" size="sm" contentLayout="grid"
                 type="button"
                 className="tva-perf-head tva-perf-head--rso"
                 onClick={onToggle}
@@ -368,7 +371,7 @@ const PayRow = ({ row, open, onToggle, headDefs }) => {
                     <span className="tva-pill tva-pill--good">{rs(row.total)}</span>
                 </span>
                 <span className="tva-rso-chev">{open ? <IconChevD size={16} /> : <IconChevR size={16} />}</span>
-            </button>
+            </AppButton>
             <AnimatePresence initial={false}>
                 {open && (
                     <motion.div
@@ -420,7 +423,7 @@ const ShowroomBar = ({ s, grand, open, onToggle, headDefs, unit }) => {
         .sort((a, b) => b.value - a.value);
     return (
         <div className={`tgx-shroom ${open ? 'is-open' : ''}`}>
-            <button type="button" className="tgx-shroom__head" onClick={onToggle} aria-expanded={open}>
+            <AppButton variant="ghost" size="sm" contentLayout="grid" type="button" className="tgx-shroom__head" onClick={onToggle} aria-expanded={open}>
                 <span className="tgx-bd-label">{s.code}</span>
                 <span className="tgx-bd-track" aria-hidden>
                     <span className="tgx-bd-fill" style={{ width: `${Math.min(100, pct)}%`, background: '#6366f1' }} />
@@ -429,7 +432,7 @@ const ShowroomBar = ({ s, grand, open, onToggle, headDefs, unit }) => {
                 <span className="tgx-bd-pct">{pct}%</span>
                 <span className="tgx-shroom__chev">{open ? <IconChevD size={15} /> : <IconChevR size={15} />}</span>
                 <span className="tgx-bd-meta">{s.paid}/{s.rsos} {unit} paid</span>
-            </button>
+            </AppButton>
             <AnimatePresence initial={false}>
                 {open && (
                     <motion.div key="body" className="tgx-shroom__body"
@@ -450,6 +453,7 @@ const ShowroomBar = ({ s, grand, open, onToggle, headDefs, unit }) => {
 };
 
 export default function RsoIncentivePayout() {
+    const operation = useTargetOperation();
     const [params, setParams] = useSearchParams();
     const month = params.get('month') || currentMonth();
 
@@ -475,6 +479,7 @@ export default function RsoIncentivePayout() {
     const [openShrooms, setOpenShrooms] = useState(() => new Set());
     const [live, setLive] = useState(false);          // admin: view live numbers even when finalized (RSO only)
     const [finalizing, setFinalizing] = useState(false);
+    const [confirmFinalize, setConfirmFinalize] = useState(null);
     const [shPage, setShPage] = useState(1);
 
     /* Branches → branch_id → code map for the showroom breakdown. Rarely
@@ -506,17 +511,17 @@ export default function RsoIncentivePayout() {
     useEffect(() => { setShPage(1); setOpenShrooms(new Set()); }, [month, live, tab]);
 
     const finalize = async () => {
-        if (!window.confirm(`Finalize & save ${tabDef.label} incentive for ${prettyMonth(month)}? This freezes the month's payout (Re-finalize can update it later).`)) return;
+        if (!confirmFinalize || !isAdmin || !operation.start()) return;
         setFinalizing(true);
         try {
-            const r = await targetsApi.finalizeIncentive(month, tab);
+            const r = await targetsApi.finalizeIncentive(confirmFinalize.month, confirmFinalize.tab);
             toast.success(`Finalized — ${r.count} ${tabDef.unit}${r.count === 1 ? '' : 's'} · ${rs(r.grandTotal)}`);
             if (r.grandTotalChanged && r.previousGrandTotal != null) {
                 toast(`Dhyan dein: pichhle finalize se total badla — ${rs(r.previousGrandTotal)} → ${rs(r.grandTotal)}`, { icon: '⚠️', duration: 7000 });
             }
-            setLive(false); load();
-        } catch (e) { toast.error(getApiErrorMessage(e)); }
-        finally { setFinalizing(false); }
+            setConfirmFinalize(null); setLive(false); load();
+        } catch (e) { operation.fail(getApiErrorMessage(e)); toast.error(getApiErrorMessage(e)); }
+        finally { setFinalizing(false); operation.finish(); }
     };
 
     const toggle = (k) => setOpenKeys((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
@@ -619,10 +624,14 @@ export default function RsoIncentivePayout() {
     };
 
     return (
-        <PageContainer className="tgx tgx--payout">
+        <PageContainer as="section" className="tgx tgx--payout">
+            <ConfirmDialog open={Boolean(confirmFinalize)} title="Finalize incentive?"
+                message={<><p>Save {confirmFinalize?.label} incentive for {prettyMonth(confirmFinalize?.month || month)}. This freezes the month's payout; re-finalizing can update it later.</p>{operation.error && <p role="alert">{operation.error}</p>}</>}
+                confirmLabel="Finalize incentive" tone="primary" busy={finalizing}
+                onCancel={() => { if (!operation.busy) setConfirmFinalize(null); }} onConfirm={finalize} />
             <div className="tva-toolbar">
-                <input type="month" className="sov-date" value={month} max={currentMonth()}
-                    onChange={(e) => setParams({ month: e.target.value || currentMonth() })} aria-label="Select month" />
+                <AppInput layout="inline" type="month" className="sov-date" value={month} max={currentMonth()}
+                    onChange={(_value, e) => setParams({ month: e.target.value || currentMonth() })} aria-label="Select month" />
                 {data?.scheme && <span className={`tva-status tva-status--${data.scheme.status}`}>{data.locked ? 'Locked' : 'Draft'} · {prettyMonth(month)}</span>}
                 {data?.finalized && !live && <span className="tva-status tva-status--locked">✓ Finalized{data.finalized_at ? ` · ${new Date(data.finalized_at).toLocaleDateString('en-IN')}` : ''}</span>}
                 {live && <span className="tva-status tva-status--draft">Live (unsaved)</span>}
@@ -633,12 +642,10 @@ export default function RsoIncentivePayout() {
                     <AppButton variant="ghost" size="sm" onClick={() => setLive((v) => !v)}>{live ? 'View saved' : 'View live'}</AppButton>
                 )}
                 {isAdmin && (
-                    <AppButton variant="primary" size="sm" loading={finalizing} onClick={finalize}>{data?.finalized ? 'Re-finalize' : 'Finalize & Save'}</AppButton>
+                    <AppButton variant="primary" size="sm" loading={finalizing} disabled={!data || Boolean(error) || payoutQ.isFetching} onClick={() => setConfirmFinalize({ month, tab, label: tabDef.label })}>{data?.finalized ? 'Re-finalize' : 'Finalize & Save'}</AppButton>
                 )}
                 {isAdmin && (
-                    <Link to={isRso ? `/targets/incentive?month=${month}` : `/targets/staff-incentive?month=${month}`}>
-                        <AppButton variant="ghost" size="sm">{isRso ? 'Incentive config' : 'Staff config'}</AppButton>
-                    </Link>
+                    <AppButton to={isRso ? `/targets/incentive?month=${month}` : `/targets/staff-incentive?month=${month}`} variant="ghost" size="sm">{isRso ? 'Incentive config' : 'Staff config'}</AppButton>
                 )}
                 {data?.rows?.length > 0 && <AppButton variant="ghost" size="sm" onClick={download}>Download CSV</AppButton>}
             </div>
@@ -656,7 +663,8 @@ export default function RsoIncentivePayout() {
             </div>
 
             {loading && <BrandLoader label="Computing payout…" className="tgx-loader" />}
-            {!loading && error && <div className="tva-empty">{error}</div>}
+            {!loading && error && <div className="tva-empty" role="alert">{error}<AppButton variant="secondary" onClick={load}>Retry</AppButton></div>}
+            {payoutQ.backgroundError && <div className="tva-note" role="alert">Payout refresh failed. Previously loaded amounts remain visible.<AppButton variant="secondary" loading={payoutQ.isFetching} onClick={load}>Retry</AppButton></div>}
 
             {!loading && !error && (
                 <>
@@ -773,8 +781,8 @@ export default function RsoIncentivePayout() {
                         title={`Payout by ${tabDef.label}`}
                         sub={`${rows.length} ${tabDef.unit}${rows.length === 1 ? '' : 's'} · ${prettyMonth(month)}`}
                         right={
-                            <input type="search" className="tva-input tva-search" placeholder="Search name / emp code / showroom…"
-                                value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
+                            <AppInput layout="inline" type="search" className="tva-input tva-search" placeholder="Search name / emp code / showroom…"
+                                value={q} onChange={(_value, e) => setQ(e.target.value)} aria-label="Search" />
                         }
                     >
                         {rows.length === 0 ? (

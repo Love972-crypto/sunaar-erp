@@ -16,6 +16,7 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import { pool } from '../config/db.js';
+import { coveredOn, rosterFor } from './branchRoster.service.js';
 
 // ─── Constants ─────────────────────────────────────────────────────────
 const SYS_COLS = new Set([
@@ -188,7 +189,9 @@ const recordRun = async ({ today, source, total, inserted, skipped, duration, er
  *   3. Refreshes inventory.branch_day_sync atomically inside the same TX
  *      so the per-(date, branch) snapshot can never diverge from the
  *      stock_snapshots rows actually committed.
- *   4. After all chunks insert, asserts inserted/normalised ratio. A
+ *   4. Missing trading showrooms are queued without resetting backoff and
+ *      recorded as a failed sync with their IDs/codes in the same TX.
+ *      After all chunks insert, asserts inserted/normalised ratio. A
  *      silent drop > 5% logs a warning + persists to sync_log.error
  *      WITHOUT failing the run (the data is already committed).
  *   5. Closes the sync_log row OUTSIDE the main TX so audit failure
@@ -243,9 +246,10 @@ export const saveStockSnapshot = async (rows, { source = 'manual' } = {}) => {
     // Load join maps:
     //  • LOCATION (SP) → branches.id  (uppercase code match)
     //  • CATEGORY (SP) → categories.main_category  (uppercase category_name match)
-    const [{ rows: branchRows }, { rows: catRows }] = await Promise.all([
+    const [{ rows: branchRows }, { rows: catRows }, roster] = await Promise.all([
         pool.query(`SELECT id, UPPER(code) AS code_uc FROM branches`),
         pool.query(`SELECT UPPER(category_name) AS name_uc, main_category FROM categories WHERE is_active = TRUE`),
+        rosterFor(null),
     ]);
     const branchByCode = new Map(branchRows.map((r) => [r.code_uc, r.id]));
     const mainByCat    = new Map(catRows.map((r) => [r.name_uc, r.main_category]));
@@ -287,6 +291,8 @@ export const saveStockSnapshot = async (rows, { source = 'manual' } = {}) => {
     let inserted   = 0;
     let filtered   = 0;
     let normalised = 0;        // rows that survived summary-filter and were attempted
+    let missingBranches = [];
+    let branchGapWarning = null;
     const CHUNK    = 200;
 
     const client = await pool.connect();
@@ -363,6 +369,34 @@ export const saveStockSnapshot = async (rows, { source = 'manual' } = {}) => {
              GROUP BY snapshot_date, _branch_id, _branch_code
         `, [today, source]);
 
+        const coverage = await client.query(
+            `SELECT _branch_id FROM inventory.branch_day_sync
+              WHERE snapshot_date = $1::date AND rows_count > 0`, [today],
+        );
+        const captured = new Set(coverage.rows.map((row) => Number(row._branch_id)));
+        missingBranches = roster.filter((branch) => coveredOn(branch, today)
+            && !captured.has(Number(branch.id))).map(({ id, code }) => ({ id, code }));
+        if (missingBranches.length) {
+            branchGapWarning = `Incomplete stock snapshot ${today}: missing trading branches ${JSON.stringify(missingBranches)}.`;
+            // Data, retry cells, and failed audit must commit together. An
+            // existing queue row retains its attempts/status/next retry.
+            await client.query(
+                `INSERT INTO inventory.branch_heal_queue (snapshot_date, _branch_id)
+                 SELECT $1::date, unnest($2::int[])
+                 ON CONFLICT (snapshot_date, _branch_id) DO NOTHING`,
+                [today, missingBranches.map((branch) => Number(branch.id))],
+            );
+            if (logId === null) throw new Error(`${branchGapWarning} Sync audit could not be created.`);
+            const audit = await client.query(
+                `UPDATE inventory.sync_log
+                    SET finished_at = NOW(), sp_rows = $2, inserted = $3,
+                        status = 'failed', error = $4
+                  WHERE id = $1`,
+                [logId, rows.length, inserted, branchGapWarning],
+            );
+            if (audit.rowCount !== 1) throw new Error(`${branchGapWarning} Sync audit row is missing.`);
+        }
+
         await client.query('COMMIT');
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
@@ -412,6 +446,7 @@ export const saveStockSnapshot = async (rows, { source = 'manual' } = {}) => {
         }
     }
 
+    const runWarning = [branchGapWarning, driftWarning].filter(Boolean).join(' ') || null;
     /* Close sync_log row OUTSIDE the main TX so audit-write failure
      * never rolls back the data we already committed. */
     if (logId !== null) {
@@ -421,10 +456,10 @@ export const saveStockSnapshot = async (rows, { source = 'manual' } = {}) => {
                     SET finished_at = NOW(),
                         sp_rows     = $2,
                         inserted    = $3,
-                        status      = 'success',
+                        status      = $5,
                         error       = $4
                   WHERE id = $1`,
-                [logId, rows.length, inserted, driftWarning],
+                [logId, rows.length, inserted, runWarning, missingBranches.length ? 'failed' : 'success'],
             );
         } catch (err) {
             console.warn('[stock-store] could not close sync_log row:', err.message);
@@ -432,7 +467,7 @@ export const saveStockSnapshot = async (rows, { source = 'manual' } = {}) => {
     }
 
     const runId = await recordRun({ today, source, total: rows.length, inserted, skipped,
-                                    duration, error: driftWarning });
+                                    duration, error: runWarning });
 
     /* New stock written → invalidate norm discovery cache so the next
        grid load picks up any new Product / MFG-Type values. */
@@ -443,7 +478,8 @@ export const saveStockSnapshot = async (rows, { source = 'manual' } = {}) => {
 
     return {
         inserted, skipped, filtered, total: rows.length, source, durationMs: duration, runId, logId,
-        normalised, driftWarning,
+        normalised, driftWarning, complete: missingBranches.length === 0, missingBranches,
+        error: branchGapWarning,
         columnsTracked: dataCols.length,
         detectedColumns: { tag: tagCol, branch: branchCol, category: catCol },
     };

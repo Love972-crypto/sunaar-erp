@@ -1,6 +1,7 @@
-import { useEffect, useCallback, useState } from 'react';
+import { useEffect, useCallback, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { IconX, IconChevR, IconChevD } from './Icons.jsx';
+import { useModalFocus } from '../../hooks/useModalFocus.js';
 
 /**
  * Full-screen image viewer with backdrop dim + click-outside / Escape close.
@@ -28,6 +29,8 @@ export const PhotoLightbox = ({
        "photo missing" message instead of the browser's broken-icon glyph. */
     const [failedUrl, setFailedUrl] = useState(null);
     const isMissing = failedUrl && failedUrl === currentUrl;
+    const dialogRef = useRef(null);
+    useModalFocus({ open: Boolean(open && currentUrl), surfaceRef: dialogRef, onClose });
 
     const goPrev = useCallback(() => {
         if (!gallery || total <= 1) return;
@@ -42,17 +45,13 @@ export const PhotoLightbox = ({
     useEffect(() => {
         if (!open) return;
         const onKey = (e) => {
-            if (e.key === 'Escape') onClose?.();
-            else if (e.key === 'ArrowLeft')  goPrev();
+            if (e.defaultPrevented) return;
+            if (e.key === 'ArrowLeft')  goPrev();
             else if (e.key === 'ArrowRight') goNext();
         };
         window.addEventListener('keydown', onKey);
-        /* Lock body scroll while open. */
-        const prevOverflow = document.body.style.overflow;
-        document.body.style.overflow = 'hidden';
         return () => {
             window.removeEventListener('keydown', onKey);
-            document.body.style.overflow = prevOverflow;
         };
     }, [open, onClose, goPrev, goNext]);
 
@@ -60,6 +59,8 @@ export const PhotoLightbox = ({
 
     return createPortal(
         <div
+            ref={dialogRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label={current.alt || 'Image preview'}
@@ -77,7 +78,7 @@ export const PhotoLightbox = ({
                 aria-label="Close"
                 style={{
                     position: 'absolute', top: 18, right: 18,
-                    width: 40, height: 40, borderRadius: 999,
+                    width: 'var(--touch-target)', height: 'var(--touch-target)', borderRadius: 'var(--radius-pill)',
                     border: 0, background: 'rgba(255,255,255,0.16)', color: '#fff',
                     cursor: 'pointer', display: 'inline-flex',
                     alignItems: 'center', justifyContent: 'center',

@@ -10,7 +10,7 @@ managers, and RSOs across multiple showrooms.
 
 - ❌ A marketing site
 - ❌ A consumer mobile app
-- ❌ A heritage / luxury editorial brand experience
+- ❌ A retail marketing storefront or editorial catalogue
 - ❌ A Dribbble shot
 - ❌ A B2B SaaS landing page
 
@@ -45,19 +45,39 @@ expandable showroom grid, digit-first category mix, TOTAL footers.
 
 ## Design direction
 
-**Modern iOS glassmorphism.** Light surface, frosted glass cards,
-restrained gold accents, **Oswald-only** typography.
+**Pearl white + platinum, Diamond-led — approved 10 September 2026.**
+The owner selected this direction after rejecting the first ivory/gold and
+bronze-navigation treatment. Use a pearl-white workspace and navigation,
+platinum edges, graphite text and cool Diamond-led accents. Keep
+**Oswald-only** typography, restrained weights and the established
+information density. Luxury comes from a precise composition and readable
+data hierarchy, not a different background color alone.
 
-**Rejected** (do not propose, do not introduce):
-- "Heritage Atelier" / editorial luxury treatments
-- Italiana, Cormorant, Manrope, Inter, system fonts
-- Dark "midnight onyx" backgrounds
-- Gem / diamond / ornamental motifs
-- Animated brand wordmarks
-- Decorative hairline corners as a primary visual
-- Texture / grain / paper backgrounds
-- Editorial asides with quotes
-- Invented logos, monograms, S-tiles, glyph marks
+This current direction supersedes the earlier ivory/champagne palette,
+dark bronze navigation and generic neutral-only Dashboard treatment. The
+owner's jewellery direction also supersedes older blanket restrictions
+against luxury/material cues. It does not authorize ornamental diamond
+marks or a new logo. Routes, permissions, data meaning, existing shared
+controls and workflow behavior remain unchanged.
+
+The Home composition keeps all five Sales/Kitty/average-bill KPIs separate
+on consistent pearl surfaces. The target report uses the full content width;
+shortcuts are compact rather than a competing navigation rail. Dates, scope,
+partial coverage and warnings remain visible. Healthy source explanations
+can sit under Data details, with comparison caveats beside their figures.
+Gold and Antique remain available material colors; they do not determine
+the main canvas or replace status labels or error/success semantics.
+The authenticated root owns this palette so drawers and dropdown portals
+match the workspace; authentication screens keep their own treatment.
+
+**Retain these constraints:**
+- No substitute fonts, oversized brand wordmarks or invented logos,
+  monograms, S-tiles, ornamental diamond marks or glyph marks.
+- No marketing hero sections, editorial quotes or extra whitespace that
+  moves operational information below the fold.
+- No animated sparkle, full-page textures or patterns behind data rows.
+- No decorative treatment that weakens contrast, focus visibility,
+  mobile touch targets or loading/error stability.
 
 See [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) for the affirmed visual spec.
 

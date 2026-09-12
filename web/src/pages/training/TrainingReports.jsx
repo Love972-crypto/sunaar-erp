@@ -73,6 +73,18 @@ const readValue = (source, keys, fallback = 0) => {
     return fallback;
 };
 
+/* Metric reader: returns null when the API omitted every candidate key, so an
+   absent figure renders "No data" instead of a fabricated 0. Identity fields
+   (id/title/role) keep using readValue with a real string fallback. */
+const readMetric = (source, keys) => {
+    for (const key of keys) {
+        const value = source?.[key];
+        if (value !== undefined && value !== null && value !== ''
+            && Number.isFinite(Number(value))) return Number(value);
+    }
+    return null;
+};
+
 const positivePage = (value) => {
     const number = Number(value);
     return Number.isFinite(number) && number >= 1 ? Math.trunc(number) : 1;
@@ -82,19 +94,19 @@ const normalizeSummary = (value = {}) => {
     const kpis = value.kpis || value.metrics || value;
     return {
         kpis: {
-            uniqueViewers: Number(readValue(kpis, ['uniqueViewers', 'unique_viewers'], 0)) || 0,
-            sessions: Number(readValue(kpis, ['sessions', 'sessionCount', 'session_count'], 0)) || 0,
-            resourcesViewed: Number(readValue(kpis, ['resourcesViewed', 'resources_viewed'], 0)) || 0,
-            totalActiveSeconds: Number(readValue(kpis, ['totalActiveSeconds', 'total_active_seconds', 'activeSeconds'], 0)) || 0,
+            uniqueViewers: readMetric(kpis, ['uniqueViewers', 'unique_viewers']),
+            sessions: readMetric(kpis, ['sessions', 'sessionCount', 'session_count']),
+            resourcesViewed: readMetric(kpis, ['resourcesViewed', 'resources_viewed']),
+            totalActiveSeconds: readMetric(kpis, ['totalActiveSeconds', 'total_active_seconds', 'activeSeconds']),
         },
         byResource: (value.byResource || value.by_resource || []).map((row, index) => ({
             ...row,
             id: readValue(row, ['id', 'resourceId', 'resource_id'], `resource-${index}`),
             title: readValue(row, ['title', 'resourceTitle', 'resource_title'], 'Untitled resource'),
             type: readValue(row, ['type', 'resourceType', 'resource_type'], 'document'),
-            viewers: Number(readValue(row, ['viewers', 'uniqueViewers', 'unique_viewers'], 0)) || 0,
-            sessions: Number(readValue(row, ['sessions', 'sessionCount', 'session_count'], 0)) || 0,
-            activeSeconds: Number(readValue(row, ['activeSeconds', 'active_seconds', 'totalActiveSeconds'], 0)) || 0,
+            viewers: readMetric(row, ['viewers', 'uniqueViewers', 'unique_viewers']),
+            sessions: readMetric(row, ['sessions', 'sessionCount', 'session_count']),
+            activeSeconds: readMetric(row, ['activeSeconds', 'active_seconds', 'totalActiveSeconds']),
         })),
         byUser: (value.byUser || value.by_user || []).map((row, index) => ({
             ...row,
@@ -102,9 +114,9 @@ const normalizeSummary = (value = {}) => {
             name: readValue(row, ['name', 'userName', 'user_name'], 'Unknown user'),
             employeeCode: readValue(row, ['employeeCode', 'employee_code'], '-'),
             role: readValue(row, ['role'], '-'),
-            resources: Number(readValue(row, ['resources', 'resourcesViewed', 'resources_viewed'], 0)) || 0,
-            sessions: Number(readValue(row, ['sessions', 'sessionCount', 'session_count'], 0)) || 0,
-            activeSeconds: Number(readValue(row, ['activeSeconds', 'active_seconds', 'totalActiveSeconds'], 0)) || 0,
+            resources: readMetric(row, ['resources', 'resourcesViewed', 'resources_viewed']),
+            sessions: readMetric(row, ['sessions', 'sessionCount', 'session_count']),
+            activeSeconds: readMetric(row, ['activeSeconds', 'active_seconds', 'totalActiveSeconds']),
         })),
     };
 };

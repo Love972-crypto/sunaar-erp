@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { IconCalendar } from './Icons.jsx';
 import { prettyDate } from '../../utils/numberFormat.js';
+import './date-display-field.css';
 
 export const DateDisplayField = ({ label, value, onChange, className = '', min, max, disabled = false }) => {
     const inputRef = useRef(null);
@@ -42,7 +43,7 @@ export const DateDisplayField = ({ label, value, onChange, className = '', min, 
                 tabIndex={disabled ? -1 : 0}
                 onPointerDown={onWrapperPointerDown}
                 onKeyDown={onWrapperKeyDown}
-                aria-label={`${label}: ${prettyDate(value)}`}
+                aria-label={`${label || 'Date'}: ${prettyDate(value)}`}
                 aria-disabled={disabled}
             >
                 <strong>{prettyDate(value)}</strong>
@@ -54,7 +55,7 @@ export const DateDisplayField = ({ label, value, onChange, className = '', min, 
                     max={max}
                     disabled={disabled}
                     onChange={(e) => onChange?.(e.target.value)}
-                    aria-label={label}
+                    aria-label={label || 'Date'}
                     tabIndex={-1}
                 />
             </div>

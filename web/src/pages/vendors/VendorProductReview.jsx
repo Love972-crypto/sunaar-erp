@@ -5,12 +5,13 @@
  * the locked status filter are 100% unchanged.
  */
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { vendorProductApi } from '../../api/vendorProduct.api.js';
 import { vendorApi } from '../../api/vendor.api.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { useCatalogueGridPagination } from '../../hooks/useCatalogueGridPagination.js';
 import { queryClient } from '../../api/queryClient.js';
 import { useCart } from '../../context/CartContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -18,7 +19,7 @@ import { usePendingApprovalCount } from '../../context/PendingApprovalProvider.j
 import { VendorCartDrawer } from '../../components/vendor/VendorCartDrawer.jsx';
 import {
     AppButton, AppDropdown, AppInput, AppPagination, AppSearchBar, BrandLoader, SectionCard,
-    EntityActiveFilters, EntityFilterPopover, EntityToolbar,
+    EntityActiveFilters, EntityEmptyState, EntityFilterPopover, EntityToolbar,
 } from '../../components/shared/index.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
@@ -26,10 +27,13 @@ import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { IconRefresh, IconPlus, IconX, IconShield, IconCart } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
+import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { CATEGORY_DISPLAY, catLabel } from '../../constants/categories.js';
+import { normReturnUrl } from '../../utils/stockNormProcurement.js';
 
 import '../../styles/vendors-pages.css';
+import '../../styles/norm-procurement.css';
 
 /* Catalog only ever shows AVAILABLE products — that's the whole point of
    the browse-and-order flow. "Ordered" items can't be reordered from
@@ -71,6 +75,12 @@ const cleanBound = (value) => {
 
 export const VendorProductReview = () => {
     const navigate = useNavigate();
+    const location = useLocation();
+    const normParams = useMemo(() => new URLSearchParams(location.search), [location.search]);
+    const returnUrl = normReturnUrl(normParams);
+    const requestedCategory = normParams.get('master_category');
+    const initialCategory = CATEGORY_DISPLAY[requestedCategory] ? requestedCategory : '';
+    const initialBound = (kind) => cleanBound(normParams.get(`${isCaratCategory(initialCategory) ? 'carat' : 'net_weight'}_${kind}`));
     const { user } = useAuth();
     const cart = useCart();
     const [cartOpen, setCartOpen] = useState(false);
@@ -91,10 +101,20 @@ export const VendorProductReview = () => {
     const [statusF]             = useState(['approved']);
     /* Category is a single choice, not a multi-select: the weight/carat range
        below it only has one meaning at a time. '' = every category. */
-    const [catSlug, setCatSlug] = useState('');
+    const [catSlug, setCatSlug] = useState(initialCategory);
+    const [productName, setProductName] = useState(() => returnUrl ? normParams.get('product_name') || '' : '');
+    const [maxExclusive, setMaxExclusive] = useState(() => !!returnUrl && normParams.get('range_max_exclusive') === 'true');
     const [vendorF, setVendorF] = useState([]);
-    const [range, setRange]     = useState({ min: '', max: '' });
+    const [range, setRange]     = useState(() => ({ min: initialBound('min'), max: initialBound('max') }));
     const [page, setPage]       = useState(1);
+    const { gridRef, perPage } = useCatalogueGridPagination(setPage);
+    useEffect(() => {
+        setCatSlug(initialCategory);
+        setProductName(returnUrl ? normParams.get('product_name') || '' : '');
+        setRange({ min: initialBound('min'), max: initialBound('max') });
+        setMaxExclusive(!!returnUrl && normParams.get('range_max_exclusive') === 'true');
+        setPage(1);
+    }, [location.search]);
 
     const byCarat   = isCaratCategory(catSlug);
     const rangeMin  = useDebounced(cleanBound(range.min));
@@ -150,12 +170,15 @@ export const VendorProductReview = () => {
 
     const catalogParams = {
         q,
+        product_name: productName,
+        range_max_exclusive: maxExclusive,
         status: statusF,
         master_category: catSlug ? [catSlug] : [],
         vendor_id: vendorF,
         ...rangeParams,
         page,
-        perPage: PAGINATION_PAGE_SIZE,
+        perPage,
+        layout: 'grid',
     };
 
     const catalogQ = useApiQuery(
@@ -171,12 +194,18 @@ export const VendorProductReview = () => {
     const loadError = catalogQ.error;
     const load = () => catalogQ.refetch();
 
+    useRealTimeEvents([
+        'product.deleted_by_staff',
+        'product.deleted_by_vendor',
+        'product.bulk.deleted',
+    ], () => queryClient.invalidateQueries({ queryKey: ['vendors', 'products'] }));
+
     /* Surface load failures the way the old loader did (toast on error). */
     useEffect(() => { if (catalogQ.error) toast.error(catalogQ.error); }, [catalogQ.error]);
 
     const rows = data.data || [];
     /* statusF is locked, so it doesn't count as a user filter. */
-    const hasFilters = q.trim() || catSlug || vendorF.length || rangeMin || rangeMax;
+    const hasFilters = q.trim() || catSlug || productName || vendorF.length || rangeMin || rangeMax;
     /* loader only on the very first load (no cached data yet). */
     const showLoader = catalogQ.loading && !loadError;
     const showError = !!loadError && rows.length === 0;
@@ -212,12 +241,15 @@ export const VendorProductReview = () => {
     const onCategoryChange = (next) => {
         const slug = next || '';
         setPage(1);
+        setProductName('');
+        setMaxExclusive(false);
         if (isCaratCategory(slug) !== byCarat) setRange({ min: '', max: '' });
         setCatSlug(slug);
     };
 
     const onRangeChange = (key) => (value) => {
         setPage(1);
+        setMaxExclusive(false);
         setRange((current) => ({ ...current, [key]: value }));
     };
 
@@ -226,8 +258,27 @@ export const VendorProductReview = () => {
 
     return (
         <div className="page vnx">
+            {returnUrl && (
+                <section className="norm-context-banner" aria-label="Norm procurement context">
+                    <div className="norm-context-banner__head">
+                        <div>
+                            <strong>{productName ? `Vendor Matches · ${productName}` : 'Vendor Catalog · Norm Review'}</strong>
+                            <p>{normParams.get('norm_branch') || 'Select the order showroom in your cart'} · {catLabel(catSlug)}
+                                {(range.min || range.max) ? ` · ${range.min || '0'} ${rangeUnit} to ${maxExclusive ? 'below ' : ''}${range.max || 'any'} ${rangeUnit}` : ' · All per-piece weights/carats'}
+                            </p>
+                        </div>
+                        <div className="norm-context-banner__actions">
+                            <AppButton variant="secondary" to={returnUrl}>Back to norms</AppButton>
+                            {cart.itemCount > 0 && <AppButton variant="primary" onClick={() => setCartOpen(true)}>Review cart ({cart.totalPcs} pcs)</AppButton>}
+                        </div>
+                    </div>
+                    <p>Only approved, available vendor products appear. Review jewellery details and quantity before placing an order.</p>
+                    {normParams.get('norm_source') === 'category' && <p>The category norm is a total weight/carat target, so it does not filter the weight of one piece.</p>}
+                    {normParams.get('norm_mfg_name') && <p className="norm-context-banner__warning">Manufacturing type {normParams.get('norm_mfg_name')} is not recorded on vendor uploads. Matches use the product and weight/carat slab.</p>}
+                </section>
+            )}
             {isApprover && pendingCount > 0 && (
-                <button
+                <AppButton variant="ghost" contentLayout="grid"
                     type="button"
                     className="vnx-banner"
                     onClick={() => navigate('/vendors/approval-queue')}
@@ -245,7 +296,7 @@ export const VendorProductReview = () => {
                         </span>
                     </span>
                     <span className="vnx-banner__cta">Open queue →</span>
-                </button>
+                </AppButton>
             )}
             <EntityToolbar
                 search={(
@@ -296,15 +347,15 @@ export const VendorProductReview = () => {
                                 aria-label={`Maximum ${rangeLabel.toLowerCase()} in ${rangeUnit}`}
                             />
                             {(range.min || range.max) && (
-                                <button
+                                <AppButton variant="ghost" contentLayout="grid"
                                     type="button"
                                     className="vnx-rangefilter__clear"
-                                    onClick={() => { setPage(1); setRange({ min: '', max: '' }); }}
+                                    onClick={() => { setPage(1); setMaxExclusive(false); setRange({ min: '', max: '' }); }}
                                     aria-label={`Clear the ${rangeLabel.toLowerCase()} range`}
                                     title="Clear range"
                                 >
                                     <IconX size={11} />
-                                </button>
+                                </AppButton>
                             )}
                         </div>
                         {filterGroups.length > 0 && (
@@ -350,15 +401,17 @@ export const VendorProductReview = () => {
                 )}
                 {showEmpty && (
                     <div className="vnx-empty">
-                        <strong>{hasFilters ? 'No products match your filters' : 'Catalog is empty'}</strong>
-                        {hasFilters
+                        <strong>{productName ? `No available vendor matches for ${productName}` : hasFilters ? 'No products match your filters' : 'Catalog is empty'}</strong>
+                        {productName
+                            ? 'No approved vendor product matches this exact category, product and range. Return to norms to review the requirement; other product names are not substituted.'
+                            : hasFilters
                             ? 'Try a shorter search or clear one of the filters.'
                             : 'When vendors publish products, they will appear here for ordering.'}
                     </div>
                 )}
 
                 {rows.length > 0 && (
-                    <div className={`vp-grid${busy ? ' is-busy' : ''}`} role="list" aria-busy={busy || undefined}>
+                    <div ref={gridRef} className={`vp-grid${busy ? ' is-busy' : ''}`} role="list" aria-busy={busy || undefined}>
                         {rows.map((row) => {
                             const isOrderable = row.status === 'approved';
                             return (
@@ -423,31 +476,31 @@ export const VendorProductReview = () => {
                                             {isOrderable && inCart(row.id) && (
                                                 <div className="qty-stepper-wrap">
                                                     <div className="qty-stepper" role="group" aria-label="Quantity">
-                                                        <button
+                                                        <AppButton variant="ghost" contentLayout="grid"
                                                             type="button"
                                                             className="qty-stepper__btn"
                                                             onClick={() => setQty(row, cartQty(row.id) - 1)}
                                                             disabled={cartQty(row.id) <= 1}
                                                             aria-label="Decrease quantity"
-                                                        >−</button>
-                                                        <input
+                                                        >−</AppButton>
+                                                        <AppInput layout="inline"
                                                             type="number"
                                                             min="1"
                                                             max={row.stock_pcs}
                                                             value={cartQty(row.id)}
-                                                            onChange={(e) => setQty(row, Number(e.target.value))}
+                                                            onChange={(_value, e) => setQty(row, Number(e.target.value))}
                                                             aria-label="Quantity"
                                                             className="qty-stepper__input"
                                                         />
-                                                        <button
+                                                        <AppButton variant="ghost" contentLayout="grid"
                                                             type="button"
                                                             className="qty-stepper__btn"
                                                             onClick={() => setQty(row, cartQty(row.id) + 1)}
                                                             disabled={cartQty(row.id) >= (row.stock_pcs || 1)}
                                                             aria-label="Increase quantity"
-                                                        >+</button>
+                                                        >+</AppButton>
                                                     </div>
-                                                    <button
+                                                    <AppButton variant="ghost" contentLayout="grid"
                                                         type="button"
                                                         className="qty-stepper__remove"
                                                         onClick={() => removeFromCart(row.id)}
@@ -455,7 +508,7 @@ export const VendorProductReview = () => {
                                                         aria-label="Remove from cart"
                                                     >
                                                         <IconX size={12} />
-                                                    </button>
+                                                    </AppButton>
                                                 </div>
                                             )}
                                         </div>
@@ -470,16 +523,17 @@ export const VendorProductReview = () => {
 
             {/* Floating cart button — persists items across navigation. */}
             {cart.itemCount > 0 && (
-                <button type="button" className="cart-fab" onClick={() => setCartOpen(true)}>
+                <AppButton variant="ghost" contentLayout="grid" type="button" className="cart-fab" onClick={() => setCartOpen(true)}>
                     <IconCart size={15} />
                     <span>Cart</span>
                     <span className="cart-fab__count">{cart.itemCount}</span>
                     <span className="cart-fab__sub">· {cart.totalPcs} pcs</span>
-                </button>
+                </AppButton>
             )}
 
             <VendorCartDrawer
                 open={cartOpen}
+                defaultBranchId={returnUrl ? normParams.get('branch_id') : undefined}
                 onClose={() => setCartOpen(false)}
                 onSent={() => {
                     /* Order placed → ordered items leave the catalog and new
@@ -524,22 +578,17 @@ const ProductDetailDrawer = ({
     row, onClose, inCart, cartQty,
     onAddToCart, onChangeQty, onRemoveFromCart, onOpenPhoto,
 }) => {
-    const [detail, setDetail] = useState(null);
-    const [loading, setLoading] = useState(false);
     const open = !!row;
-
-    useEffect(() => {
-        if (!row) { setDetail(null); return; }
-        let alive = true;
-        setLoading(true);
-        vendorProductApi.getOne(row.id)
-            .then(({ data }) => { if (alive) setDetail(data); })
-            .catch((err) => { if (alive) toast.error(getApiErrorMessage(err, 'Could not load details.')); })
-            .finally(() => { if (alive) setLoading(false); });
-        return () => { alive = false; };
-    }, [row]);
-
-    const isOrderable = detail?.status === 'approved';
+    const detailId = row?.id;
+    const detailQ = useApiQuery(['vendors', 'catalogue-product-detail', detailId], async () => {
+        const { data } = await vendorProductApi.getOne(detailId);
+        if (!data || String(data.id) !== String(detailId)) throw new Error('The selected product details are unavailable.');
+        return data;
+    }, { enabled: Boolean(detailId), placeholderData: undefined, retry: false });
+    const detail = detailQ.data && String(detailQ.data.id) === String(detailId) ? detailQ.data : null;
+    const loading = open && !detail && (detailQ.loading || detailQ.isFetching);
+    const detailError = open && !loading && !detail ? 'Could not load this product. Retry without closing the drawer.' : null;
+    const isOrderable = Boolean(detail && detail.status === 'approved' && !detailQ.isFetching && !detailQ.backgroundError);
 
     return (
         <FormDrawer
@@ -548,7 +597,7 @@ const ProductDetailDrawer = ({
             title={row?.name || 'Product'}
             sub={detail
                 ? `${row.vendor_name} · ${row.vendor_tag_id}`
-                : 'Loading product…'}
+                : loading ? 'Loading product…' : 'Product details unavailable'}
             width={620}
             footer={isOrderable ? (
                 <div className="entity-form-foot">
@@ -564,27 +613,32 @@ const ProductDetailDrawer = ({
                         ) : (
                             <div className="qty-stepper-wrap">
                                 <div className="qty-stepper" role="group" aria-label="Quantity">
-                                    <button type="button" className="qty-stepper__btn"
+                                    <AppButton variant="ghost" contentLayout="grid" type="button" className="qty-stepper__btn"
                                             onClick={() => onChangeQty(row, cartQty - 1)}
-                                            disabled={cartQty <= 1}>−</button>
-                                    <input type="number" min="1" max={detail?.stock_pcs}
+                                            disabled={cartQty <= 1}>−</AppButton>
+                                    <AppInput layout="inline" type="number" min="1" max={detail?.stock_pcs}
                                            value={cartQty}
-                                           onChange={(e) => onChangeQty(row, Number(e.target.value))}
+                                           onChange={(_value, e) => onChangeQty(row, Number(e.target.value))}
                                            className="qty-stepper__input" />
-                                    <button type="button" className="qty-stepper__btn"
+                                    <AppButton variant="ghost" contentLayout="grid" type="button" className="qty-stepper__btn"
                                             onClick={() => onChangeQty(row, cartQty + 1)}
-                                            disabled={cartQty >= (detail?.stock_pcs || 1)}>+</button>
+                                            disabled={cartQty >= (detail?.stock_pcs || 1)}>+</AppButton>
                                 </div>
-                                <button type="button" className="qty-stepper__remove"
+                                <AppButton variant="ghost" contentLayout="grid" type="button" className="qty-stepper__remove"
                                         onClick={() => onRemoveFromCart(row.id)} aria-label="Remove from cart">
                                     <IconX size={12} />
-                                </button>
+                                </AppButton>
                             </div>
                         )}
                     </div>
                 </div>
             ) : null}
         >
+            {detailError && <div role="alert"><EntityEmptyState title="Could not load product details" hint={detailError}
+                action={<AppButton variant="secondary" onClick={detailQ.refetch}>Retry</AppButton>} /></div>}
+            {detailQ.backgroundError && detail && <div role="alert"><EntityEmptyState title="Product refresh failed"
+                hint="Previously loaded details are shown. Retry to confirm availability before changing the cart."
+                action={<AppButton variant="secondary" onClick={detailQ.refetch} loading={detailQ.isFetching}>Retry</AppButton>} /></div>}
             {loading && !detail && (
                 <div style={{ display: 'grid', gap: 12 }}>
                     <div style={{ aspectRatio: '4/3', borderRadius: 10,
@@ -612,7 +666,7 @@ const ProductDetailDrawer = ({
                                     overflowX: 'auto', paddingBottom: 4,
                                 }}>
                                     {detail.photos.map((p) => (
-                                        <button key={p.id} type="button"
+                                        <AppButton variant="ghost" contentLayout="grid" key={p.id} type="button"
                                                 onClick={() => onOpenPhoto(p.url, detail.name, detail.name)}
                                                 style={{
                                                     width: 64, height: 64, borderRadius: 10,
@@ -622,7 +676,7 @@ const ProductDetailDrawer = ({
                                                 }}>
                                             <img src={p.url} alt=""
                                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                                        </button>
+                                        </AppButton>
                                     ))}
                                 </div>
                             )}

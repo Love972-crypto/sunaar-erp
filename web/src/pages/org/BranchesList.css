@@ -22,9 +22,9 @@
     /* Sticky just below the 60px fixed topbar so search/filters/actions
      * remain accessible while scrolling through long card lists. */
     position: sticky;
-    top: 60px;
-    z-index: 25;
-    background: rgba(255, 250, 240, 0.97);
+    top: var(--shell-header-height);
+    z-index: var(--layer-sticky);
+    background: var(--glass-fill-strong);
     border: 1px solid var(--glass-border);
     border-radius: var(--r-md);
     /* Stronger shadow once stuck so cards passing beneath get a clean
@@ -50,27 +50,24 @@
     max-width: 520px;
 }
 
-/* Uniform 38px height across every control in the toolbar — search
- * input, filter trigger, action buttons. AppInput defaults to a 48px
- * tall shell, AppButton size="sm" is 36px; both needed to converge
- * onto the same baseline so the row reads as one clean strip. */
+/* Match the canonical shared control height across the toolbar. */
 
 .branches-toolbar .app-input-shell {
-    min-height: 38px;
-    height: 38px;
+    min-height: var(--control-height-md);
+    height: var(--control-height-md);
 }
 
 .branches-toolbar .app-input {
-    min-height: 36px;
+    min-height: var(--control-height-md);
     padding-block: 0;
-    font-size: 13px;
+    font-size: var(--fs-body);
 }
 
 .branches-toolbar .app-button,
 .branches-toolbar .app-button--sm,
 .branches-toolbar .branches-filter-trigger {
-    min-height: 38px !important;
-    height: 38px !important;
+    min-height: var(--control-height-md) !important;
+    height: var(--control-height-md) !important;
 }
 
 .branches-toolbar-actions {
@@ -134,14 +131,14 @@
 }
 
 .branches-filter-trigger:focus-visible {
-    outline: 2px solid var(--gold);
-    outline-offset: 2px;
+    outline: calc(var(--app-border-width) * 2) solid var(--color-focus);
+    outline-offset: calc(var(--app-border-width) * 2);
 }
 
 .branches-filter-trigger.is-active {
-    background: var(--gold-soft);
+    background: var(--color-primary-soft);
     border-color: var(--glass-border-hi);
-    color: var(--gold-deep);
+    color: var(--color-primary);
 }
 
 .branches-filter-badge {
@@ -151,7 +148,7 @@
     min-width: 18px;
     height: 18px;
     padding: 0 5px;
-    background: var(--gold-deep);
+    background: var(--color-primary);
     color: var(--text-inv);
     border-radius: 999px;
     font-size: 10px;
@@ -197,10 +194,10 @@
 .branches-filter-head h3 {
     margin: 0;
     font-family: var(--font);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
+    font-size: var(--fs-caption);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--letter-spacing-normal);
+    text-transform: none;
     color: var(--text);
 }
 
@@ -224,8 +221,8 @@
 }
 
 .branches-filter-close:focus-visible {
-    outline: 2px solid var(--gold);
-    outline-offset: 2px;
+    outline: calc(var(--app-border-width) * 2) solid var(--color-focus);
+    outline-offset: calc(var(--app-border-width) * 2);
 }
 
 /* Sticky search at top of the popover body — only rendered for large
@@ -281,7 +278,7 @@
     height: 22px;
     background: transparent;
     border: 0;
-    border-radius: 999px;
+    border-radius: var(--radius-md);
     color: var(--text-muted);
     cursor: pointer;
     flex: 0 0 auto;
@@ -313,10 +310,10 @@
 
 .branches-filter-section-label {
     font-family: var(--font);
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
+    font-size: var(--fs-caption);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--letter-spacing-normal);
+    text-transform: none;
     color: var(--text-muted);
 }
 
@@ -359,7 +356,7 @@
     padding: 0 14px;
     background: var(--bg-soft);
     border: 1px solid var(--glass-border);
-    border-radius: 999px;
+    border-radius: var(--radius-md);
     font-family: var(--font);
     font-size: 12px;
     font-weight: 600;
@@ -378,14 +375,14 @@
 }
 
 .branches-filter-chip:focus-visible {
-    outline: 2px solid var(--gold);
-    outline-offset: 2px;
+    outline: calc(var(--app-border-width) * 2) solid var(--color-focus);
+    outline-offset: calc(var(--app-border-width) * 2);
 }
 
 .branches-filter-chip.is-active {
-    background: var(--gold-soft);
-    border-color: var(--gold);
-    color: var(--gold-deep);
+    background: var(--color-primary-soft);
+    border-color: var(--color-primary);
+    color: var(--color-primary);
     font-weight: 700;
 }
 
@@ -408,7 +405,7 @@
     font-weight: 700;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: var(--gold-deep);
+    color: var(--color-primary);
     cursor: pointer;
 }
 
@@ -418,7 +415,7 @@
 }
 
 .branches-filter-foot-clear:not(:disabled):hover {
-    color: var(--gold);
+    color: var(--color-primary-hover);
 }
 
 /* Scrim on mobile to close on outside tap. */
@@ -519,7 +516,7 @@
     margin-left: 2px;
     background: transparent;
     border: 0;
-    border-radius: 999px;
+    border-radius: var(--radius-md);
     color: var(--text-muted);
     cursor: pointer;
     transition: background 0.18s var(--ease-ios), color 0.18s var(--ease-ios);
@@ -540,12 +537,12 @@
     font-weight: 700;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: var(--gold-deep);
+    color: var(--color-primary);
     cursor: pointer;
 }
 
 .branches-active-clear:hover {
-    color: var(--gold);
+    color: var(--color-primary-hover);
 }
 
 /* ─── Add / Edit drawer form ────────────────────────────────────────── */
@@ -553,18 +550,18 @@
 .branches-form {
     display: flex;
     flex-direction: column;
-    gap: 16px;
-    padding: 4px 2px;
+    gap: var(--space-4);
+    padding: 0;
 }
 
-/* Uppercase, letter-spaced labels matching the app's tone. */
+/* Form labels follow the shared Pearl control hierarchy. */
 .branches-form .app-field__label {
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: var(--text-muted);
-    margin-bottom: 2px;
+    font-size: var(--fs-caption);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--letter-spacing-normal);
+    text-transform: none;
+    color: var(--color-text-soft);
+    margin-bottom: var(--space-1);
 }
 
 .branches-form-req {
@@ -578,7 +575,7 @@
 .branches-form-row {
     display: grid;
     grid-template-columns: 1fr;
-    gap: 16px;
+    gap: var(--space-4);
 }
 
 @media (min-width: 520px) {
@@ -587,63 +584,19 @@
     }
 }
 
-/* Mono font for the showroom code so users see exactly what the
- * validator checks (e.g., O vs 0). */
+/* Preserve the literal code while using the shared form typeface. */
 .branches-form-code-input {
-    font-family: var(--font-mono) !important;
-    letter-spacing: 0.08em !important;
-    font-weight: 600 !important;
-}
-
-/* Multiline shell — drop the shell's internal padding and inset
- * glow so the textarea fills it flush. The textarea owns its own
- * padding. */
-.branches-form-multiline .app-input-shell.branches-form-textarea-shell {
-    min-height: auto;
-    padding: 0;
-    align-items: stretch;
-    background: var(--bg-soft);
-    box-shadow: none;
-    overflow: hidden;
-}
-
-/* Force the textarea to be visually flush inside the shell — no
- * native border, no outline, no extra background. The shell is the
- * only visible rectangle. */
-.branches-form-textarea {
-    display: block !important;
-    width: 100% !important;
-    min-height: 88px;
-    border: 0 !important;
-    outline: 0 !important;
-    background: transparent !important;
-    box-shadow: none !important;
-    padding: 12px 14px !important;
-    margin: 0 !important;
     font-family: var(--font) !important;
-    font-size: 14px !important;
-    line-height: 1.55 !important;
-    color: var(--text) !important;
-    resize: vertical;
-}
-
-.branches-form-textarea:focus,
-.branches-form-textarea:focus-visible {
-    outline: 0 !important;
-    box-shadow: none !important;
-}
-
-.branches-form-textarea::placeholder {
-    color: var(--text-faint);
-    font-weight: 400;
+    letter-spacing: var(--letter-spacing-normal) !important;
+    font-weight: var(--font-weight-control) !important;
 }
 
 /* Map URL field — keep the URL on a single readable line by capping
  * font-size and disabling letter-spacing inherited from buttons. */
 .branches-form-map-input {
-    font-family: var(--font-mono) !important;
-    font-size: 13px !important;
-    letter-spacing: 0 !important;
+    font-family: var(--font) !important;
+    font-size: var(--fs-body) !important;
+    letter-spacing: var(--letter-spacing-normal) !important;
 }
 
 /* External-link suffix button — appears only when the URL parses. */
@@ -654,19 +607,19 @@
     width: 28px;
     height: 28px;
     border-radius: var(--r-sm);
-    color: var(--gold-deep);
+    color: var(--color-primary);
     background: transparent;
     transition: background 0.18s var(--ease-ios), color 0.18s var(--ease-ios);
 }
 
 .branches-form-map-open:hover {
-    background: var(--gold-soft);
-    color: var(--gold);
+    background: var(--color-primary-soft);
+    color: var(--color-primary-hover);
 }
 
 .branches-form-map-open:focus-visible {
-    outline: 2px solid var(--gold);
-    outline-offset: 2px;
+    outline: calc(var(--app-border-width) * 2) solid var(--color-focus);
+    outline-offset: calc(var(--app-border-width) * 2);
 }
 
 /* Hint text — slightly muted, sentence-case, sits right below the
@@ -674,18 +627,18 @@
  * hint while typing the code. */
 .branches-form .app-field__hint {
     color: var(--text-muted);
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0;
-    line-height: 1.4;
+    font-size: var(--fs-caption);
+    font-weight: var(--font-weight-body);
+    letter-spacing: var(--letter-spacing-normal);
+    line-height: var(--line-height-body);
 }
 
 .branches-form .app-field__error {
     color: var(--ruby);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0;
-    line-height: 1.4;
+    font-size: var(--fs-caption);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--letter-spacing-normal);
+    line-height: var(--line-height-body);
 }
 
 /* Error border stronger than default so the red is unmistakable. */
@@ -787,12 +740,12 @@
 }
 
 .branch-card-head:hover {
-    background: var(--gold-soft);
+    background: var(--color-primary-soft);
 }
 
 .branch-card-head:focus-visible {
-    outline: 2px solid var(--gold);
-    outline-offset: -2px;
+    outline: calc(var(--app-border-width) * 2) solid var(--color-focus);
+    outline-offset: calc(var(--app-border-width) * -2);
 }
 
 /* Code pill — mono, gold-deep, slightly recessed surface. */
@@ -809,12 +762,12 @@
     font-size: 12px;
     font-weight: 700;
     letter-spacing: 0.08em;
-    color: var(--gold-deep);
+    color: var(--color-primary);
     white-space: nowrap;
 }
 
 .branch-card.is-open .branch-card-code {
-    background: var(--gold-soft);
+    background: var(--color-primary-soft);
     border-color: var(--glass-border-hi);
 }
 
@@ -866,7 +819,7 @@
 
 .branch-card.is-open .branch-card-chev {
     transform: rotate(180deg);
-    color: var(--gold-deep);
+    color: var(--color-primary);
 }
 
 /* Card body — expandable region with detail + actions. */
@@ -927,20 +880,20 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    color: var(--gold-deep);
+    color: var(--color-primary);
     font-weight: 600;
     text-decoration: none;
     transition: color 0.2s var(--ease-ios);
 }
 
 .branch-card-meta dd a:hover {
-    color: var(--gold);
+    color: var(--color-primary-hover);
 }
 
 .branch-card-meta dd a:focus-visible {
-    outline: 2px solid var(--gold);
-    outline-offset: 2px;
-    border-radius: 2px;
+    outline: calc(var(--app-border-width) * 2) solid var(--color-focus);
+    outline-offset: calc(var(--app-border-width) * 2);
+    border-radius: var(--radius-lg);
 }
 
 /* Actions row — right-aligned on desktop, full-width on mobile. */

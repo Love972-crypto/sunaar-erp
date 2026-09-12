@@ -14,6 +14,7 @@ import {
     IconSearch,
     IconX,
 } from './Icons.jsx';
+import './searchable-select.css';
 
 const normalizeText = (value) => String(value ?? '').trim().toLocaleLowerCase();
 
@@ -102,6 +103,7 @@ export const SearchableSelect = ({
     const triggerRef = useRef(null);
     const inputRef = useRef(null);
     const listRef = useRef(null);
+    const typeaheadRef = useRef({ text: '', at: 0 });
 
     const safeOptions = Array.isArray(options) ? options : [];
     const mergedOptions = useMemo(() => {
@@ -326,8 +328,35 @@ export const SearchableSelect = ({
         });
     };
 
+    const navigateOptions = (event) => {
+        if (!open || event.target === inputRef.current || !filtered.length) return false;
+        if (event.key === 'Home' || event.key === 'End') {
+            event.preventDefault();
+            setHighlight(event.key === 'Home' ? 0 : filtered.length - 1);
+            return true;
+        }
+        if (searchable || event.key.length !== 1 || event.key === ' '
+            || event.ctrlKey || event.metaKey || event.altKey) return false;
+        const now = Date.now();
+        const previous = now - typeaheadRef.current.at < 700 ? typeaheadRef.current.text : '';
+        const typed = previous + event.key.toLocaleLowerCase();
+        typeaheadRef.current = { text: typed, at: now };
+        const query = [...typed].every((character) => character === typed[0]) ? typed[0] : typed;
+        const start = query.length === 1 ? highlight + 1 : highlight;
+        for (let step = 0; step < filtered.length; step += 1) {
+            const index = (start + step) % filtered.length;
+            if (!filtered[index].disabled && String(filtered[index].label).toLocaleLowerCase().startsWith(query)) {
+                setHighlight(index);
+                break;
+            }
+        }
+        event.preventDefault();
+        return true;
+    };
+
     const handleTriggerKeyDown = (event) => {
         if (disabled) return;
+        if (navigateOptions(event)) return;
         if (event.key === 'Escape' && open) {
             event.preventDefault();
             setPanelOpen(false, { returnFocus: true });
@@ -352,6 +381,7 @@ export const SearchableSelect = ({
     };
 
     const handlePanelKeyDown = (event) => {
+        if (navigateOptions(event)) return;
         if (event.key === 'Escape') {
             event.preventDefault();
             setPanelOpen(false, { returnFocus: true });
@@ -381,7 +411,7 @@ export const SearchableSelect = ({
     return (
         <div
             className={[
-                'ss',
+                'ss ss--foundation',
                 multi ? 'is-multi' : '',
                 open ? 'is-open' : '',
                 flipUp ? 'ss-flip-up' : '',
@@ -511,7 +541,7 @@ export const SearchableSelect = ({
                                     </button>
                                 )}
                                 {selectedCount > 0 && (
-                                    <button type="button" className="ss-clear-all ss-clear-selected" onClick={clearAll}>
+                                    <button type="button" className="ss-clear-all ss-clear-selected" onClick={clearAll} aria-label="Clear selected options">
                                         <IconX size={11} /> <span>Clear</span>
                                     </button>
                                 )}

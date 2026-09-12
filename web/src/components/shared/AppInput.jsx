@@ -13,8 +13,11 @@ export const AppInput = forwardRef(({
     suffix,
     className = '',
     inputClassName = '',
+    layout = 'field',
     disabled = false,
     required = false,
+    'aria-describedby': externalDescription,
+    'aria-invalid': externalInvalid,
     ...rest
 }, forwardedRef) => {
     const generatedId = useId();
@@ -24,11 +27,31 @@ export const AppInput = forwardRef(({
     const [showPassword, setShowPassword] = useState(false);
     const isPassword = type === 'password';
     const resolvedType = isPassword && showPassword ? 'text' : type;
-    const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined;
+    const describedBy = [externalDescription, error ? errorId : hintId].filter(Boolean).join(' ') || undefined;
 
     const handleChange = (event) => {
         onChange?.(event.target.value, event);
     };
+
+    // Table editors and existing labels can own the field layout while the
+    // shared control continues to own input behavior and appearance.
+    if (layout === 'inline' && !label && !hint && !error && !prefix && !suffix && !isPassword) {
+        return (
+            <input
+                ref={forwardedRef}
+                id={inputId}
+                className={['app-input', 'app-input--inline', className, inputClassName].filter(Boolean).join(' ')}
+                type={type}
+                value={value}
+                onChange={handleChange}
+                disabled={disabled}
+                required={required}
+                aria-invalid={externalInvalid}
+                aria-describedby={externalDescription}
+                {...rest}
+            />
+        );
+    }
 
     return (
         <div className={['app-field', error ? 'is-error' : '', disabled ? 'is-disabled' : '', className].filter(Boolean).join(' ')}>
@@ -49,7 +72,7 @@ export const AppInput = forwardRef(({
                     onChange={handleChange}
                     disabled={disabled}
                     required={required}
-                    aria-invalid={error ? 'true' : undefined}
+                    aria-invalid={error ? 'true' : externalInvalid}
                     aria-describedby={describedBy}
                     {...rest}
                 />
@@ -59,6 +82,7 @@ export const AppInput = forwardRef(({
                         className="app-input__action"
                         onClick={() => setShowPassword((current) => !current)}
                         aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        aria-pressed={showPassword}
                         disabled={disabled}
                     >
                         {showPassword ? <IconEyeOff size={16} /> : <IconEye size={16} />}

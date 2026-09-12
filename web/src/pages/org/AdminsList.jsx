@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
@@ -96,6 +96,7 @@ const AdminRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, tog
                 aria-controls={detailId}
                 onClick={onToggle}
                 onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); }
                 }}
             >
@@ -123,7 +124,7 @@ const AdminRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, tog
                     {/* Self-deactivate and self-delete are refused by the API too —
                         hiding the buttons just avoids offering a dead action. */}
                     {!isSelf && (
-                        <button
+                        <AppButton variant="ghost" contentLayout="grid"
                             type="button"
                             className="orgx-act"
                             disabled={toggleBusy}
@@ -132,9 +133,9 @@ const AdminRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, tog
                             onClick={() => onToggleActive(row)}
                         >
                             {row.is_active ? <IconUserX size={13} /> : <IconCheck size={13} />}
-                        </button>
+                        </AppButton>
                     )}
-                    <button
+                    <AppButton variant="ghost" contentLayout="grid"
                         type="button"
                         className="orgx-act"
                         title="Edit admin"
@@ -142,9 +143,9 @@ const AdminRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, tog
                         onClick={() => onEdit(row)}
                     >
                         <IconEdit size={13} />
-                    </button>
+                    </AppButton>
                     {!isSelf && (
-                        <button
+                        <AppButton variant="ghost" contentLayout="grid"
                             type="button"
                             className="orgx-act orgx-act--danger"
                             title="Delete admin"
@@ -152,7 +153,7 @@ const AdminRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, tog
                             onClick={() => onDelete(row)}
                         >
                             <IconTrash size={13} />
-                        </button>
+                        </AppButton>
                     )}
                 </span>
             </div>
@@ -209,6 +210,13 @@ export const AdminsList = () => {
     const [page, setPage]            = useState(1);
     const [drawer, setDrawer]        = useState({ open: false, editing: null });
     const [form, setForm]            = useState(EMPTY);
+    /* Snapshot the form AS SEEDED when the drawer opens (setForm and
+       setDrawer are batched in the same handler, so this render already
+       holds the seeded values). Dirty then means the operator actually
+       typed — closing a drawer they only looked at does not nag them. */
+    const [formBase, setFormBase] = useState(EMPTY);
+    useEffect(() => { if (drawer.open) setFormBase(form); }, [drawer.open]);
+    const formDirty = JSON.stringify(form) !== JSON.stringify(formBase);
     const [touched, setTouched]      = useState({});
     const [submitAttempted, setSubmitAttempted] = useState(false);
     const [saving, setSaving]        = useState(false);
@@ -216,6 +224,10 @@ export const AdminsList = () => {
     const [delBusy, setDelBusy]      = useState(false);
     const [toggleKey, setToggleKey]  = useState(null);
     const [openIds, setOpenIds]      = useState(() => new Set());
+    const mutationRef = useRef(false);
+    const [saveError, setSaveError] = useState('');
+    const [deleteError, setDeleteError] = useState('');
+    const [actionError, setActionError] = useState('');
 
     const errors = useMemo(() => validate(form, { isEdit: !!drawer.editing }), [form, drawer.editing]);
     const showErr = (key) => ((touched[key] || submitAttempted) ? errors[key] : undefined);
@@ -281,6 +293,8 @@ export const AdminsList = () => {
     const isSelfRow = (row) => !!me?.email && String(row.email).toLowerCase() === String(me.email).toLowerCase();
 
     const openAdd = () => {
+        if (mutationRef.current) return;
+        setSaveError('');
         setDrawer({ open: true, editing: null });
         setForm(EMPTY);
         setTouched({});
@@ -288,6 +302,8 @@ export const AdminsList = () => {
     };
 
     const openEdit = (row) => {
+        if (mutationRef.current) return;
+        setSaveError('');
         setDrawer({ open: true, editing: row });
         setForm({
             ...EMPTY,
@@ -300,10 +316,11 @@ export const AdminsList = () => {
         setSubmitAttempted(false);
     };
 
-    const close = () => { if (!saving) setDrawer({ open: false, editing: null }); };
+    const close = () => { if (!mutationRef.current) setDrawer({ open: false, editing: null }); };
 
     const onSubmit = async (event) => {
         event?.preventDefault?.();
+        if (mutationRef.current || !drawer.open) return;
         setSubmitAttempted(true);
         if (Object.keys(validate(form, { isEdit: !!drawer.editing })).length) return;
 
@@ -317,6 +334,8 @@ export const AdminsList = () => {
         };
         if (form.password) body.password = form.password;
 
+        mutationRef.current = true;
+        setSaveError('');
         setSaving(true);
         try {
             if (drawer.editing) {
@@ -331,8 +350,11 @@ export const AdminsList = () => {
             /* The Users register can surface admin rows too — keep it honest. */
             queryClient.invalidateQueries({ queryKey: ['org', 'users'] });
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Save failed.'));
+            const message = getApiErrorMessage(err, 'Save failed.');
+            setSaveError(message);
+            toast.error(message);
         } finally {
+            mutationRef.current = false;
             setSaving(false);
         }
     };
@@ -340,7 +362,9 @@ export const AdminsList = () => {
     /* One-click Activate/Deactivate (reversible — no confirm). Full-row PUT:
        the update endpoint has no PATCH; password is left untouched. */
     const onToggleActive = async (row) => {
-        if (toggleKey) return;
+        if (mutationRef.current) return;
+        mutationRef.current = true;
+        setActionError('');
         setToggleKey(row.id);
         try {
             await orgApi.adminUpdate(row.id, {
@@ -354,14 +378,19 @@ export const AdminsList = () => {
                 : `${row.full_name} marked active.`);
             queryClient.invalidateQueries({ queryKey: ['org', 'admins'] });
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Status change failed.'));
+            const message = getApiErrorMessage(err, 'Status change failed.');
+            setActionError(`${row.full_name}: ${message}`);
+            toast.error(message);
         } finally {
+            mutationRef.current = false;
             setToggleKey(null);
         }
     };
 
     const onDelete = async () => {
-        if (!confirm.row) return;
+        if (mutationRef.current || !confirm.open || !confirm.row) return;
+        mutationRef.current = true;
+        setDeleteError('');
         setDelBusy(true);
         try {
             await orgApi.adminDelete(confirm.row.id);
@@ -369,8 +398,11 @@ export const AdminsList = () => {
             setConfirm({ open: false, row: null });
             queryClient.invalidateQueries({ queryKey: ['org', 'admins'] });
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Delete failed.'));
+            const message = getApiErrorMessage(err, 'Delete failed.');
+            setDeleteError(message);
+            toast.error(message);
         } finally {
+            mutationRef.current = false;
             setDelBusy(false);
         }
     };
@@ -443,6 +475,7 @@ export const AdminsList = () => {
             />
 
             <EntityActiveFilters groups={filterGroups} />
+            {actionError && <p className="app-field__error" role="alert">{actionError}</p>}
 
             <SectionCard
                 id="orgx-admins-list"
@@ -520,7 +553,7 @@ export const AdminsList = () => {
                                 isOpen={openIds.has(row.id)}
                                 onToggle={() => toggleOpen(row.id)}
                                 onEdit={openEdit}
-                                onDelete={(r) => setConfirm({ open: true, row: r })}
+                                onDelete={(r) => { if (!mutationRef.current) { setDeleteError(''); setConfirm({ open: true, row: r }); } }}
                                 onToggleActive={onToggleActive}
                                 toggleBusy={toggleKey === row.id}
                                 isSelf={isSelfRow(row)}
@@ -536,6 +569,8 @@ export const AdminsList = () => {
                 title={drawer.editing ? 'Edit admin' : 'Add admin'}
                 sub={drawer.editing ? `Editing ${drawer.editing.email}` : 'Create an account with organisation-wide access.'}
                 onClose={close}
+                isDirty={drawer.open && formDirty && !mutationRef.current}
+                discardMessage="This admin form has unsaved changes. Closing now will lose them."
                 width={500}
                 footer={(
                     <div className="entity-form-foot">
@@ -568,7 +603,8 @@ export const AdminsList = () => {
                     </div>
                 )}
             >
-                <form onSubmit={onSubmit} className="drawer-form" noValidate>
+                {saveError && <p className="app-field__error" role="alert">{saveError}</p>}
+                <form onSubmit={onSubmit} className="drawer-form" noValidate aria-busy={saving || undefined} inert={saving ? '' : undefined}>
                     <AppDropdown
                         label="Role"
                         required
@@ -652,11 +688,11 @@ export const AdminsList = () => {
                 open={confirm.open}
                 busy={delBusy}
                 title="Delete admin?"
-                message={confirm.row
+                message={<>{confirm.row
                     ? `"${confirm.row.full_name} <${confirm.row.email}>" will be permanently deleted and can no longer sign in.`
-                    : ''}
+                    : ''}{deleteError && <p className="app-field__error" role="alert">{deleteError}</p>}</>}
                 confirmLabel="Delete"
-                onCancel={() => !delBusy && setConfirm({ open: false, row: null })}
+                onCancel={() => !mutationRef.current && setConfirm({ open: false, row: null })}
                 onConfirm={onDelete}
             />
         </div>

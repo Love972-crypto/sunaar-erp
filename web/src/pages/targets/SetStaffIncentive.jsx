@@ -1,11 +1,13 @@
+import { useTargetOperation } from './useTargetOperation.js';
 import { useEffect, useState } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
+import { AppInput } from '../../components/shared/AppInput.jsx';
 import { targetsApi } from '../../api/targets.js';
 import { queryClient } from '../../api/queryClient.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
-import { PageContainer, AppButton, SectionCard, BrandLoader } from '../../components/shared/index.js';
+import { PageContainer, AppButton, AppDropdown, SectionCard, BrandLoader } from '../../components/shared/index.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { prettyMonth } from '../../utils/numberFormat.js';
@@ -35,6 +37,7 @@ const HEADS = [
 const blankSlab = () => ({ threshold_pct: '', rate: '', rate_type: 'flat' });
 
 export default function SetStaffIncentive() {
+    const operation = useTargetOperation();
     const { user } = useAuth();
     const isAdmin = ADMIN_ROLES.includes(user?.role);
     const [params, setParams] = useSearchParams();
@@ -69,14 +72,14 @@ export default function SetStaffIncentive() {
     /* Seed during render whenever fresh config arrives (first load — incl. a
        cached revisit, so no loader frame — or a save/lock refetch). Lands back
        in read-only, exactly as the old load() did. */
-    if (cfgQ.data && cfgQ.data !== seededFrom) {
+    if (!editing && cfgQ.data && cfgQ.data !== seededFrom) {
         setSeededFrom(cfgQ.data);
         setCfg(seedCfg(cfgQ.data));
         setEditing(false);
     }
 
     /* Cancel an edit → drop unsaved changes by re-seeding from current config. */
-    const cancelEdit = () => { setEditing(false); if (cfgQ.data) setCfg(seedCfg(cfgQ.data)); };
+    const cancelEdit = () => { if (operation.busy) return; setEditing(false); if (cfgQ.data) setCfg(seedCfg(cfgQ.data)); };
 
     /* Post-mutation refresh: re-pull this config + the staff payout it feeds. */
     const invalidate = () => {
@@ -90,21 +93,30 @@ export default function SetStaffIncentive() {
     const rmSlab  = (h, i) => upd((n) => { n.slabs[h].splice(i, 1); });
 
     const onSave = async () => {
+        if (!operation.start()) return;
+        try {
         setSaving(true);
         try {
             await targetsApi.saveStaffIncentive(month, staffClass, cfg);
             toast.success('Staff incentive saved');
+            setEditing(false);
             invalidate();
-        } catch (e) { toast.error(getApiErrorMessage(e, 'Could not save staff incentive.')); }
+        } catch (e) { operation.fail(getApiErrorMessage(e)); toast.error(getApiErrorMessage(e, 'Could not save staff incentive.')); }
         finally { setSaving(false); }
+    
+        } finally { operation.finish(); }
     };
     const toggleLock = async () => {
+        if (!operation.start()) return;
+        try {
         try {
             if (isLocked) { await targetsApi.unlock(month); toast.success('Unlocked'); }
             else          { await targetsApi.lock(month);   toast.success('Locked'); }
             invalidate();
             queryClient.invalidateQueries({ queryKey: ['targets', 'dashboard'] });
-        } catch (e) { toast.error(getApiErrorMessage(e)); }
+        } catch (e) { operation.fail(getApiErrorMessage(e)); toast.error(getApiErrorMessage(e)); }
+    
+        } finally { operation.finish(); }
     };
 
     const ro = !editing;
@@ -114,29 +126,33 @@ export default function SetStaffIncentive() {
             : 'Default template (owner spec) — review & Save';
 
     return (
-        <PageContainer className="tgx">
+        <PageContainer as="section" className="tgx">
+            {editing && <p className="tva-note" role="status">Save or cancel your edits before changing the month or record page. Background refreshes keep your changes.</p>}
+            {operation.error && <p className="tva-note" role="alert">{operation.error}</p>}
+            {cfgQ.error && <div className="tva-note" role="alert"><span>Could not load this configuration. {cfgQ.error}</span><AppButton variant="secondary" onClick={cfgQ.refetch}>Retry</AppButton></div>}
+
             <div className="tva-toolbar">
-                <input type="month" className="sov-date" value={month} max={currentMonth()}
-                    onChange={(e) => setParams({ month: e.target.value || currentMonth() })} aria-label="Select month" />
+                <AppInput disabled={operation.busy || editing} layout="inline" type="month" className="sov-date" value={month} max={currentMonth()}
+                    onChange={(_value, e) => setParams({ month: e.target.value || currentMonth() })} aria-label="Select month" />
                 {scheme && <span className={`tva-status tva-status--${scheme.status}`}>{isLocked ? 'Locked' : 'Draft'} · {prettyMonth(month)}</span>}
                 {source !== 'saved' && <span className="tva-status tva-status--draft">{source === 'last_month' ? 'from last month' : 'template'}</span>}
                 <span className="tva-toolbar__spacer" />
-                <Link to={`/targets/incentive?month=${month}`}><AppButton variant="ghost" size="sm">RSO incentive</AppButton></Link>
-                {isAdmin && !editing && <AppButton variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>}
+                <AppButton disabled={operation.busy || editing} to={`/targets/incentive?month=${month}`} variant="ghost" size="sm">RSO incentive</AppButton>
+                {isAdmin && !editing && <AppButton disabled={operation.busy || loading || Boolean(cfgQ.error)} variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>}
                 {isAdmin && editing && (
                     <>
-                        <AppButton variant="ghost" size="sm" onClick={cancelEdit}>Cancel</AppButton>
-                        <AppButton variant="primary" size="sm" loading={saving} onClick={onSave}>Save {activeLabel}</AppButton>
+                        <AppButton disabled={operation.busy} variant="ghost" size="sm" onClick={cancelEdit}>Cancel</AppButton>
+                        <AppButton disabled={operation.busy} variant="primary" size="sm" loading={saving} onClick={onSave}>Save {activeLabel}</AppButton>
                     </>
                 )}
-                {isAdmin && !editing && <AppButton variant={isLocked ? 'secondary' : 'ghost'} size="sm" onClick={toggleLock}>{isLocked ? 'Unlock' : 'Lock month'}</AppButton>}
+                {isAdmin && !editing && <AppButton disabled={operation.busy} variant={isLocked ? 'secondary' : 'ghost'} size="sm" onClick={toggleLock}>{isLocked ? 'Unlock' : 'Lock month'}</AppButton>}
             </div>
 
             {/* staff-class tabs */}
             <div className="tva-tabs" role="tablist"
                  style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap', margin: 'var(--space-2) 0 var(--space-3)' }}>
                 {CLASSES.map((c) => (
-                    <AppButton key={c.v} role="tab" aria-selected={staffClass === c.v}
+                    <AppButton disabled={operation.busy || editing} key={c.v} role="tab" aria-selected={staffClass === c.v}
                         variant={staffClass === c.v ? 'primary' : 'ghost'} size="sm"
                         onClick={() => { if (staffClass !== c.v) setStaffClass(c.v); }}>
                         {c.label}
@@ -151,30 +167,30 @@ export default function SetStaffIncentive() {
                 </div>
             )}
 
-            {loading || !cfg ? <BrandLoader label="Loading config…" className="tgx-loader" /> : (
+            {cfgQ.error ? null : loading || !cfg ? <BrandLoader label="Loading config…" className="tgx-loader" /> : (
                 <SectionCard id="tgx-staff-slabs" title={`${activeLabel} — incentive slabs`} sub={`≥ threshold → rate · ${prettyMonth(month)}`}>
                     <div className="tva-store-grid">
                         {HEADS.map((h) => (
                             <div className="tva-head-box" key={h.slug}>
                                 <div className="tva-head-box__title">
                                     {h.label}
-                                    {!ro && <button type="button" className="tva-linkbtn" onClick={() => addSlab(h.slug)}>+ slab</button>}
+                                    {!ro && <AppButton disabled={operation.busy} variant="ghost" size="sm" type="button" className="tva-linkbtn" onClick={() => addSlab(h.slug)}>+ slab</AppButton>}
                                 </div>
                                 {(cfg.slabs[h.slug] || []).length === 0 && <div className="tva-resolved">No slabs</div>}
                                 {(cfg.slabs[h.slug] || []).map((r, i) => (
                                     <div className="tva-tier-row" key={i}>
                                         <span className="tva-resolved" style={{ minWidth: '1.6rem' }}>≥</span>
-                                        <input type="number" step="any" className="tva-input tva-input--sm" placeholder="%" value={r.threshold_pct} disabled={ro}
-                                            onChange={(e) => setSlab(h.slug, i, { threshold_pct: e.target.value })} title="Achievement / ratio % threshold" />
+                                        <AppInput layout="inline" aria-label={`${h.label} slab ${i + 1} achievement threshold`} type="number" step="any" className="tva-input tva-input--sm" placeholder="%" value={r.threshold_pct} disabled={(ro) || operation.busy}
+                                            onChange={(_value, e) => setSlab(h.slug, i, { threshold_pct: e.target.value })} title="Achievement / ratio % threshold" />
                                         <span className="tva-resolved">→</span>
-                                        <input type="number" step="any" className="tva-input tva-input--sm" placeholder={r.rate_type === 'flat' ? '₹' : '%'} value={r.rate} disabled={ro}
-                                            onChange={(e) => setSlab(h.slug, i, { rate: e.target.value })} title="Incentive rate" />
-                                        <select className="tva-input tva-input--sm" value={r.rate_type} disabled={ro}
-                                            onChange={(e) => setSlab(h.slug, i, { rate_type: e.target.value })}>
-                                            <option value="flat">₹</option>
-                                            <option value="pct">%</option>
-                                        </select>
-                                        {!ro && <button type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmSlab(h.slug, i)} aria-label="Remove">✕</button>}
+                                        <AppInput layout="inline" aria-label={`${h.label} slab ${i + 1} incentive rate`} type="number" step="any" className="tva-input tva-input--sm" placeholder={r.rate_type === 'flat' ? '₹' : '%'} value={r.rate} disabled={(ro) || operation.busy}
+                                            onChange={(_value, e) => setSlab(h.slug, i, { rate: e.target.value })} title="Incentive rate" />
+                                        <AppDropdown className="tva-dropdown tva-dropdown--sm" value={r.rate_type} disabled={(ro) || operation.busy}
+                                            onChange={(nextValue) => setSlab(h.slug, i, { rate_type: nextValue })}
+                                            options={[{ value: 'flat', label: '₹' }, { value: 'pct', label: '%' }]}
+                                            searchable={false} allowClear={false}
+                                            aria-label={`${h.label} slab ${i + 1} rate type`} />
+                                        {!ro && <AppButton disabled={operation.busy} variant="ghost" size="sm" type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmSlab(h.slug, i)} aria-label="Remove">✕</AppButton>}
                                     </div>
                                 ))}
                                 <p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>{h.hint}</p>

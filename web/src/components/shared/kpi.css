@@ -107,17 +107,20 @@
     display: inline-flex;
     align-items: center;
     gap: 0.22rem;
-    padding: 0.13rem 0.5rem;
-    border-radius: 999px;
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-pill);
     font-size: var(--fs-2xs);
-    font-weight: 700;
+    font-weight: var(--font-weight-display);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
 .kpi-delta__arrow { font-size: 0.66em; line-height: 1; }
-.kpi-delta--up   { color: #047857; background: rgba(5, 150, 105, 0.13); }
-.kpi-delta--down { color: #be123c; background: rgba(225, 29, 72, 0.13); }
-.kpi-delta--flat { color: var(--color-text-muted, #6b7280); background: rgba(107, 114, 128, 0.13); }
+/* Up / down / flat are SEMANTIC (growth, decline, no change), so they map onto
+   the theme's status tokens rather than a private hex palette — this also makes
+   them dark-theme aware, which the literals were not. */
+.kpi-delta--up   { color: var(--color-success); background: var(--color-success-soft); }
+.kpi-delta--down { color: var(--color-danger);  background: var(--color-danger-soft); }
+.kpi-delta--flat { color: var(--color-text-muted); background: var(--color-surface-inset); }
 
 /* ── Accent palette (the colourful design language) ── */
 .kpi--violet  { --kpi-accent: #7c3aed; --kpi-accent-2: #a78bfa; --kpi-tint: rgba(124, 58, 237, 0.08); }
@@ -132,8 +135,8 @@
 /* ── Grid wrapper for KPI strips ── */
 .kpi-strip {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-    gap: 1rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cols-kpi-min)), 1fr));
+    gap: var(--grid-gap);
 }
 
 /* Skeleton state */
@@ -155,9 +158,132 @@
        dashboard pattern) so the grid stays dense and decision content isn't
        pushed below the fold. Falls to 1-up on very narrow phones (≤359) where
        two columns would crush the value. */
-    .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+    .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
 }
 
 @media (max-width: 359px) {
     .kpi-strip { grid-template-columns: 1fr; }
+}
+
+/* Pearl is the common ERP surface; growth signals retain semantic color. */
+.kpi:is(.kpi--neutral, .kpi--foundation) {
+    gap: var(--space-3);
+    min-width: var(--space-0);
+    min-height: var(--space-0);
+    padding: var(--space-4);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--radius-lg);
+    background: var(--color-surface);
+    box-shadow: var(--elevation-0);
+    transition: none;
+}
+
+.kpi:is(.kpi--neutral, .kpi--foundation):hover {
+    transform: none;
+    box-shadow: var(--elevation-0);
+}
+
+:is(.kpi--neutral, .kpi--foundation) .kpi__head {
+    gap: var(--space-2);
+    margin-top: var(--space-0);
+}
+
+:is(.kpi--neutral, .kpi--foundation) .kpi__label {
+    font-size: var(--fs-caption);
+    font-weight: var(--font-weight-label);
+    line-height: var(--line-height-ui);
+    letter-spacing: var(--ls-normal);
+    text-transform: none;
+    color: var(--color-neutral-600);
+}
+
+:is(.kpi--neutral, .kpi--foundation) .kpi__icon {
+    width: var(--icon-lg);
+    height: var(--icon-lg);
+    border-radius: var(--space-0);
+    color: var(--color-text-muted);
+    background: none;
+    box-shadow: var(--elevation-0);
+}
+
+:is(.kpi--neutral, .kpi--foundation) .kpi__icon svg {
+    width: 100%;
+    height: 100%;
+}
+
+:is(.kpi--neutral, .kpi--foundation) .kpi__value {
+    font-family: var(--font);
+    font-size: var(--fs-3xl);
+    font-weight: var(--font-weight-display);
+    line-height: var(--line-height-tight);
+    letter-spacing: var(--ls-normal);
+    color: var(--color-text);
+}
+
+:is(.kpi--neutral, .kpi--foundation) .kpi__foot {
+    gap: var(--space-2);
+}
+
+:is(.kpi--neutral, .kpi--foundation) .kpi__sub {
+    font-size: var(--fs-caption);
+    line-height: var(--line-height-ui);
+    color: var(--color-text-muted);
+}
+
+:is(.kpi--neutral, .kpi--foundation) .kpi-delta {
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-pill);
+    font-size: var(--fs-caption);
+    font-weight: var(--font-weight-label);
+}
+
+:is(.kpi--neutral, .kpi--foundation) .kpi-delta--up {
+    color: var(--color-success);
+    background: var(--color-success-soft);
+}
+
+:is(.kpi--neutral, .kpi--foundation) .kpi-delta--down {
+    color: var(--color-danger);
+    background: var(--color-danger-soft);
+}
+
+:is(.kpi--neutral, .kpi--foundation) .kpi-delta--flat {
+    color: var(--color-text-muted);
+    background: var(--color-surface-inset);
+}
+
+/* Jewellery finishes extend the neutral card without changing its states,
+   number treatment or density. Material color is never a status signal. */
+.kpi--finish-gold {
+    --kpi-material-surface: var(--color-gold-50);
+    --kpi-material-ink: var(--color-gold-600);
+    --kpi-material-border: var(--color-gold-100);
+}
+.kpi--finish-diamond {
+    --kpi-material-surface: var(--color-diamond-surface);
+    --kpi-material-ink: var(--color-diamond-ink);
+    --kpi-material-border: var(--color-diamond-border);
+}
+.kpi--finish-antique {
+    --kpi-material-surface: var(--color-antique-surface);
+    --kpi-material-ink: var(--color-antique-ink);
+    --kpi-material-border: var(--color-antique-border);
+}
+.kpi.kpi--neutral.kpi--material {
+    border-color: var(--kpi-material-border);
+    background: linear-gradient(145deg, var(--color-surface), var(--kpi-material-surface));
+    box-shadow: var(--elevation-1);
+}
+.kpi--neutral.kpi--material .kpi__label { color: var(--kpi-material-ink); }
+.kpi--neutral.kpi--material .kpi__icon {
+    width: var(--space-6);
+    height: var(--space-6);
+    border-radius: var(--radius-sm);
+    color: var(--kpi-material-ink);
+    background: var(--kpi-material-surface);
+}
+.kpi--neutral.kpi--material .kpi__icon svg {
+    width: var(--icon-md);
+    height: var(--icon-md);
 }

@@ -30,7 +30,7 @@ import {
     compactRs, fullRs, compactN, fullN, prettyDate,
 } from '../../utils/numberFormat.js';
 import {
-    AppPagination, KpiCard, BrandLoader, SectionCard as Section, AppSearchBar, AppButton,
+    AppPagination, KpiCard, BrandLoader, SectionCard as Section, AppSearchBar, AppButton, AppDropdown,
 } from '../../components/shared/index.js';
 import {
     IconReports, IconRefresh, IconDownload, IconInfo, IconChevD,
@@ -40,6 +40,8 @@ import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 
 import '../../styles/sales-drill.css';
 import '../../styles/vendor-turn.css';
+import { AppDatePicker } from '../../components/shared/AppDatePicker.jsx';
+import { AppInput } from '../../components/shared/AppInput.jsx';
 
 /* ─── Date helpers ──────────────────────────────────────────────────── */
 const todayYMD = () => {
@@ -753,7 +755,7 @@ const VendorRow = ({ row, isOpen, onToggle, breakdown, breakdownLoading,
     const deadPctV   = weightOn ? row.wtDeadPct          : row.deadStockPct;
     return (
         <div className={`vtx-rowwrap ${isOpen ? 'is-open' : ''}`}>
-            <button
+            <AppButton variant="ghost" size="sm" contentLayout="grid"
                 type="button"
                 className="sov-tr sov-tr--click"
                 role="row"
@@ -801,7 +803,7 @@ const VendorRow = ({ row, isOpen, onToggle, breakdown, breakdownLoading,
                     </span>
                 </span>
                 <span className="vtx-chev" role="cell" aria-hidden><IconChevD size={14} /></span>
-            </button>
+            </AppButton>
             {isOpen && (
                 <VendorDetail
                     row={row}
@@ -817,7 +819,7 @@ const VendorRow = ({ row, isOpen, onToggle, breakdown, breakdownLoading,
 /* Sortable column-header button. */
 const SortHead = ({ label, sort, current, onSort, className = '' }) => (
     <span role="columnheader" className={className} aria-sort={current === sort ? 'descending' : 'none'}>
-        <button
+        <AppButton variant="ghost" size="sm"
             type="button"
             className={`vtx-th ${current === sort ? 'is-on' : ''}`}
             onClick={() => onSort(sort)}
@@ -825,7 +827,7 @@ const SortHead = ({ label, sort, current, onSort, className = '' }) => (
         >
             {label}
             {current === sort && <span className="vtx-th__dir" aria-hidden>▼</span>}
-        </button>
+        </AppButton>
     </span>
 );
 
@@ -1041,26 +1043,26 @@ export const VendorTurnDashboard = () => {
             <div className="sov-toolbar" role="group" aria-label="Vendor turn filters">
                 <label className="vtx-fld" title="Window only narrows the Revenue-in-window columns — lifetime turn metrics ignore it">
                     <span className="vtx-fld__lab">Window from</span>
-                    <input
-                        type="date" className="sov-date" value={from} max={to}
-                        onChange={(e) => e.target.value && setFrom(e.target.value)}
-                        aria-label="Window from"
+                    <AppDatePicker
+                          value={from} max={to}
+                        onChange={(nextValue) => nextValue && setFrom(nextValue)}
+                        label="Window from"
                     />
                 </label>
                 <label className="vtx-fld">
                     <span className="vtx-fld__lab">Window to</span>
-                    <input
-                        type="date" className="sov-date" value={to} min={from} max={todayYMD()}
-                        onChange={(e) => e.target.value && setTo(e.target.value)}
-                        aria-label="Window to"
+                    <AppDatePicker
+                          value={to} min={from} max={todayYMD()}
+                        onChange={(nextValue) => nextValue && setTo(nextValue)}
+                        label="Window to"
                     />
                 </label>
                 <label className="vtx-fld" title="Hides low-volume vendors below this lifetime-pieces threshold (noise filter)">
                     <span className="vtx-fld__lab">Min pieces</span>
-                    <input
+                    <AppInput layout="inline"
                         type="number" className="sov-date vtx-num" min="0" step="10"
                         value={minPieces}
-                        onChange={(e) => setMinPieces(Math.max(0, Number(e.target.value) || 0))}
+                        onChange={(_value, e) => setMinPieces(Math.max(0, Number(e.target.value) || 0))}
                         aria-label="Minimum lifetime pieces"
                     />
                 </label>
@@ -1080,7 +1082,7 @@ export const VendorTurnDashboard = () => {
                             live {freshness.ago}{freshness.stock ? ` · stock ${freshness.stock}` : ''}
                         </span>
                     )}
-                    <button
+                    <AppButton variant="ghost" size="sm"
                         type="button"
                         className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
                         onClick={() => vtQ.refetch()}
@@ -1089,7 +1091,7 @@ export const VendorTurnDashboard = () => {
                         title="Reload data"
                     >
                         <IconRefresh size={15} />
-                    </button>
+                    </AppButton>
                     {allowExport && (
                         <AppButton
                             variant="primary"
@@ -1112,7 +1114,7 @@ export const VendorTurnDashboard = () => {
                         const count = o.value === 'green' ? s.countGreen
                             : o.value === 'amber' ? s.countAmber : s.countRed;
                         return (
-                            <button
+                            <AppButton variant="ghost" size="sm"
                                 key={o.value}
                                 type="button"
                                 className={`sov-chip vtx-von-${o.value} ${on ? 'is-on' : ''}`}
@@ -1123,7 +1125,7 @@ export const VendorTurnDashboard = () => {
                                 <span className={`vtx-chipdot vtx-chipdot--${o.value}`} aria-hidden />
                                 {o.label}
                                 {data ? <span className="vtx-chipcount">{fmtN(count)}</span> : null}
-                            </button>
+                            </AppButton>
                         );
                     })}
                     <span className="vtx-chips__sep" aria-hidden />
@@ -1133,7 +1135,7 @@ export const VendorTurnDashboard = () => {
                         carats. "All" clears the scope back to every
                         category (pieces only). */}
                     <span role="radiogroup" aria-label="Category scope" className="vtx-chipgroup">
-                        <button
+                        <AppButton variant="ghost" size="sm"
                             type="button"
                             role="radio"
                             className={`sov-chip ${selectedCategories.length === 0 ? 'is-on' : ''}`}
@@ -1142,11 +1144,11 @@ export const VendorTurnDashboard = () => {
                             title="All categories — pieces only (grams and carats cannot be combined)"
                         >
                             All
-                        </button>
+                        </AppButton>
                         {CATEGORY_OPTIONS.map((o) => {
                             const on = selectedCategories[0] === o.value;
                             return (
-                                <button
+                                <AppButton variant="ghost" size="sm"
                                     key={o.value}
                                     type="button"
                                     role="radio"
@@ -1157,7 +1159,7 @@ export const VendorTurnDashboard = () => {
                                 >
                                     <span className="vtx-chipdot" style={{ background: on ? '#fff' : o.color }} aria-hidden />
                                     {o.label}
-                                </button>
+                                </AppButton>
                             );
                         })}
                     </span>
@@ -1170,7 +1172,7 @@ export const VendorTurnDashboard = () => {
                             <span className="vtx-chips__sep" aria-hidden />
                             <span role="radiogroup" aria-label="Measure turn by" className="vtx-chipgroup">
                                 {BASIS_OPTIONS.map((o) => (
-                                    <button
+                                    <AppButton variant="ghost" size="sm"
                                         key={o.value}
                                         type="button"
                                         role="radio"
@@ -1186,7 +1188,7 @@ export const VendorTurnDashboard = () => {
                                         {o.label}
                                         {o.value === 'weight' && weightUnit
                                             ? <span className="vtx-chipcount">{weightUnit}</span> : null}
-                                    </button>
+                                    </AppButton>
                                 ))}
                             </span>
                         </>
@@ -1279,18 +1281,16 @@ export const VendorTurnDashboard = () => {
                     : 'Vendor rotation register'}
                 right={(
                     <div className="sdx-tools">
-                        <select
-                            className="sov-date"
+                        <AppDropdown
+                            className="vtx-sort-field"
                             value={sortBy}
-                            onChange={(e) => setSortBy(e.target.value)}
+                            onChange={(nextValue) => setSortBy(nextValue)}
+                            options={sortOptions}
+                            searchable={false}
+                            allowClear={false}
                             aria-label="Sort vendors by"
-                            title="Sort vendors"
-                        >
-                            {sortOptions.map((o) => (
-                                <option key={o.value} value={o.value}>{o.label}</option>
-                            ))}
-                        </select>
-                        <button
+                        />
+                        <AppButton variant="ghost" size="sm"
                             type="button"
                             className="sov-iconbtn"
                             onClick={() => {
@@ -1302,7 +1302,7 @@ export const VendorTurnDashboard = () => {
                             title="Calculation Guide — printable explanation with your live data"
                         >
                             <IconInfo size={15} />
-                        </button>
+                        </AppButton>
                     </div>
                 )}
                 footer={(
@@ -1321,12 +1321,13 @@ export const VendorTurnDashboard = () => {
                 )}
             >
                 <div id="vtx-scorecard-region" aria-busy={busy || undefined}>
+                {vtQ.backgroundError && <div className="vtx-coverage vtx-coverage--info" role="status">Vendor turn refresh failed. Showing the last loaded page; use Refresh to retry.</div>}
                 {!data && busy && (
                     <BrandLoader label="Loading vendor turn…" className="vtx-pageloader" />
                 )}
-                {!data && vtQ.error && (
+                {!data && !busy && (
                     <div className="sov-empty" role="alert">
-                        <p>{getApiErrorMessage(vtQ.error, 'Could not load vendor turn.')}</p>
+                        <p>{vtQ.error || 'Vendor turn unavailable. Check your connection, then try again.'}</p>
                         <AppButton variant="secondary" size="sm" loading={busy} onClick={() => vtQ.refetch()}>
                             Try again
                         </AppButton>

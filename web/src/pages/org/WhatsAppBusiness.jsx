@@ -523,7 +523,7 @@ export const WhatsAppBusiness = () => {
                 sub="Admin-only cached participant check"
             >
                 <div className="wab-lookup">
-                    <form className="wab-lookup__form" onSubmit={lookup}>
+                    <form className="wab-lookup__form" onSubmit={lookup} noValidate>
                         <AppInput
                             label="Customer WhatsApp number"
                             value={lookupNumber}

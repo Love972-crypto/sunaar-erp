@@ -12,9 +12,9 @@ const buildQS = (params = {}) => {
 export const celebrationsApi = {
     /* Combined birthday + anniversary in the window (matched by month-day,
        grouped per celebration day). */
-    list: ({ from, to, branchId, rso, callStatus, photoSubmitted, q, page, perPage } = {}) =>
+    list: ({ from, to, branchId, custId, rso, callStatus, photoSubmitted, q, page, perPage } = {}) =>
         api.get(`/crm/celebrations${buildQS({
-            from, to, branchId, rso, callStatus, photoSubmitted, q, page, perPage,
+            from, to, branchId, custId, rso, callStatus, photoSubmitted, q, page, perPage,
         })}`,
                 { timeout: 60_000 }).then((r) => r.data),
 
@@ -27,8 +27,8 @@ export const celebrationsApi = {
         api.get(`/crm/celebrations/issues${buildQS({ page, perPage })}`, { timeout: 60_000 }).then((r) => r.data),
 
     /* Celebrations DONE (celebrated + photo) by showroom + RSO, for a window. */
-    report: ({ from, to, branchId } = {}) =>
-        api.get(`/crm/celebrations/report${buildQS({ from, to, branchId })}`, { timeout: 60_000 }).then((r) => r.data),
+    report: ({ from, to, branchId, custId } = {}) =>
+        api.get(`/crm/celebrations/report${buildQS({ from, to, branchId, custId })}`, { timeout: 60_000 }).then((r) => r.data),
 
     /* { branchId, custId, celebrationDate, call_status, celebrated, notes } */
     update: (payload) =>

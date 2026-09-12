@@ -291,7 +291,8 @@ const loadSnapshot = async (snapshotDate) => {
  * The PK on sales.transactions is (sale_date, code, invno, tagid, qty)
  * so the same tagid CAN appear multiple times with the same qty across
  * different invoices.  We collapse to the FIRST hit per (tag, branch)
- * for diff purposes (the value-rollups below SUM across all rows).
+ * for diff purposes. Physical movement counts come from matched tags,
+ * not from the number of invoice rows for those tags.
  */
 const loadSales = async (ledgerDate) => {
     const { rows } = await pool.query(
@@ -314,22 +315,7 @@ const loadSales = async (ledgerDate) => {
     const sByTagBranch = new Map();   // qty=1  matched same-branch sale
     const rByTagBranch = new Map();   // qty=-1 customer return
     const sByTagAny    = new Map();   // tag → first qty=1 row regardless of branch
-    /* Aggregated rollup per (branch, cat) for CUSTOMER RETURNS only.
-     * Sale rollups (sale_pcs/_weight/_carat/_value) are derived during
-     * the diff pass so they include ONLY tag-matched sales, per
-     * rulebook §1 definition. Same-day churn + orphan sales are
-     * tallied separately. */
-    const returnAggByBC    = new Map();
     const churnSeenTags    = new Map();   // tag → {branch, cat, weight, carat, value, age_in_ho}
-
-    const bumpAgg = (map, key, w, c, v) => {
-        let agg = map.get(key);
-        if (!agg) { agg = { pcs: 0, weight: 0, carat: 0, value: 0 }; map.set(key, agg); }
-        agg.pcs    += 1;
-        agg.weight += w;
-        agg.carat  += c;
-        agg.value  += v;
-    };
 
     for (const r of rows) {
         const tag      = r._tag_id;
@@ -346,7 +332,6 @@ const loadSales = async (ledgerDate) => {
         };
 
         const key  = tagBranchKey(tag, branchId);
-        const bck  = bcKey(branchId, cat);
         if (Number(r.qty) === 1) {
             if (!sByTagBranch.has(key)) sByTagBranch.set(key, row);
             if (!sByTagAny.has(tag))    sByTagAny.set(tag, row);
@@ -355,13 +340,11 @@ const loadSales = async (ledgerDate) => {
             if (!churnSeenTags.has(tag)) churnSeenTags.set(tag, row);
         } else if (Number(r.qty) === -1) {
             if (!rByTagBranch.has(key)) rByTagBranch.set(key, row);
-            bumpAgg(returnAggByBC, bck, w, c, v);
         }
     }
 
     return {
         sByTagBranch, rByTagBranch, sByTagAny,
-        returnAggByBC,
         churnSeenTags,
     };
 };
@@ -373,7 +356,7 @@ const loadSales = async (ledgerDate) => {
  * event per detected movement.  Aggregates per-(branch, cat) tallies
  * for the master rollup in the same pass so we don't re-walk later.
  */
-const buildEvents = ({
+export const buildEvents = ({
     yesterday, today, sales,
 }) => {
     const Y    = yesterday.byTagBranch;
@@ -389,6 +372,7 @@ const buildEvents = ({
 
     /* Per-(branch, cat) tallies for the master rollup.  Keyed via bcKey(). */
     const saleAgg        = new Map();    // matched-sale tally (tag was in Y at this branch)
+    const returnAgg      = new Map();    // matched physical additions, one per closing tag
     const arrivalAgg     = new Map();
     const transferInAgg  = new Map();
     const transferOutAgg = new Map();
@@ -516,8 +500,10 @@ const buildEvents = ({
         }
 
         if (R.has(key)) {
-            /* Pure customer return: aggregate already counted in
-             * returnAggByBC during loadSales; emit event for audit. */
+            /* Only a returned tag newly present in closing stock adds a
+             * piece. Invoice returns can be duplicated, absent from stock,
+             * or use negative weights; use the closing snapshot's weight
+             * and category, consistently with the movement event. */
             const ret = R.get(key);
             events.push({
                 event_date:     null,
@@ -533,6 +519,7 @@ const buildEvents = ({
                 confidence:     'high',
                 notes:          null,
             });
+            bump(returnAgg, bck, 1, tRow.net_weight, tRow.carat, ret.value);
             continue;
         }
 
@@ -602,6 +589,7 @@ const buildEvents = ({
         events,
         aggs: {
             sale:        saleAgg,
+            customerReturn: returnAgg,
             arrival:     arrivalAgg,
             transferIn:  transferInAgg,
             transferOut: transferOutAgg,
@@ -614,7 +602,7 @@ const buildEvents = ({
 
 /* ─── Build per-(branch, cat) open/close rollups from snap Maps ────── */
 
-const buildSnapAgg = (snap) => {
+export const buildSnapAgg = (snap) => {
     const agg = new Map();
     for (const r of snap.byTagBranch.values()) {
         const key = bcKey(r._branch_id, r.main_category);
@@ -630,12 +618,12 @@ const buildSnapAgg = (snap) => {
 
 /* ─── Step 5: roll up the per-(branch, cat) ledger rows ────────────── */
 
-const buildLedgerRows = ({ ledgerDate, openAgg, closeAgg, sales, eventAggs }) => {
+export const buildLedgerRows = ({ ledgerDate, openAgg, closeAgg, eventAggs }) => {
     /* Union of all (branchId, cat) keys that appeared anywhere. */
     const keys = new Set();
     for (const k of openAgg.keys())                  keys.add(k);
     for (const k of closeAgg.keys())                 keys.add(k);
-    for (const k of sales.returnAggByBC.keys())      keys.add(k);
+    for (const k of eventAggs.customerReturn.keys()) keys.add(k);
     for (const k of eventAggs.sale.keys())           keys.add(k);
     for (const k of eventAggs.arrival.keys())        keys.add(k);
     for (const k of eventAggs.transferIn.keys())     keys.add(k);
@@ -656,7 +644,7 @@ const buildLedgerRows = ({ ledgerDate, openAgg, closeAgg, sales, eventAggs }) =>
         const o   = g(openAgg, key);
         const c   = g(closeAgg, key);
         const sa  = g(eventAggs.sale, key);
-        const ra  = g(sales.returnAggByBC, key);
+        const ra  = g(eventAggs.customerReturn, key);
         const ar  = g(eventAggs.arrival, key);
         const tin = g(eventAggs.transferIn, key);
         const tou = g(eventAggs.transferOut, key);
@@ -718,7 +706,7 @@ const buildLedgerRows = ({ ledgerDate, openAgg, closeAgg, sales, eventAggs }) =>
  *   |delta| >= 5     → FAIL
  *   3 or 4           → WARN (still tolerable)
  */
-const reconcileRow = (r) => {
+export const reconcileRow = (r) => {
     const expectedClose = r.open_pcs
         + r.new_arrival_pcs + r.transfer_in_pcs + r.customer_return_pcs
         - r.sale_pcs - r.transfer_out_pcs - r.unknown_out_pcs;
@@ -733,6 +721,37 @@ const reconcileRow = (r) => {
     const status = abs === 0 ? 'OK' : abs >= 5 ? 'FAIL' : 'WARN';
     return { recon_pcs_delta: pcsDelta, recon_weight_delta: wDelta, recon_status: status };
 };
+
+/**
+ * A showroom present in snap(D) but ABSENT from snap(D+1) has no evidence
+ * of what left it. The set-diff sees every one of its opening tags vanish
+ * and classifies them as `unknown_out` — then the identity equation
+ * balances perfectly (open − unknown_out = 0 = close) and reconcileRow
+ * certifies the row 'OK'. That is a fabricated stock exit for an entire
+ * showroom, signed off as balanced, and because the stock SP is today-only
+ * the snapshot can never be re-fetched to correct it.
+ *
+ * The rulebook already names the right answer (DAILY_STOCK_LEDGER_RULEBOOK
+ * §"Both snap(D) and snap(D+1) must exist → recon_status=SKIP_STALE") and
+ * the schema already allows the value. Carry opening through, zero every
+ * movement and both closing sides, and mark the row stale so no report can
+ * read it as a real day.
+ */
+export const markStaleRow = (r) => ({
+    ...r,
+    new_arrival_pcs: 0, new_arrival_weight: 0, new_arrival_carat: 0, new_arrival_value: 0,
+    transfer_in_pcs: 0, transfer_in_weight: 0, transfer_in_carat: 0,
+    customer_return_pcs: 0, customer_return_weight: 0, customer_return_carat: 0,
+    sale_pcs: 0, sale_weight: 0, sale_carat: 0, sale_value: 0,
+    transfer_out_pcs: 0, transfer_out_weight: 0, transfer_out_carat: 0,
+    unknown_out_pcs: 0, unknown_out_weight: 0,
+    same_day_churn_pcs: 0, same_day_churn_weight: 0, same_day_churn_value: 0,
+    orphan_sale_pcs: 0,
+    close_pcs: 0, close_net_weight: 0, close_carat: 0, close_value: 0,
+    recon_pcs_delta: 0,
+    recon_weight_delta: 0,
+    recon_status: 'SKIP_STALE',
+});
 
 /* ─── Step 7: cross-branch transfer parity ────────────────────────── */
 
@@ -944,17 +963,35 @@ export const computeLedgerForDate = async (ledgerDate, { source = 'manual' } = {
         const sales     = await loadSales(ledgerDate);
 
         /* Step 4 — set diff → events + per-(branch, cat) aggs. */
-        const { events, aggs } = buildEvents({ yesterday, today, sales });
+        const { events: rawEvents, aggs } = buildEvents({ yesterday, today, sales });
+
+        /* Branches whose CLOSING snapshot never arrived. Their tags only
+           "disappeared" because there is nothing to compare against, so
+           neither their inferred exits nor their reconciliation may be
+           treated as real. See markStaleRow. */
+        const staleBranchIds = new Set(
+            (pre.missingBranches || []).map((b) => Number(b.id)),
+        );
+
+        /* Drop the inferred exits for those showrooms — writing them to
+           tag_movement_events would leave a permanent audit trail of
+           departures that were never observed. Everything actually
+           evidenced (sales, transfers with a real destination) is kept. */
+        const events = staleBranchIds.size === 0 ? rawEvents : rawEvents.filter((e) => !(
+            e.event_type === 'unknown_out' && staleBranchIds.has(Number(e.from_branch_id))
+        ));
 
         /* Step 5 — build & upsert master rollup rows. */
         const openAgg  = buildSnapAgg(yesterday);
         const closeAgg = buildSnapAgg(today);
         const rawRows  = buildLedgerRows({
-            ledgerDate, openAgg, closeAgg, sales, eventAggs: aggs,
+            ledgerDate, openAgg, closeAgg, eventAggs: aggs,
         });
 
-        /* Step 6 — reconcile each row in place. */
-        const rows = rawRows.map((r) => ({ ...r, ...reconcileRow(r) }));
+        /* Step 6 — reconcile each row in place, except the stale ones. */
+        const rows = rawRows.map((r) => (staleBranchIds.has(Number(r._branch_id))
+            ? markStaleRow(r)
+            : { ...r, ...reconcileRow(r) }));
 
         /* Replace this date's existing event log so re-runs don't pile
          * up duplicates.  Master table is upsert-on-conflict so its

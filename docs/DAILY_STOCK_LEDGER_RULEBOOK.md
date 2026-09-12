@@ -4,6 +4,8 @@
 **Author:** AI plan synthesised from 68 verification agents (38 discovery + 30 verification).
 **Companion docs:** [CONNECTION_AND_CONVERSION.md](CONNECTION_AND_CONVERSION.md), [PAYMENTS_PIPELINE.md](PAYMENTS_PIPELINE.md), [AGENTS.md](../AGENTS.md).
 
+**11 September 2026 corrections:** This document includes historical planning findings; current implementation and activation evidence are in [Stock planning and reports](stock/STOCK_WORKFLOW_AND_REPORTS.md). Physical customer returns are counted only when a returned tag is newly present in closing stock, using its positive snapshot weight/carat. Other returned tags are reported separately for review. Current source metadata exposes `@DateTo` on the all-branch report; its historical semantics remain unverified.
+
 ---
 
 ## 0. TL;DR
@@ -22,7 +24,7 @@ MD wants a per-Date × per-Branch × per-MainCategory ledger showing Opening / N
 
 5. **Stock pipeline has zero parity with sales.** 6 of the 7 parity tables are missing (no `inventory.sync_log`, no `branch_day_sync`, no `branch_heal_queue`, no `system_flags`, no row-count reconciliation). Stock cron is all-or-nothing: one branch failure = all branches retry.
 
-6. **Historical stock backfill is impossible** with the current SP. `SP_StockReportsAllBranchsInHo` accepts no `@DateFrom/@DateTo` (verified). The ledger must accept **forward-only** trends from go-live date.
+6. **Historical stock backfill is not enabled by the current adapter.** Metadata checked on 11 September exposes `@DateTo` on `SP_StockReportsAllBranchsInHo`; the earlier no-date-parameter claim is outdated. Historical semantics remain unverified, so the adapter continues its established no-argument invocation.
 
 7. **`snapshot_date` semantics are ambiguous.** Per convention proposed by V10: `snapshot_date = D` represents the **opening** of trading day `D` (= close of `D-1`). Therefore FY26 closing stock = `snap('2026-04-01')`, not `snap('2026-03-31')`. This must be documented permanently.
 
@@ -40,7 +42,7 @@ For every triple `(ledger_date, _branch_id, main_category)`:
 | `open_net_weight` | NUMERIC(14,3) | = `close_net_weight` of `ledger_date − 1` |
 | `open_carat` | NUMERIC(14,3) | = `close_carat` of `ledger_date − 1` |
 | `new_arrival_pcs` / `_weight` / `_carat` | — | Tags in today's snapshot, absent from yesterday's, AND not present at another branch yesterday |
-| `customer_return_pcs` / `_weight` / `_carat` | — | qty=-1 rows in `sales.transactions` on `ledger_date` |
+| `customer_return_pcs` / `_weight` / `_carat` | — | Distinct qty=-1 tags newly present in closing stock at the same branch, excluding transfers; weight/carat/category come from the closing snapshot |
 | `transfer_in_pcs` / `_weight` / `_carat` | — | Tag at THIS branch today, at OTHER branch yesterday |
 | `sale_pcs` / `_weight` / `_carat` | — | qty=1 rows in `sales.transactions` on `ledger_date`, matched to a yesterday-snapshot tag at this branch |
 | `transfer_out_pcs` / `_weight` / `_carat` | — | Tag at OTHER branch today, at THIS branch yesterday |
@@ -87,7 +89,7 @@ For every triple `(ledger_date, _branch_id, main_category)`:
 | Tag column name mismatch (`tagid` vs `_tag_id`) | 🟡 | Always join with explicit alias |
 | No case-normalize on tag (TRIM done, UPPER not) | 🟡 | Apply `UPPER(TRIM(...))` in every join |
 | Tag truncation at 120 chars on stock side, unlimited on sales | 🟡 | Add assertion in storage layer |
-| No historical stock backfill (SP today-only) | 🔴 | Accept forward-only; request DBA to expose `SP_StockReportsByDate` for Phase 5 |
+| Historical stock-date semantics unverified | 🔴 | Preserve the current no-argument adapter; validate the existing `@DateTo` behavior before designing backfill |
 | Category divergence (sales vs stock resolver) | 🔴 | Phase 2 — unify resolver in shared `categoryResolver.service.js` |
 | MSSQL timezone unverified | 🔴 | Phase 0 — DBA confirms |
 | Tag uniqueness only 45% confidence | 🔴 | Phase 0 — DBA confirms |

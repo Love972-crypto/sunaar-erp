@@ -1,4 +1,5 @@
 import { useQuery, useQueries } from '@tanstack/react-query';
+import { useInitialPageLoad } from '../context/PageLoadingContext.jsx';
 
 /**
  * useApiQuery — thin wrapper over useQuery that returns the exact shape pages
@@ -6,9 +7,9 @@ import { useQuery, useQueries } from '@tanstack/react-query';
  * Swapping a `useState(null)` + `useEffect(fetch)` pair for one call keeps the
  * per-page churn tiny.
  *
- *  • `loading` = isPending: true ONLY when there is no cached data yet, so the
- *    existing single full-page BrandLoader gate still works — first visit shows
- *    the loader; a revisit within the cache window renders cached data
+ *  • `loading` = active initial fetch (isPending && isFetching). Disabled and
+ *    offline/paused reads are not loading. Page regions can show a skeleton;
+ *    a revisit within the cache window renders cached data
  *    immediately (no loader) and revalidates silently in the background.
  *  • `data` is null until the first success, then the last successful value —
  *    it is NOT null-flashed during a background refetch, so `!data` "no
@@ -23,9 +24,11 @@ import { useQuery, useQueries } from '@tanstack/react-query';
  */
 export const useApiQuery = (key, fetcher, options = {}) => {
     const r = useQuery({ queryKey: key, queryFn: fetcher, ...options });
+    // A disabled/paused query must not hold the initial route gate indefinitely.
+    useInitialPageLoad(r.isPending && r.isFetching);
     return {
         data:       r.data ?? null,
-        loading:    r.isPending,
+        loading:    r.isPending && r.isFetching,
         /* Keep the primary error for load failures only. A background failure
            preserves cached data and is exposed separately, so consumers may
            show a quiet stale-data notice without replacing the loaded region. */
@@ -41,7 +44,7 @@ export const useApiQuery = (key, fetcher, options = {}) => {
  * of { key, fetcher, options? } descriptors and returns ONE shared gate:
  *   { results[], loading, error, isFetching, refetchAll }.
  *
- * `loading` is true while ANY query has no cached data — preserving the
+ * `loading` is true while ANY query is actively fetching its initial data — preserving the
  * single-booting-gate contract across multiple parallel fetches. `results` is
  * positionally aligned with the descriptors (null where not yet loaded).
  */
@@ -51,10 +54,12 @@ export const useApiQueries = (descriptors = [], shared = {}) => {
             queryKey: key, queryFn: fetcher, ...shared, ...options,
         })),
     });
+    useInitialPageLoad(rs.some((r) => r.isPending && r.isFetching));
     return {
         results:    rs.map((r) => r.data ?? null),
-        loading:    rs.some((r) => r.isPending),
+        loading:    rs.some((r) => r.isPending && r.isFetching),
         error:      rs.find((r) => r.error && r.data == null)?.error?.message ?? null,   // load-failure only (see useApiQuery)
+        backgroundError: rs.find((r) => r.error && r.data != null)?.error?.message ?? null,
         isFetching: rs.some((r) => r.isFetching),
         refetchAll: () => rs.forEach((r) => r.refetch()),
     };

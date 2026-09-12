@@ -12,6 +12,7 @@
  * BrandLoader gated on data EXISTENCE. Styles: styles/crm-pages.css.
  */
 
+import { AppButton } from '../../components/shared/AppButton.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -23,7 +24,7 @@ import { AppPagination, BrandLoader, SectionCard as Section } from '../../compon
 import { IconReceipt, IconReturn, IconRupee, IconUsers } from '../../components/ui/Icons.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
-    CrmToolbar, CrmKpiCard, CrmErrorBanner, CrmEmptyState,
+    CrmToolbar, CrmKpiCard, CrmErrorBanner, CrmStaleNotice, CrmEmptyState,
     ShareBar, RsoCell, SoftChip,
     firstOfMonthYMD, todayYMD,
     fmtN, fmtRs, fmtRsFull, fmtRsLoss, safePct, pctStr, formatDate,
@@ -65,6 +66,7 @@ export default function CrmReturns() {
     const data = q.data;
     const busy = q.isFetching;
     const err  = q.error;
+    const stale = q.backgroundError;
     const load = q.refetch;
 
     /* Surface load failures the way the old loader did (toast on error). */
@@ -171,7 +173,7 @@ export default function CrmReturns() {
                         const totalBills = Number(row.total_bills) || 0;
                         const returnBills = Number(row.return_bills) || 0;
                         return (
-                            <button
+                            <AppButton variant="ghost" size="sm" contentLayout="grid"
                                 type="button"
                                 key={row.unique_customer_id}
                                 className="sov-tr sov-tr--click"
@@ -194,7 +196,7 @@ export default function CrmReturns() {
                                     <ShareBar pct={safePct(returnValue, maxReturner)} />
                                     {fmtRsLoss(returnValue)}
                                 </span>
-                            </button>
+                            </AppButton>
                         );
                     })}
 
@@ -222,6 +224,7 @@ export default function CrmReturns() {
                 )}
             >
                 {err && <CrmErrorBanner message={err} onRetry={load} />}
+                {stale && !err && <CrmStaleNotice message={stale} onRetry={load} busy={busy} />}
                 {!data ? (
                     !err && <BrandLoader label="Loading returns analysis…" className="sov-pageloader" />
                 ) : (

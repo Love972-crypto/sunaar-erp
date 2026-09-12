@@ -22,6 +22,7 @@ import {
     getProductNormShortages,
 } from '../services/norm.service.js';
 import { operationalPagination } from '../utils/pagination.js';
+import { coveredOn, coverageFor, rosterFor } from '../services/branchRoster.service.js';
 
 const SYS_COL_SET = new Set([
     'id', 'snapshot_date', 'source', 'created_at',
@@ -182,45 +183,32 @@ export const summary = async (req, res) => {
     try {
         const date = req.query.date || todayYMD();
         const scope = buildBranchScopeRaw(req.user, 2);   // $1 = date
+        const recentDaysScope = buildBranchScopeRaw(req.user, 1);
 
-        const overall = await pool.query(
+        // Count all category buckets in the same scan. Independent reads
+        // must not turn a dashboard refresh into eight serial DB round trips.
+        // Fetch the roster separately: grouping the view's active_since
+        // alongside individual stock rows repeats its activity subqueries.
+        const [overall, branchCounts, lastRun, recentDays, roster] = await Promise.all([
+            pool.query(
             `SELECT COUNT(*)                       AS total_count,
-                    COUNT(DISTINCT _branch_code)   AS branch_count,
-                    COUNT(DISTINCT _category)      AS category_count
+                    COUNT(DISTINCT _category)      AS category_count,
+                    COUNT(*) FILTER (WHERE _main_category = 'gold-plain')::int AS gold_plain_count,
+                    COUNT(*) FILTER (WHERE _main_category = 'diamond-jewellery')::int AS diamond_count,
+                    COUNT(*) FILTER (WHERE _main_category = 'pjws')::int AS pjws_count,
+                    COUNT(*) FILTER (WHERE _main_category IS NULL OR _main_category = 'others')::int AS other_count
                FROM stock_snapshots
               WHERE snapshot_date = $1 ${scope.sql}`,
             [date, ...scope.params],
-        );
-
-        // Always resolve current branch info via _branch_id FK so renames
-        // in the Branches page reflect immediately.  Fall back to the
-        // stored _branch_code only if no FK link exists.
-        const scopeSs = buildBranchScope(req.user, 2);    // uses ss._branch_id
-        const byBranch = await pool.query(
-            `SELECT COALESCE(b.code, ss._branch_code, '—') AS branch_code,
-                    COALESCE(b.name, '')                    AS branch_name,
-                    COUNT(*)                                 AS count
-               FROM stock_snapshots ss
-          LEFT JOIN branches b ON b.id = ss._branch_id
-              WHERE ss.snapshot_date = $1 ${scopeSs.sql}
-              GROUP BY COALESCE(b.code, ss._branch_code, '—'), b.name
-              ORDER BY count DESC`,
-            [date, ...scopeSs.params],
-        );
-
-        const buckets = {};
-        for (const key of ['gold-plain', 'diamond', 'pjws', 'other']) {
-            const f = buildCategoryFilter(key, 2);
-            const scopeB = buildBranchScopeRaw(req.user, f.nextIdx);
-            const q = await pool.query(
-                `SELECT COUNT(*)::int AS c FROM stock_snapshots
-                  WHERE snapshot_date = $1 ${f.sql} ${scopeB.sql}`,
-                [date, ...f.params, ...scopeB.params],
-            );
-            buckets[key] = q.rows[0].c;
-        }
-
-        const lastRun = await pool.query(
+            ),
+            pool.query(
+            `SELECT _branch_id AS branch_id, COUNT(*) AS count
+               FROM stock_snapshots
+              WHERE snapshot_date = $1 ${scope.sql}
+              GROUP BY _branch_id`,
+            [date, ...scope.params],
+            ),
+            pool.query(
             `SELECT id, snapshot_date, source, total_rows, inserted, skipped,
                     duration_ms, error, created_at
                FROM stock_snapshot_runs
@@ -228,10 +216,8 @@ export const summary = async (req, res) => {
               ORDER BY created_at DESC
               LIMIT 1`,
             [date],
-        );
-
-        const recentDaysScope = buildBranchScopeRaw(req.user, 1);
-        const recentDays = await pool.query(
+            ),
+            pool.query(
             `SELECT snapshot_date, COUNT(*)::int AS count
                FROM stock_snapshots
               WHERE 1=1 ${recentDaysScope.sql}
@@ -239,13 +225,44 @@ export const summary = async (req, res) => {
               ORDER BY snapshot_date DESC
               LIMIT 30`,
             recentDaysScope.params,
-        );
+            ),
+            rosterFor(req.user),
+        ]);
+
+        const counts = new Map(branchCounts.rows.map((row) => [Number(row.branch_id), row.count]));
+        const byBranch = roster.map((branch) => {
+            const eligible = coveredOn(branch, date);
+            const coverage = eligible && counts.has(Number(branch.id));
+            return {
+                branch_id: branch.id,
+                branch_code: branch.code,
+                branch_name: branch.name,
+                activeSince: branch.activeSince,
+                coverage,
+                status: !branch.activeSince ? 'not_trading'
+                    : !eligible ? 'not_open' : coverage ? 'covered' : 'missing',
+                count: coverage ? counts.get(Number(branch.id)) : null,
+            };
+        }).sort((a, b) => Number(b.coverage) - Number(a.coverage)
+            || Number(b.count) - Number(a.count)
+            || a.branch_code.localeCompare(b.branch_code));
+        const totals = overall.rows[0];
 
         res.json({
             date,
-            overall: overall.rows[0],
-            buckets,
-            byBranch:   byBranch.rows,
+            overall: {
+                total_count: totals.total_count,
+                branch_count: String(roster.length),
+                category_count: totals.category_count,
+            },
+            buckets: {
+                'gold-plain': totals.gold_plain_count,
+                diamond: totals.diamond_count,
+                pjws: totals.pjws_count,
+                other: totals.other_count,
+            },
+            byBranch,
+            coverage: coverageFor(roster, counts.keys(), date),
             lastRun:    lastRun.rows[0] || null,
             recentDays: recentDays.rows,
         });

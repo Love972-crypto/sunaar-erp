@@ -85,6 +85,28 @@ const scopedBranchIds = (user) => {
     return [...new Set(ids)];
 };
 
+/* Norm edits and order admissions must observe one committed sequence.
+ * Import lazily because the capacity reader reuses this module's column
+ * detection helpers; neither module runs migrations just by importing. */
+const lockNormMutation = async (client) => {
+    const { lockNormOrderCapacity } = await import('./normOrderCapacity.service.js');
+    await lockNormOrderCapacity(client, []);
+};
+
+const queryNormMutation = async (sql, params) => {
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        await lockNormMutation(client);
+        const result = await client.query(sql, params);
+        await client.query('COMMIT');
+        return result;
+    } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw error;
+    } finally { client.release(); }
+};
+
 /** Idempotent: ensures parent_product_id column + mfg_values table exist
  *  and migrates MFG types to GLOBAL (category-level, no parent). Each MFG
  *  type name exists ONCE per main_category — usable by all products.
@@ -93,7 +115,18 @@ const scopedBranchIds = (user) => {
  *  NULL the dashboard falls back to the boundary formula (max × 0.80 for
  *  non-top, min × 1.20 for top). When set, the stored value wins so a
  *  slab can be tuned independently from its boundaries. */
-const ensureMfgSchema = async () => {
+let mfgSchemaPromise = null;
+export const ensureMfgSchema = () => {
+    if (!mfgSchemaPromise) {
+        mfgSchemaPromise = initializeMfgSchema().catch((error) => {
+            mfgSchemaPromise = null;
+            throw error;
+        });
+    }
+    return mfgSchemaPromise;
+};
+
+const initializeMfgSchema = async () => {
     /* One-shot migration tracker for stock-norm schema changes.
        Lets us run heavy one-time updates exactly once across deploys
        without re-running them on every boot. */
@@ -217,6 +250,7 @@ const ensureMfgSchema = async () => {
         }
     } catch (e) {
         console.warn('[norm-schema] avg_weight backfill skipped:', e.message);
+        throw e;
     }
 };
 
@@ -316,7 +350,7 @@ export const createProduct = async ({ main_category, name, norm_type }) => {
     /* Both products and MFG types are top-level (no parent). MFG types are
        category-level — same name reused across products via norm-values.
        Names stored UPPER(TRIM) so manual + auto-discovered entries match. */
-    const { rows } = await pool.query(
+    const { rows } = await queryNormMutation(
         `INSERT INTO stock_norm_products (main_category, name, norm_type, parent_product_id)
          VALUES ($1, $2, $3, NULL)
          ON CONFLICT (main_category, norm_type, name) DO UPDATE
@@ -338,7 +372,7 @@ export const bulkCreateProducts = async ({ main_category, names = [], norm_type 
         .filter(Boolean);
     if (!clean.length) return { added: 0, skipped: 0, total: 0 };
 
-    const { rows } = await pool.query(
+    const { rows } = await queryNormMutation(
         `INSERT INTO stock_norm_products (main_category, name, norm_type, parent_product_id)
          SELECT $1, x, $3, NULL FROM unnest($2::text[]) AS t(x)
          ON CONFLICT (main_category, norm_type, name) DO NOTHING
@@ -385,17 +419,24 @@ const detectWeightColumn = async (mainCategory = 'gold-plain') => {
         // fall through to net-weight detection if no carat column
     }
 
-    // Generic net-weight / weight detection
+    /* Generic net-weight detection. Deliberately the SAME strict set as
+       detectNetWeightColumn — a GROSS column must never stand in for net.
+       Bucketing Gold/PJWS on gross grams silently moves pieces between
+       slabs and invents shortages, and the vendor catalogue link built
+       from that slab filters vendors.products.net_weight, which really is
+       net — so the two sides would disagree with no error and no banner.
+       When no net column resolves we return null; callers already degrade
+       the page to "No data" (see actualsAvailable), which is the honest
+       outcome. */
     const { rows } = await pool.query(`
         SELECT column_name FROM information_schema.columns
          WHERE table_schema = 'inventory'
            AND table_name   = 'stock_snapshots'
-           AND column_name ~* '^(nw|n_?wt|net_?wt|net_?weight|netwt|wt|weight|gw|g_?wt|gross_?wt|gross_?weight)$'
+           AND column_name ~* '^(nw|n_?wt|net_?wt|net_?weight|netwt|wt|weight)$'
          ORDER BY
             CASE
               WHEN column_name ~* '^(nw|n_?wt|net_?wt|net_?weight|netwt)$' THEN 1
-              WHEN column_name ~* '^(wt|weight)$'                          THEN 2
-              ELSE 3
+              ELSE 2
             END,
             length(column_name)
          LIMIT 1
@@ -416,8 +457,8 @@ const numericStockExpr = (alias, column) => {
             END`;
 };
 
-const detectNetWeightColumn = async () => {
-    const { rows } = await pool.query(`
+export const detectNetWeightColumn = async (queryable = pool) => {
+    const { rows } = await queryable.query(`
         SELECT column_name FROM information_schema.columns
          WHERE table_schema = 'inventory'
            AND table_name   = 'stock_snapshots'
@@ -433,8 +474,8 @@ const detectNetWeightColumn = async () => {
     return rows[0]?.column_name || null;
 };
 
-const detectCaratColumn = async () => {
-    const { rows } = await pool.query(`
+export const detectCaratColumn = async (queryable = pool) => {
+    const { rows } = await queryable.query(`
         SELECT column_name FROM information_schema.columns
          WHERE table_schema = 'inventory'
            AND table_name   = 'stock_snapshots'
@@ -477,9 +518,9 @@ const addSalesMetric = (target, key, metric) => {
  *  dynamically from the SP recordset.  Tries strict patterns first,
  *  then falls back to anything containing "product" / "item" / "article".
  *  Returns null if no plausible candidate exists. */
-const detectProductColumn = async () => {
+export const detectProductColumn = async (queryable = pool) => {
     // 1) strict — column whose name IS product / item / article (with optional suffix)
-    const strict = await pool.query(`
+    const strict = await queryable.query(`
         SELECT column_name FROM information_schema.columns
          WHERE table_schema = 'inventory'
            AND table_name   = 'stock_snapshots'
@@ -490,7 +531,7 @@ const detectProductColumn = async () => {
     if (strict.rows[0]) return strict.rows[0].column_name;
 
     // 2) fuzzy — column name contains product/item/article anywhere
-    const fuzzy = await pool.query(`
+    const fuzzy = await queryable.query(`
         SELECT column_name FROM information_schema.columns
          WHERE table_schema = 'inventory'
            AND table_name   = 'stock_snapshots'
@@ -579,7 +620,7 @@ export const updateProduct = async (id, { name, is_active, sort_order, is_hidden
     const divisorParam    = (divisorProvided && Number.isFinite(divisorNumeric) && divisorNumeric > 0)
         ? Math.floor(divisorNumeric)
         : null;
-    const { rows } = await pool.query(
+    const { rows } = await queryNormMutation(
         `UPDATE stock_norm_products
             SET name       = COALESCE($1, name),
                 is_active  = COALESCE($2, is_active),
@@ -595,7 +636,7 @@ export const updateProduct = async (id, { name, is_active, sort_order, is_hidden
 };
 
 export const deleteProduct = async (id) => {
-    const r = await pool.query('DELETE FROM stock_norm_products WHERE id = $1', [id]);
+    const r = await queryNormMutation('DELETE FROM stock_norm_products WHERE id = $1', [id]);
     return r.rowCount > 0;
 };
 
@@ -626,7 +667,7 @@ export const createSlab = async ({ product_id, min_weight, max_weight, sort_orde
        haven't run ensureMfgSchema (best-effort, idempotent). */
     await pool.query(`ALTER TABLE inventory.stock_norm_slabs
                           ADD COLUMN IF NOT EXISTS avg_weight NUMERIC(14,3)`);
-    const { rows } = await pool.query(
+    const { rows } = await queryNormMutation(
         `INSERT INTO stock_norm_slabs (product_id, min_weight, max_weight, sort_order, avg_weight)
          VALUES ($1, $2, $3, COALESCE($4, 0), $5)
          RETURNING id, product_id, min_weight, max_weight, sort_order, avg_weight, created_at, updated_at`,
@@ -649,7 +690,7 @@ export const updateSlab = async (id, { min_weight, max_weight, sort_order, avg_w
     await pool.query(`ALTER TABLE inventory.stock_norm_slabs
                           ADD COLUMN IF NOT EXISTS avg_weight NUMERIC(14,3)`);
 
-    const { rows } = await pool.query(
+    const { rows } = await queryNormMutation(
         `UPDATE stock_norm_slabs
             SET min_weight = COALESCE($1, min_weight),
                 max_weight = COALESCE($2, max_weight),
@@ -664,7 +705,7 @@ export const updateSlab = async (id, { min_weight, max_weight, sort_order, avg_w
 };
 
 export const deleteSlab = async (id) => {
-    const r = await pool.query('DELETE FROM stock_norm_slabs WHERE id = $1', [id]);
+    const r = await queryNormMutation('DELETE FROM stock_norm_slabs WHERE id = $1', [id]);
     return r.rowCount > 0;
 };
 
@@ -697,6 +738,33 @@ const resolveSnapshotDate = async (requested) => {
            (SELECT MAX(snapshot_date)::text FROM stock_snapshots)        AS latest`,
     );
     return rows[0]?.today || rows[0]?.latest || null;
+};
+
+/** Coverage is measured against the selected snapshot, independently of
+ * the product filter. A covered showroom with no matching tags is a real
+ * zero; a missing/pre-opening snapshot is unknown. Fetch stock ids alone
+ * so the roster view's opening-date calculation is not repeated per tag. */
+export const getNormSnapshotCoverage = async (branches, snapshotDate, actualsAvailable = true) => {
+    const coverage = Object.fromEntries(branches.map((branch) => [branch.id, false]));
+    if (!snapshotDate || !actualsAvailable) return coverage;
+    const eligibleIds = branches.filter((branch) => {
+        if (!branch.active_since) return false;
+        const since = branch.active_since instanceof Date
+            ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(branch.active_since)
+            : String(branch.active_since).slice(0, 10);
+        return since <= snapshotDate;
+    }).map((branch) => Number(branch.id));
+    if (!eligibleIds.length) return coverage;
+    const { rows } = await pool.query(
+        `SELECT DISTINCT ss._branch_id AS branch_id
+           FROM inventory.stock_snapshots ss
+          WHERE ss.snapshot_date = $1::date
+            AND ss._branch_id = ANY($2::int[])`,
+        [snapshotDate, eligibleIds],
+    );
+    const coveredIds = new Set(rows.map((row) => Number(row.branch_id)));
+    for (const id of eligibleIds) coverage[id] = coveredIds.has(id);
+    return coverage;
 };
 
 const minusMonthsYMD = (ymd, months) => {
@@ -781,7 +849,8 @@ export const getProductGrid = async (productId, requestedDate) => {
     let weightColumn  = null;
     let netWeightColumn = null;
     let caratColumn = null;
-    let snapshotDate  = null;
+    const snapshotDate = await resolveSnapshotDate(requestedDate);
+    let actualsAvailable = false;
 
     try {
         // For 'mfg_type' norms, match actuals by the MFG-Type column in
@@ -792,10 +861,10 @@ export const getProductGrid = async (productId, requestedDate) => {
             detectNetWeightColumn(),
             detectCaratColumn(),
         ]);
+        actualsAvailable = !!(productColumn && weightColumn);
 
         if (productColumn && weightColumn && slabs.length) {
             // Resolve target date: prefer caller's date, else today, else latest.
-            snapshotDate = await resolveSnapshotDate(requestedDate);
             const isDiamondMain = String(productRows[0].main_category).toLowerCase().includes('diamond');
             const productQ = quoteIdent(productColumn);
             const bucketExpr = numericStockExpr('ss', weightColumn);
@@ -871,9 +940,8 @@ export const getProductGrid = async (productId, requestedDate) => {
             }
         }
     } catch (err) {
-        // Stock columns may not exist yet (first run, no SP data).  Skip
-        // actuals silently — UI degrades gracefully to "norm only".
-        console.warn('[norm.service] actuals computation skipped:', err.message);
+        console.warn('[norm.service] actuals computation failed:', err.message);
+        throw err;
     }
 
     const sales3mBySlabBranch = {};
@@ -993,7 +1061,7 @@ export const getProductGrid = async (productId, requestedDate) => {
        with the dashboard which expects avgWeight[slabId][branchId]. */
     const isDiamondGrid = String(productRows[0].main_category).toLowerCase().includes('diamond');
     const avgWeightBySlabBranch = {};
-    const slabsSorted = [...slabs].sort((a, b) => Number(a.max_weight) - Number(b.max_weight));
+    const slabsSorted = [...slabs].sort((a, b) => Number(a.max_weight) - Number(b.max_weight) || Number(a.id) - Number(b.id));
     const topSlabId   = slabsSorted.length ? slabsSorted[slabsSorted.length - 1].id : null;
 
     /* Each slab's avg_weight is ENTIRELY user-driven — no auto formula
@@ -1028,24 +1096,7 @@ export const getProductGrid = async (productId, requestedDate) => {
        covered[branchId] = the branch HAS rows in the resolved snapshot,
        so a 0 there is measured. Anything else must render as "no data".
        Same contract as coverage_stats further down this file (:2063). */
-    const coverage = {};
-    try {
-        const { rows: covRows } = await pool.query(
-            `SELECT b.id,
-                    EXISTS (SELECT 1 FROM stock_snapshots ss
-                             WHERE ss._branch_id = b.id
-                               AND ($1::date IS NULL
-                                    OR ss.snapshot_date = $1::date)) AS covered
-               FROM branches b
-              WHERE b.is_active = TRUE`,
-            [snapshotDate],
-        );
-        for (const r of covRows) coverage[r.id] = !!r.covered;
-    } catch (err) {
-        /* Non-fatal: an empty map means the UI shows the grid without
-           coverage marks rather than failing the whole page. */
-        console.warn('[norm] coverage probe failed:', err.message);
-    }
+    const coverage = await getNormSnapshotCoverage(branches, snapshotDate, actualsAvailable);
 
     return {
         product: productRows[0],
@@ -1054,6 +1105,7 @@ export const getProductGrid = async (productId, requestedDate) => {
            snapshotDate; its actuals are UNKNOWN, not zero. */
         coverage,
         coverageComplete: Object.values(coverage).every(Boolean),
+        actualsAvailable,
         snapshotDate,
         slabs,
         values: valuesBySlabBranch,
@@ -1096,6 +1148,7 @@ export const upsertValues = async (items = []) => {
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
+        await lockNormMutation(client);
         let saved = 0;
         for (const it of items) {
             const slabId   = Number(it.slab_id);
@@ -1127,6 +1180,7 @@ export const upsertValues = async (items = []) => {
  *  the SP-sync, not minute-by-minute. */
 const DISCOVERY_TTL_MS = 5 * 60 * 1000;
 const discoveryCache = new Map();   // key: `${main}|${type}`, val: timestamp
+const discoveryInFlight = new Map();
 
 /** Force-clear the cache for a category — call after any sync that
  *  refreshes stock_snapshots so the next grid load runs discovery. */
@@ -1147,14 +1201,28 @@ export const invalidateDiscoveryCache = (main_category) => {
  *
  *  Idempotent: re-runs hit ON CONFLICT DO NOTHING. Cached for 5 min per
  *  (main, type) so tab-switches are instant. */
-const autoDiscoverNames = async (main_category, norm_type) => {
+export const autoDiscoverNames = async (main_category, norm_type) => {
     const type = normalizeNormType(norm_type);
     const cacheKey = `${main_category}|${type}`;
     const last = discoveryCache.get(cacheKey);
     if (last && (Date.now() - last) < DISCOVERY_TTL_MS) return;
+    if (discoveryInFlight.has(cacheKey)) return discoveryInFlight.get(cacheKey);
+    const pending = discoverCurrentNames(main_category, type).then(() => {
+        discoveryCache.set(cacheKey, Date.now());
+    }).finally(() => {
+        discoveryInFlight.delete(cacheKey);
+    });
+    discoveryInFlight.set(cacheKey, pending);
+    return pending;
+};
 
+const discoverCurrentNames = async (main_category, type) => {
     const col  = await detectNameColumn(type);
     if (!col) return;
+    /* Discovery adds current names; configured historical products remain.
+       Never rescan every stored snapshot just to populate a picker. */
+    const snapshotDate = await resolveSnapshotDate(null);
+    if (!snapshotDate) return;
 
     const norm = (expr) => `UPPER(REGEXP_REPLACE(COALESCE(${expr}, ''), '[-_ ]+', ' ', 'g'))`;
     const catMatch = `(
@@ -1166,38 +1234,16 @@ const autoDiscoverNames = async (main_category, norm_type) => {
         `INSERT INTO stock_norm_products
                 (main_category, name, norm_type, is_active, is_hidden, parent_product_id)
          SELECT DISTINCT $1::text,
-                UPPER(TRIM(ss."${col}"::text)),
+                COALESCE(NULLIF(UPPER(TRIM(ss."${col}"::text)), ''), '(BLANK)'),
                 $2::text,
                 TRUE, FALSE, NULL::integer
            FROM stock_snapshots ss
       LEFT JOIN categories c ON UPPER(c.category_name) = UPPER(ss._category)
           WHERE ${catMatch}
-            AND ss."${col}" IS NOT NULL
-            AND TRIM(ss."${col}"::text) <> ''
+            AND ss.snapshot_date = $3::date
          ON CONFLICT (main_category, norm_type, name) DO NOTHING`,
-        [main_category, type],
+        [main_category, type, snapshotDate],
     );
-
-    const { rowCount: blankCount } = await pool.query(
-        `SELECT 1
-           FROM stock_snapshots ss
-      LEFT JOIN categories c ON UPPER(c.category_name) = UPPER(ss._category)
-          WHERE ${catMatch}
-            AND (ss."${col}" IS NULL OR TRIM(ss."${col}"::text) = '')
-          LIMIT 1`,
-        [main_category],
-    );
-    if (blankCount > 0) {
-        await pool.query(
-            `INSERT INTO stock_norm_products
-                    (main_category, name, norm_type, is_active, is_hidden, parent_product_id)
-             VALUES ($1::text, '(BLANK)', $2::text, TRUE, FALSE, NULL::integer)
-             ON CONFLICT (main_category, norm_type, name) DO NOTHING`,
-            [main_category, type],
-        );
-    }
-
-    discoveryCache.set(cacheKey, Date.now());
 };
 
 // ─── Category-level Norms (per product × branch, weight/carat units) ──
@@ -1211,14 +1257,21 @@ const autoDiscoverNames = async (main_category, norm_type) => {
  *     for that product × branch on the latest snapshot.
  *   - meta          : { unit, productColumn, weightColumn, snapshotDate }
  */
-export const getCategoryGrid = async (main_category, requestedDate, norm_type) => {
-    const main = normalizeMainCategory(main_category);
-    const type = normalizeNormType(norm_type);
-    const isDiamond = main.toLowerCase().includes('diamond');
-    const unit = isDiamond ? 'ct' : 'g';
+let categorySchemaPromise = null;
+export const ensureCategoryNormSchema = () => {
+    if (!categorySchemaPromise) {
+        categorySchemaPromise = initializeCategoryNormSchema().catch((error) => {
+            categorySchemaPromise = null;
+            throw error;
+        });
+    }
+    return categorySchemaPromise;
+};
 
-    /* Auto-create the category norm table + is_hidden + norm_type columns if
-       a previous migrate wasn't run. Idempotent - safe on every call. */
+const initializeCategoryNormSchema = async () => {
+    await ensureMfgSchema();
+    /* Compatibility setup runs once per process, shared by concurrent
+       requests. A failed attempt is retried on the next request. */
     await pool.query(`
         CREATE TABLE IF NOT EXISTS inventory.stock_cat_norm_values (
             id          SERIAL PRIMARY KEY,
@@ -1236,12 +1289,19 @@ export const getCategoryGrid = async (main_category, requestedDate, norm_type) =
         ALTER TABLE inventory.stock_norm_products
             ADD COLUMN IF NOT EXISTS norm_type VARCHAR(20) NOT NULL DEFAULT 'product';
     `);
+};
+
+export const getCategoryGrid = async (main_category, requestedDate, norm_type) => {
+    const main = normalizeMainCategory(main_category);
+    const type = normalizeNormType(norm_type);
+    const isDiamond = main.toLowerCase().includes('diamond');
+    const unit = isDiamond ? 'ct' : 'g';
+    await ensureCategoryNormSchema();
 
     /* Auto-discover all distinct values from live stock for this category.
        Ensures the matrix shows every product / MFG type that has actual
        stock — no manual setup needed. Includes a '(BLANK)' bucket so any
        null/empty values still contribute to the total. */
-    await ensureMfgSchema();   // make sure unique index exists for ON CONFLICT
     await autoDiscoverNames(main, type);
 
     const [{ rows: products }, { rows: branches }, { rows: normRows }] = await Promise.all([
@@ -1258,7 +1318,7 @@ export const getCategoryGrid = async (main_category, requestedDate, norm_type) =
             [main, type],
         ),
         pool.query(
-            `SELECT id, code, name, city FROM branches
+            `SELECT id, code, name, city, active_since FROM core.v_active_branches
               WHERE is_active = TRUE ORDER BY code`,
         ),
         pool.query(
@@ -1280,7 +1340,8 @@ export const getCategoryGrid = async (main_category, requestedDate, norm_type) =
     const actuals = {};
     let productColumn = null;
     let weightColumn  = null;
-    let snapshotDate  = null;
+    const snapshotDate = await resolveSnapshotDate(requestedDate);
+    let actualsAvailable = false;
 
     try {
         // For products → match Product col; for MFG types → match MFG col.
@@ -1289,9 +1350,9 @@ export const getCategoryGrid = async (main_category, requestedDate, norm_type) =
             detectNameColumn(type),
             detectWeightColumn(main),
         ]);
+        actualsAvailable = !!(productColumn && weightColumn);
 
         if (productColumn && weightColumn && products.length) {
-            snapshotDate = await resolveSnapshotDate(requestedDate);
 
             const sql = `
                 SELECT p.id AS product_id,
@@ -1328,6 +1389,7 @@ export const getCategoryGrid = async (main_category, requestedDate, norm_type) =
         }
     } catch (err) {
         console.warn('[cat-norms] actuals computation FAILED:', err.message);
+        throw err;
     }
 
     /* ─── FY sales per (product, branch) ───────────────────────────────
@@ -1455,9 +1517,14 @@ export const getCategoryGrid = async (main_category, requestedDate, norm_type) =
         console.warn('[cat-norms] autoNorms computation FAILED:', err.message);
     }
 
+    const coverage = await getNormSnapshotCoverage(branches, snapshotDate, actualsAvailable);
     return {
         products,
         branches,
+        coverage,
+        coverageComplete: Object.values(coverage).every(Boolean),
+        snapshotDate,
+        actualsAvailable,
         norms,
         actuals,
         sales,
@@ -1476,6 +1543,7 @@ export const saveCategoryValues = async (items = []) => {
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
+        await lockNormMutation(client);
         let saved = 0;
         for (const it of items) {
             const productId = Number(it.product_id);
@@ -1530,7 +1598,7 @@ export const getMfgTypeGrid = async (productId, requestedDate) => {
             [id],
         ),
         pool.query(
-            `SELECT id, code, name, city FROM branches
+            `SELECT id, code, name, city, active_since FROM core.v_active_branches
               WHERE is_active = TRUE ORDER BY code`,
         ),
         pool.query(
@@ -1591,7 +1659,8 @@ export const getMfgTypeGrid = async (productId, requestedDate) => {
     let productColumn = null;
     let mfgColumn     = null;
     let weightColumn  = null;
-    let snapshotDate  = null;
+    const snapshotDate = await resolveSnapshotDate(requestedDate);
+    let actualsAvailable = false;
 
     try {
         [productColumn, mfgColumn, weightColumn] = await Promise.all([
@@ -1599,8 +1668,8 @@ export const getMfgTypeGrid = async (productId, requestedDate) => {
             detectMfgTypeColumn(),
             detectWeightColumn(productRows[0].main_category),
         ]);
+        actualsAvailable = !!(productColumn && mfgColumn && weightColumn);
         if (productColumn && mfgColumn && weightColumn && slabs.length && mfgTypes.length) {
-            snapshotDate = await resolveSnapshotDate(requestedDate);
             // For each (slab, branch, mfg_type) — count stock rows where
             // Product col matches THIS product's name AND MFG col matches
             // each category-level MFG type's name. MFG types are global.
@@ -1657,6 +1726,7 @@ export const getMfgTypeGrid = async (productId, requestedDate) => {
         }
     } catch (err) {
         console.warn('[mfg-grid] actuals skipped:', err.message);
+        throw err;
     }
 
     /* ─── FY sales per (mfg_type, slab, branch) ────────────────────────
@@ -1786,12 +1856,17 @@ export const getMfgTypeGrid = async (productId, requestedDate) => {
     /* Top slab — same semantics as getProductGrid: highest max_weight,
        inclusive at its upper bound. The UI uses meta.topSlabId to label
        the open-ended slab. */
-    const slabsSortedMfg = [...slabs].sort((a, b) => Number(a.max_weight) - Number(b.max_weight));
+    const slabsSortedMfg = [...slabs].sort((a, b) => Number(a.max_weight) - Number(b.max_weight) || Number(a.id) - Number(b.id));
     const topSlabIdMfg   = slabsSortedMfg.length ? slabsSortedMfg[slabsSortedMfg.length - 1].id : null;
 
+    const coverage = await getNormSnapshotCoverage(branches, snapshotDate, actualsAvailable);
     return {
         product: productRows[0],
         slabs, branches, mfgTypes,
+        coverage,
+        coverageComplete: Object.values(coverage).every(Boolean),
+        snapshotDate,
+        actualsAvailable,
         values: valuesByMfg,
         productVals,
         actuals,
@@ -1821,6 +1896,7 @@ export const saveMfgValues = async (items = []) => {
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
+        await lockNormMutation(client);
         let saved = 0;
         for (const it of items) {
             const slabId   = Number(it.slab_id);

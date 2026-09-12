@@ -30,6 +30,18 @@ const badFilter = (message) => {
     throw error;
 };
 
+const parseCustomerFilter = (custId, branchId) => {
+    if (custId === undefined || custId === null || custId === '') return null;
+    if (typeof custId !== 'string' || !custId.trim() || custId.trim().length > 256) {
+        return badFilter('custId must be a customer ID of at most 256 characters.');
+    }
+    const branch = Number(branchId);
+    if (!Number.isSafeInteger(branch) || branch <= 0 || branch > 2147483647) {
+        return badFilter('A valid showroom branchId is required with custId.');
+    }
+    return custId.trim();
+};
+
 const parseRsoFilter = (value) => {
     const raw = value == null ? '' : String(value).trim();
     if (!raw) return null;
@@ -140,6 +152,7 @@ export const list = async ({
     from,
     to,
     branchId,
+    custId,
     q,
     rso,
     callStatus,
@@ -155,12 +168,15 @@ export const list = async ({
     const selectedRso = parseRsoFilter(rso);
     const selectedCallStatus = parseCallStatusFilter(callStatus);
     const selectedPhoto = parsePhotoFilter(photoSubmitted);
+    const selectedCustomer = parseCustomerFilter(custId, branchId);
 
     const params = [lo, hi, year];           // $1 from, $2 to, $3 year
     let idx = 4;
     const scope = scopeFor(user, idx); idx = scope.nextIdx; params.push(...scope.params);
     let branchSql = '';
     if (branchId) { branchSql = `AND c.branch_id = $${idx}`; params.push(Number(branchId)); idx += 1; }
+    let customerSql = '';
+    if (selectedCustomer) { customerSql = `AND c.cust_id = $${idx}`; params.push(selectedCustomer); idx += 1; }
     let searchSql = '';
     if (q && String(q).trim()) {
         searchSql = `AND (c.name ILIKE $${idx} OR c.mobile ILIKE $${idx} OR c.cust_id ILIKE $${idx})`;
@@ -197,7 +213,7 @@ export const list = async ({
            AND to_char(${effCol}, 'MM-DD') IN (
                SELECT to_char(d, 'MM-DD') FROM generate_series($1::date, $2::date, interval '1 day') d
            )
-           ${scope.sql} ${branchSql} ${searchSql}`;
+           ${scope.sql} ${branchSql} ${customerSql} ${searchSql}`;
 
     const baseCte = `
         WITH occ AS (
@@ -345,17 +361,20 @@ export const issues = async ({ user, page = 1, perPage = PAGINATION_PAGE_SIZE } 
    Same definition the RSO/SM/FM scoring uses: a celebration COUNTS only when
    it's marked celebrated AND has a photo. Window = [from, to]; scope-aware
    (admin all / manager branch / RSO own). */
-export const report = async ({ user, from, to, branchId } = {}) => {
+export const report = async ({ user, from, to, branchId, custId } = {}) => {
     const lo = safeYmd(from);
     if (!lo) { const e = new Error('from date required (YYYY-MM-DD).'); e.status = 400; throw e; }
     const t  = safeYmd(to, lo);
     const hi = t && t >= lo ? t : lo;
+    const selectedCustomer = parseCustomerFilter(custId, branchId);
 
     const params = [lo, hi];                 // $1 from, $2 to
     let idx = 3;
     const scope = scopeFor(user, idx); idx = scope.nextIdx; params.push(...scope.params);
     let branchSql = '';
     if (branchId) { branchSql = `AND c.branch_id = $${idx}`; params.push(Number(branchId)); idx += 1; }
+    let customerSql = '';
+    if (selectedCustomer) { customerSql = `AND c.cust_id = $${idx}`; params.push(selectedCustomer); idx += 1; }
 
     const cte = `
         WITH done AS (
@@ -365,7 +384,7 @@ export const report = async ({ user, from, to, branchId } = {}) => {
               JOIN core.branches   b ON b.id = c.branch_id
              WHERE ce.celebrated = TRUE AND ce.photo_data IS NOT NULL
                AND ce.celebration_date BETWEEN $1::date AND $2::date
-               ${scope.sql} ${branchSql}
+               ${scope.sql} ${branchSql} ${customerSql}
         )`;
     const total = (await pool.query(`${cte} SELECT count(*)::int AS n FROM done`, params)).rows[0]?.n || 0;
     const byShowroom = (await pool.query(`${cte}

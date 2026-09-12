@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 
 import { IconChevD, IconSearch, IconX } from '../ui/Icons.jsx';
 import { AppButton } from './AppButton.jsx';
+import { useModalFocus } from '../../hooks/useModalFocus.js';
 
 const IconFilter = ({ size = 14 }) => (
     <svg width={size} height={size} viewBox="0 0 24 24"
@@ -100,20 +101,23 @@ export const EntityFilterPopover = ({
     const anchorRef = useRef(null);
     const popoverRef = useRef(null);
     const searchRef = useRef(null);
+    const triggerRef = useRef(null);
+    const closeRef = useRef(null);
+    const id = useId();
+    const reducedMotion = useReducedMotion();
     const activeCount = sections.reduce((sum, section) => (
         sum + (Array.isArray(section.selected) ? section.selected.length : 0)
     ), 0);
     const totalOptions = sections.reduce((sum, section) => sum + (section.options?.length || 0), 0);
     const showSearch = totalOptions > 12;
+    useModalFocus({ open, surfaceRef: popoverRef, onClose: () => setOpen(false),
+        initialFocusRef: showSearch ? searchRef : closeRef, fallbackFocusRef: triggerRef });
 
     useEffect(() => {
         if (!open) {
             setQuery('');
             return undefined;
         }
-        if (!showSearch) return undefined;
-        const timer = setTimeout(() => searchRef.current?.focus(), 60);
-        return () => clearTimeout(timer);
     }, [open, showSearch]);
 
     useEffect(() => {
@@ -126,14 +130,9 @@ export const EntityFilterPopover = ({
                 setOpen(false);
             }
         };
-        const onKey = (event) => {
-            if (event.key === 'Escape') setOpen(false);
-        };
         document.addEventListener('mousedown', onDown);
-        document.addEventListener('keydown', onKey);
         return () => {
             document.removeEventListener('mousedown', onDown);
-            document.removeEventListener('keydown', onKey);
         };
     }, [open]);
 
@@ -142,13 +141,15 @@ export const EntityFilterPopover = ({
     };
 
     return (
-        <div className={['entity-filter', className].filter(Boolean).join(' ')} ref={anchorRef}>
+        <div className={['entity-filter', className].filter(Boolean).join(' ')} ref={anchorRef} data-modal-layer={open ? 'entity-filter' : undefined}>
             <button
+                ref={triggerRef}
                 type="button"
                 className={`entity-filter__trigger${activeCount > 0 ? ' is-active' : ''}`}
                 onClick={() => setOpen((current) => !current)}
                 aria-expanded={open}
                 aria-haspopup="dialog"
+                aria-controls={open ? `${id}-dialog` : undefined}
             >
                 <IconFilter size={13} />
                 {triggerLabel}
@@ -169,16 +170,20 @@ export const EntityFilterPopover = ({
                         <motion.div
                             ref={popoverRef}
                             className="entity-filter__popover"
+                            id={`${id}-dialog`}
                             role="dialog"
+                            aria-modal="true"
                             aria-label={title}
-                            initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                            tabIndex={-1}
+                            initial={reducedMotion ? false : { opacity: 0, y: -6, scale: 0.98 }}
                             animate={{ opacity: 1, y: 0, scale: 1 }}
-                            exit={{ opacity: 0, y: -6, scale: 0.98 }}
-                            transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
+                            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.98 }}
+                            transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.32, 0.72, 0, 1] }}
                         >
                             <div className="entity-filter__head">
                                 <h3>{title}</h3>
                                 <button
+                                    ref={closeRef}
                                     type="button"
                                     className="entity-filter__close"
                                     onClick={() => setOpen(false)}

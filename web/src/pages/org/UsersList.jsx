@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
@@ -151,6 +151,7 @@ const UserRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, togg
                 aria-controls={detailId}
                 onClick={onToggle}
                 onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); }
                 }}
             >
@@ -176,7 +177,7 @@ const UserRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, togg
                 </span>
                 <span role="cell" className="orgx-acts" onClick={(e) => e.stopPropagation()}>
                     {!isSelf && (
-                        <button
+                        <AppButton variant="ghost" contentLayout="grid"
                             type="button"
                             className="orgx-act"
                             disabled={toggleBusy}
@@ -185,9 +186,9 @@ const UserRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, togg
                             onClick={() => onToggleActive(row)}
                         >
                             {row.is_active ? <IconUserX size={13} /> : <IconCheck size={13} />}
-                        </button>
+                        </AppButton>
                     )}
-                    <button
+                    <AppButton variant="ghost" contentLayout="grid"
                         type="button"
                         className="orgx-act"
                         title="Edit user"
@@ -195,8 +196,8 @@ const UserRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, togg
                         onClick={() => onEdit(row)}
                     >
                         <IconEdit size={13} />
-                    </button>
-                    <button
+                    </AppButton>
+                    <AppButton variant="ghost" contentLayout="grid"
                         type="button"
                         className="orgx-act orgx-act--danger"
                         title="Delete user"
@@ -204,7 +205,7 @@ const UserRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, togg
                         onClick={() => onDelete(row)}
                     >
                         <IconTrash size={13} />
-                    </button>
+                    </AppButton>
                 </span>
             </div>
             <AnimatePresence initial={false}>
@@ -263,9 +264,15 @@ export const UsersList = () => {
     const [statusFilter, setStatusF] = useState([]);
     const [branchFilter, setBrF]   = useState([]);
     const [page, setPage]         = useState(1);
-    const [branches, setBranches] = useState([]);
     const [drawer, setDrawer]     = useState({ open: false, editing: null });
     const [form, setForm]         = useState(EMPTY);
+    /* Snapshot the form AS SEEDED when the drawer opens (setForm and
+       setDrawer are batched in the same handler, so this render already
+       holds the seeded values). Dirty then means the operator actually
+       typed — closing a drawer they only looked at does not nag them. */
+    const [formBase, setFormBase] = useState(EMPTY);
+    useEffect(() => { if (drawer.open) setFormBase(form); }, [drawer.open]);
+    const formDirty = JSON.stringify(form) !== JSON.stringify(formBase);
     const [touched, setTouched]   = useState({});
     const [submitAttempted, setSubmitAttempted] = useState(false);
     const [saving, setSaving]     = useState(false);
@@ -274,14 +281,24 @@ export const UsersList = () => {
     const [toggleKey, setToggleKey] = useState(null);   // row currently being (de)activated
     const [bulkOpen, setBulkOpen] = useState(false);
     const [openIds, setOpenIds]   = useState(() => new Set());
+    const mutationRef = useRef(false);
+    const [saveError, setSaveError] = useState('');
+    const [deleteError, setDeleteError] = useState('');
+    const [actionError, setActionError] = useState('');
 
     const errors = useMemo(() => validate(form, { isEdit: !!drawer.editing }), [form, drawer.editing]);
     const showErr = (key) => (touched[key] || submitAttempted) ? errors[key] : undefined;
     const isValid = Object.keys(errors).length === 0;
 
-    useEffect(() => {
-        orgApi.branchesLookup().then(setBranches).catch(() => {});
-    }, []);
+    const branchQ = useApiQuery(['org', 'branches', 'lookup'], () => orgApi.branchesLookup());
+    const branches = branchQ.data || [];
+    const branchError = branchQ.error || branchQ.backgroundError;
+    const branchNotice = branchError ? (
+        <div className="app-field__error" role="alert">
+            Could not load showrooms. {branchError}{' '}
+            <AppButton variant="secondary" size="sm" onClick={() => branchQ.refetch()} loading={branchQ.isFetching}>Retry showrooms</AppButton>
+        </div>
+    ) : null;
 
     useEffect(() => {
         if (!drawer.open) {
@@ -373,6 +390,8 @@ export const UsersList = () => {
     ));
 
     const openAdd = () => {
+        if (mutationRef.current) return;
+        setSaveError('');
         setDrawer({ open: true, editing: null });
         setForm(EMPTY);
         setTouched({});
@@ -380,6 +399,8 @@ export const UsersList = () => {
     };
 
     const openEdit = (row) => {
+        if (mutationRef.current) return;
+        setSaveError('');
         const branchIds = Array.isArray(row.branches) && row.branches.length
             ? row.branches.map((branch) => branch.id)
             : (row.branch_id ? [row.branch_id] : []);
@@ -398,7 +419,7 @@ export const UsersList = () => {
     };
 
     const close = () => {
-        if (!saving) setDrawer({ open: false, editing: null });
+        if (!mutationRef.current) setDrawer({ open: false, editing: null });
     };
 
     const handleRoleChange = (value) => {
@@ -420,6 +441,7 @@ export const UsersList = () => {
 
     const onSubmit = async (event) => {
         event?.preventDefault?.();
+        if (mutationRef.current || !drawer.open) return;
         setSubmitAttempted(true);
         const errs = validate(form, { isEdit: !!drawer.editing });
         if (Object.keys(errs).length) return;
@@ -436,6 +458,8 @@ export const UsersList = () => {
         };
         if (form.password) body.password = form.password;
 
+        mutationRef.current = true;
+        setSaveError('');
         setSaving(true);
         try {
             if (drawer.editing) {
@@ -448,8 +472,11 @@ export const UsersList = () => {
             setDrawer({ open: false, editing: null });
             queryClient.invalidateQueries({ queryKey: ['org', 'users'] });
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Save failed.'));
+            const message = getApiErrorMessage(err, 'Save failed.');
+            setSaveError(message);
+            toast.error(message);
         } finally {
+            mutationRef.current = false;
             setSaving(false);
         }
     };
@@ -457,7 +484,9 @@ export const UsersList = () => {
     /* One-click Activate/Deactivate from the row (reversible — no confirm).
        Full-row PUT (the update endpoint has no PATCH); password untouched. */
     const onToggleActive = async (row) => {
-        if (toggleKey) return;
+        if (mutationRef.current) return;
+        mutationRef.current = true;
+        setActionError('');
         const key = `${row.account_type}-${row.id}`;
         setToggleKey(key);
         try {
@@ -477,14 +506,19 @@ export const UsersList = () => {
                 : `${row.full_name} marked active.`);
             queryClient.invalidateQueries({ queryKey: ['org', 'users'] });
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Status change failed.'));
+            const message = getApiErrorMessage(err, 'Status change failed.');
+            setActionError(`${row.full_name}: ${message}`);
+            toast.error(message);
         } finally {
+            mutationRef.current = false;
             setToggleKey(null);
         }
     };
 
     const onDelete = async () => {
-        if (!confirm.row) return;
+        if (mutationRef.current || !confirm.open || !confirm.row) return;
+        mutationRef.current = true;
+        setDeleteError('');
         setDelBusy(true);
         try {
             await orgApi.userDelete(confirm.row.account_type, confirm.row.id);
@@ -492,8 +526,11 @@ export const UsersList = () => {
             setConfirm({ open: false, row: null });
             queryClient.invalidateQueries({ queryKey: ['org', 'users'] });
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Delete failed.'));
+            const message = getApiErrorMessage(err, 'Delete failed.');
+            setDeleteError(message);
+            toast.error(message);
         } finally {
+            mutationRef.current = false;
             setDelBusy(false);
         }
     };
@@ -503,20 +540,12 @@ export const UsersList = () => {
             const result = await orgApi.usersBulk(file);
             const errs = result.errors || [];
             if (result.inserted > 0) toast.success(`Inserted ${result.inserted} user(s).`);
-            if (errs.length) {
-                console.warn('Bulk errors:', errs);
-                const preview = errs.slice(0, 5).map((e) => `Row ${e.row}: ${e.message}`).join('\n');
-                toast.error(
-                    <span style={{ whiteSpace: 'pre-line' }}>
-                        {`${errs.length} row(s) not added:\n${preview}${errs.length > 5 ? '\n…' : ''}`}
-                    </span>,
-                    { duration: 10000 },
-                );
-            }
-            if (result.inserted > 0) setBulkOpen(false);
+            if (result.inserted > 0 && !errs.length) setBulkOpen(false);
             queryClient.invalidateQueries({ queryKey: ['org', 'users'] });
+            return { summary: `Inserted ${result.inserted || 0} user(s). ${errs.length} row(s) not added.`, errors: errs };
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Upload failed.'));
+            throw err;
         }
     };
 
@@ -596,6 +625,8 @@ export const UsersList = () => {
             />
 
             <EntityActiveFilters groups={filterGroups} />
+            {branchNotice}
+            {actionError && <p className="app-field__error" role="alert">{actionError}</p>}
 
             <SectionCard
                 id="orgx-users-list"
@@ -673,7 +704,7 @@ export const UsersList = () => {
                                 isOpen={openIds.has(`${row.account_type}-${row.id}`)}
                                 onToggle={() => toggleOpen(`${row.account_type}-${row.id}`)}
                                 onEdit={openEdit}
-                                onDelete={(r) => setConfirm({ open: true, row: r })}
+                                onDelete={(r) => { if (!mutationRef.current) { setDeleteError(''); setConfirm({ open: true, row: r }); } }}
                                 onToggleActive={onToggleActive}
                                 toggleBusy={toggleKey === `${row.account_type}-${row.id}`}
                                 isSelf={!!me?.email && String(row.email).toLowerCase() === String(me.email).toLowerCase()}
@@ -689,6 +720,8 @@ export const UsersList = () => {
                 title={drawer.editing ? 'Edit user' : 'Add user'}
                 sub={drawer.editing ? `Editing ${drawer.editing.email}` : 'Create a staff account and assign access.'}
                 onClose={close}
+                isDirty={drawer.open && formDirty && !mutationRef.current}
+                discardMessage="This user form has unsaved changes. Closing now will lose them."
                 width={500}
                 footer={(
                     <div className="entity-form-foot">
@@ -721,7 +754,9 @@ export const UsersList = () => {
                     </div>
                 )}
             >
-                <form onSubmit={onSubmit} className="drawer-form" noValidate>
+                {saveError && <p className="app-field__error" role="alert">{saveError}</p>}
+                {branchNotice}
+                <form onSubmit={onSubmit} className="drawer-form" noValidate aria-busy={saving || undefined} inert={saving ? '' : undefined}>
                     <AppDropdown
                         label="Role"
                         required
@@ -831,9 +866,9 @@ export const UsersList = () => {
                 open={confirm.open}
                 busy={delBusy}
                 title="Delete user?"
-                message={confirm.row ? `"${confirm.row.full_name} <${confirm.row.email}>" will be permanently deleted.` : ''}
+                message={<>{confirm.row ? `"${confirm.row.full_name} <${confirm.row.email}>" will be permanently deleted.` : ''}{deleteError && <p className="app-field__error" role="alert">{deleteError}</p>}</>}
                 confirmLabel="Delete"
-                onCancel={() => !delBusy && setConfirm({ open: false, row: null })}
+                onCancel={() => !mutationRef.current && setConfirm({ open: false, row: null })}
                 onConfirm={onDelete}
             />
         </div>

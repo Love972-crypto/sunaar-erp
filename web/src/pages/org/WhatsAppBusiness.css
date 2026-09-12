@@ -269,7 +269,7 @@
 }
 
 .wab-steps li::marker {
-    color: var(--gold-deep);
+    color: var(--color-primary);
     font-weight: var(--fw-section-title);
 }
 

@@ -13,8 +13,10 @@ const managerScope = requireRole('super_admin', 'admin', 'branch_manager', 'mana
 const approvalScope = requireRole('super_admin', 'admin', 'inventory');
 
 managerOrdersRouter.post  ('/',                  managerScope, c.create);
+managerOrdersRouter.post  ('/capacity',          managerScope, c.capacity);
 managerOrdersRouter.get   ('/',                  managerScope, c.list);
 managerOrdersRouter.get   ('/stats',             managerScope, c.stats);
+managerOrdersRouter.get   ('/current-commitments', managerScope, c.currentCommitments);
 managerOrdersRouter.get   ('/analytics',         managerScope, c.analytics);
 /* Export paths are declared before `/:id` so their literal segments are not
    swallowed by the parameterised route. */
@@ -28,7 +30,10 @@ managerOrdersRouter.post  ('/:id/send',          managerScope, c.send);
    /api/vendor/orders/:id/reject would differ by one character while meaning
    approver-refusal vs vendor-refusal. */
 managerOrdersRouter.post  ('/:id/approve',           approvalScope, c.approve);
+managerOrdersRouter.post  ('/:id/verify-stock-receipt', approvalScope, c.verifyStockReceipt);
+managerOrdersRouter.post  ('/:id/assign-branch', requireRole('super_admin', 'admin'), c.assignBranch);
 managerOrdersRouter.post  ('/:id/reject-approval',   approvalScope, c.rejectApproval);
+managerOrdersRouter.post  ('/:id/remove-items',      approvalScope, c.removeItems);
 managerOrdersRouter.post  ('/:id/cancel',        managerScope, c.cancel);
 managerOrdersRouter.post  ('/:id/complete',      managerScope, c.complete);
 

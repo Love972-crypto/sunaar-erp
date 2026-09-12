@@ -42,6 +42,7 @@
 import cron from 'node-cron';
 import { stockAllBranches, invalidateStockCache } from '../services/reports.service.js';
 import { pool as pgPool } from '../config/db.js';
+import { coveredOn, rosterFor } from '../services/branchRoster.service.js';
 
 const SCHEDULE = process.env.STOCK_CRON_SCHEDULE || '0 0 * * *';   // 00:00 daily
 const TZ       = process.env.STOCK_CRON_TZ       || 'Asia/Kolkata';
@@ -49,11 +50,32 @@ const TZ       = process.env.STOCK_CRON_TZ       || 'Asia/Kolkata';
 const BACKOFF_LADDER_SEC = [60, 120, 300, 600, 900];   // 1m, 2m, 5m, 10m, 15m (cap)
 
 /* Completeness ladder — gentler and bounded. A showroom server that is
-   down at 00:00 is usually back once staff arrive; these delays walk the
-   retries out to roughly 09:45 IST without hammering the SP. */
+   down at 00:00 is usually back once staff arrive; the delays walk the
+   retries across the trading day without hammering the SP.
+
+   Attempt timing, from the 00:00 IST run (the ladder caps at 3h, so every
+   attempt past the fifth adds another 3h):
+
+     #1 00:00  #2 00:15  #3 00:45  #4 01:45  #5 03:45  #6 06:45  #7 09:45
+     #8 12:45  #9 15:45  #10 18:45  #11 21:45   ← last run at MAX = 10
+
+   RAISED 6 → 10 on 11-Sep-2026. At 6 the last SP call was 09:45 IST, and on
+   that day N18's linked server was still down. The SP omits an unreachable
+   branch silently, so all seven calls returned ~28.3k rows without N18 and
+   the ladder gave up. The same SP at 19:55 IST returned N18's 4,427 rows
+   perfectly — the showroom server had simply come back mid-morning, hours
+   after the last retry. A branch recovered in the afternoon was therefore
+   unreachable for the rest of the day, and because the SP is TODAY-ONLY
+   (see the header note) that gap becomes permanent at midnight.
+
+   10 puts the final attempt at 21:45 IST — late enough to catch an
+   afternoon recovery, early enough that the run (the SP takes ~70s when
+   every linked server answers) cannot cross into the next IST day and save
+   under the wrong snapshot_date. Do not raise it past 10 without also
+   adding a same-day guard: #12 would fire at 00:45 the following morning. */
 const COMPLETENESS_LADDER_SEC = [900, 1800, 3600, 7200, 10800];  // 15m, 30m, 1h, 2h, 3h (cap)
 const COMPLETENESS_MAX_ATTEMPTS =
-    Number(process.env.STOCK_CRON_COMPLETENESS_MAX || 6);
+    Number(process.env.STOCK_CRON_COMPLETENESS_MAX || 10);
 
 let task = null;
 let retryTimer = null;
@@ -66,71 +88,56 @@ const todayYMD = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format
 /**
  * Which active showrooms are missing from today's snapshot?
  *
- * Compares core.branches (the master list — the same source of truth
- * norm.service.js:1961 uses for its coverage contract) against the
- * branches actually present in today's stock_snapshots rows.
+ * Compares the canonical roster's trading showrooms against the branches
+ * actually present in today's snapshot. Registered and future showrooms
+ * do not trigger a re-fetch before their own opening date.
  *
  * Returns { expected, captured, missing:[{id,code}], hasAnyRows }.
- * On a PG error returns hasAnyRows:false + missing:[] so the caller
- * treats it as "no snapshot yet" and runs — same as the old behaviour.
+ * Query failures propagate into the cron's failure retry ladder.
  */
 const todaySnapshotGap = async () => {
-    try {
-        const today = todayYMD();
-        const { rows } = await pgPool.query(
-            `SELECT b.id, b.code, (ss.hit IS NOT NULL) AS captured
-               FROM core.branches b
-               LEFT JOIN LATERAL (
-                    SELECT 1 AS hit
-                      FROM inventory.stock_snapshots s
-                     WHERE s.snapshot_date = $1::date
-                       AND s._branch_id    = b.id
-                     LIMIT 1
-               ) ss ON TRUE
-              WHERE b.is_active = TRUE
-              ORDER BY b.code`,
-            [today],
-        );
-        const missing = rows.filter((r) => !r.captured)
-                            .map((r) => ({ id: r.id, code: r.code }));
-        return {
-            expected:   rows.length,
-            captured:   rows.length - missing.length,
-            missing,
-            hasAnyRows: rows.some((r) => r.captured),
-        };
-    } catch {
-        /* PG itself is down — treat as "nothing captured" and let the run
-           proceed, exactly as the old todayAlreadyHasSnapshot() did. */
-        return { expected: 0, captured: 0, missing: [], hasAnyRows: false };
-    }
+    const today = todayYMD();
+    const [roster, { rows }] = await Promise.all([
+        rosterFor(null),
+        pgPool.query(`SELECT DISTINCT _branch_id FROM inventory.stock_snapshots
+                       WHERE snapshot_date = $1::date AND _branch_id IS NOT NULL`, [today]),
+    ]);
+    const eligible = roster.filter((branch) => coveredOn(branch, today));
+    const captured = new Set(rows.map((row) => Number(row._branch_id)));
+    const missing = eligible.filter((branch) => !captured.has(Number(branch.id)))
+        .map(({ id, code }) => ({ id, code }));
+    return {
+        expected: eligible.length,
+        captured: eligible.length - missing.length,
+        missing,
+        hasAnyRows: eligible.some((branch) => captured.has(Number(branch.id))),
+    };
 };
 
 const runWithRetries = async () => {
     if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
-
-    const gapBefore = await todaySnapshotGap();
-    if (gapBefore.hasAnyRows && gapBefore.missing.length === 0) {
-        console.log(`[cron ${stamp()}] today's snapshot complete `
-                  + `(${gapBefore.captured}/${gapBefore.expected} showrooms) - stopping run`);
-        attempt = 0;
-        completenessAttempt = 0;
-        return;
-    }
-
-    /* Distinguish "no snapshot at all" from "snapshot missing a showroom"
-       so the log says which situation triggered this run. */
-    if (gapBefore.hasAnyRows) {
-        console.log(`[cron ${stamp()}] today's snapshot INCOMPLETE — `
-                  + `${gapBefore.captured}/${gapBefore.expected} showrooms, `
-                  + `missing: ${gapBefore.missing.map((m) => m.code).join(', ')}`);
-    }
-
-    const label = attempt === 0
-        ? (gapBefore.hasAnyRows ? `completeness re-run #${completenessAttempt + 1}` : 'snapshot')
-        : `retry #${attempt}`;
-    console.log(`\n[cron ${stamp()}] Stock ${label}`);
     try {
+        const gapBefore = await todaySnapshotGap();
+        if (gapBefore.hasAnyRows && gapBefore.missing.length === 0) {
+            console.log(`[cron ${stamp()}] today's snapshot complete `
+                      + `(${gapBefore.captured}/${gapBefore.expected} showrooms) - stopping run`);
+            attempt = 0;
+            completenessAttempt = 0;
+            return;
+        }
+
+        /* Distinguish "no snapshot at all" from "snapshot missing a showroom"
+           so the log says which situation triggered this run. */
+        if (gapBefore.hasAnyRows) {
+            console.log(`[cron ${stamp()}] today's snapshot INCOMPLETE — `
+                      + `${gapBefore.captured}/${gapBefore.expected} showrooms, `
+                      + `missing: ${gapBefore.missing.map((m) => m.code).join(', ')}`);
+        }
+
+        const label = attempt === 0
+            ? (gapBefore.hasAnyRows ? `completeness re-run #${completenessAttempt + 1}` : 'snapshot')
+            : `retry #${attempt}`;
+        console.log(`\n[cron ${stamp()}] Stock ${label}`);
         invalidateStockCache();
         const result = await stockAllBranches({
             bypassCache:  true,
@@ -156,7 +163,7 @@ const runWithRetries = async () => {
         const codes = gapAfter.missing.map((m) => m.code).join(', ');
         if (completenessAttempt >= COMPLETENESS_MAX_ATTEMPTS) {
             /* Give up for today. stockHealing takes it from here — its
-               expected-branch set is now seeded from core.branches, so a
+               expected-branch set uses the canonical trading roster, so a
                never-seen branch is no longer invisible to it. */
             console.warn(`[cron] still missing ${codes} after `
                        + `${completenessAttempt} completeness re-runs — giving up for today. `

@@ -8,6 +8,7 @@ import compression from 'compression';
 import multer from 'multer';
 
 import authRoutes    from './src/routes/auth.routes.js';
+import aiRoutes from './src/routes/ai.routes.js';
 import reportsRoutes from './src/routes/reports.routes.js';
 import stockRoutes   from './src/routes/stock.routes.js';
 import ledgerRoutes  from './src/routes/ledger.routes.js';
@@ -33,6 +34,7 @@ import whatsappWebhookRoutes from './src/routes/whatsappWebhook.routes.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { UPLOAD_ROOT, normalizeUploadPath } from './src/utils/imagePipeline.js';
+import { skipSensitiveRequestLog } from './src/utils/requestLogPrivacy.js';
 import { startStockCron }        from './src/cron/stockDaily.js';
 import { startStockHealingCron } from './src/cron/stockHealing.js';
 import { startBranchRelinkCron } from './src/cron/branchRelinkDaily.js';
@@ -53,6 +55,7 @@ import { startSchemeCallingHealingCron } from './src/cron/schemeCallingHealing.j
 import { startAdvanceOrdersCron } from './src/cron/advanceOrdersDaily.js';
 import { startFulfilmentRemindersCron } from './src/cron/fulfilmentReminders.js';
 import { startTrainingSessionCleanupCron } from './src/cron/trainingSessionCleanup.js';
+import { startAiConversationCleanupCron } from './src/cron/aiConversationCleanup.js';
 import { pool as pgPool }        from './src/config/db.js';
 // DISABLED 2026-05-26: drafts now persist until vendor acts (new approval workflow).
 // import { startVendorDraftCleanupCron } from './src/cron/vendorDraftCleanup.js';
@@ -103,9 +106,10 @@ app.use(cors({
 app.use('/api/integrations/whatsapp/webhook', whatsappWebhookRoutes);
 app.use(express.json({ limit: '1mb' }));
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev', {
-    // The native video player carries a short-lived bearer ticket in this
-    // path. Never persist it in application access logs.
-    skip: (req) => String(req.originalUrl || req.url || '').startsWith('/api/training/media/'),
+    // Media paths carry bearer tickets; AI and customer read URLs can carry
+    // private context, searches and customer/bill identities. Keep these out
+    // of application access logs, including failed/unauthorised requests.
+    skip: skipSensitiveRequestLog,
 }));
 
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'Sunaar ERP API' }));
@@ -151,6 +155,7 @@ const uploadFallback = (req, res, _next) => {
 app.use('/api/uploads', express.static(UPLOAD_ROOT, uploadStaticOptions), uploadFallback);
 
 app.use('/api/auth',    authRoutes);
+app.use('/api/ai', aiRoutes);
 app.use('/api/reports', reportsRoutes);
 /* /daily-ledger MUST be mounted BEFORE /api/stock — Express resolves
    mounts in order, and the parent /api/stock router doesn't carry the
@@ -234,7 +239,15 @@ app.use((err, _req, res, _next) => {
             code,
         });
     }
-    console.error(err);
+    // body-parser attaches the raw payload to parse failures. Logging the error
+    // object whole would print the request body, which on /api/ai/chat is the
+    // user's question. Never log request content.
+    if (err && typeof err === 'object' && 'body' in err) {
+        const { body: _body, ...safe } = err;
+        console.error(`[server] ${err.type || err.name || 'Error'}: ${err.message}`, safe);
+    } else {
+        console.error(err);
+    }
     res.status(err.status || 500).json({ message: err.message || 'Internal server error.' });
 });
 
@@ -383,6 +396,8 @@ const startBackgroundJobs = async () => {
     if (process.env.DISABLE_FULFILMENT_CRON !== '1') startFulfilmentRemindersCron();
     // Close abandoned training sessions at their last heartbeat after 60 seconds.
     startTrainingSessionCleanupCron();
+    // Fixed seven-day chat retention also runs when the Gemini provider is disabled.
+    startAiConversationCleanupCron();
     // DISABLED 2026-05-26: drafts now persist until vendor acts (new approval workflow).
     // The cleanup logic still lives in src/cron/vendorDraftCleanup.js in case we
     // need to re-enable later — just uncomment the import and the line below.

@@ -27,10 +27,10 @@
     gap: clamp(12px, 1.6vw, 18px);
 }
 
-/* Chart + accent plumbing: SalesTrendLineChart paints with
-   var(--accent), which is undefined app-wide (line renders with
-   fallback). Inside the drill pages it resolves to brand indigo. */
-.page.sdx { --accent: #4f46e5; }
+/* Chart + accent plumbing: SalesTrendLineChart paints with var(--accent).
+   That token IS defined app-wide in theme.css and the active jewellery-house
+   theme re-points it to var(--color-primary) (Pearl platinum), so the drill
+   pages must inherit it rather than shadow it with a page-local indigo. */
 
 /* ---------- Small shared pieces ---------- */
 
@@ -57,10 +57,10 @@
     gap: 4px 14px;
     font-size: var(--fs-xs);
     font-weight: 400;
-    color: #7a8398;
+    color: var(--color-text-muted);
 }
 
-.sdx .sdx-meta strong { font-weight: 600; color: #101426; }
+.sdx .sdx-meta strong { font-weight: 600; color: var(--color-text); }
 
 /* growth pill — same vocabulary as KpiCard deltas */
 .sdx .sdx-pill {
@@ -92,7 +92,7 @@
     margin-left: 6px;
     padding: 1px 7px;
     border-radius: 999px;
-    background: rgba(18, 28, 60, 0.08);
+    background: var(--color-surface-inset);
     color: inherit;
     font-size: var(--fs-2xs);
     font-weight: 600;
@@ -125,13 +125,13 @@
 .sales-page.sdx .sales-daily-rows { gap: 8px; }
 
 .sales-page.sdx .sales-daily-row {
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
     border-radius: 12px;
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+    box-shadow: var(--elevation-1);
 }
 
-.sales-page.sdx .sales-daily-row.is-open { border-color: rgba(99, 102, 241, 0.35); }
+.sales-page.sdx .sales-daily-row.is-open { border-color: var(--color-primary-border); }
 
 .sales-page.sdx .sales-daily-row__head {
     background: none;
@@ -139,21 +139,21 @@
 }
 
 .sales-page.sdx .sales-daily-row__head:hover:not(:disabled) {
-    background: rgba(99, 102, 241, 0.09);
+    background: var(--color-primary-soft);
 }
 
 .sales-page.sdx .sales-daily-row__head:focus-visible {
-    outline: 2px solid #6366f1;
-    outline-offset: -2px;
+    outline: calc(var(--app-border-width) * 2) solid var(--color-focus);
+    outline-offset: calc(var(--app-border-width) * -2);
 }
 
 .sales-page.sdx .sales-daily-row__code {
     min-width: 44px;
     padding: 3px 8px;
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    background: var(--color-primary);
     border: 0;
     border-radius: 7px;
-    color: #ffffff;
+    color: var(--color-text-inverse);
     font-family: var(--font);
     font-size: var(--fs-2xs);
     font-weight: 600;
@@ -161,7 +161,7 @@
 }
 
 .sales-page.sdx .sales-daily-row.is-open .sales-daily-row__code {
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    background: var(--color-primary);
     border: 0;
 }
 
@@ -170,36 +170,36 @@
    rule must out-rank the is-open gradient above) */
 .sales-page.sdx .sales-daily-row .sales-daily-row__code:has(.sdx-catdot),
 .sales-page.sdx .sales-daily-row.is-open .sales-daily-row__code:has(.sdx-catdot) {
-    background: rgba(18, 28, 60, 0.05);
-    border: 1px solid rgba(18, 28, 60, 0.08);
+    background: var(--color-surface-inset);
+    border: var(--app-border-width) solid var(--color-border);
 }
 
 .sales-page.sdx .sales-daily-row__main strong {
     font-size: var(--fs-sm);
     font-weight: 500;
     letter-spacing: 0.02em;
-    color: #1b2030;
+    color: var(--color-text);
 }
 
 .sales-page.sdx .sales-daily-row__main span {
     font-size: var(--fs-xs);
     font-weight: 400;
-    color: #7a8398;
+    color: var(--color-text-muted);
 }
 
 .sales-page.sdx .sales-daily-row__value {
     font-size: var(--fs-md);
     font-weight: 600;
-    color: #101426;
+    color: var(--color-text);
 }
 
-.sales-page.sdx .sales-daily-row__chev { color: #8a93a8; }
-.sales-page.sdx .sales-daily-row.is-open .sales-daily-row__chev { color: #4f46e5; }
+.sales-page.sdx .sales-daily-row__chev { color: var(--color-text-muted); }
+.sales-page.sdx .sales-daily-row.is-open .sales-daily-row__chev { color: var(--color-primary); }
 
-.sales-page.sdx .sales-daily-row__body { background: #fbfcfe; }
+.sales-page.sdx .sales-daily-row__body { background: var(--color-surface-muted); }
 
 .sales-page.sdx .sales-daily-rows.is-nested .sales-daily-row {
-    border-color: rgba(18, 28, 60, 0.06);
+    border-color: var(--color-border);
 }
 
 /* ---------- Category grid (4 cells + TOTAL) ----------------------
@@ -217,24 +217,24 @@
 
 .sales-page.sdx .sales-cat-grid__cell {
     background: color-mix(in srgb, var(--sales-cat-color) 5%, #ffffff);
-    border: 1px solid color-mix(in srgb, var(--sales-cat-color) 24%, rgba(18, 28, 60, 0.07));
+    border: var(--app-border-width) solid color-mix(in srgb, var(--sales-cat-color) 24%, var(--color-border));
     border-radius: 12px;
 }
 
 .sales-page.sdx .sales-cat-grid__cell-head strong { font-size: var(--fs-sm); }
-.sales-page.sdx .sales-cat-grid__cell-pct  { font-size: var(--fs-xs); color: #7a8398; }
-.sales-page.sdx .sales-cat-grid__cell-value { font-size: var(--fs-md); color: #101426; }
-.sales-page.sdx .sales-cat-grid__cell-meta { font-size: var(--fs-xs); color: #9aa3b5; }
+.sales-page.sdx .sales-cat-grid__cell-pct  { font-size: var(--fs-xs); color: var(--color-text-muted); }
+.sales-page.sdx .sales-cat-grid__cell-value { font-size: var(--fs-md); color: var(--color-text); }
+.sales-page.sdx .sales-cat-grid__cell-meta { font-size: var(--fs-xs); color: var(--color-text-muted); }
 
 .sales-page.sdx .sales-cat-grid__total {
-    background: rgba(99, 102, 241, 0.06);
-    border: 1px solid rgba(99, 102, 241, 0.16);
+    background: var(--color-primary-soft);
+    border: var(--app-border-width) solid var(--color-primary-border);
     border-radius: 12px;
 }
 
-.sales-page.sdx .sales-cat-grid__total-label { color: #4f46e5; font-size: var(--fs-2xs); letter-spacing: 0.10em; }
-.sales-page.sdx .sales-cat-grid__total-value { color: #101426; font-size: var(--fs-md); }
-.sales-page.sdx .sales-cat-grid__total-meta  { color: #7a8398; font-size: var(--fs-xs); }
+.sales-page.sdx .sales-cat-grid__total-label { color: var(--color-primary); font-size: var(--fs-2xs); letter-spacing: 0.10em; }
+.sales-page.sdx .sales-cat-grid__total-value { color: var(--color-text); font-size: var(--fs-md); }
+.sales-page.sdx .sales-cat-grid__total-meta  { color: var(--color-text-muted); font-size: var(--fs-xs); }
 
 /* Mix strips painted with heritage vars inside kept components —
    redirect those vars ONLY on the empty colour spans (no text inside),
@@ -250,8 +250,8 @@
 /* ---------- Section summary card (TOTAL · n months) --------------- */
 
 .sales-page.sdx .sales-trend-summary {
-    background: #fbfcfe;
-    border: 1px solid rgba(18, 28, 60, 0.07);
+    background: var(--color-surface-muted);
+    border: var(--app-border-width) solid var(--color-border);
     border-radius: 12px;
     box-shadow: none;
     padding: 10px 14px;
@@ -262,48 +262,48 @@
     font-weight: 500;
     letter-spacing: 0.10em;
     text-transform: uppercase;
-    color: #8a93a8;
+    color: var(--color-text-muted);
 }
 
 .sales-page.sdx .sales-trend-summary__value {
     font-size: var(--fs-xl);
     font-weight: 600;
-    color: #101426;
+    color: var(--color-text);
 }
 
 .sales-page.sdx .sales-trend-summary__stats {
     font-size: var(--fs-xs);
-    color: #7a8398;
+    color: var(--color-text-muted);
 }
 
-.sales-page.sdx .sales-trend-summary__stats strong { color: #101426; font-weight: 600; }
+.sales-page.sdx .sales-trend-summary__stats strong { color: var(--color-text); font-weight: 600; }
 
 /* ---------- "Show breakdown" toggle bar -------------------------- */
 
 .sales-page.sdx .sales-trend-toggle {
-    background: rgba(99, 102, 241, 0.05);
-    border: 1px solid rgba(99, 102, 241, 0.14);
+    background: var(--color-primary-soft);
+    border: var(--app-border-width) solid var(--color-primary-border);
     border-radius: 10px;
     box-shadow: none;
 }
 
-.sales-page.sdx .sales-trend-toggle:hover { background: rgba(99, 102, 241, 0.09); }
+.sales-page.sdx .sales-trend-toggle:hover { background: var(--color-primary-soft); }
 
 .sales-page.sdx .sales-trend-toggle:focus-visible {
-    outline: 2px solid #6366f1;
-    outline-offset: -2px;
+    outline: calc(var(--app-border-width) * 2) solid var(--color-focus);
+    outline-offset: calc(var(--app-border-width) * -2);
 }
 
 .sales-page.sdx .sales-trend-toggle__label {
-    color: #4f46e5;
+    color: var(--color-primary);
     font-size: var(--fs-xs);
     font-weight: 500;
     letter-spacing: 0.05em;
     text-transform: uppercase;
 }
 
-.sales-page.sdx .sales-trend-toggle__label em { color: #7a8398; }
-.sales-page.sdx .sales-trend-toggle__chev { color: #4f46e5; }
+.sales-page.sdx .sales-trend-toggle__label em { color: var(--color-text-muted); }
+.sales-page.sdx .sales-trend-toggle__chev { color: var(--color-primary); }
 
 /* ---------- Line chart container ---------------------------------- */
 
@@ -339,25 +339,25 @@
 
 .sales-page.sdx .sales-subcat-card,
 .sales-page.sdx .sales-tx-card {
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 12px;
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--elevation-1);
 }
 
 .sales-page.sdx .sales-subcat-card__head strong,
-.sales-page.sdx .sales-tx-card__head strong { color: #1b2030; font-size: var(--fs-sm); font-weight: 600; }
+.sales-page.sdx .sales-tx-card__head strong { color: var(--color-text); font-size: var(--fs-sm); font-weight: 600; }
 
 .sales-page.sdx .sales-subcat-card__head span,
-.sales-page.sdx .sales-tx-card__head span { color: #7a8398; font-size: var(--fs-xs); }
+.sales-page.sdx .sales-tx-card__head span { color: var(--color-text-muted); font-size: var(--fs-xs); }
 
 .sales-page.sdx .sales-subcat-card__value,
-.sales-page.sdx .sales-tx-card__value { color: #101426; font-size: var(--fs-md); font-weight: 600; }
+.sales-page.sdx .sales-tx-card__value { color: var(--color-text); font-size: var(--fs-md); font-weight: 600; }
 
 .sales-page.sdx .sales-subcat-card__meta,
-.sales-page.sdx .sales-tx-card__meta { color: #7a8398; font-size: var(--fs-xs); }
+.sales-page.sdx .sales-tx-card__meta { color: var(--color-text-muted); font-size: var(--fs-xs); }
 
-.sales-page.sdx .sales-tx-card__meta b { color: #3c4357; }
+.sales-page.sdx .sales-tx-card__meta b { color: var(--color-text-soft); }
 
 /* ---------- Day showroom cards (Category page) --------------------- */
 
@@ -372,10 +372,10 @@
     flex-direction: column;
     gap: 7px;
     padding: 12px 14px;
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 12px;
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--elevation-1);
 }
 
 .sales-page.sdx .sales-daily-card-top {
@@ -387,9 +387,9 @@
 .sales-page.sdx .sdx-codebtn {
     border: 0;
     padding: 3px 9px;
-    border-radius: 7px;
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    color: #ffffff;
+    border-radius: var(--radius-md);
+    background: var(--color-primary);
+    color: var(--color-text-inverse);
     font-family: var(--font);
     font-size: var(--fs-2xs);
     font-weight: 600;
@@ -410,14 +410,14 @@
 .sales-page.sdx .sales-daily-card-value span {
     font-size: var(--fs-lg);
     font-weight: 600;
-    color: #101426;
+    color: var(--color-text);
     font-variant-numeric: tabular-nums;
 }
 
 .sales-page.sdx .sales-daily-card-value small {
     font-size: var(--fs-2xs);
     font-weight: 400;
-    color: #9aa3b5;
+    color: var(--color-text-muted);
 }
 
 .sales-page.sdx .sales-daily-meta-row {
@@ -425,10 +425,10 @@
     flex-wrap: wrap;
     gap: 4px 10px;
     font-size: var(--fs-xs);
-    color: #7a8398;
+    color: var(--color-text-muted);
 }
 
-.sales-page.sdx .sales-daily-meta-row strong { color: #3c4357; font-weight: 600; }
+.sales-page.sdx .sales-daily-meta-row strong { color: var(--color-text-soft); font-weight: 600; }
 
 /* ---------- Status pills (Audit) ----------------------------------- */
 
@@ -494,7 +494,7 @@
     font-weight: 500;
     letter-spacing: 0.10em;
     text-transform: uppercase;
-    color: #8a93a8;
+    color: var(--color-text-muted);
 }
 
 .sales-page.sdx .data-table thead th.num { text-align: right; }
@@ -506,24 +506,24 @@
     vertical-align: middle;
     font-size: var(--fs-sm);
     font-weight: 400;
-    color: #3c4357;
+    color: var(--color-text-soft);
 }
 
 .sales-page.sdx .data-table tbody tr td.num { text-align: right; font-variant-numeric: tabular-nums; }
-.sales-page.sdx .data-table tbody tr td strong { color: #101426; font-weight: 600; }
+.sales-page.sdx .data-table tbody tr td strong { color: var(--color-text); font-weight: 600; }
 
-.sales-page.sdx .data-table tbody tr.sdx-mainrow:nth-of-type(even) td { background: rgba(99, 102, 241, 0.035); }
-.sales-page.sdx .data-table tbody tr.sdx-mainrow:hover td { background: rgba(99, 102, 241, 0.07); }
+.sales-page.sdx .data-table tbody tr.sdx-mainrow:nth-of-type(even) td { background: var(--color-primary-soft); }
+.sales-page.sdx .data-table tbody tr.sdx-mainrow:hover td { background: var(--color-primary-soft); }
 .sales-page.sdx .data-table tbody tr.sdx-mainrow td:first-child { border-radius: 10px 0 0 10px; }
 .sales-page.sdx .data-table tbody tr.sdx-mainrow td:last-child { border-radius: 0 10px 10px 0; }
 
 .sales-page.sdx .data-table .sdx-old { color: #be123c; font-weight: 600; }
 .sales-page.sdx .data-table .sdx-new { color: #047857; font-weight: 600; }
-.sales-page.sdx .data-table .sdx-arrow { color: #9aa3b5; }
+.sales-page.sdx .data-table .sdx-arrow { color: var(--color-text-muted); }
 
 /* expanded note / detail rows */
-.sales-page.sdx .data-table tbody tr.sdx-noterow td { background: rgba(99, 102, 241, 0.05); border-radius: 10px; }
-.sales-page.sdx .data-table tbody tr.sdx-detailrow td { background: #fbfcfe; border-radius: 10px; }
+.sales-page.sdx .data-table tbody tr.sdx-noterow td { background: var(--color-primary-soft); border-radius: 10px; }
+.sales-page.sdx .data-table tbody tr.sdx-detailrow td { background: var(--color-surface-muted); border-radius: 10px; }
 
 /* globals.css pins first-column backgrounds with !important under
    720px (sticky-column treatment) — neutralise inside .sdx only */
@@ -533,7 +533,7 @@
         background: transparent !important;
     }
     .sales-page.sdx .data-table tbody tr.sdx-mainrow:nth-of-type(even) td:first-child {
-        background: rgba(99, 102, 241, 0.035) !important;
+        background: var(--color-primary-soft) !important;
     }
 }
 
@@ -544,7 +544,7 @@
     gap: 8px;
     padding: 6px 2px;
     font-size: var(--fs-xs);
-    color: #3c4357;
+    color: var(--color-text-soft);
 }
 
 .sdx .sdx-noteform input {
@@ -552,19 +552,19 @@
     min-width: 220px;
     height: 36px;
     padding: 0 11px;
-    border: 1px solid rgba(18, 28, 60, 0.12);
-    border-radius: 9px;
-    background: #ffffff;
+    border: var(--app-border-width) solid var(--color-border-control);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
     font-family: var(--font);
     font-size: var(--fs-xs);
-    color: #101426;
+    color: var(--color-text);
     outline: none;
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .sdx .sdx-noteform input:focus {
-    border-color: #6366f1;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
+    border-color: var(--color-focus);
+    box-shadow: 0 0 0 var(--space-1) var(--color-focus-ring);
 }
 
 .sdx .sdx-detail {
@@ -573,15 +573,15 @@
     gap: 5px;
     padding: 6px 2px;
     font-size: var(--fs-xs);
-    color: #3c4357;
+    color: var(--color-text-soft);
 }
 
-.sdx .sdx-detail strong { color: #101426; font-weight: 600; }
+.sdx .sdx-detail strong { color: var(--color-text); font-weight: 600; }
 
 /* timeline inside detail rows — keep rso-audit-* markup, calm it down */
 .sdx .rso-audit-step-index {
-    background: rgba(99, 102, 241, 0.10);
-    color: #4f46e5;
+    background: var(--color-primary-soft);
+    color: var(--color-primary);
     font-family: var(--font);
     font-weight: 600;
 }
@@ -596,10 +596,10 @@
     align-items: center;
     gap: 5px;
     padding: 5px 10px;
-    border: 1px solid rgba(18, 28, 60, 0.12);
-    border-radius: 8px;
-    background: #ffffff;
-    color: #3c4357;
+    border: var(--app-border-width) solid var(--color-border-control);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    color: var(--color-text-soft);
     font-family: var(--font);
     font-size: var(--fs-2xs);
     font-weight: 500;
@@ -610,16 +610,16 @@
     transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
 }
 
-.sdx .sdx-btn:hover:not(:disabled) { border-color: rgba(99, 102, 241, 0.40); color: #4f46e5; }
+.sdx .sdx-btn:hover:not(:disabled) { border-color: var(--color-primary); color: var(--color-primary-hover); }
 .sdx .sdx-btn:disabled { opacity: 0.55; cursor: default; }
 
 .sdx .sdx-btn--ok {
     border: 0;
     background: linear-gradient(135deg, #059669, #34d399);
-    color: #ffffff;
+    color: var(--color-text-inverse);
 }
 
-.sdx .sdx-btn--ok:hover:not(:disabled) { color: #ffffff; filter: brightness(1.07); }
+.sdx .sdx-btn--ok:hover:not(:disabled) { color: var(--color-text-inverse); filter: brightness(1.07); }
 
 .sdx .sdx-btnrow {
     display: flex;
@@ -654,8 +654,8 @@
     min-width: 30px;
     padding: 1px 6px;
     border-radius: 999px;
-    background: linear-gradient(135deg, #0ea5e9, #6366f1);
-    color: #ffffff;
+    background: var(--color-primary);
+    color: var(--color-text-inverse);
     font-size: var(--fs-2xs);
     font-weight: 600;
     letter-spacing: 0.06em;
@@ -676,8 +676,8 @@
     min-width: 38px;
     padding: 2px 8px;
     border-radius: 999px;
-    background: linear-gradient(135deg, #0ea5e9, #6366f1);
-    color: #ffffff;
+    background: var(--color-primary);
+    color: var(--color-text-inverse);
     font-size: var(--fs-2xs);
     font-weight: 600;
     letter-spacing: 0.08em;
@@ -686,9 +686,9 @@
 
 /* ── RSO standard: emp-code chip (sky→indigo) on entity rows ── */
 .sdx .sales-daily-row.is-rso .sales-daily-row__code {
-    background: linear-gradient(135deg, #0ea5e9, #6366f1);
+    background: var(--color-primary);
     border: 0;
-    color: #ffffff;
+    color: var(--color-text-inverse);
     min-width: 38px;
     text-align: center;
     letter-spacing: 0.08em;

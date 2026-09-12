@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useModalFocus } from '../../hooks/useModalFocus.js';
 import toast from 'react-hot-toast';
 
 import { stockApi } from '../../api/stock.js';
@@ -52,6 +53,9 @@ export const StockDrilldownModal = ({
     unit = 'g',
     allowExport = false,
 }) => {
+    const dialogRef = useRef(null);
+    const titleId = useId();
+    useModalFocus({ open, surfaceRef: dialogRef, onClose });
     const filterKey = useMemo(() => JSON.stringify(filters || {}), [filters]);
     const [q, setQ] = useState('');
     const [debouncedQ, setDebouncedQ] = useState('');
@@ -158,10 +162,10 @@ export const StockDrilldownModal = ({
 
     return (
         <div className="modal-scrim stock-drill-scrim" role="presentation">
-            <div className="modal-card glass stock-drill-modal" role="dialog" aria-modal="true" aria-labelledby="stock-drill-title">
+            <div ref={dialogRef} tabIndex={-1} className="modal-card glass stock-drill-modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
                 <header className="stock-drill-head">
                     <div>
-                        <h2 id="stock-drill-title">{title}</h2>
+                        <h2 id={titleId}>{title}</h2>
                         {subtitle && <p>{subtitle}</p>}
                     </div>
                     <AppButton

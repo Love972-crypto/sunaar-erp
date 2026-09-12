@@ -1,4 +1,11 @@
-import { forwardRef, useId } from 'react';
+import { forwardRef, useCallback, useId, useLayoutEffect, useRef } from 'react';
+
+function fitContent(element) {
+    if (!element) return;
+    element.style.height = 'auto';
+    const style = getComputedStyle(element);
+    element.style.height = `${element.scrollHeight + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth)}px`;
+}
 
 export const AppTextarea = forwardRef(({
     id,
@@ -12,15 +19,43 @@ export const AppTextarea = forwardRef(({
     disabled = false,
     required = false,
     rows = 3,
+    autoGrow = true,
+    'aria-describedby': externalDescription,
+    'aria-invalid': externalInvalid,
     ...rest
 }, forwardedRef) => {
     const generatedId = useId();
     const inputId = id || generatedId;
     const hintId = hint ? `${inputId}-hint` : undefined;
     const errorId = error ? `${inputId}-error` : undefined;
-    const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined;
+    const describedBy = [externalDescription, error ? errorId : hintId].filter(Boolean).join(' ') || undefined;
+    const textareaRef = useRef(null);
+    const assignRef = useCallback((element) => {
+        textareaRef.current = element;
+        if (typeof forwardedRef === 'function') forwardedRef(element);
+        else if (forwardedRef) forwardedRef.current = element;
+    }, [forwardedRef]);
+
+    useLayoutEffect(() => {
+        if (autoGrow) fitContent(textareaRef.current);
+    }, [autoGrow, value, rows]);
+
+    useLayoutEffect(() => {
+        const element = textareaRef.current;
+        if (!autoGrow || !element || typeof ResizeObserver === 'undefined') return undefined;
+        let width = element.getBoundingClientRect().width;
+        const observer = new ResizeObserver(() => {
+            const nextWidth = element.getBoundingClientRect().width;
+            if (nextWidth === width) return;
+            width = nextWidth;
+            fitContent(element);
+        });
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, [autoGrow]);
 
     const handleChange = (event) => {
+        if (autoGrow) fitContent(event.currentTarget);
         onChange?.(event.target.value, event);
     };
 
@@ -40,7 +75,7 @@ export const AppTextarea = forwardRef(({
             )}
             <div className="app-input-shell app-textarea-shell">
                 <textarea
-                    ref={forwardedRef}
+                    ref={assignRef}
                     id={inputId}
                     className={['app-input', 'app-textarea', textareaClassName].filter(Boolean).join(' ')}
                     value={value}
@@ -48,7 +83,7 @@ export const AppTextarea = forwardRef(({
                     disabled={disabled}
                     required={required}
                     rows={rows}
-                    aria-invalid={error ? 'true' : undefined}
+                    aria-invalid={error ? 'true' : externalInvalid}
                     aria-describedby={describedBy}
                     {...rest}
                 />

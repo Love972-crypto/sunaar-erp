@@ -259,6 +259,10 @@
     --gold-deep: var(--color-accent-hover);
     --gold-glow: rgba(184, 134, 47, 0.22);
     --line: var(--color-border);
+    /* Alias for the hairline rule name used by the sales showroom-card mix
+       divider. Was undefined, so its border-top declaration was dropped and
+       the divider never rendered. */
+    --hairline: var(--color-border);
     --emerald: var(--color-primary);
     --emerald-soft: var(--color-primary-soft);
     --ruby: var(--color-danger);
@@ -275,6 +279,93 @@
     --shadow-card: var(--elevation-1);
     --shadow-glass: var(--elevation-2);
     --shadow-pop: var(--elevation-modal);
+}
+
+/* Jewellery house identity, requested 10 Sep 2026. Applied at the document
+   root while the ERP shell is mounted so body-portalled controls inherit the
+   same palette. Auth retains its existing theme. Geometry and status meanings
+   are unchanged; theme.css remains the canonical token owner. */
+:root:has(.shell) {
+    --color-neutral-25: #fbfcfd;
+    --color-neutral-50: #f4f6f8;
+    --color-neutral-100: #edf1f4;
+    --color-neutral-200: #d9e0e5;
+    --color-neutral-300: #bcc8d0;
+    --color-neutral-400: #8998a3;
+    --color-neutral-500: #5f707c;
+    --color-neutral-600: #4c606d;
+    --color-neutral-700: #374b58;
+    --color-neutral-800: #293f4d;
+    --color-neutral-900: #20333f;
+    --color-neutral-950: #14252f;
+
+    --color-gold-50: #f8f0df;
+    --color-gold-100: #ecdbb8;
+    --color-gold-300: #d8b875;
+    --color-gold-500: #b89556;
+    --color-gold-600: #89652b;
+    --color-gold-700: #6e5022;
+
+    --color-canvas: var(--color-neutral-50);
+    --color-canvas-subtle: var(--color-neutral-100);
+    --color-canvas-strong: var(--color-neutral-200);
+    --color-surface: #ffffff;
+    --color-surface-muted: var(--color-neutral-25);
+    --color-surface-raised: var(--color-neutral-0);
+    --color-surface-inset: var(--color-neutral-100);
+    --color-row-alt: var(--color-neutral-25);
+    --color-canvas-very-subtle: var(--color-neutral-25);
+    --color-border: var(--color-neutral-200);
+    --color-border-strong: var(--color-neutral-300);
+    --color-border-interactive: var(--color-primary);
+    --color-border-control: #7c8d99;
+    --color-text: var(--color-neutral-900);
+    --color-text-strong: var(--color-neutral-950);
+    --color-text-soft: var(--color-neutral-700);
+    --color-text-muted: var(--color-neutral-500);
+    --color-text-faint: var(--color-neutral-400);
+    --color-text-inverse: var(--color-neutral-0);
+
+    --color-primary: #304d60;
+    --color-primary-hover: #223a4b;
+    --color-primary-active: #182f3d;
+    --color-primary-soft: #e9f0f4;
+    --color-primary-border: #a7bac7;
+    --color-accent: var(--color-primary);
+    --color-accent-hover: var(--color-primary-hover);
+    --color-accent-active: var(--color-primary-active);
+    --color-accent-soft: var(--color-primary-soft);
+    --color-accent-border: var(--color-primary-border);
+    --color-focus: var(--color-primary);
+    --color-focus-ring: color-mix(in srgb, var(--color-focus) 20%, transparent);
+    --accent: var(--color-primary);
+    --accent-soft: var(--color-primary-soft);
+    --emerald: var(--color-emerald-600);
+    --emerald-soft: var(--color-emerald-50);
+
+    /* Material finishes are presentation roles, never financial status. */
+    --color-diamond-surface: #f1f6fa;
+    --color-diamond-ink: #38586d;
+    --color-diamond-border: #c6d5df;
+    --color-antique-surface: #f4ebe2;
+    --color-antique-ink: #876345;
+    --color-antique-border: #dbc5af;
+
+    --color-nav-surface: #fbfcfd;
+    --color-nav-raised: #edf2f5;
+    --color-nav-border: #d9e0e5;
+    --color-nav-text: #344a59;
+    --color-nav-muted: var(--color-neutral-500);
+    --color-nav-accent: #38586d;
+    --color-nav-active: #e5edf2;
+    --color-nav-active-text: #243e51;
+
+    --glass-fill: color-mix(in srgb, var(--color-surface) 84%, transparent);
+    --glass-fill-strong: color-mix(in srgb, var(--color-surface) 96%, transparent);
+    --glass-fill-soft: color-mix(in srgb, var(--color-canvas) 72%, transparent);
+    --glass-border: var(--color-border);
+    --glass-border-hi: var(--color-accent-border);
+    --gold-glow: var(--color-focus-ring);
 }
 
 [data-theme="dark"],

@@ -18,7 +18,7 @@ import {
     IconShield, IconReports, IconClock,
 } from '../../components/ui/Icons.jsx';
 import {
-    AppButton, AppPagination, BrandLoader, KpiCard, SectionCard as Section,
+    AppButton, AppInput, AppDatePicker, AppDropdown, AppFilterBar, AppPagination, BrandLoader, KpiCard, SectionCard as Section,
 } from '../../components/shared/index.js';
 import { BarListSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
@@ -30,6 +30,7 @@ import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import { prettyDate } from '../../utils/numberFormat.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import '../../styles/sales-drill.css';
+import '../../styles/sales-drill-foundation.css';
 
 const todayYMD = () => {
     const d = new Date();
@@ -130,8 +131,9 @@ export const SalesAudit = () => {
     const [detailBusy, setDetailBusy]   = useState({});
     const [detailError, setDetailError] = useState({});
 
-    const preset = presetFor(from, to);
-    const applyPreset = (p) => { const r = p.range(); setFrom(r.from); setTo(r.to); };
+    const [customPeriod, setCustomPeriod] = useState(false);
+    const preset = customPeriod ? 'custom' : presetFor(from, to);
+    const applyPreset = (p) => { const r = p.range(); setCustomPeriod(false); setFrom(r.from); setTo(r.to); };
 
     const rowKey = (r) =>
         `${String(r.sale_date).slice(0, 10)}::${r.invno}::${r.tagid}`;
@@ -301,49 +303,10 @@ export const SalesAudit = () => {
         <div className="page sales-page sales-audit-page sdx">
 
             {/* ── Toolbar: presets · dates · search · refresh · export ── */}
-            <div className="sov-toolbar" role="group" aria-label="Audit filters">
-                <div className="sov-toolbar__presets">
-                    {PRESETS.map((p) => (
-                        <button
-                            key={p.key}
-                            type="button"
-                            className={`sov-chip ${preset === p.key ? 'is-on' : ''}`}
-                            onClick={() => applyPreset(p)}
-                        >
-                            {p.label}
-                        </button>
-                    ))}
-                </div>
+            <AppFilterBar className="sdx-filters" mobileTitle="Audit filters" applyLabel="Show results"
+                actions={<><div className="sov-toolbar__end">
 
-                <div className="sov-toolbar__dates">
-                    <input
-                        type="date" className="sov-date" value={from} max={to}
-                        onChange={(e) => e.target.value && setFrom(e.target.value)}
-                        aria-label="From date"
-                    />
-                    <span className="sov-toolbar__arrow" aria-hidden>→</span>
-                    <input
-                        type="date" className="sov-date" value={to} min={from}
-                        onChange={(e) => e.target.value && setTo(e.target.value)}
-                        aria-label="To date"
-                    />
-                </div>
-
-                <div className="sov-toolbar__end">
-                    <span className="sov-search">
-                        <input
-                            value={q}
-                            onChange={(e) => setQ(e.target.value)}
-                            placeholder="Bill #, tag ID or RSO…"
-                            aria-label="Search bill, tag or RSO"
-                        />
-                        {q && (
-                            <button type="button" className="sov-search__clear" onClick={() => setQ('')} aria-label="Clear search">
-                                <IconX size={12} />
-                            </button>
-                        )}
-                    </span>
-                    <button
+                    <AppButton variant="ghost"
                         type="button"
                         className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
                         onClick={() => load(page)}
@@ -352,9 +315,9 @@ export const SalesAudit = () => {
                         title="Reload"
                     >
                         <IconRefresh size={15} />
-                    </button>
+                    </AppButton>
                     {allowExport && (
-                        <button
+                        <AppButton variant="ghost"
                             type="button"
                             className={`sov-iconbtn ${busyExport ? 'is-busy' : ''}`}
                             onClick={exportCsv}
@@ -363,10 +326,44 @@ export const SalesAudit = () => {
                             title="Download CSV"
                         >
                             <IconDownload size={15} />
-                        </button>
+                        </AppButton>
                     )}
+                </div></>}>
+<AppDropdown label="Period" value={preset}
+                    options={[...PRESETS.map((p) => ({ value: p.key, label: p.label })), { value: 'custom', label: 'Custom' }]}
+                    allowClear={false} searchable={false}
+                    onChange={(key) => {
+                        if (key === 'custom') { setCustomPeriod(true); return; }
+                        const selected = PRESETS.find((p) => p.key === key);
+                        if (selected) applyPreset(selected);
+                    }} />
+<div className="sov-toolbar__dates">
+                    <AppDatePicker
+                         className="sdx-date-field" value={from} max={to}
+                        onChange={(value) => { if (value) { setCustomPeriod(true); setFrom(value); } }}
+                        label="From date"
+                    />
+                    <span className="sov-toolbar__arrow" aria-hidden>→</span>
+                    <AppDatePicker
+                         className="sdx-date-field" value={to} min={from}
+                        onChange={(value) => { if (value) { setCustomPeriod(true); setTo(value); } }}
+                        label="To date"
+                    />
                 </div>
-            </div>
+<span className="sov-search">
+                        <AppInput layout="inline"
+                            value={q}
+                            onChange={(_value, e) => setQ(e.target.value)}
+                            placeholder="Bill #, tag ID or RSO…"
+                            aria-label="Search bill, tag or RSO"
+                        />
+                        {q && (
+                            <AppButton variant="ghost" type="button" className="sov-search__clear" onClick={() => setQ('')} aria-label="Clear search">
+                                <IconX size={12} />
+                            </AppButton>
+                        )}
+                    </span>
+            </AppFilterBar>
 
             {/* Summary controls stay hidden until real data exists so counts
                never flash fake zeros during the first request. */}
@@ -375,15 +372,16 @@ export const SalesAudit = () => {
             {/* ── Status filter chips ── */}
             <div className="sdx-chiprow" role="group" aria-label="Status filter">
                 {STATUS_FILTERS.map((f) => (
-                    <button
+                    <AppButton variant="ghost"
                         key={f.key}
                         type="button"
                         className={`sov-chip ${statusFilter === f.key ? 'is-on' : ''}`}
+                        aria-pressed={statusFilter === f.key}
                         onClick={() => setStatusFilter(f.key)}
                     >
                         {f.label}
                         <span className="sdx-chipcount">{fmtN(head[f.countKey])}</span>
-                    </button>
+                    </AppButton>
                 ))}
             </div>
 
@@ -439,12 +437,13 @@ export const SalesAudit = () => {
                 )}
             >
                 <div id="sa-table-region" className="sdx-stack" aria-busy={busy || undefined}>
+                    {auditQuery.backgroundError && <div className="sdx-meta" role="status">Audit refresh failed. Showing the last loaded page; use Refresh to retry.</div>}
                     {!data && busy && (
                         <BrandLoader label="Loading audit log…" className="sov-pageloader" />
                     )}
-                    {!data && auditQuery.error && (
+                    {!data && !busy && (
                         <div className="sov-empty" role="alert">
-                            <p>{getApiErrorMessage(auditQuery.error, 'Could not load the audit log.')}</p>
+                            <p>{auditQuery.error || 'Audit log unavailable. Check your connection, then try again.'}</p>
                             <AppButton variant="secondary" size="sm" loading={busy} onClick={load}>
                                 Try again
                             </AppButton>
@@ -492,32 +491,32 @@ export const SalesAudit = () => {
                                                     <td><StatusPill status={r.net_status} /></td>
                                                     <td>
                                                         <div className="sdx-btnrow">
-                                                            <button
+                                                            <AppButton variant="ghost"
                                                                 type="button"
                                                                 className="sdx-btn"
                                                                 onClick={() => toggleDetail(r)}
                                                             >
                                                                 {isExpanded ? 'Hide' : 'Detail'}
-                                                            </button>
+                                                            </AppButton>
                                                             {admin && r.net_status !== 'reviewed' && (
-                                                                <button
+                                                                <AppButton variant="ghost"
                                                                     type="button"
                                                                     className="sdx-btn sdx-btn--ok"
                                                                     disabled={busyRow === key}
                                                                     onClick={() => setNoteFor({ key, note: '' })}
                                                                 >
                                                                     <IconCheck size={11} /> Mark Reviewed
-                                                                </button>
+                                                                </AppButton>
                                                             )}
                                                             {admin && r.net_status === 'reviewed' && (
-                                                                <button
+                                                                <AppButton variant="ghost"
                                                                     type="button"
                                                                     className="sdx-btn"
                                                                     disabled={busyRow === key}
                                                                     onClick={() => unmarkReviewed(r)}
                                                                 >
                                                                     <IconX size={11} /> Undo review
-                                                                </button>
+                                                                </AppButton>
                                                             )}
                                                         </div>
                                                     </td>
@@ -527,28 +526,28 @@ export const SalesAudit = () => {
                                                         <td colSpan={10}>
                                                             <div className="sdx-noteform">
                                                                 <span>Reason / note (optional):</span>
-                                                                <input
-                                                                    type="text"
+                                                                <AppInput layout="inline"
+                                                                    type="text" aria-label="Review note (optional)"
                                                                     value={noteFor.note}
-                                                                    onChange={(e) => setNoteFor({ ...noteFor, note: e.target.value })}
+                                                                    onChange={(_value, e) => setNoteFor({ ...noteFor, note: e.target.value })}
                                                                     placeholder="e.g. Manager approved transfer to Avinash"
                                                                     autoFocus
                                                                 />
-                                                                <button
+                                                                <AppButton variant="ghost"
                                                                     type="button"
                                                                     className="sdx-btn sdx-btn--ok"
                                                                     disabled={busyRow === key}
                                                                     onClick={() => markReviewed(r, noteFor.note || null)}
                                                                 >
                                                                     {busyRow === key ? 'Saving…' : 'Save review'}
-                                                                </button>
-                                                                <button
+                                                                </AppButton>
+                                                                <AppButton variant="ghost"
                                                                     type="button"
                                                                     className="sdx-btn"
                                                                     onClick={() => setNoteFor(null)}
                                                                 >
                                                                     Cancel
-                                                                </button>
+                                                                </AppButton>
                                                             </div>
                                                         </td>
                                                     </tr>

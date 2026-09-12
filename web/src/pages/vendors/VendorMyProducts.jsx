@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import { vendorProductApi } from '../../api/vendorProduct.api.js';
 import { masterApi } from '../../api/master.api.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { useCatalogueGridPagination } from '../../hooks/useCatalogueGridPagination.js';
 import { queryClient } from '../../api/queryClient.js';
 import {
     AppButton, AppDropdown, AppInput, AppSearchBar, BrandLoader,
@@ -18,7 +19,9 @@ import {
 } from '../../constants/categories.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
+import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
+import { ConfirmWithReasonDialog } from '../../components/ui/ConfirmWithReasonDialog.jsx';
 import {
     IconPlus, IconRefresh, IconEdit, IconCheck, IconX,
     IconUpload, IconDownload, IconTrash, IconSend, IconClock, IconReports,
@@ -32,7 +35,6 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { compactN, fullN } from '../../utils/numberFormat.js';
-import { fetchAllPages } from '../../utils/csv.js';
 
 import '../../styles/vendors-pages.css';
 
@@ -43,6 +45,7 @@ const STATUS_OPTIONS = [
     { value: 'submitted', label: 'Awaiting review'    },
     { value: 'approved',  label: 'Available'          },
     { value: 'rejected',  label: 'Rejected — fix it'  },
+    { value: 'cancelled', label: 'Deleted' },
 ];
 
 /* Status tab order at the top of the page. "all" is a synthetic value
@@ -55,12 +58,14 @@ const TABS = [
     { key: 'submitted', label: 'Submitted',        accent: 'blue',    Icon: IconClock,   hint: 'Awaiting staff review' },
     { key: 'approved',  label: 'Approved (Live)',  accent: 'emerald', Icon: IconCheck,   hint: 'Visible in company catalog' },
     { key: 'rejected',  label: 'Rejected',         accent: 'rose',    Icon: IconShield,  hint: 'Returned with feedback' },
+    { key: 'cancelled', label: 'Deleted',          accent: 'slate',   Icon: IconTrash,   hint: 'Removed products and their history' },
 ];
 
 /* Per-tab empty-state copy. Keeps the UI honest about WHY the list is
    empty (e.g. "no rejected items" should feel like good news, not a
    void). */
 const EMPTY_BY_TAB = {
+    cancelled: { title: 'No deleted products', hint: 'Products you or your team delete will remain here with their activity history.' },
     all: {
         title: 'No products yet',
         hint: 'Upload your first jewellery item to get it reviewed.',
@@ -109,6 +114,7 @@ const STATUS_DISPLAY = {
     approved:     'Available',
     rejected:     'Rejected',
     ordered:      'Ordered',
+    cancelled:    'Deleted',
 };
 
 /* Locked product-status tones (vnx-pill): draft slate · submitted
@@ -119,7 +125,15 @@ const STATUS_TONE = {
     approved:     'emerald',
     rejected:     'rose',
     ordered:      'violet',
+    cancelled:    'slate',
 };
+
+const deleteBlockedReason = (row) => row?.can_delete === true ? '' : row?.delete_blocked_reason || (
+    row?.status === 'cancelled' ? 'This product is already deleted.'
+        : row?.status === 'ordered' || Number(row?.active_order_count) > 0
+            ? 'This product is in an active order. Remove it from the order first.'
+            : 'Deletion is unavailable for this product. Refresh the catalogue and try again.'
+);
 
 export const VendorMyProducts = () => {
     const navigate = useNavigate();
@@ -146,6 +160,7 @@ export const VendorMyProducts = () => {
     const [statusF, setStatusF] = useState([]);
     const [catF, setCatF]       = useState([]);
     const [page, setPage]       = useState(1);
+    const { gridRef, perPage } = useCatalogueGridPagination(setPage);
     const [lightbox, setLightbox] = useState(null); // { url, alt }
     const [busyId, setBusyId] = useState(null);     // for submit/unpublish on a card
     const [addOpen, setAddOpen] = useState(false);
@@ -153,10 +168,20 @@ export const VendorMyProducts = () => {
     const [bulkPhotosOpen, setBulkPhotosOpen] = useState(false);
     const [detailRow, setDetailRow] = useState(null); // open Details/Edit drawer
     const [historyRow, setHistoryRow] = useState(null); // open Activity drawer
-    const [selected, setSelected] = useState(() => new Set()); // bulk-select set of ids
+    const [selectedProducts, setSelectedProducts] = useState(() => new Map());
+    const selected = useMemo(() => new Set(selectedProducts.keys()), [selectedProducts]);
     const [bulkSubmitting, setBulkSubmitting] = useState(false);
     const [confirmBulk, setConfirmBulk] = useState(null);     // { ids } | null
     const [confirmCancel, setConfirmCancel] = useState(null); // row pending unpublish-from-submitted
+    const [deleteItems, setDeleteItems] = useState(null);
+    const [deleteBusy, setDeleteBusy] = useState(false);
+    const [deleteError, setDeleteError] = useState('');
+    const deleteInFlight = useRef(false);
+    const productsFocusRef = useRef(null);
+    const vendorScopeRef = useRef(user?.id);
+    vendorScopeRef.current = user?.id;
+    const mutationBusy = deleteBusy || bulkSubmitting || busyId != null;
+    const clearSelection = () => setSelectedProducts(new Map());
 
     /* Vendor's allowed categories — driven by admin assignment in Phase B's
        JWT payload (user.main_categories: string[] of canonical slugs).
@@ -187,18 +212,19 @@ export const VendorMyProducts = () => {
        focus-reload. */
     const listQ = useApiQuery(
         ['vendors', 'my-products', {
+            vendorId: user?.id,
             q,
             status: effectiveStatusF,
             master_category: catF,
             page,
-            perPage: PAGINATION_PAGE_SIZE,
+            perPage, layout: 'grid',
         }],
         () => vendorProductApi.listMine({
             q,
             status: effectiveStatusF,
             master_category: catF,
             page,
-            perPage: PAGINATION_PAGE_SIZE,
+            perPage, layout: 'grid',
         }),
         { placeholderData: (prev) => prev },
     );
@@ -219,6 +245,9 @@ export const VendorMyProducts = () => {
         queryClient.invalidateQueries({ queryKey: ['vendors', 'my-products'] });
         queryClient.invalidateQueries({ queryKey: ['vendors', 'approval-queue'] });
         queryClient.invalidateQueries({ queryKey: ['vendors', 'products'] });
+        queryClient.invalidateQueries({ queryKey: ['vendors', 'product-counts'] });
+        queryClient.invalidateQueries({ queryKey: ['vendors', 'rejected-sample'] });
+        queryClient.invalidateQueries({ queryKey: ['vendors', 'recent-activity'] });
     };
 
     /* Surface load failures the way the old loader did (toast on error). */
@@ -230,6 +259,7 @@ export const VendorMyProducts = () => {
         'product.approved',
         'product.rejected',
         'product.deleted_by_staff',
+        'product.deleted_by_vendor',
         'product.bulk.approved',
         'product.bulk.rejected',
         'product.bulk.deleted',
@@ -273,16 +303,33 @@ export const VendorMyProducts = () => {
 
     const rows = data.data || [];
     const counts = data.counts || {};
-    const hasFilters = q.trim() || statusF.length || catF.length || tab !== 'all';
+    const deletionNeedsRefresh = rows.some(row => row.status !== 'cancelled'
+        && typeof row.can_delete !== 'boolean' && !row.delete_blocked_reason
+        && row.status !== 'ordered' && !(Number(row.active_order_count) > 0));
+    const hasFilters = q.trim() || statusF.length || catF.length;
     /* loader only when nothing is cached yet (first visit); a revisit
        within the cache window renders instantly. */
     const showLoader = listQ.loading && !loadError;
     const showError  = !!loadError && rows.length === 0;
     const showEmpty  = !!listQ.data && !busy && !showError && rows.length === 0;
 
-    /* Clear selection when filters or pagination change — selected ids
-       may no longer be on the current page. */
-    useEffect(() => { setSelected(new Set()); }, [tab, q, statusF, catF, page]);
+    /* Preserve selected product snapshots across pages; a new search or
+       filter starts a fresh selection so hidden matches are never deleted. */
+    useEffect(() => { clearSelection(); }, [tab, q, statusF, catF, user?.id]);
+    useEffect(() => { setDeleteItems(null); setDeleteError(''); }, [user?.id]);
+    useEffect(() => {
+        if (!listQ.data || busy) return;
+        setSelectedProducts((current) => {
+            const next = new Map(current);
+            let changed = false;
+            for (const row of rows) {
+                if (!next.has(row.id)) continue;
+                if (row.status === 'cancelled') { next.delete(row.id); changed = true; }
+                else if (next.get(row.id) !== row) { next.set(row.id, row); changed = true; }
+            }
+            return changed ? next : current;
+        });
+    }, [listQ.data, busy]);
 
     useEffect(() => {
         if (!listQ.data || listQ.isFetching) return;
@@ -306,22 +353,24 @@ export const VendorMyProducts = () => {
     ], [statusF, catF]);
 
     /* Bulk-select helpers. */
-    const toggleSelect = (id) => setSelected((cur) => {
-        const next = new Set(cur);
-        if (next.has(id)) next.delete(id); else next.add(id);
+    const toggleSelect = (row) => setSelectedProducts((cur) => {
+        const next = new Map(cur);
+        if (next.has(row.id)) next.delete(row.id); else next.set(row.id, row);
         return next;
     });
 
     const selectablePageIds = useMemo(
-        () => rows.filter((r) => r.status === 'draft' || r.status === 'rejected').map((r) => r.id),
+        () => rows.filter((r) => r.status !== 'cancelled').map((r) => r.id),
         [rows],
     );
 
-    const selectAllOnPage = () => setSelected(new Set(selectablePageIds));
+    const selectAllOnPage = () => setSelectedProducts((current) => new Map([
+        ...current, ...rows.filter((row) => selectablePageIds.includes(row.id)).map((row) => [row.id, row]),
+    ]));
 
     const selectedRows = useMemo(
-        () => rows.filter((r) => selected.has(r.id)),
-        [rows, selected],
+        () => [...selectedProducts.values()],
+        [selectedProducts],
     );
 
     const selectedIsValidForBulkSubmit = selectedRows.length > 0
@@ -330,7 +379,7 @@ export const VendorMyProducts = () => {
     const selectedAllHavePhoto = selectedRows.every((r) => r.primary_photo_url);
 
     const submitBulkNow = async () => {
-        const ids = Array.from(selected);
+        const ids = confirmBulk?.ids || [];
         if (!ids.length) return;
         setBulkSubmitting(true);
         try {
@@ -354,7 +403,7 @@ export const VendorMyProducts = () => {
             } else if (!submittedN && skipped.length) {
                 toast.error(`Nothing was submitted — ${skipped.length} skipped.`);
             }
-            setSelected(new Set());
+            clearSelection();
             setConfirmBulk(null);
             invalidateProducts();
         } catch (err) {
@@ -386,8 +435,43 @@ export const VendorMyProducts = () => {
         return '';
     })();
 
+    const selectedDeleteBlock = selectedRows.find((row) => deleteBlockedReason(row));
+    const openDelete = (items) => {
+        if (mutationBusy || !items.length || items.some((row) => deleteBlockedReason(row))) return;
+        setDeleteError('');
+        setDeleteItems(items.map((row) => ({ ...row })));
+    };
+    const deleteNow = async (reason) => {
+        if (!deleteItems?.length || deleteInFlight.current) return;
+        const deleting = deleteItems;
+        const vendorScope = user?.id;
+        const ids = deleting.map((row) => row.id);
+        deleteInFlight.current = true;
+        setDeleteBusy(true);
+        setDeleteError('');
+        try {
+            if (ids.length === 1) await vendorProductApi.cancel(ids[0], reason);
+            else await vendorProductApi.deleteMineBulk(ids, reason);
+            invalidateProducts();
+            if (vendorScopeRef.current === vendorScope) {
+                setSelectedProducts((current) => new Map([...current].filter(([id]) => !ids.includes(id))));
+                setDeleteItems(null);
+                setDetailRow((row) => row && ids.includes(row.id) ? null : row);
+                toast.success(`${ids.length} product${ids.length === 1 ? '' : 's'} deleted. History is kept in Deleted.`);
+            }
+        } catch (err) {
+            if (vendorScopeRef.current === vendorScope) {
+                setDeleteError(getApiErrorMessage(err, 'Could not delete products. Your selection and reason are kept.'));
+                if ([403,404,409].includes(err?.response?.status)) load();
+            }
+        } finally {
+            deleteInFlight.current = false;
+            setDeleteBusy(false);
+        }
+    };
+
     return (
-        <div className="page vnx">
+        <div className="page vnx vp-products-page">
             {/* No-categories banner — vendor cannot create products until
                 admin assigns at least one main category. Stays visible
                 until the assignment lands (next /me refresh). */}
@@ -422,7 +506,7 @@ export const VendorMyProducts = () => {
                         : Number(counts[t.key] || 0);
                     const active = tab === t.key;
                     return (
-                        <button
+                        <AppButton variant="ghost" contentLayout="grid"
                             key={t.key}
                             type="button"
                             role="tab"
@@ -446,7 +530,7 @@ export const VendorMyProducts = () => {
                                 title={fullN(n)}
                                 sub={t.hint}
                             />
-                        </button>
+                        </AppButton>
                     );
                 })}
             </div>
@@ -508,6 +592,19 @@ export const VendorMyProducts = () => {
                 )}
             />
             <EntityActiveFilters groups={filterGroups} />
+
+            {deletionNeedsRefresh && <div className="vp-selection-tools" role="status" id="vp-deletion-availability">
+                <span>Delete is unavailable for some products. Refresh the catalogue to check availability.</span>
+                <AppButton variant="secondary" size="sm" icon={<IconRefresh size={13} />}
+                    onClick={() => load()} loading={busy}>Refresh catalogue</AppButton>
+            </div>}
+
+            <div className="vp-selection-tools" ref={productsFocusRef} tabIndex={-1} role="group" aria-label="Product selection">
+                <span>{tab === 'cancelled' ? 'Deleted products remain available for viewing and activity history.' : 'Select products across pages to submit or delete. Changing filters clears selection.'}</span>
+                {selectablePageIds.length > 0 && <AppButton variant="secondary" size="sm" onClick={selectAllOnPage} disabled={busy || mutationBusy}>
+                    Select this page
+                </AppButton>}
+            </div>
 
             <SectionCard
                 id="vnx-my-products"
@@ -577,6 +674,7 @@ export const VendorMyProducts = () => {
                     <motion.div
                         layout
                         className={`vp-grid${busy ? ' is-busy' : ''}`}
+                        ref={gridRef}
                         role="list"
                         aria-busy={busy || undefined}
                         /* `tab` is part of the key so a tab switch animates as a
@@ -589,13 +687,15 @@ export const VendorMyProducts = () => {
                                     key={row.id}
                                     row={row}
                                     busy={busyId === row.id}
+                                    actionsDisabled={mutationBusy || busy}
                                     selected={selected.has(row.id)}
-                                    onToggleSelect={() => toggleSelect(row.id)}
+                                    onToggleSelect={() => toggleSelect(row)}
                                     onEdit={() => setDetailRow(row)}
                                     onHistory={() => setHistoryRow(row)}
                                     onSubmit={() => onQuickSubmit(row)}
                                     onUnpublish={() => onQuickUnpublish(row)}
                                     onCancelSubmission={() => setConfirmCancel(row)}
+                                    onDelete={() => openDelete([row])}
                                     onZoom={() => row.primary_photo_url && setLightbox({
                                         url: row.primary_photo_url,
                                         alt: row.name,
@@ -611,8 +711,8 @@ export const VendorMyProducts = () => {
 
             <BulkActionBar
                 selected={selected}
-                totalAvailable={rows.length}
-                onClear={() => setSelected(new Set())}
+                totalAvailable={data.pagination?.total}
+                onClear={mutationBusy ? undefined : clearSelection}
                 actions={[
                     {
                         key: 'submit',
@@ -620,25 +720,33 @@ export const VendorMyProducts = () => {
                         icon: <IconSend size={13} />,
                         variant: 'primary',
                         onClick: () => setConfirmBulk({ ids: Array.from(selected) }),
-                        disabled: !selectedIsValidForBulkSubmit || !selectedAllHavePhoto || bulkSubmitting,
+                        disabled: !selectedIsValidForBulkSubmit || !selectedAllHavePhoto || mutationBusy || busy,
                         loading: bulkSubmitting,
                         title: bulkBlockedReason || `Submit ${selected.size} for staff approval`,
+                    },
+                    {
+                        key: 'delete', label: `Delete ${selected.size} products`, icon: <IconTrash size={13} />,
+                        variant: 'danger', onClick: () => openDelete(selectedRows),
+                        disabled: !!selectedDeleteBlock || mutationBusy || busy, loading: deleteBusy,
+                        title: selectedDeleteBlock ? deleteBlockedReason(selectedDeleteBlock) : 'Delete selected products and keep their history',
                     },
                 ]}
             >
                 <div className="vp-bulk-links">
-                    {selectablePageIds.length > selected.size && (
-                        <button
+                    {selectablePageIds.some((id) => !selected.has(id)) && (
+                        <AppButton variant="ghost" contentLayout="grid"
                             type="button"
                             className="vp-bulk-link"
                             onClick={selectAllOnPage}
+                            disabled={mutationBusy || busy}
                         >
-                            Select all submittable in this tab ({selectablePageIds.length})
-                        </button>
+                            Select this page ({selectablePageIds.length})
+                        </AppButton>
                     )}
                     {bulkBlockedReason && (
                         <span className="vp-bulk-warning">{bulkBlockedReason}</span>
                     )}
+                    {selectedDeleteBlock && <span className="vp-bulk-warning">Delete unavailable: {deleteBlockedReason(selectedDeleteBlock)}</span>}
                 </div>
             </BulkActionBar>
 
@@ -686,6 +794,8 @@ export const VendorMyProducts = () => {
                     allowedCategories={vendorAllowedCategories}
                     onClose={() => { setDetailRow(null); setLightbox(null); }}
                     onSaved={() => invalidateProducts()}
+                    onDelete={openDelete}
+                    deleteBusy={deleteBusy}
                     onOpenPhoto={(url, alt, caption) => setLightbox({ url, alt, caption })}
                 />
             )}
@@ -702,6 +812,24 @@ export const VendorMyProducts = () => {
                     <ProductActivityTimeline productId={historyRow.id} maxHeight="68vh" />
                 )}
             </FormDrawer>
+
+            <ConfirmWithReasonDialog
+                open={!!deleteItems}
+                title={`Delete ${deleteItems?.length || 0} product${deleteItems?.length === 1 ? '' : 's'}?`}
+                message={<>
+                    <span className="vp-delete-preview" role="region" aria-label="Products to delete" tabIndex={0}>
+                        {deleteItems?.map((row) => <span key={row.id}>{row.name} · {row.vendor_tag_id}</span>)}
+                    </span>
+                    <span className="vp-delete-note">These products will leave your catalogue. Their details, photos and activity history will remain in Deleted. Existing orders will keep their history.</span>
+                    {deleteError && <span className="vp-delete-error" role="alert">{deleteError}</span>}
+                </>}
+                reasonLabel="Reason for deletion"
+                placeholder="For example, uploaded the wrong design or duplicate product…"
+                confirmLabel="Delete products" tone="danger" busy={deleteBusy}
+                confirmDisabled={deleteItems?.some((item) => deleteBlockedReason(rows.find((row) => row.id === item.id) || item))}
+                fallbackFocusRef={productsFocusRef}
+                onCancel={() => !deleteBusy && setDeleteItems(null)} onConfirm={deleteNow}
+            />
 
             {/* Confirm bulk submit. */}
             <ConfirmDialog
@@ -746,8 +874,8 @@ export const VendorMyProducts = () => {
    - Rejection reason shows inline in danger-soft so the vendor knows
      what to fix without opening the drawer. */
 const ProductCard = ({
-    row, busy, selected, onToggleSelect, onEdit, onHistory,
-    onSubmit, onUnpublish, onCancelSubmission, onZoom,
+    row, busy, actionsDisabled, selected, onToggleSelect, onEdit, onHistory,
+    onSubmit, onUnpublish, onCancelSubmission, onZoom, onDelete,
 }) => {
     const statusLabel = STATUS_DISPLAY[row.status] || row.status;
     const tone = STATUS_TONE[row.status] || 'slate';
@@ -805,7 +933,7 @@ const ProductCard = ({
                 {/* Bulk-select checkbox — top-left so it doesn't fight the
                     status pill on the right. Stops propagation so toggling
                     never opens the lightbox or the details drawer. */}
-                <label
+                {row.status !== 'cancelled' && <label
                     className="vp-card__check"
                     onClick={(e) => e.stopPropagation()}
                     title="Select for bulk action"
@@ -813,10 +941,11 @@ const ProductCard = ({
                     <input
                         type="checkbox"
                         checked={!!selected}
+                        disabled={actionsDisabled}
                         onChange={onToggleSelect}
-                        aria-label={`Select ${row.name}`}
+                        aria-label={`Select ${row.name} · ${row.vendor_tag_id}`}
                     />
-                </label>
+                </label>}
                 {/* Status pill — overlays top-right corner with a glass
                     backdrop so it stays legible over any image. */}
                 <span className={`vp-card__status vnx-pill vnx-pill--${tone}`}>{statusLabel}</span>
@@ -840,9 +969,9 @@ const ProductCard = ({
                         {row.stock_pcs ?? 1} pcs in stock
                     </span>
                 </div>
-                {row.status === 'rejected' && rejectReason && (
+                {['rejected', 'cancelled'].includes(row.status) && rejectReason && (
                     <div className="vp-card__reason" title={rejectReason}>
-                        <strong>Rejected</strong> — {rejectReason}
+                        <strong>{row.status === 'cancelled' ? 'Deleted' : 'Rejected'}</strong> — {rejectReason}
                     </div>
                 )}
                 <div
@@ -853,7 +982,7 @@ const ProductCard = ({
                         (Activity / Details). Card body click also opens
                         Details so these are belt-and-suspenders. */}
                     <div className="vp-card__actions-tray">
-                        <button
+                        <AppButton variant="ghost" contentLayout="grid"
                             type="button"
                             className="vp-card__icon-btn"
                             onClick={onHistory}
@@ -861,8 +990,8 @@ const ProductCard = ({
                             aria-label="View activity"
                         >
                             <IconClock size={14} />
-                        </button>
-                        <button
+                        </AppButton>
+                        <AppButton variant="ghost" contentLayout="grid"
                             type="button"
                             className="vp-card__icon-btn"
                             onClick={onEdit}
@@ -870,7 +999,17 @@ const ProductCard = ({
                             aria-label="Open details"
                         >
                             <IconEye size={14} />
-                        </button>
+                        </AppButton>
+                        {row.status !== 'cancelled' && <AppButton variant="secondary" size="sm"
+                            className="vp-card__delete" icon={<IconTrash size={14} />}
+                            onClick={onDelete} disabled={actionsDisabled || !!deleteBlockedReason(row)}
+                            aria-label={`Delete ${row.name} · ${row.vendor_tag_id}`}
+                            aria-describedby={typeof row.can_delete !== 'boolean' && !row.delete_blocked_reason
+                                && row.status !== 'ordered' && !(Number(row.active_order_count) > 0)
+                                ? 'vp-deletion-availability' : undefined}
+                            title={deleteBlockedReason(row) || 'Delete product and keep its history'}>
+                            Delete
+                        </AppButton>}
                     </div>
                     <div className="vp-card__actions-primary">
                         {/* Status-aware PRIMARY action — exactly one per card. */}
@@ -881,7 +1020,7 @@ const ProductCard = ({
                                 icon={<IconSend size={12} />}
                                 loading={busy}
                                 onClick={onSubmit}
-                                disabled={noPhoto}
+                                disabled={noPhoto || actionsDisabled}
                                 title={noPhoto ? 'Add a photo first' : 'Send to staff for approval'}
                             >
                                 Submit for approval
@@ -894,7 +1033,8 @@ const ProductCard = ({
                                 icon={<IconRotate size={12} />}
                                 loading={busy}
                                 onClick={onCancelSubmission}
-                                title="Pull this back to draft so you can edit"
+                                disabled={actionsDisabled || Number(row.active_order_count) > 0}
+                                title={Number(row.active_order_count) > 0 ? deleteBlockedReason(row) : 'Pull this back to draft so you can edit'}
                             >
                                 Cancel submission
                             </AppButton>
@@ -906,7 +1046,8 @@ const ProductCard = ({
                                 icon={<IconX size={12} />}
                                 loading={busy}
                                 onClick={onUnpublish}
-                                title="Pull back from catalog and move to drafts"
+                                disabled={actionsDisabled || Number(row.active_order_count) > 0}
+                                title={Number(row.active_order_count) > 0 ? deleteBlockedReason(row) : 'Pull back from catalog and move to drafts'}
                             >
                                 Make unavailable
                             </AppButton>
@@ -918,6 +1059,7 @@ const ProductCard = ({
                                 icon={<IconEdit size={12} />}
                                 onClick={onEdit}
                                 title="Edit and resubmit for approval"
+                                disabled={actionsDisabled}
                             >
                                 Edit &amp; resubmit
                             </AppButton>
@@ -927,6 +1069,9 @@ const ProductCard = ({
                         <IconChevR size={14} aria-hidden style={{ color: 'var(--text-muted)' }} />
                     </div>
                 </div>
+                {row.status !== 'cancelled' && deleteBlockedReason(row)
+                    && (row.delete_blocked_reason || row.status === 'ordered' || Number(row.active_order_count) > 0)
+                    && <p className="vp-card__correction-hint">{deleteBlockedReason(row)}</p>}
             </div>
         </motion.article>
     );
@@ -937,9 +1082,23 @@ const ProductCard = ({
    in view mode; "Edit" toggles inline editing of all spec fields.
    Photos can be added or removed any time (editing or not). Footer
    carries Publish / Unpublish actions when applicable. */
-const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSaved, onOpenPhoto }) => {
-    const [detail, setDetail] = useState(null);
-    const [loading, setLoading] = useState(false);
+const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSaved, onOpenPhoto, onDelete, deleteBusy }) => {
+    const [detailResult, setDetailResult] = useState(null);
+    const [readState, setReadState] = useState({ id: null, loading: false, error: null });
+    const readRequestRef = useRef(0);
+    const activeContextRef = useRef(false);
+    const rowId = row?.id == null ? null : String(row.id);
+    const currentRowIdRef = useRef(rowId);
+    currentRowIdRef.current = rowId;
+    // Render gates change immediately with the ID, before the reset effect.
+    const detail = detailResult?.id === rowId ? detailResult.data : null;
+    const loading = !!row && (readState.id !== rowId || readState.loading);
+    const loadError = readState.id === rowId ? readState.error : null;
+    const detailReady = !!detail && !loading && !loadError
+        && detailResult.request === readRequestRef.current;
+    const canUseCurrentDetail = () => activeContextRef.current && detailReady && currentRowIdRef.current === rowId
+        && detailResult.request === readRequestRef.current;
+    const isCurrentRow = () => activeContextRef.current && rowId != null && currentRowIdRef.current === rowId;
     const [editing, setEditing] = useState(false);
     const [form, setForm] = useState(EMPTY_FORM);
     const [touched, setTouched] = useState({});
@@ -955,11 +1114,15 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
     const open = !!row;
 
     const reload = async () => {
-        if (!row?.id) return;
-        setLoading(true);
+        if (!activeContextRef.current || !row?.id || currentRowIdRef.current !== rowId) return false;
+        const request = ++readRequestRef.current;
+        const isCurrent = () => currentRowIdRef.current === rowId && readRequestRef.current === request;
+        setReadState({ id: rowId, loading: true, error: null });
         try {
             const { data } = await vendorProductApi.getMine(row.id);
-            setDetail(data);
+            if (!isCurrent()) return false;
+            if (!data || String(data.id) !== rowId) throw new Error('The product response did not match this item. Try again.');
+            setDetailResult({ id: rowId, request, data });
             setForm({
                 name:            data.name || '',
                 vendor_tag_id:   data.vendor_tag_id || '',
@@ -974,20 +1137,26 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                 color_stones_carat: data.color_stones_carat != null ? String(data.color_stones_carat) : '',
                 stone_weight:       data.stone_weight != null ? String(data.stone_weight) : '',
             });
+            return true;
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load product.'));
-        } finally { setLoading(false); }
+            if (!isCurrent()) return false;
+            setReadState({ id: rowId, loading: false, error: getApiErrorMessage(err, 'Could not load product.') });
+            return false;
+        } finally {
+            if (isCurrent()) setReadState((current) => ({ ...current, loading: false }));
+        }
     };
 
     useEffect(() => {
-        if (!row) {
-            setDetail(null); setEditing(false);
-            setTouched({}); setSubmitAttempted(false);
-            return;
-        }
-        reload();
+        activeContextRef.current = true;
+        setDetailResult(null); setEditing(false); setForm(EMPTY_FORM);
+        setTouched({}); setSubmitAttempted(false); setServerErrors({});
+        setSaving(false); setUploading(false); setActBusy(null);
+        if (rowId) reload();
+        else setReadState({ id: null, loading: false, error: null });
+        return () => { activeContextRef.current = false; readRequestRef.current += 1; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [row?.id]);
+    }, [rowId]);
 
     /* Validation uses the same rules as Add Product, but photos are
        OPTIONAL here (vendor edits existing). At least 1 photo is still
@@ -1005,6 +1174,7 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
 
     const onSave = async (e) => {
         e?.preventDefault?.();
+        if (!canUseCurrentDetail()) return;
         setSubmitAttempted(true);
         if (!isValid) return;
 
@@ -1038,6 +1208,7 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                 await vendorProductApi.update(row.id, payload);
                 toast.success('Saved.');
             }
+            if (!isCurrentRow()) { onSaved?.(); return; }
             setEditing(false);
             setServerErrors({});
             await reload();
@@ -1049,13 +1220,13 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
             const next = {};
             if (/not in the master list/i.test(msg)) next.name = msg;
             else if (/main category .* is not allowed/i.test(msg)) next.master_category = msg;
-            setServerErrors(next);
+            if (isCurrentRow()) setServerErrors(next);
             toast.error(msg);
-        } finally { setSaving(false); }
+        } finally { if (isCurrentRow()) setSaving(false); }
     };
 
     const onUploadPhotos = async (files) => {
-        if (!files?.length) return;
+        if (!canUseCurrentDetail() || !files?.length) return;
         const { valid, dropped } = splitValidPhotos(files);
         if (!valid.length) {
             toast.error(PHOTO_TYPE_HELP);
@@ -1070,10 +1241,11 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
             onSaved?.();
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Upload failed.'));
-        } finally { setUploading(false); }
+        } finally { if (isCurrentRow()) setUploading(false); }
     };
 
     const onDeletePhoto = async (photoId) => {
+        if (!canUseCurrentDetail() || !detail.photos?.some((photo) => String(photo.id) === String(photoId))) return;
         try {
             await vendorProductApi.deletePhoto(photoId);
             await reload();
@@ -1084,18 +1256,20 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
     };
 
     const onPublish = async () => {
+        if (!canUseCurrentDetail()) return;
         setActBusy('publish');
         try {
             await vendorProductApi.submit(row.id);
             toast.success('Submitted for approval.');
             onSaved?.();
-            onClose?.();
+            if (isCurrentRow()) onClose?.();
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Submit failed.'));
-        } finally { setActBusy(null); }
+        } finally { if (isCurrentRow()) setActBusy(null); }
     };
 
     const onUnpublish = async () => {
+        if (!canUseCurrentDetail()) return;
         setActBusy('unpublish');
         try {
             await vendorProductApi.unpublish(row.id);
@@ -1104,22 +1278,23 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
             onSaved?.();
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Unpublish failed.'));
-        } finally { setActBusy(null); }
+        } finally { if (isCurrentRow()) setActBusy(null); }
     };
 
     const photos = detail?.photos || [];
-    const canFullyEdit = detail?.is_editable !== false;  // draft/rejected → all fields
+    const canFullyEdit = !!detail && detail.is_editable !== false;  // draft/rejected → all fields
     /* Photos can be added / removed on Available products too — vendor
        might want to add better shots after publishing. Backend allows
        this on any non-cancelled status. */
-    const canManagePhotos = detail && !['ordered', 'cancelled'].includes(detail.status);
+    const canManagePhotos = detailReady && !['ordered', 'cancelled'].includes(detail.status);
 
     return (
         <FormDrawer
             open={open}
-            onClose={() => !saving && !uploading && onClose?.()}
+            onClose={() => !saving && !uploading && !actBusy && !deleteBusy && onClose?.()}
             title={row?.name || 'Product'}
-            sub={detail ? `${row.vendor_tag_id} · ${catLabel(row.master_category)}` : 'Loading…'}
+            sub={detail ? `${detail.vendor_tag_id} · ${catLabel(detail.master_category)}`
+                : loadError ? 'Product details unavailable' : 'Loading…'}
             width={680}
             footer={detail ? (
                 <div className="vp-drawer-foot">
@@ -1132,9 +1307,9 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                         </span>
                     </div>
                     <div className="vp-drawer-foot__actions">
-                        {!editing && (
+                        {!editing && detail.status !== 'cancelled' && (
                             <AppButton variant="secondary" size="md" icon={<IconEdit size={13} />}
-                                       onClick={() => setEditing(true)}>
+                                       disabled={!detailReady} onClick={() => canUseCurrentDetail() && setEditing(true)}>
                                 {canFullyEdit ? 'Edit' : 'Edit stock'}
                             </AppButton>
                         )}
@@ -1145,42 +1320,52 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                                     Cancel
                                 </AppButton>
                                 <AppButton variant="primary" size="md" icon={<IconCheck size={13} />}
-                                           loading={saving} onClick={onSave}>
+                                           loading={saving} disabled={!detailReady} onClick={onSave}>
                                     Save
                                 </AppButton>
                             </>
                         )}
                         {!editing && (detail.status === 'draft' || detail.status === 'rejected') && photos.length > 0 && (
                             <AppButton variant="primary" size="md" icon={<IconSend size={13} />}
-                                       loading={actBusy === 'publish'} onClick={onPublish}>
+                                       loading={actBusy === 'publish'} disabled={!detailReady} onClick={onPublish}>
                                 {detail.status === 'rejected' ? 'Resubmit' : 'Submit for approval'}
                             </AppButton>
-                        )}
-                        {!editing && detail.status === 'submitted' && (
-                            <span className="vp-card__waiting" title="Inventory will review this soon">
-                                Waiting for review
-                            </span>
                         )}
                         {!editing && detail.status === 'approved' && (
                             <AppButton variant="secondary" size="md"
                                        icon={<IconX size={13} />}
                                        loading={actBusy === 'unpublish'} onClick={onUnpublish}
+                                       disabled={!detailReady || Number(detail.active_order_count) > 0}
+                                       title={Number(detail.active_order_count) > 0 ? deleteBlockedReason(detail) : undefined}
                                        className="is-danger-subtle">
                                 Mark unavailable
                             </AppButton>
                         )}
+                        {!editing && detail.status !== 'cancelled' && <AppButton variant="secondary" size="md"
+                            icon={<IconTrash size={13} />} onClick={() => canUseCurrentDetail() && onDelete?.([detail])}
+                            disabled={!detailReady || saving || uploading || !!actBusy || deleteBusy || !!deleteBlockedReason(detail)}
+                            aria-describedby={deleteBlockedReason(detail) ? `vp-delete-blocked-${detail.id}` : undefined}
+                            title={deleteBlockedReason(detail) || 'Delete product and keep its history'}>
+                            Delete product
+                        </AppButton>}
                     </div>
+                    {!editing && detail.status !== 'cancelled' && deleteBlockedReason(detail) && (
+                        <p className="app-field__hint" id={`vp-delete-blocked-${detail.id}`}>
+                            {deleteBlockedReason(detail)}
+                        </p>
+                    )}
                 </div>
             ) : null}
         >
-            {loading && !detail && (
-                <div style={{ display: 'grid', gap: 12 }}>
-                    <div style={{ aspectRatio: '4/3', borderRadius: 10,
-                                  background: 'linear-gradient(120deg, #eef0f7, #f7f8fc, #eef0f7)' }} />
-                    <div style={{ height: 16, width: '60%', background: '#f1f3fa', borderRadius: 6 }} />
-                </div>
-            )}
-
+            <AsyncContentRegion busy={loading} ready={!open || !!detail || !!loadError}
+                minHeight="calc(var(--space-24) * 3)"
+                skeleton={<BrandLoader label="Loading product details…" />}>
+            {loadError && <div role="alert" className="entity-empty" style={{ minHeight: 'calc(var(--space-24) * 3)' }}>
+                <strong>{detail ? 'Could not refresh product details' : 'Could not load product details'}</strong>
+                <p>{loadError}</p>
+                {detail && <p>Previously loaded details are shown. Refresh successfully before changing this product.</p>}
+                <AppButton variant="secondary" loading={loading} onClick={reload} icon={<IconRefresh size={13} />}>Retry details</AppButton>
+            </div>}
             {detail && (
                 <div style={{ display: 'grid', gap: 'var(--space-3, 16px)' }}>
                     {/* Photos — primary + thumbnail strip, mirrors catalog drawer */}
@@ -1199,7 +1384,7 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                             }}>
                                 {photos.map((p, i) => (
                                     <div key={p.id} style={{ position: 'relative', flexShrink: 0 }}>
-                                        <button type="button"
+                                        <AppButton variant="ghost" contentLayout="grid" type="button"
                                                 onClick={() => onOpenPhoto?.(p.url, detail.name, detail.name)}
                                                 style={{
                                                     width: 64, height: 64, borderRadius: 10,
@@ -1209,9 +1394,9 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                                                 }}>
                                             <img src={p.url} alt=""
                                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                                        </button>
+                                        </AppButton>
                                         {canManagePhotos && (
-                                            <button type="button" onClick={() => onDeletePhoto(p.id)}
+                                            <AppButton variant="ghost" contentLayout="grid" type="button" onClick={() => onDeletePhoto(p.id)}
                                                     aria-label="Remove photo" title="Remove"
                                                     style={{
                                                         position: 'absolute', top: -4, right: -4,
@@ -1221,7 +1406,7 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                                                         display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                                                     }}>
                                                 <IconTrash size={10} />
-                                            </button>
+                                            </AppButton>
                                         )}
                                     </div>
                                 ))}
@@ -1311,7 +1496,7 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                             ['Stock pieces',  `${detail.stock_pcs ?? 1}`],
                         ]} />
                     ) : (
-                        <form onSubmit={onSave} className="drawer-form" noValidate>
+                        <form onSubmit={onSave} className="drawer-form" noValidate inert={!detailReady ? '' : undefined}>
                             {!canFullyEdit && (
                                 <div style={{
                                     padding: '12px 14px', borderRadius: 10,
@@ -1341,6 +1526,8 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                                         icon={<IconX size={13} />}
                                         loading={actBusy === 'unpublish'}
                                         onClick={onUnpublish}
+                                        disabled={Number(detail.active_order_count) > 0}
+                                        title={Number(detail.active_order_count) > 0 ? deleteBlockedReason(detail) : undefined}
                                         type="button"
                                         className="is-danger-subtle"
                                     >
@@ -1434,6 +1621,7 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                     )}
                 </div>
             )}
+            </AsyncContentRegion>
         </FormDrawer>
     );
 };
@@ -1667,6 +1855,15 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
     const [submitAttempted, setSubmitAttempted] = useState(false);
     const [saving, setSaving] = useState(false);
     const [photos, setPhotos] = useState([]);   // [{ file, previewUrl }]
+    const [createdId, setCreatedId] = useState(null);
+    const [uploadError, setUploadError] = useState('');
+    const [createUncertain, setCreateUncertain] = useState(false);
+    const createdIdRef = useRef(null);
+    const savingRef = useRef(false);
+    const uncertainRef = useRef(false);
+    const completionRef = useRef(false);
+    const requestContextRef = useRef(0);
+    const photoInputRef = useRef(null);
     /* Server-side validation surfaces inline below the relevant field. */
     const [serverErrors, setServerErrors] = useState({});
     /* slug -> string[] cache lives INSIDE MasterProductNameField (useRef);
@@ -1680,22 +1877,31 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
        allowed slug — saves the click for vendors who have only one
        category assigned (the common case). */
     useEffect(() => {
+        requestContextRef.current += 1;
         if (!open) {
             setForm(EMPTY_FORM); setTouched({}); setSubmitAttempted(false);
             setServerErrors({});
             photos.forEach((p) => URL.revokeObjectURL(p.previewUrl));
             setPhotos([]);
+            setCreatedId(null); createdIdRef.current = null;
+            setUploadError(''); setCreateUncertain(false); uncertainRef.current = false;
+            setSaving(false); savingRef.current = false; completionRef.current = false;
         } else {
             const first = allowedCategories[0]?.value || '';
             setForm((s) => ({ ...s, master_category: first }));
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open]);
+    useEffect(() => () => { requestContextRef.current += 1; }, []);
 
-    const setField = (k) => (v) => setForm((s) => ({ ...s, [k]: v }));
+    const setField = (k) => (v) => {
+        if (savingRef.current || createdIdRef.current || uncertainRef.current) return;
+        setForm((s) => ({ ...s, [k]: v }));
+    };
     const touchField = (k) => () => setTouched((s) => s[k] ? s : { ...s, [k]: true });
 
     const onPickPhotos = (e) => {
+        if (savingRef.current || createdIdRef.current || uncertainRef.current) return;
         const { valid, dropped } = splitValidPhotos(e.target.files);
         if (!valid.length) {
             toast.error(PHOTO_TYPE_HELP);
@@ -1710,16 +1916,29 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
     };
 
     const removePhoto = (idx) => setPhotos((cur) => {
+        if (savingRef.current || createdIdRef.current || uncertainRef.current) return cur;
         const next = [...cur];
         const [removed] = next.splice(idx, 1);
         if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
         return next;
     });
 
+    const finishCreated = () => {
+        if (completionRef.current) return;
+        completionRef.current = true;
+        onCreated?.(createdIdRef.current);
+    };
+    const closeDrawer = () => {
+        if (savingRef.current) return;
+        if (createdIdRef.current || uncertainRef.current) finishCreated();
+        else onClose?.();
+    };
+
     const onSubmit = async (e) => {
         e?.preventDefault?.();
+        if (savingRef.current || uncertainRef.current) return;
         setSubmitAttempted(true);
-        if (!isValid) return;
+        if (!createdIdRef.current && !isValid) return;
         const isDiamond = form.master_category === 'diamond-jewellery';
         const isPjws    = form.master_category === 'pjws';
         const payload = {
@@ -1736,28 +1955,52 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
             color_stones_carat: isDiamond && form.color_stones_carat ? Number(form.color_stones_carat) : null,
             stone_weight:       isPjws    && form.stone_weight       ? Number(form.stone_weight): null,
         };
+        const requestContext = requestContextRef.current;
+        savingRef.current = true;
         setSaving(true);
         setServerErrors({});
+        setUploadError('');
         try {
-            const { data } = await vendorProductApi.create(payload);
-            /* Upload photos right after create. If upload fails, we still
-             * have a draft — vendor can retry from Edit page. */
-            try {
-                await vendorProductApi.uploadPhotos(data.id, photos.map((p) => p.file));
-                toast.success('Product saved with photos — ready to publish.');
-            } catch (uErr) {
-                toast.error('Product saved but some photos failed to upload — try again from Edit.');
-                console.warn('photo upload error:', uErr);
+            if (!createdIdRef.current) {
+                const { data } = await vendorProductApi.create(payload);
+                if (requestContext !== requestContextRef.current) return;
+                const id = Number(data?.id);
+                if (!Number.isSafeInteger(id) || id <= 0) throw new Error('The saved product could not be identified.');
+                createdIdRef.current = id;
+                setCreatedId(id);
             }
-            onCreated?.(data.id);
+            // The server deduplicates the same source image bytes. Keep these
+            // exact Files across chunk failures and retry only their upload.
+            await vendorProductApi.uploadPhotos(createdIdRef.current, photos.map((p) => p.file));
+            if (requestContext !== requestContextRef.current) return;
+            toast.success('Product saved with photos — ready to publish.');
+            finishCreated();
         } catch (err) {
+            if (requestContext !== requestContextRef.current) return;
+            if (createdIdRef.current) {
+                setUploadError('Your draft is saved. Some photos may already be uploaded. Retry photo upload to finish with the same files, or finish later from the saved draft.');
+                return;
+            }
+            const status = err?.response?.status;
+            if (!status || status >= 500) {
+                uncertainRef.current = true;
+                setCreateUncertain(true);
+                setUploadError('The save result could not be confirmed. Your files are retained here. Close and check My Products before creating this design again.');
+                return;
+            }
             const msg = getApiErrorMessage(err, 'Save failed.');
             const next = {};
             if (/not in the master list/i.test(msg)) next.name = msg;
             else if (/main category .* is not allowed/i.test(msg)) next.master_category = msg;
             setServerErrors(next);
+            setUploadError(msg);
             toast.error(msg);
-        } finally { setSaving(false); }
+        } finally {
+            if (requestContext === requestContextRef.current) {
+                savingRef.current = false;
+                setSaving(false);
+            }
+        }
     };
 
     const isDiamond = form.master_category === 'diamond-jewellery';
@@ -1767,9 +2010,9 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
     return (
         <FormDrawer
             open={open}
-            onClose={() => !saving && onClose?.()}
-            title="Add product"
-            sub="Fill the details, attach photos, and save. Once you publish, managers can order this from the catalog."
+            onClose={closeDrawer}
+            title={createdId ? 'Draft saved' : 'Add product'}
+            sub={createdId ? 'Finish uploading the selected photos. Product details are already saved.' : 'Fill the details, attach photos, and save. Once you publish, managers can order this from the catalog.'}
             width={680}
             footer={(
                 <div className="entity-form-foot">
@@ -1777,17 +2020,20 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
                         <span className="entity-form-foot__hint" role="status">Fix the highlighted fields to save.</span>
                     )}
                     <div className="entity-form-foot__actions">
-                        <AppButton variant="ghost" size="md" icon={<IconX size={13} />} onClick={onClose} disabled={saving}>
-                            Cancel
+                        <AppButton variant="ghost" size="md" icon={<IconX size={13} />} onClick={closeDrawer} disabled={saving}>
+                            {createdId ? 'Finish later' : createUncertain ? 'Close and check catalogue' : 'Cancel'}
                         </AppButton>
-                        <AppButton variant="primary" size="md" icon={<IconCheck size={13} />} loading={saving} onClick={onSubmit} type="submit">
-                            {saving ? 'Saving...' : 'Save draft'}
+                        <AppButton variant="primary" size="md" icon={<IconCheck size={13} />} loading={saving} disabled={createUncertain} onClick={onSubmit} type="submit">
+                            {createdId ? (saving ? 'Uploading photos…' : 'Retry photo upload') : (saving ? 'Saving…' : 'Save draft')}
                         </AppButton>
                     </div>
                 </div>
             )}
         >
+            {uploadError && <p className="vp-delete-note" role="alert">{uploadError}</p>}
             <form onSubmit={onSubmit} className="drawer-form" noValidate>
+                <fieldset disabled={saving || Boolean(createdId) || createUncertain}
+                    style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'grid', gap: 'var(--space-4)' }}>
                 {allowedCategories.length === 0 && (
                     <div
                         role="alert"
@@ -1915,7 +2161,7 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
                                               background: '#f1f3fa' }}>
                                     <img src={p.previewUrl} alt={`Preview ${i + 1}`}
                                          style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                                    <button type="button" onClick={() => removePhoto(i)}
+                                    <AppButton variant="ghost" contentLayout="grid" type="button" onClick={() => removePhoto(i)}
                                             aria-label="Remove" title="Remove"
                                             style={{ position: 'absolute', top: 4, right: 4,
                                                      background: 'rgba(20,19,17,0.78)', color: '#fff',
@@ -1923,25 +2169,24 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
                                                      width: 22, height: 22, cursor: 'pointer',
                                                      display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
                                         <IconX size={11} />
-                                    </button>
+                                    </AppButton>
                                 </div>
                             ))}
                         </div>
                     )}
-                    <label className="app-button app-button--secondary app-button--sm"
-                           style={{ cursor: 'pointer', display: 'inline-flex',
-                                    alignItems: 'center', gap: 6, justifySelf: 'start' }}>
-                        <IconUpload size={13} />
-                        <span>{photos.length ? 'Add more photos' : 'Choose photos'}</span>
-                        <input type="file" multiple accept={PHOTO_INPUT_ACCEPT}
-                               style={{ display: 'none' }} onChange={onPickPhotos} />
-                    </label>
+                    <AppButton variant="secondary" size="sm" icon={<IconUpload size={13} />}
+                        onClick={() => photoInputRef.current?.click()} disabled={saving || Boolean(createdId) || createUncertain}>
+                        {photos.length ? 'Add more photos' : 'Choose photos'}
+                    </AppButton>
+                    <input ref={photoInputRef} type="file" multiple accept={PHOTO_INPUT_ACCEPT}
+                        hidden onChange={onPickPhotos} />
                     {showErr('photos') && (
                         <div style={{ color: 'var(--color-danger, #a4302a)', fontSize: 12 }}>
                             {errors.photos}
                         </div>
                     )}
                 </div>
+                </fieldset>
             </form>
         </FormDrawer>
     );
@@ -1951,99 +2196,136 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
    3-step inline flow inside the drawer: template download → file pick
    + preview → import. Closes on success, returns to list. */
 const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported }) => {
-    const inputRef = useState(null);
+    const inputRef = useRef(null);
+    const previewRequestRef = useRef(0);
+    const selectedFileRef = useRef(null);
+    const validatedFileRef = useRef(null);
+    const importingRef = useRef(false);
+    const importedRef = useRef(false);
     const [file, setFile]       = useState(null);
     const [preview, setPreview] = useState(null);
     const [busy, setBusy]       = useState(false);
     const [importing, setImporting] = useState(false);
     const [submitAfter, setSubmitAfter] = useState(false);
+    const [importResult, setImportResult] = useState(null);
+    const [submitResult, setSubmitResult] = useState(null);
+    const [pendingSubmitIds, setPendingSubmitIds] = useState([]);
+    const [operationError, setOperationError] = useState('');
+    const [importUncertain, setImportUncertain] = useState(false);
 
     useEffect(() => {
-        if (!open) { setFile(null); setPreview(null); setSubmitAfter(false); }
+        if (!open) {
+            previewRequestRef.current += 1;
+            selectedFileRef.current = null;
+            validatedFileRef.current = null;
+            importedRef.current = false;
+            setFile(null); setPreview(null); setSubmitAfter(false); setBusy(false);
+            setImportResult(null); setSubmitResult(null); setPendingSubmitIds([]);
+            setOperationError(''); setImportUncertain(false);
+        }
+        return () => { previewRequestRef.current += 1; };
     }, [open]);
 
+    const closeDrawer = () => {
+        if (importingRef.current) return;
+        previewRequestRef.current += 1;
+        if (importedRef.current) onImported?.();
+        else onClose?.();
+    };
+
     const onFileChange = (e) => {
+        if (importingRef.current) return;
         const f = e.target.files?.[0] || null;
+        if (!f) return;
+        // A replaced file or closed drawer invalidates every older preview response.
+        previewRequestRef.current += 1;
+        selectedFileRef.current = f;
+        validatedFileRef.current = null;
         setFile(f); setPreview(null);
+        setBusy(false); setImportResult(null); setSubmitResult(null); setPendingSubmitIds([]);
+        setOperationError(''); setImportUncertain(false);
+        e.target.value = '';
     };
 
     const runPreview = async () => {
-        if (!file) return;
+        if (!file || busy || importingRef.current || importResult) return;
+        const requestedFile = file;
+        const request = ++previewRequestRef.current;
+        validatedFileRef.current = null;
+        setPreview(null); setOperationError('');
         setBusy(true);
         try {
-            const res = await vendorProductApi.bulkUpload(file, { dryRun: true });
+            const res = await vendorProductApi.bulkUpload(requestedFile, { dryRun: true });
+            if (request !== previewRequestRef.current || selectedFileRef.current !== requestedFile) return;
+            validatedFileRef.current = requestedFile;
             setPreview(res);
-            if (res.totalRows === 0) toast.error('No rows in the file.');
+            if (res.totalRows === 0) setOperationError('No rows in the file. Choose a filled template and preview again.');
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Preview failed.'));
-        } finally { setBusy(false); }
+            if (request === previewRequestRef.current) {
+                setOperationError(getApiErrorMessage(err, 'Preview failed. Your file is kept; try again.'));
+            }
+        } finally {
+            if (request === previewRequestRef.current) setBusy(false);
+        }
+    };
+
+    const submitImported = async (ids) => {
+        try {
+            const res = await vendorProductApi.submitBulk(ids);
+            setSubmitResult(res);
+            setPendingSubmitIds([]);
+        } catch (err) {
+            setOperationError(`The import is saved. ${getApiErrorMessage(err, 'Could not submit these products. Retry submission without importing again.')}`);
+        }
     };
 
     const runImport = async () => {
-        if (!file) return;
+        if (!file || importingRef.current || busy || importResult || importUncertain
+            || validatedFileRef.current !== file || !preview?.successRows) return;
+        importingRef.current = true;
         setImporting(true);
+        setOperationError('');
         try {
             const res = await vendorProductApi.bulkUpload(file, { dryRun: false });
-            const importedN = res.successRows || 0;
-
-            if (!submitAfter) {
-                toast.success(
-                    `${importedN} of ${res.totalRows} rows imported as drafts.`,
-                );
-                onImported?.();
+            importedRef.current = true;
+            setImportResult(res);
+            const importedN = Number(res.successRows) || 0;
+            if (!submitAfter || !importedN) return;
+            // Only IDs committed by THIS import may be submitted. Never sweep existing drafts.
+            const ids = [...new Set((res.importedIds || []).map(Number)
+                .filter((id) => Number.isSafeInteger(id) && id > 0))];
+            if (ids.length !== importedN) {
+                setOperationError('The import is saved, but its product IDs could not be confirmed. Review the imported drafts in My Products before submitting.');
                 return;
             }
-
-            /* "Submit after import" is checked — pull every current draft
-               for this vendor and bulk-submit them. submitBulk skips
-               anything without a photo, so this is safe. */
-            let draftIds = [];
-            try {
-                const drafts = await fetchAllPages(async ({ page: draftPage, perPage }) => {
-                    const response = await vendorProductApi.listMine({
-                        status: ['draft'],
-                        page: draftPage,
-                        perPage,
-                    });
-                    return {
-                        rows: response?.data || [],
-                        pagination: response?.pagination,
-                    };
-                }, {}, { perPage: PAGINATION_PAGE_SIZE });
-                draftIds = drafts.rows.map((draft) => draft.id);
-            } catch (e) {
-                console.warn('listMine drafts failed:', e);
-            }
-
-            if (!draftIds.length) {
-                toast.success(`${importedN} imported. Nothing to submit yet — add photos first.`);
-                onImported?.();
-                return;
-            }
-
-            try {
-                const submitRes = await vendorProductApi.submitBulk(draftIds);
-                const submittedN = (submitRes?.submitted || []).length;
-                const skippedN   = (submitRes?.skipped || []).length;
-                const skipReasonNote = skippedN
-                    ? ` ${skippedN} skipped (likely missing photos).`
-                    : '';
-                toast.success(
-                    `${importedN} imported, ${submittedN} submitted for approval.${skipReasonNote}`,
-                    { duration: 6000 },
-                );
-            } catch (sErr) {
-                toast.error(getApiErrorMessage(sErr, 'Imported but bulk submit failed.'));
-            }
-            onImported?.();
+            setPendingSubmitIds(ids);
+            await submitImported(ids);
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Import failed.'));
-        } finally { setImporting(false); }
+            const safeToRetry = [400, 413, 415, 422].includes(err.response?.status);
+            setImportUncertain(!safeToRetry);
+            // Even an unconfirmed write needs an authoritative list refresh on close.
+            if (!safeToRetry) importedRef.current = true;
+            setOperationError(safeToRetry
+                ? getApiErrorMessage(err, 'Import failed. Your file and preview are kept; try again.')
+                : 'We could not confirm the import result. Check My Products before retrying this file; some rows may already be saved.');
+        } finally {
+            importingRef.current = false;
+            setImporting(false);
+        }
     };
 
+    const retrySubmission = async () => {
+        if (importingRef.current || !pendingSubmitIds.length) return;
+        importingRef.current = true;
+        setImporting(true); setOperationError('');
+        try { await submitImported(pendingSubmitIds); }
+        finally { importingRef.current = false; setImporting(false); }
+    };
+
+    const report = importResult || preview;
     const downloadErrorReport = () => {
-        if (!preview?.errors?.length) return;
-        const lines = ['Row,Error', ...preview.errors.map((e) => `${e.row},"${String(e.message).replace(/"/g, '""')}"`)];
+        if (!report?.errors?.length) return;
+        const lines = ['Row,Error', ...report.errors.map((e) => `${e.row},"${String(e.message).replace(/"/g, '""')}"`)];
         const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -2055,13 +2337,13 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
     return (
         <FormDrawer
             open={open}
-            onClose={() => !importing && onClose?.()}
+            onClose={closeDrawer}
             title="Bulk upload products"
             sub="Download the template, fill in your products, then upload. We'll preview row-wise errors before importing."
             width={620}
             footer={(
                 <div className="entity-form-foot" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
-                    {preview && preview.successRows > 0 && (
+                    {preview && preview.successRows > 0 && !importResult && !importUncertain && (
                         <label
                             className="vp-bulk-submit-toggle"
                             style={{
@@ -2090,12 +2372,17 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
                         </label>
                     )}
                     <div className="entity-form-foot__actions" style={{ marginLeft: 'auto' }}>
-                        <AppButton variant="ghost" size="md" onClick={onClose} disabled={importing}>
-                            {preview ? 'Close' : 'Cancel'}
+                        <AppButton variant="ghost" size="md" onClick={closeDrawer} disabled={importing}>
+                            {importResult ? 'Done' : (preview ? 'Close' : 'Cancel')}
                         </AppButton>
-                        {preview && preview.successRows > 0 && (
+                        {pendingSubmitIds.length > 0 && !importing && (
+                            <AppButton variant="primary" size="md" onClick={retrySubmission}>
+                                Retry submitting {pendingSubmitIds.length} imported products
+                            </AppButton>
+                        )}
+                        {preview && preview.successRows > 0 && !importResult && !importUncertain && (
                             <AppButton variant="primary" size="md" icon={<IconCheck size={13} />}
-                                       loading={importing} onClick={runImport}>
+                                       loading={importing} disabled={busy || validatedFileRef.current !== file} onClick={runImport}>
                                 {submitAfter
                                     ? `Import & submit ${preview.successRows}`
                                     : `Import ${preview.successRows} row${preview.successRows === 1 ? '' : 's'}`}
@@ -2106,6 +2393,8 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
             )}
         >
             <div style={{ display: 'grid', gap: 'var(--space-3, 16px)' }}>
+                {operationError && <p role="alert" style={{ color: 'var(--color-danger)', margin: 0 }}>{operationError}</p>}
+                {importing && <p role="status" style={{ margin: 0 }}>Working on this import. Please keep this drawer open.</p>}
                 <div className="ent-card" style={{ padding: 14 }}>
                     <h4 style={{ margin: 0, fontSize: 14 }}>1. Download the template</h4>
                     <p style={{ margin: '4px 0 10px', fontSize: 12, color: 'var(--text-muted)' }}>
@@ -2123,8 +2412,11 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
                         Categories, and Product Names (reference lists).
                     </p>
                     <AppButton variant="secondary" size="sm" icon={<IconDownload size={13} />}
-                               onClick={() => vendorProductApi.downloadTemplate()}
-                               disabled={allowedCategories.length === 0}>
+                               onClick={async () => {
+                                   try { await vendorProductApi.downloadTemplate(); }
+                                   catch (err) { setOperationError(getApiErrorMessage(err, 'Could not download the template. Try again.')); }
+                               }}
+                               disabled={importing || allowedCategories.length === 0}>
                         Download Excel template
                     </AppButton>
                     <p style={{
@@ -2143,52 +2435,62 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
                 <div className="ent-card" style={{ padding: 14 }}>
                     <h4 style={{ margin: 0, fontSize: 14 }}>2. Upload your file (xlsx, xls or csv)</h4>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 10 }}>
-                        <label className="app-button app-button--secondary app-button--sm"
-                               style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                            <IconUpload size={13} />
-                            <span>{file ? 'Choose different file' : 'Choose file'}</span>
-                            <input type="file" accept=".xlsx,.xls,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
-                                   onChange={onFileChange} style={{ display: 'none' }} />
-                        </label>
+                        <AppButton variant="secondary" size="sm" icon={<IconUpload size={13} />}
+                            disabled={importing} onClick={() => inputRef.current?.click()}>
+                            {file ? 'Choose different file' : 'Choose file'}
+                        </AppButton>
+                        <input ref={inputRef} type="file" hidden disabled={importing}
+                            accept=".xlsx,.xls,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+                            onChange={onFileChange} />
                         {file && (
                             <span style={{ fontSize: 13 }}>
                                 {file.name} <span style={{ color: 'var(--text-muted)' }}>({Math.round(file.size / 1024)} KB)</span>
                             </span>
                         )}
-                        {file && (
-                            <AppButton variant="primary" size="sm" loading={busy} onClick={runPreview}>
+                        {file && !importResult && !importUncertain && (
+                            <AppButton variant="primary" size="sm" loading={busy} disabled={importing} onClick={runPreview}>
                                 Preview rows
                             </AppButton>
                         )}
                     </div>
                 </div>
 
-                {preview && (
+                {report && (
                     <div className="ent-card" style={{ padding: 14 }}>
-                        <h4 style={{ margin: 0, fontSize: 14 }}>3. Review</h4>
+                        <h4 style={{ margin: 0, fontSize: 14 }}>{importResult ? '3. Import result' : '3. Review'}</h4>
                         <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(3, 1fr)', marginTop: 10 }}>
-                            <Stat label="Total" value={preview.totalRows} tone="pill-muted" />
-                            <Stat label="OK" value={preview.successRows} tone={preview.successRows ? 'pill-success' : 'pill-muted'} />
-                            <Stat label="Errors" value={preview.failedRows} tone={preview.failedRows ? 'pill-danger' : 'pill-muted'} />
+                            <Stat label="Total" value={report.totalRows} tone="pill-muted" />
+                            <Stat label={importResult ? 'Imported' : 'OK'} value={report.successRows} tone={report.successRows ? 'pill-success' : 'pill-muted'} />
+                            <Stat label="Errors" value={report.failedRows} tone={report.failedRows ? 'pill-danger' : 'pill-muted'} />
                         </div>
-                        {preview.errors?.length > 0 && (
+                        {importResult && <p role="status">
+                            {importResult.successRows} rows imported. {importResult.failedRows > 0 ? 'Download the error report and correct only the failed rows.' : 'This file has been imported.'}
+                        </p>}
+                        {submitResult && <div role="status">
+                            <p>{submitResult.submitted?.length || 0} imported products submitted for approval.</p>
+                            {submitResult.skipped?.length > 0 && <ul>{submitResult.skipped.map((item, index) =>
+                                <li key={`${item.id ?? item.productId ?? index}-${index}`}>
+                                    Product {item.id ?? item.productId ?? '—'}: {SKIP_REASONS[item.reason] || item.reason || 'not submitted'}. Review it in My Products.
+                                </li>)}</ul>}
+                        </div>}
+                        {report.errors?.length > 0 && (
                             <div style={{ marginTop: 12, padding: 10, background: '#f1f3fa', borderRadius: 8 }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                                    <strong style={{ fontSize: 12 }}>Errors ({preview.errors.length})</strong>
+                                    <strong style={{ fontSize: 12 }}>Errors ({report.errors.length})</strong>
                                     <AppButton variant="ghost" size="sm" icon={<IconDownload size={12} />} onClick={downloadErrorReport}>
                                         Download report
                                     </AppButton>
                                 </div>
                                 <div style={{ maxHeight: 200, overflow: 'auto', fontSize: 11 }}>
-                                    {preview.errors.slice(0, 30).map((e, i) => (
+                                    {report.errors.slice(0, 30).map((e, i) => (
                                         <div key={i} style={{ display: 'grid', gridTemplateColumns: '50px 1fr', gap: 8, padding: '3px 0', borderBottom: '1px solid var(--glass-border)' }}>
                                             <span style={{ color: 'var(--text-muted)' }}>Row {e.row}</span>
                                             <span>{e.message}</span>
                                         </div>
                                     ))}
-                                    {preview.errors.length > 30 && (
+                                    {report.errors.length > 30 && (
                                         <div style={{ padding: '6px 0', color: 'var(--text-muted)' }}>
-                                            … {preview.errors.length - 30} more in the report.
+                                            … {report.errors.length - 30} more in the report.
                                         </div>
                                     )}
                                 </div>

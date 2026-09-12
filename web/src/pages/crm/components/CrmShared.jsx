@@ -6,17 +6,20 @@
  *   • CrmKpiCard = thin KpiCard wrapper (no fork).
  *   • RSO = emp-code chip (sky→indigo) + clean name, via utils/rso.js.
  *   • Locked tones only — no gold/heritage vars.
- *   • Toolbar = .sov-toolbar pattern (presets · dates · refresh).
+ *   • Toolbar = shared AppFilterBar (inline desktop / mobile drawer).
  * Styles: styles/crm-pages.css (.crx) + global .sov-* (sales-overview.css).
  */
 
+import { useState } from 'react';
+
 import {
-    AppPagination, BrandLoader, KpiCard, AppButton, SectionCard, AppSearchBar,
+    AppDropdown, AppPagination, BrandLoader, KpiCard, AppButton, AppFilterBar, SectionCard, AppSearchBar,
 } from '../../../components/shared/index.js';
 import { useClientPager } from '../../../components/shared/useClientPager.js';
 import { IconRefresh, IconChevD } from '../../../components/ui/Icons.jsx';
 import { compactRs, compactRsLoss, fullRs, fullN, prettyDate } from '../../../utils/numberFormat.js';
 import { rsoDisplay } from '../../../utils/rso.js';
+import { AppDatePicker } from '../../../components/shared/AppDatePicker.jsx';
 
 /* ─── Dates / presets (same vocabulary as Sales Overview) ───────────── */
 
@@ -105,7 +108,7 @@ export const CrmKpiCard = ({ label, value, title, sub, accent = 'indigo', icon, 
     />
 );
 
-/* ─── Toolbar — one slim row: presets · custom dates · end slot ─────── */
+/* ─── Toolbar — instant filters, with actions outside the mobile drawer ─ */
 
 export const CrmToolbar = ({
     from, to, onFrom, onTo,
@@ -113,52 +116,56 @@ export const CrmToolbar = ({
     lead = null, end = null,
     ariaLabel = 'Date range',
 }) => {
-    const preset = presetFor(from, to);
+    const [customPeriod, setCustomPeriod] = useState(false);
+    const preset = customPeriod ? 'custom' : presetFor(from, to);
     return (
-        <div className="sov-toolbar" role="group" aria-label={ariaLabel}>
-            {lead}
-            <div className="sov-toolbar__presets">
-                {PRESETS.map((p) => (
-                    <button
-                        key={p.key}
-                        type="button"
-                        className={`sov-chip ${preset === p.key ? 'is-on' : ''}`}
-                        onClick={() => { const r = p.range(); onFrom(r.from); onTo(r.to); }}
-                    >
-                        {p.label}
-                    </button>
-                ))}
-            </div>
-
-            <div className="sov-toolbar__dates">
-                <input
-                    type="date" className="sov-date" value={from} max={to}
-                    onChange={(e) => e.target.value && onFrom(e.target.value)}
-                    aria-label="From date"
-                />
-                <span className="sov-toolbar__arrow" aria-hidden>→</span>
-                <input
-                    type="date" className="sov-date" value={to} min={from} max={todayYMD()}
-                    onChange={(e) => e.target.value && onTo(e.target.value)}
-                    aria-label="To date"
-                />
-            </div>
-
-            <div className="sov-toolbar__end">
-                {end}
-                {onRefresh && (
-                    <button
-                        type="button"
-                        className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
-                        onClick={onRefresh}
-                        disabled={busy}
-                        aria-label="Refresh"
-                        title="Refresh"
-                    >
-                        <IconRefresh size={15} />
-                    </button>
+        <div className="crx-toolbar">
+            <AppFilterBar
+                className="crx-filter-bar"
+                mobileTitle="CRM filters"
+                applyLabel="Show results"
+                actions={(
+                    <div className="crx-filter-actions">
+                        {end}
+                        {onRefresh && (
+                            <AppButton variant="ghost" size="sm"
+                                type="button"
+                                className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
+                                onClick={onRefresh}
+                                disabled={busy}
+                                aria-label="Refresh"
+                                title="Refresh"
+                            >
+                                <IconRefresh size={15} />
+                            </AppButton>
+                        )}
+                    </div>
                 )}
-            </div>
+            >
+                <div className="crx-filter-fields" role="group" aria-label={ariaLabel}>
+                    {lead}
+                    <AppDropdown label="Period" value={preset}
+                    options={[...PRESETS.map((p) => ({ value: p.key, label: p.label })), { value: 'custom', label: 'Custom' }]}
+                    allowClear={false} searchable={false}
+                    onChange={(key) => {
+                        if (key === 'custom') { setCustomPeriod(true); return; }
+                        const selected = PRESETS.find((p) => p.key === key);
+                        if (selected) { const range = selected.range(); setCustomPeriod(false); onFrom(range.from); onTo(range.to); }
+                    }} />
+                    <div className="sov-toolbar__dates">
+                        <AppDatePicker value={from} max={to}
+                            onChange={(nextValue) => { if (nextValue) { setCustomPeriod(true); onFrom(nextValue); } }}
+                            label="From date" />
+                        <span className="sov-toolbar__arrow" aria-hidden>→</span>
+                        <AppDatePicker value={to} min={from} max={todayYMD()}
+                            onChange={(nextValue) => { if (nextValue) { setCustomPeriod(true); onTo(nextValue); } }}
+                            label="To date" />
+                    </div>
+                </div>
+            </AppFilterBar>
+            <p className="crx-filter-summary" aria-label={ariaLabel}>
+                {formatDate(from)} → {formatDate(to)}
+            </p>
         </div>
     );
 };
@@ -310,6 +317,22 @@ export const CrmMetrics = ({ items = [] }) => (
 );
 
 /* ─── States ────────────────────────────────────────────────────────── */
+
+/* A failed BACKGROUND refresh (including the 60s auto-refresh) keeps the last
+   successful data on screen. useApiQuery routes those to `backgroundError`, not
+   `error`, so without this the page silently shows stale figures. Quiet by
+   design — the data is still valid, just not current (STATE_PATTERNS:
+   "keep showing the old data with a Refresh now link"). */
+export const CrmStaleNotice = ({ message, onRetry, busy = false }) => (
+    <div className="crx-stale" role="status">
+        <span>{message || 'Could not refresh. Showing the last successful load.'}</span>
+        {onRetry && (
+            <AppButton variant="ghost" size="sm" onClick={onRetry} loading={busy}>
+                Refresh now
+            </AppButton>
+        )}
+    </div>
+);
 
 export const CrmErrorBanner = ({ message, onRetry }) => (
     <div className="crx-error" role="alert">

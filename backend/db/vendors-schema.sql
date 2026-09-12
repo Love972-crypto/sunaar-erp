@@ -240,7 +240,9 @@ ALTER TABLE vendors.orders
     ADD COLUMN IF NOT EXISTS branch_id INTEGER,
     ADD COLUMN IF NOT EXISTS order_type VARCHAR(20) NOT NULL DEFAULT 'catalog',
     ADD COLUMN IF NOT EXISTS source_batch_id UUID,
-    ADD COLUMN IF NOT EXISTS vendor_instructions TEXT;
+    ADD COLUMN IF NOT EXISTS vendor_instructions TEXT,
+    ADD COLUMN IF NOT EXISTS stock_receipt_verified_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS stock_receipt_evidence JSONB;
 
 /* Early replacement rows stored the vendor-facing instruction in the
    generic manager_remarks field. Preserve it before later lifecycle remarks

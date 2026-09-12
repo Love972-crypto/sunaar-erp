@@ -23,10 +23,10 @@
     flex-wrap: wrap;
     gap: 10px 14px;
     padding: 10px 14px;
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
     border-radius: 14px;
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+    box-shadow: var(--elevation-0);
 }
 
 .sov-toolbar__presets {
@@ -36,27 +36,28 @@
 }
 
 .sov-chip {
+    min-height: var(--touch-target);
     padding: 8px 13px;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    border-radius: 999px;
-    background: #ffffff;
-    color: #3c4357;
+    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    color: var(--color-text);
     font-family: var(--font);
     font-size: var(--fs-xs);
     font-weight: 500;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
+    letter-spacing: var(--letter-spacing-normal);
+    text-transform: none;
     cursor: pointer;
     transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
-.sov-chip:hover { border-color: rgba(99, 102, 241, 0.40); color: #4f46e5; }
+.sov-chip:hover { border-color: var(--color-primary); color: var(--color-primary); }
 
 .sov-chip.is-on {
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    border-color: transparent;
-    color: #ffffff;
-    box-shadow: 0 4px 12px -4px rgba(99, 102, 241, 0.55);
+    background: var(--color-primary-soft);
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+    box-shadow: var(--elevation-0);
 }
 
 .sov-toolbar__dates {
@@ -65,25 +66,25 @@
     gap: 7px;
 }
 
-.sov-toolbar__arrow { color: #9aa3b5; font-size: var(--fs-sm); }
+.sov-toolbar__arrow { color: var(--color-text-muted); font-size: var(--fs-sm); }
 
 .sov-date {
     height: 36px;
     padding: 0 10px;
-    border: 1px solid rgba(18, 28, 60, 0.12);
+    border: 1px solid var(--color-border-control);
     border-radius: 9px;
-    background: #fbfcfe;
+    background: var(--color-surface-muted);
     font-family: var(--font);
     font-size: var(--fs-sm);
     font-weight: 500;
-    color: #101426;
+    color: var(--color-text);
     outline: none;
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .sov-date:focus {
-    border-color: #6366f1;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
+    border-color: var(--color-focus);
+    box-shadow: 0 0 0 3px var(--color-focus-ring);
 }
 
 .sov-toolbar__end {
@@ -97,8 +98,8 @@
     font-size: var(--fs-2xs);
     font-weight: 400;
     letter-spacing: 0.10em;
-    text-transform: uppercase;
-    color: #9aa3b5;
+    text-transform: none;
+    color: var(--color-text-muted);
 }
 
 .sov-iconbtn {
@@ -107,21 +108,29 @@
     justify-content: center;
     width: 36px;
     height: 36px;
-    border: 1px solid rgba(18, 28, 60, 0.10);
+    border: 1px solid var(--color-border-control);
     border-radius: 9px;
-    background: #ffffff;
-    color: #3c4357;
+    background: var(--color-surface);
+    color: var(--color-text);
     cursor: pointer;
     transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .sov-iconbtn:hover:not(:disabled) {
-    background: rgba(99, 102, 241, 0.08);
-    border-color: rgba(99, 102, 241, 0.35);
-    color: #4f46e5;
+    background: var(--color-primary-soft);
+    border-color: var(--color-primary);
+    color: var(--color-primary);
 }
 
 .sov-iconbtn:disabled { opacity: 0.55; cursor: default; }
+
+.app-button.sov-iconbtn {
+    width: var(--touch-target);
+    min-width: var(--touch-target);
+    height: var(--touch-target);
+    padding: 0;
+    border-radius: var(--radius-md);
+}
 
 .sov-iconbtn.is-busy svg { animation: sov-spin 0.9s linear infinite; }
 @keyframes sov-spin { to { transform: rotate(360deg); } }
@@ -164,22 +173,22 @@
     font-size: var(--fs-sm);
     font-weight: 500;
     letter-spacing: 0.03em;
-    color: #1b2030;
+    color: var(--color-text);
     white-space: nowrap;
 }
 
 .sov-cats__bar {
     height: 9px;
     border-radius: 5px;
-    background: rgba(18, 28, 60, 0.06);
+    background: var(--color-surface-inset);
     overflow: hidden;
 }
 
 .sov-cats__fill { display: block; height: 100%; border-radius: 5px; }
 
-.sov-cats__val  { font-size: var(--fs-sm); font-weight: 600; color: #101426; text-align: right; }
-.sov-cats__pct  { font-size: var(--fs-xs); font-weight: 500; color: #4a5266; text-align: right; }
-.sov-cats__meta { font-size: var(--fs-xs); font-weight: 300; color: #7a8398; text-align: right; white-space: nowrap; }
+.sov-cats__val  { font-size: var(--fs-sm); font-weight: 600; color: var(--color-text); text-align: right; }
+.sov-cats__pct  { font-size: var(--fs-xs); font-weight: 500; color: var(--color-text-muted); text-align: right; }
+.sov-cats__meta { font-size: var(--fs-xs); font-weight: 300; color: var(--color-text-muted); text-align: right; white-space: nowrap; }
 
 /* ---------- Tables (grid rows) ---------- */
 
@@ -198,10 +207,10 @@
     text-align: left;
 }
 
-.sov-tr:nth-child(even):not(.sov-tr--head) { background: rgba(99, 102, 241, 0.035); }
+.sov-tr:nth-child(even):not(.sov-tr--head) { background: var(--color-surface-muted); }
 
 .sov-tr--click { cursor: pointer; transition: background 0.14s ease; width: 100%; }
-.sov-tr--click:hover { background: rgba(99, 102, 241, 0.09); }
+.sov-tr--click:hover { background: var(--color-primary-soft); }
 
 .sov-tr--head {
     padding-top: 4px;
@@ -209,8 +218,8 @@
     font-size: var(--fs-2xs);
     font-weight: 500;
     letter-spacing: 0.10em;
-    text-transform: uppercase;
-    color: #8a93a8;
+    text-transform: none;
+    color: var(--color-text-muted);
 }
 
 /* R3-013 / R3-020: on very narrow phones (≤374) the tightest grid columns can
@@ -225,18 +234,18 @@
    (indigo tint, bold figures) so every grid speaks one language. */
 .sov-tr--total {
     margin-top: 4px;
-    background: rgba(99, 102, 241, 0.07) !important;
+    background: var(--color-primary-soft) !important;
     border-radius: 10px;
 }
 
-.sov-tr--total > span { font-weight: 600; color: #101426; }
+.sov-tr--total > span { font-weight: 600; color: var(--color-text); }
 
 .sov-totallabel {
     font-size: var(--fs-2xs);
     font-weight: 600;
     letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: #4f46e5;
+    text-transform: none;
+    color: var(--color-primary);
 }
 
 /* column templates */
@@ -244,8 +253,8 @@
 .sov-table--vendors   .sov-tr { grid-template-columns: minmax(170px, 1.6fr) 92px minmax(96px, 1fr) 64px 64px 84px; }
 .sov-table--rsos      .sov-tr { grid-template-columns: minmax(160px, 1.4fr) 100px 92px minmax(96px, 1fr) 58px 86px minmax(90px, 0.9fr); }
 
-.sov-tr .num { text-align: right; font-size: var(--fs-sm); font-weight: 400; color: #3c4357; font-variant-numeric: tabular-nums; }
-.sov-tr .num.strong { font-weight: 600; color: #101426; }
+.sov-tr .num { text-align: right; font-size: var(--fs-sm); font-weight: 400; color: var(--color-text); font-variant-numeric: tabular-nums; }
+.sov-tr .num.strong { font-weight: 600; color: var(--color-text); }
 
 .sov-entity { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
 
@@ -253,7 +262,7 @@
     font-size: var(--fs-sm);
     font-weight: 500;
     letter-spacing: 0.02em;
-    color: #1b2030;
+    color: var(--color-text);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -262,19 +271,19 @@
 .sov-code {
     flex: 0 0 auto;
     padding: 3px 8px;
-    border-radius: 7px;
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    color: #ffffff;
+    border-radius: var(--radius-sm);
+    background: var(--color-primary-soft);
+    color: var(--color-primary);
     font-size: var(--fs-2xs);
     font-weight: 600;
-    letter-spacing: 0.08em;
+    letter-spacing: var(--letter-spacing-normal);
 }
 
-.sov-code--emp { background: linear-gradient(135deg, #0ea5e9, #6366f1); min-width: 38px; text-align: center; }
+.sov-code--emp { background: var(--color-primary-soft); min-width: 38px; text-align: center; }
 
 .sov-code--soft {
-    background: rgba(99, 102, 241, 0.10);
-    color: #4f46e5;
+    background: var(--color-primary-soft);
+    color: var(--color-primary);
 }
 
 .sov-rank {
@@ -284,13 +293,13 @@
     width: 24px;
     height: 24px;
     border-radius: 50%;
-    background: rgba(18, 28, 60, 0.06);
-    color: #4a5266;
+    background: var(--color-surface-inset);
+    color: var(--color-text-muted);
     font-size: var(--fs-2xs);
     font-weight: 600;
 }
 
-.sov-muted { color: #9aa3b5; }
+.sov-muted { color: var(--color-text-muted); }
 
 /* share bar inside numeric cells */
 .sov-sharebar {
@@ -298,7 +307,7 @@
     height: 5px;
     margin-bottom: 4px;
     border-radius: 3px;
-    background: rgba(18, 28, 60, 0.06);
+    background: var(--color-surface-inset);
     overflow: hidden;
 }
 
@@ -306,7 +315,7 @@
     display: block;
     height: 100%;
     border-radius: 3px;
-    background: linear-gradient(90deg, #6366f1, #8b5cf6);
+    background: var(--color-primary);
 }
 
 .sov-legend {
@@ -324,8 +333,8 @@
     font-size: var(--fs-2xs);
     font-weight: 400;
     letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: #8a93a8;
+    text-transform: none;
+    color: var(--color-text-muted);
 }
 
 .sov-legend__dot { width: 8px; height: 8px; border-radius: 2.5px; }
@@ -334,7 +343,7 @@
     padding: 18px 10px;
     text-align: center;
     font-size: var(--fs-sm);
-    color: #7a8398;
+    color: var(--color-text-muted);
 }
 
 /* ---------- Search (pager lives in shared/section-card.css) ---------- */
@@ -351,19 +360,19 @@
     height: 32px;
     width: clamp(160px, 22vw, 230px);
     padding: 0 28px 0 11px;
-    border: 1px solid rgba(18, 28, 60, 0.12);
+    border: 1px solid var(--color-border-control);
     border-radius: 9px;
-    background: #fbfcfe;
+    background: var(--color-surface-muted);
     font-family: var(--font);
     font-size: var(--fs-xs);
-    color: #101426;
+    color: var(--color-text);
     outline: none;
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .sov-search input:focus {
-    border-color: #6366f1;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
+    border-color: var(--color-focus);
+    box-shadow: 0 0 0 3px var(--color-focus-ring);
 }
 
 .sov-search__clear {
@@ -377,11 +386,11 @@
     border: 0;
     border-radius: 6px;
     background: transparent;
-    color: #8a93a8;
+    color: var(--color-text-muted);
     cursor: pointer;
 }
 
-.sov-search__clear:hover { background: rgba(18, 28, 60, 0.06); color: #3c4357; }
+.sov-search__clear:hover { background: var(--color-surface-inset); color: var(--color-text); }
 
 /* ---------- Daily trend ---------- */
 
@@ -407,14 +416,14 @@
 .sov-daily__val {
     font-size: var(--fs-2xs);
     font-weight: 500;
-    color: #4a5266;
+    color: var(--color-text-muted);
     white-space: nowrap;
 }
 
 .sov-daily__bar {
     width: clamp(14px, 60%, 34px);
     border-radius: 6px 6px 3px 3px;
-    background: linear-gradient(180deg, #8b5cf6 0%, #4f46e5 100%);
+    background: var(--color-primary);
     transition: filter 0.14s ease;
 }
 
@@ -423,7 +432,7 @@
 .sov-daily__day {
     font-size: var(--fs-2xs);
     font-weight: 400;
-    color: #9aa3b5;
+    color: var(--color-text-muted);
     font-variant-numeric: tabular-nums;
 }
 

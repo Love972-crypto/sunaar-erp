@@ -1,26 +1,32 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import { useParams, Navigate } from 'react-router-dom';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useParams, useSearchParams, Navigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { orgApi } from '../../api/org.js';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
-import { DateDisplayField } from '../../components/ui/DateDisplayField.jsx';
+import { AppDatePicker } from '../../components/shared/AppDatePicker.jsx';
 import { StockDrilldownModal } from '../../components/stock/StockDrilldownModal.jsx';
 import {
     IconPlus, IconEdit, IconTrash, IconCheck, IconX,
     IconLayers, IconRotate, IconBox, IconCircle,
     IconExpand, IconInfo,
 } from '../../components/ui/Icons.jsx';
-import { AppButton, AppPagination } from '../../components/shared/index.js';
+import { AppButton, AppPagination, EntityEmptyState } from '../../components/shared/index.js';
+import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
+import { buildNormCatalogUrl, normHasCoverage } from '../../utils/stockNormProcurement.js';
 import { useClientPager } from '../../components/shared/useClientPager.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
-import { canEditNorms, canExportStock, filterAllowedBranches } from '../../utils/permissions.js';
+import { useInitialPageLoad } from '../../context/PageLoadingContext.jsx';
+import { canEditNorms, canExportStock, filterAllowedBranches, canApproveVendorOrders, isShowroomOrderRole } from '../../utils/permissions.js';
 import { prettyDate } from '../../utils/numberFormat.js';
 import '../../styles/stock-pages.css';
+import '../../styles/norm-procurement.css';
+import { AppInput } from '../../components/shared/AppInput.jsx';
+import { AppTextarea } from '../../components/shared/AppTextarea.jsx';
 
 /* Per-main-category metadata: heading, blurb, icon, weight unit.
    Diamond is bucketed by CARAT (ct), everything else by GRAMS (g). */
@@ -69,12 +75,14 @@ const STOCK_CAT_BY_MAIN = {
 
 export const StockNorms = () => {
     const { main } = useParams();
+    const [searchParams] = useSearchParams();
     if (!CAT_META[main]) return <Navigate to="/stock/norms/gold-plain" replace />;
     const meta = CAT_META[main];
 
     const { user } = useAuth();
     const canEdit  = canEditNorms(user);
     const allowExport = canExportStock(user);
+    const canOrder = canApproveVendorOrders(user) || isShowroomOrderRole(user);
 
     usePageHeaderSet({
         label: 'Stock',
@@ -88,10 +96,10 @@ export const StockNorms = () => {
     const typeLabel = 'Product';
 
     // Per-product tab: 'product' (default slab × branch matrix) | 'mfg_type'
-    const [productTab, setProductTab] = useState('product');
+    const [productTab, setProductTab] = useState(() => searchParams.get('tab') === 'mfg_type' ? 'mfg_type' : 'product');
 
     // ─── MFG-Type tab state ────────────────────────────────────────────
-    const [mfgGrid, setMfgGrid] = useState(null);
+    const [mfgGridState, setMfgGrid] = useState(null);
     const [busyMfgGrid, setBusyMfgGrid] = useState(false);
     const [mfgActiveId, setMfgActiveId] = useState(null);
     const [mfgDirty, setMfgDirty] = useState({}); // key "mfgId-slabId-branchId"
@@ -112,8 +120,16 @@ export const StockNorms = () => {
     const productSearch = productPager.q;
     const setProductSearch = productPager.setQ;
 
-    const [grid, setGrid]       = useState(null);
+    const [gridState, setGrid]       = useState(null);
     const [busyGrid, setBusyGrid] = useState(false);
+    const [listError, setListError] = useState('');
+    const [gridError, setGridError] = useState('');
+    const [mfgError, setMfgError] = useState('');
+    const listRequest = useRef(0);
+    const gridRequest = useRef(0);
+    const mfgRequest = useRef(0);
+    const routeRef = useRef(main);
+    routeRef.current = main;
     const [dirty, setDirty]     = useState({});
     const [saving, setSaving]   = useState(false);
     const [drill, setDrill]     = useState(null);
@@ -140,9 +156,25 @@ export const StockNorms = () => {
         setOpenMobChecks((s) => ({ ...s, [id]: !s[id] }));
     // Default = TODAY (local timezone, not UTC). YYYY-MM-DD.
     const [asOfDate, setAsOfDate] = useState(() => {
+        const restored = searchParams.get('date');
+        if (/^\d{4}-\d{2}-\d{2}$/.test(restored || '')) return restored;
         const d = new Date();
         return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     });
+    const gridContext = `${main}|${activeId}|${asOfDate}`;
+    const contextRef = useRef(gridContext);
+    contextRef.current = gridContext;
+    const grid = gridState?._requestKey === gridContext ? gridState : null;
+    const mfgGrid = mfgGridState?._requestKey === gridContext ? mfgGridState : null;
+    // The first list begins in an effect and its selected grid begins later.
+    // Keep that initial chain registered even between the two requests; after
+    // it settles, the shared route tracker ignores subsequent local refreshes.
+    useInitialPageLoad(
+        listRequest.current === 0 || busyList || Boolean(activeId && (
+            productTab === 'mfg_type' ? !mfgGrid && !mfgError : !grid && !gridError
+        )),
+        'region',
+    );
 
     const [productDrawer, setProductDrawer] = useState({ open: false, editing: null });
     const [productForm, setProductForm]     = useState({ name: '', selected: [], manual: '' });
@@ -176,12 +208,15 @@ export const StockNorms = () => {
 
     // ─── Load products for THIS main category + norm type ─────────────
     const loadProducts = async (selectId) => {
+        const request = ++listRequest.current;
         setBusyList(true);
+        setListError('');
         try {
             const list = await orgApi.normsListProducts(main, normType);
+            if (request !== listRequest.current || routeRef.current !== main) return;
             setProducts(list);
             if (list.length) {
-                const id = selectId ?? activeId ?? list[0].id;
+                const id = selectId ?? activeId ?? (Number(searchParams.get('product')) || list[0].id);
                 const selectedIndex = list.findIndex((p) => p.id === id);
                 if (selectedIndex >= 0) {
                     setActiveId(id);
@@ -195,25 +230,33 @@ export const StockNorms = () => {
                 setGrid(null);
             }
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load products.'));
-        } finally { setBusyList(false); }
+            if (request === listRequest.current && routeRef.current === main) {
+                setListError(getApiErrorMessage(err, 'Could not load products.'));
+            }
+        } finally { if (request === listRequest.current && routeRef.current === main) setBusyList(false); }
     };
     useEffect(() => { loadProducts(); /* eslint-disable-line */ }, [main, normType]);
 
     // ─── Load grid for active product ────────────────────────────────
     const loadGrid = async () => {
         if (!activeId) { setGrid(null); return; }
+        const request = ++gridRequest.current;
+        const requestKey = gridContext;
         setBusyGrid(true);
+        setGridError('');
         setDirty({});
         try {
             const g = await orgApi.normsGrid(activeId, asOfDate);
+            if (request !== gridRequest.current || contextRef.current !== requestKey) return;
             // Apply branch-level access control: non-admin users only see
             // branches in their branch_ids list.
             g.branches = filterAllowedBranches(user, g.branches);
-            setGrid(g);
+            setGrid({ ...g, _requestKey: requestKey });
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load grid.'));
-        } finally { setBusyGrid(false); }
+            if (request === gridRequest.current && contextRef.current === requestKey) {
+                setGridError(getApiErrorMessage(err, 'Could not load grid.'));
+            }
+        } finally { if (request === gridRequest.current && contextRef.current === requestKey) setBusyGrid(false); }
     };
     useEffect(() => { loadGrid(); /* eslint-disable-line */ }, [activeId, asOfDate]);
 
@@ -274,7 +317,7 @@ export const StockNorms = () => {
        it), and suggestNorm then recommends halving a new showroom's stock.
        Missing coverage data at all (older API) degrades to "covered", so
        the grid behaves exactly as before rather than blanking out. */
-    const isCovered = (branchId) => grid?.coverage?.[branchId] !== false;
+    const isCovered = (branchId) => normHasCoverage(productTab === 'mfg_type' ? mfgGrid : grid, branchId);
 
     const getActual = (slabId, branchId) =>
         Number(grid?.actuals?.[slabId]?.[branchId] || 0);
@@ -493,7 +536,7 @@ export const StockNorms = () => {
         };
     };
 
-    const openNormDrill = ({ branch, slab, title }) => {
+    const openNormDrill = ({ branch, slab, title, mfgName }) => {
         if (!activeProduct) return;
         setDrill({
             title,
@@ -504,6 +547,7 @@ export const StockNorms = () => {
             ].filter(Boolean).join(' | '),
             filters: {
                 product: activeProduct.name,
+                mfgType: mfgName,
                 branchId: branch?.id,
                 branchCode: branch?.code,
                 slabMin: slab?.min_weight,
@@ -565,6 +609,7 @@ export const StockNorms = () => {
         avgOverride,
         onDrillOverride,
         editingOverride,
+        mfgName,
     }) => {
         const slabRange = slab ? `${Number(slab.min_weight)}-${Number(slab.max_weight)}${meta.unit}` : '';
         const branchLabel = branch?.code ? `${branch.code} ` : '';
@@ -587,7 +632,15 @@ export const StockNorms = () => {
             : (editable && slab && branch ? getNormWeight(slab.id, branch.id) : null);
         const isEditingCtx = editingOverride !== undefined ? editingOverride : editingProduct;
         const handleDrill = onDrillOverride
-            || (canOpenDrill ? (() => openNormDrill({ branch, slab, title: actualTitle })) : null);
+            || (canOpenDrill ? (() => openNormDrill({ branch, slab, title: actualTitle, mfgName })) : null);
+        const covered = isCovered(branch?.id);
+        const catalogUrl = canOrder && activeProduct && slab && branch && !isEditingCtx
+            ? buildNormCatalogUrl({
+                main, product: activeProduct, slab, branch, date: asOfDate,
+                topSlabId: (productTab === 'mfg_type' ? mfgGrid : grid)?.meta?.topSlabId,
+                source: productTab === 'mfg_type' ? 'mfg' : 'product',
+                mfgName: productTab === 'mfg_type' ? (mfgName || 'MFG type') : undefined,
+            }) : null;
         const actWeight = isDiamondNorm
             ? Number(actMetric?.carat || 0)
             : Number(actMetric?.netWeight || 0);
@@ -607,15 +660,21 @@ export const StockNorms = () => {
                 <div className="ng-col ng-col-stock">
                     <div className="ng-row">
                         <span className="ng-row-label">NORM PCS</span>
-                        {editable ? (
-                            <input
+                        {catalogUrl ? (
+                            <AppButton variant="ghost" size="sm" className="ng-row-value ng-stack-norm-ro norm-procurement-link"
+                                to={catalogUrl} title={`Browse available vendor products for ${activeProduct.name}, ${slabRange}`}
+                                aria-label={`Browse vendor products for ${branch.code}, ${activeProduct.name}, ${slabRange}, norm ${fmtN(normV)} pieces`}>
+                                {fmtN(normV)}
+                            </AppButton>
+                        ) : editable ? (
+                            <AppInput layout="inline" aria-label={`Norm target pieces for ${branch.code || branch.name}`}
                                 className="ng-row-value ng-stack-norm"
                                 type="text"
                                 inputMode="numeric"
                                 value={normInputValue !== undefined
                                     ? normInputValue
                                     : getCell(slab.id, branch.id)}
-                                onChange={(e) => {
+                                onChange={(_value, e) => {
                                     if (!isEditingCtx) return;
                                     if (onNormInputChange) onNormInputChange(e.target.value);
                                     else setCell(slab.id, branch.id, e.target.value);
@@ -630,13 +689,13 @@ export const StockNorms = () => {
                     </div>
                     <div className="ng-row">
                         <span className="ng-row-label">ACTUAL PCS</span>
-                        {handleDrill ? (
-                            <button type="button"
+                        {!covered ? <span className="ng-row-value norm-no-data">No data</span> : handleDrill ? (
+                            <AppButton variant="ghost" size="sm" type="button"
                                     className="ng-row-value ng-stack-act stock-metric-link"
                                     title="Open tag-level actual stock"
                                     onClick={handleDrill}>
                                 {fmtN(actV)}
-                            </button>
+                            </AppButton>
                         ) : (
                             <span className="ng-row-value ng-stack-act">{fmtN(actV)}</span>
                         )}
@@ -645,7 +704,7 @@ export const StockNorms = () => {
                         <span className="ng-row-label">ACTUAL {wtLabel.toUpperCase()}</span>
                         <span className="ng-row-value ng-stack-actwt"
                               title={`Current stock ${wtLabel.toLowerCase()} = ${fmtD(actWeight, 3)} ${unit}`}>
-                            {fmtD(actWeight, 2)} {unit}
+                            {covered ? `${fmtD(actWeight, 2)} ${unit}` : 'No data'}
                         </span>
                     </div>
                     {/* Norm weight (calculated) — sits above DIFFERENCE so the
@@ -671,7 +730,13 @@ export const StockNorms = () => {
                     )}
                     <div className="ng-row ng-row-diff-last">
                         <span className="ng-row-label">DIFFERENCE</span>
-                        {isCovered(branch?.id) ? (
+                        {covered && catalogUrl && diffV < 0 ? (
+                            <AppButton variant="ghost" size="sm" className="ng-row-value ng-stack-diff is-neg norm-procurement-link"
+                                to={catalogUrl} title={`Browse vendor products to review a shortage of ${fmtN(-diffV)} pcs`}
+                                aria-label={`Review ${fmtN(-diffV)} piece shortage for ${branch.code}, ${activeProduct.name}, ${slabRange}`}>
+                                {diffFmt(diffV)} <span className="norm-procurement-cue">Browse</span>
+                            </AppButton>
+                        ) : covered ? (
                             <span className={`ng-row-value ng-stack-diff ${diffClass(diffV)}`}
                                   title="Actual stock pcs − Norm pcs">
                                 {diffFmt(diffV)}
@@ -679,7 +744,7 @@ export const StockNorms = () => {
                         ) : (
                             <span className="ng-row-value ng-stack-diff is-zero"
                                   title={`No stock snapshot captured for ${branch?.code || 'this showroom'} on this date — the difference cannot be measured.`}>
-                                no data
+                                No data
                             </span>
                         )}
                     </div>
@@ -997,12 +1062,16 @@ export const StockNorms = () => {
     /* ───── MFG-Type tab: load grid + save + add drawer ──────────── */
     const loadMfgGrid = async () => {
         if (!activeId) { setMfgGrid(null); return; }
+        const request = ++mfgRequest.current;
+        const requestKey = gridContext;
         setBusyMfgGrid(true);
+        setMfgError('');
         setMfgDirty({});
         try {
             const g = await orgApi.mfgGrid(activeId, asOfDate);
+            if (request !== mfgRequest.current || contextRef.current !== requestKey) return;
             g.branches = filterAllowedBranches(user, g.branches);
-            setMfgGrid(g);
+            setMfgGrid({ ...g, _requestKey: requestKey });
             // Auto-select first mfg type if available
             if (g.mfgTypes?.length) {
                 setMfgActiveId((cur) => g.mfgTypes.some((m) => m.id === cur) ? cur : g.mfgTypes[0].id);
@@ -1010,8 +1079,10 @@ export const StockNorms = () => {
                 setMfgActiveId(null);
             }
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load MFG grid.'));
-        } finally { setBusyMfgGrid(false); }
+            if (request === mfgRequest.current && contextRef.current === requestKey) {
+                setMfgError(getApiErrorMessage(err, 'Could not load MFG grid.'));
+            }
+        } finally { if (request === mfgRequest.current && contextRef.current === requestKey) setBusyMfgGrid(false); }
     };
     useEffect(() => {
         if (productTab === 'mfg_type' && activeId) loadMfgGrid();
@@ -1272,44 +1343,28 @@ export const StockNorms = () => {
                                 allowClear={false}
                             />
                         </div>
-                        {activeProduct && (
-                            <div className="mobile-product-summary-decision">
-                                {renderNormDecisionCards({
-                                    normV: Number(activeProduct.norm_total || 0),
-                                    actV: Number(activeProduct.actual_total || 0),
-                                    actMetric: grid?.actualMetricTotals?.grand || {
-                                        pcs: Number(activeProduct.actual_total || 0),
-                                        netWeight: 0,
-                                        carat: 0,
-                                    },
-                                    salesMetric: grid?.sales3mTotals?.grand || {
-                                        count: 0,
-                                        qty: 0,
-                                        netWeight: 0,
-                                        carat: 0,
-                                    },
-                                    diffV: Number(activeProduct.actual_total || 0) - Number(activeProduct.norm_total || 0),
-                                    editable: false,
-                                    drillTitle: `${activeProduct.name} actual stock`,
-                                })}
+                        {activeProduct && grid && (
+                            <div className="norm-mobile-overview">
+                                <span>Norm <strong>{fmtN(totals.norm.grand)}</strong> pcs</span>
+                                <span>Actual <strong>{normHasCoverage(grid) ? fmtN(totals.actual.grand) : 'No data'}</strong></span>
                             </div>
                         )}
                     </div>
                     <div className="norms-search">
-                        <input
+                        <AppInput layout="inline"
                             type="search"
                             value={productSearch}
-                            onChange={(e) => setProductSearch(e.target.value)}
+                            onChange={(_value, e) => setProductSearch(e.target.value)}
                             placeholder={`Search ${typeLabel.toLowerCase()}s...`}
                             aria-label={`Search ${typeLabel.toLowerCase()}s`}
                         />
                         {productSearch && (
-                            <button type="button"
+                            <AppButton variant="ghost" size="sm" type="button"
                                     className="norms-search-clear"
                                     onClick={() => setProductSearch('')}
                                     aria-label="Clear search">
                                 <IconX size={12}/>
-                            </button>
+                            </AppButton>
                         )}
                     </div>
                     {(() => {
@@ -1318,14 +1373,15 @@ export const StockNorms = () => {
                     <>
                     <div className="norms-product-list">
                         {busyList && products.length === 0 && <div className="np-empty">Loading...</div>}
-                        {!busyList && products.length === 0 && (
+                        {listError && <EntityEmptyState title="Could not load products" hint={listError}
+                            action={<AppButton variant="secondary" onClick={() => loadProducts()}>Retry</AppButton>} />}
+                        {!busyList && !listError && products.length === 0 && (
                             <div className="np-empty">No {typeLabel.toLowerCase()}s yet for {meta.label}. Add one to start.</div>
                         )}
                         {!busyList && products.length > 0 && filtered.length === 0 && (
                             <div className="np-empty">No {typeLabel.toLowerCase()}s match &ldquo;{productSearch}&rdquo;.</div>
                         )}
                         {productPager.pageRows.map((p) => {
-                            const diff = (p.actual_total || 0) - (p.norm_total || 0);
                             return (
                             <div
                                 key={p.id}
@@ -1348,26 +1404,23 @@ export const StockNorms = () => {
                                         <span className="np-stat np-stat-norm" title="Norm (target)">
                                             <em>Norm</em> {fmtN(p.norm_total)}
                                         </span>
-                                        <span className="np-stat np-stat-act" title="Actual stock">
-                                            <em>Actual</em> {fmtN(p.actual_total || 0)}
-                                        </span>
-                                        <span className={`np-stat np-stat-diff ${diffClass(diff)}`} title="Actual - Norm">
-                                            {diffFmt(diff)}
+                                        <span className="np-stat np-stat-act" title="Captured pieces in the latest snapshot; open the product for date and showroom coverage">
+                                            <em>Latest captured</em> {p.actual_total == null ? 'No data' : fmtN(p.actual_total)}
                                         </span>
                                     </div>
                                 </div>
                                 {canEdit && (
                                     <div className="np-actions">
-                                        <button type="button" className="np-icon"
+                                        <AppButton variant="ghost" size="sm" type="button" className="np-icon"
                                                 onClick={(e) => { e.stopPropagation(); openEditProduct(p); }}
                                                 aria-label="Edit">
                                             <IconEdit size={12}/>
-                                        </button>
-                                        <button type="button" className="np-icon danger"
+                                        </AppButton>
+                                        <AppButton variant="ghost" size="sm" type="button" className="np-icon danger"
                                                 onClick={(e) => { e.stopPropagation(); setConfirmDel({ open: true, kind: 'product', row: p }); }}
                                                 aria-label="Delete">
                                             <IconTrash size={12}/>
-                                        </button>
+                                        </AppButton>
                                     </div>
                                 )}
                             </div>
@@ -1399,7 +1452,7 @@ export const StockNorms = () => {
                                         <div className="norms-divisor-field"
                                              title="Divide FY sales by this number for stock-turn target. Empty / 0 = raw FY sales.">
                                             <label htmlFor="stock-turn-divisor">Stock turn</label>
-                                            <input
+                                            <AppInput layout="inline"
                                                 id="stock-turn-divisor"
                                                 type="number"
                                                 inputMode="numeric"
@@ -1408,7 +1461,7 @@ export const StockNorms = () => {
                                                 value={divisorDraft}
                                                 placeholder="Raw"
                                                 disabled={divisorSaving || !grid?.product?.id}
-                                                onChange={(e) => setDivisorDraft(e.target.value.replace(/[^\d]/g, ''))}
+                                                onChange={(_value, e) => setDivisorDraft(e.target.value.replace(/[^\d]/g, ''))}
                                                 onBlur={saveStockDivisor}
                                                 onKeyDown={(e) => {
                                                     if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
@@ -1432,18 +1485,19 @@ export const StockNorms = () => {
                                 </div>
                                 <div className="norms-main-actions">
                                     <div className="norm-type-tabs">
-                                        <button type="button"
+                                        <AppButton variant="ghost" size="sm" type="button"
                                                 className={`norm-type-tab ${productTab === 'product' ? 'is-active' : ''}`}
                                                 onClick={() => setProductTab('product')}>
                                             Product Norms
-                                        </button>
-                                        <button type="button"
+                                        </AppButton>
+                                        <AppButton variant="ghost" size="sm" type="button"
                                                 className={`norm-type-tab ${productTab === 'mfg_type' ? 'is-active' : ''}`}
                                                 onClick={() => setProductTab('mfg_type')}>
                                             MFG Type Norms
-                                        </button>
+                                        </AppButton>
                                     </div>
-                                    <DateDisplayField
+                                    <AppDatePicker
+                                        label="Snapshot date"
                                         value={asOfDate}
                                         max={maxToday()}
                                         onChange={(value) => setAsOfDate(value || maxToday())}
@@ -1549,7 +1603,15 @@ export const StockNorms = () => {
                                 </div>
                             </header>
 
-                            {productTab === 'product' && busyGrid && !grid && <div className="norms-grid-wrap is-loading-shell" aria-busy="true" />}
+                            <div className="norm-workflow-note">
+                                <p>{canOrder ? 'Norm / shortage → vendor matches. Actual → stock tags.' : 'Actual pieces open showroom stock. Norm targets are reviewed against the selected snapshot.'}</p>
+                                {(productTab === 'mfg_type' ? mfgGrid : grid)?.meta?.snapshotDate && <p>Stock snapshot: {prettyDate((productTab === 'mfg_type' ? mfgGrid : grid).meta.snapshotDate)}.</p>}
+                                {(productTab === 'mfg_type' ? mfgGrid : grid) && !isCovered() && <p>Missing snapshots show No data, not shortages.</p>}
+                                {productTab === 'mfg_type' && <p>Vendor matches use product + slab; manufacturing type is unavailable.</p>}
+                            </div>
+                            {productTab === 'product' && gridError && <EntityEmptyState title="Could not refresh product norms" hint={gridError}
+                                action={<AppButton variant="secondary" onClick={loadGrid}>Retry</AppButton>} />}
+                            {productTab === 'product' && busyGrid && !grid && <AsyncContentRegion busy ready={false} className="norms-grid-wrap" minHeight="var(--table-min)" />}
 
                             {productTab === 'product' && grid && grid.slabs.length === 0 && (
                                 <div className="norms-empty">
@@ -1584,7 +1646,7 @@ export const StockNorms = () => {
                                                         const bOpen = !!openMobBranch[branch.id];
                                                         return (
                                                             <section key={branch.id} className={`mobile-branch-group ${bOpen ? 'is-open' : ''}`}>
-                                                                <button type="button"
+                                                                <AppButton variant="ghost" size="sm" contentLayout="grid" type="button"
                                                                         className="mobile-branch-group-head mobile-branch-toggle"
                                                                         aria-expanded={bOpen}
                                                                         onClick={() => toggleMobBranch(branch.id)}>
@@ -1595,18 +1657,11 @@ export const StockNorms = () => {
                                                                     <span className="mobile-branch-chev" aria-hidden>
                                                                         <IconExpand open={bOpen} />
                                                                     </span>
-                                                                </button>
-                                                                <div className="mobile-showroom-decision">
-                                                                    {renderNormDecisionCards({
-                                                                        branch,
-                                                                        normV: bNorm,
-                                                                        actV: bAct,
-                                                                        actMetric: bMetric,
-                                                                        salesMetric: bSales,
-                                                                        diffV: bDiff,
-                                                                        editable: false,
-                                                                        drillTitle: `${branch.code} actual stock`,
-                                                                    })}
+                                                                </AppButton>
+                                                                <div className="mobile-norm-total is-branch">
+                                                                    <span><em>Norm</em>{fmtN(bNorm)}</span>
+                                                                    <span><em>Actual</em>{isCovered(branch.id) ? fmtN(bAct) : 'No data'}</span>
+                                                                    <span className={isCovered(branch.id) ? diffClass(bDiff) : ''}><em>Diff</em>{isCovered(branch.id) ? diffFmt(bDiff) : 'No data'}</span>
                                                                 </div>
                                                                 {bOpen && (
                                                                 <div className="mobile-norm-list">
@@ -1627,15 +1682,15 @@ export const StockNorms = () => {
                                                                                     </div>
                                                                                     {canEdit && mobileBranchId !== ALL_BRANCHES && (
                                                                                         <div className="mobile-norm-actions">
-                                                                                            <button type="button" className="np-icon"
+                                                                                            <AppButton variant="ghost" size="sm" type="button" className="np-icon"
                                                                                                     onClick={() => openEditSlab(s)} aria-label="Edit slab">
                                                                                                 <IconEdit size={11}/>
-                                                                                            </button>
-                                                                                            <button type="button" className="np-icon danger"
+                                                                                            </AppButton>
+                                                                                            <AppButton variant="ghost" size="sm" type="button" className="np-icon danger"
                                                                                                     onClick={() => setConfirmDel({ open: true, kind: 'slab', row: s })}
                                                                                                     aria-label="Delete slab">
                                                                                                 <IconTrash size={11}/>
-                                                                                            </button>
+                                                                                            </AppButton>
                                                                                         </div>
                                                                                     )}
                                                                                 </div>
@@ -1738,15 +1793,15 @@ export const StockNorms = () => {
                                                     <td className="ng-action">
                                                         {canEdit && (
                                                             <>
-                                                                <button type="button" className="np-icon"
+                                                                <AppButton variant="ghost" size="sm" type="button" className="np-icon"
                                                                         onClick={() => openEditSlab(s)} aria-label="Edit slab">
                                                                     <IconEdit size={11}/>
-                                                                </button>
-                                                                <button type="button" className="np-icon danger"
+                                                                </AppButton>
+                                                                <AppButton variant="ghost" size="sm" type="button" className="np-icon danger"
                                                                         onClick={() => setConfirmDel({ open: true, kind: 'slab', row: s })}
                                                                         aria-label="Delete slab">
                                                                     <IconTrash size={11}/>
-                                                                </button>
+                                                                </AppButton>
                                                             </>
                                                         )}
                                                     </td>
@@ -1799,7 +1854,9 @@ export const StockNorms = () => {
                             {/* ─── MFG Type Norms tab content ─── */}
                             {productTab === 'mfg_type' && (
                                 <div className="mfg-tab">
-                                    {busyMfgGrid && !mfgGrid && <div className="norms-grid-wrap is-loading-shell" aria-busy="true" />}
+                                    {mfgError && <EntityEmptyState title="Could not refresh MFG norms" hint={mfgError}
+                                        action={<AppButton variant="secondary" onClick={loadMfgGrid}>Retry</AppButton>} />}
+                                    {busyMfgGrid && !mfgGrid && <AsyncContentRegion busy ready={false} className="norms-grid-wrap" minHeight="var(--table-min)" />}
 
                                     {mfgGrid && (mfgGrid.slabs || []).length === 0 && (
                                         <div className="norms-empty">
@@ -1837,7 +1894,7 @@ export const StockNorms = () => {
                                                                 const bOpen = !!openMobBranch[`mfg-${branch.id}`];
                                                                 return (
                                                                     <section key={branch.id} className={`mobile-branch-group ${bOpen ? 'is-open' : ''}`}>
-                                                                        <button type="button"
+                                                                        <AppButton variant="ghost" size="sm" contentLayout="grid" type="button"
                                                                                 className="mobile-branch-group-head mobile-branch-toggle"
                                                                                 aria-expanded={bOpen}
                                                                                 onClick={() => toggleMobBranch(`mfg-${branch.id}`)}>
@@ -1848,11 +1905,11 @@ export const StockNorms = () => {
                                                                             <span className="mobile-branch-chev" aria-hidden>
                                                                                 <IconExpand open={bOpen} />
                                                                             </span>
-                                                                        </button>
+                                                                        </AppButton>
                                                                         <div className="mobile-norm-total is-branch">
                                                                             <span><em>Norm</em>{fmtN(bNorm)}</span>
-                                                                            <span><em>Actual</em>{fmtN(bAct)}</span>
-                                                                            <span className={diffClass(bDiff)}><em>Diff</em>{diffFmt(bDiff)}</span>
+                                                                            <span><em>Actual</em>{isCovered(branch.id) ? fmtN(bAct) : 'No data'}</span>
+                                                                            <span className={isCovered(branch.id) ? diffClass(bDiff) : ''}><em>Diff</em>{isCovered(branch.id) ? diffFmt(bDiff) : 'No data'}</span>
                                                                         </div>
 
                                                                         {bOpen && (
@@ -1870,7 +1927,7 @@ export const StockNorms = () => {
                                                                                 const mOpen = !!openMobMfg[mfgKey];
                                                                                 return (
                                                                                     <section key={mfg.id} className={`mobile-mfg-type ${mOpen ? 'is-open' : ''}`}>
-                                                                                        <button type="button"
+                                                                                        <AppButton variant="ghost" size="sm" contentLayout="grid" type="button"
                                                                                                 className="mobile-mfg-type-toggle"
                                                                                                 aria-expanded={mOpen}
                                                                                                 onClick={() => toggleMobMfg(mfgKey)}>
@@ -1881,13 +1938,13 @@ export const StockNorms = () => {
                                                                                             <span className="mobile-branch-chev" aria-hidden>
                                                                                                 <IconExpand open={mOpen} />
                                                                                             </span>
-                                                                                        </button>
+                                                                                        </AppButton>
                                                                                         {mOpen && (
                                                                                         <>
                                                                                         <div className="mobile-norm-total is-branch">
                                                                                             <span><em>Norm</em>{fmtN(mfgNorm)}</span>
-                                                                                            <span><em>Actual</em>{fmtN(mfgAct)}</span>
-                                                                                            <span className={diffClass(mfgDiff)}><em>Diff</em>{diffFmt(mfgDiff)}</span>
+                                                                                            <span><em>Actual</em>{isCovered(branch.id) ? fmtN(mfgAct) : 'No data'}</span>
+                                                                                            <span className={isCovered(branch.id) ? diffClass(mfgDiff) : ''}><em>Diff</em>{isCovered(branch.id) ? diffFmt(mfgDiff) : 'No data'}</span>
                                                                                         </div>
                                                                                         <div className="mobile-norm-list">
                                                                                             {mfgGrid.slabs.map((s) => {
@@ -1904,23 +1961,18 @@ export const StockNorms = () => {
                                                                                                                 <strong>{Number(s.min_weight)} - {Number(s.max_weight)}</strong>
                                                                                                             </div>
                                                                                                         </div>
-                                                                                                        <div className="mobile-norm-metrics">
-                                                                                                            <label>
-                                                                                                                <span>Norm</span>
-                                                                                                                <input
-                                                                                                                    type="text"
-                                                                                                                    inputMode="numeric"
-                                                                                                                    value={getMfgCell(mfg.id, s.id, branch.id)}
-                                                                                                                    onChange={(e) => editingMfg && setMfgCell(mfg.id, s.id, branch.id, e.target.value)}
-                                                                                                                    onFocus={(e) => e.target.select()}
-                                                                                                                    readOnly={!editingMfg}
-                                                                                                                />
-                                                                                                            </label>
-                                                                                                            <span><em>Actual</em>{fmtN(actV)}</span>
-                                                                                                            <span className={diffClass(diffV)}><em>Diff</em>{diffFmt(diffV)}</span>
-                                                                                                        </div>
-                                                                                                        <div className="mobile-norm-sales">
-                                                                                                            {salesLine(getMfgSales(mfg.id, s.id, branch.id))}
+                                                                                                                                                                        <div className="mobile-norm-decision">
+                                                                                                            {renderNormDecisionCards({
+                                                                                                                slab: s, branch, normV, actV, diffV, mfgName: mfg.name,
+                                                                                                                actMetric: isDiamondNorm
+                                                                                                                    ? { pcs: actV, carat: getMfgActualWeight(mfg.id, s.id, branch.id) }
+                                                                                                                    : { pcs: actV, netWeight: getMfgActualWeight(mfg.id, s.id, branch.id) },
+                                                                                                                salesMetric: getMfgSales(mfg.id, s.id, branch.id),
+                                                                                                                normInputValue: getMfgCell(mfg.id, s.id, branch.id),
+                                                                                                                onNormInputChange: (value) => setMfgCell(mfg.id, s.id, branch.id, value),
+                                                                                                                avgOverride: getMfgAvgWeight(mfg.id, s.id, branch.id),
+                                                                                                                editingOverride: editingMfg,
+                                                                                                            })}
                                                                                                         </div>
                                                                                                     </article>
                                                                                                 );
@@ -1944,7 +1996,7 @@ export const StockNorms = () => {
                                                                             const status = offCount === 0 ? 'ok' : 'off';
                                                                             return (
                                                                             <section className={`mobile-mfg-checks-card ${cOpen ? 'is-open' : ''} is-${status}`}>
-                                                                                <button type="button"
+                                                                                <AppButton variant="ghost" size="sm" contentLayout="grid" type="button"
                                                                                         className="mobile-mfg-checks-toggle"
                                                                                         aria-expanded={cOpen}
                                                                                         onClick={() => toggleMobChecks(branch.id)}>
@@ -1958,7 +2010,7 @@ export const StockNorms = () => {
                                                                                     <span className="mobile-branch-chev" aria-hidden>
                                                                                         <IconExpand open={cOpen} />
                                                                                     </span>
-                                                                                </button>
+                                                                                </AppButton>
                                                                                 {cOpen && (
                                                                                 <div className="mobile-mfg-checks-list">
                                                                                     {mfgGrid.slabs.map((s) => {
@@ -2111,6 +2163,7 @@ export const StockNorms = () => {
                                                                                     onNormInputChange: (val) => setMfgCell(mfg.id, s.id, b.id, val),
                                                                                     avgOverride: getMfgAvgWeight(mfg.id, s.id, b.id),
                                                                                     editingOverride: editingMfg,
+                                                                                    mfgName: mfg.name,
                                                                                     onDrillOverride: null,
                                                                                 })}
                                                                             </td>
@@ -2209,10 +2262,10 @@ export const StockNorms = () => {
                             <p>Pick a {meta.label} {typeLabel.toLowerCase()} from the left to set its weight-slab norms,
                                or add a new one to get started.</p>
                             {canEdit && (
-                                <button className="btn btn-primary" onClick={openAddProduct}
+                                <AppButton variant="primary" size="sm" type="submit" className="btn btn-primary" onClick={openAddProduct}
                                         style={{ marginTop: 12, padding: '11px 18px' }}>
                                     <IconPlus size={13}/> Add First {typeLabel}
-                                </button>
+                                </AppButton>
                             )}
                         </div>
                     )}
@@ -2233,11 +2286,11 @@ export const StockNorms = () => {
                 onClose={closeProductDrawer}
                 footer={
                     <>
-                        <button className="btn btn-ghost" onClick={closeProductDrawer}
+                        <AppButton variant="ghost" size="sm" type="submit" className="btn btn-ghost" onClick={closeProductDrawer}
                                 style={{ padding: '11px 22px', fontSize: 12 }}>
                             <IconX size={13}/> Cancel
-                        </button>
-                        <button className="btn btn-primary" onClick={submitProduct}
+                        </AppButton>
+                        <AppButton variant="primary" size="sm" type="submit" className="btn btn-primary" onClick={submitProduct}
                                 style={{ padding: '11px 22px', fontSize: 12 }}>
                             <IconCheck size={13}/> {productDrawer.editing
                                 ? 'Save'
@@ -2245,18 +2298,18 @@ export const StockNorms = () => {
                                     (productForm.selected?.length || 0) +
                                     (productForm.manual || '').split(/[,\n]/).map((s) => s.trim()).filter(Boolean).length
                                 }`}
-                        </button>
+                        </AppButton>
                     </>
                 }
             >
-                <form onSubmit={submitProduct} className="drawer-form">
+                <form onSubmit={submitProduct} className="drawer-form" noValidate>
                     {productDrawer.editing ? (
                         /* ─── EDIT: simple rename ────────────────────────── */
                         <label className="d-field">
                             <span>Product name</span>
-                            <input type="text" autoFocus
+                            <AppInput layout="inline" type="text" autoFocus
                                    value={productForm.name}
-                                   onChange={(e) => {
+                                   onChange={(_value, e) => {
                                        setProductForm({ ...productForm, name: e.target.value });
                                        if (productErr.name) setProductErr({});
                                    }}
@@ -2304,9 +2357,9 @@ export const StockNorms = () => {
 
                             <div className="d-field" style={{ marginTop: 12 }}>
                                 <span>OR type {typeLabel.toLowerCase()} names manually</span>
-                                <textarea
+                                <AppTextarea aria-label={`OR type ${typeLabel.toLowerCase()} names manually`}
                                     value={productForm.manual}
-                                    onChange={(e) => {
+                                    onChange={(_value, e) => {
                                         setProductForm({ ...productForm, manual: e.target.value });
                                         if (productErr.selected) setProductErr({});
                                     }}
@@ -2314,14 +2367,6 @@ export const StockNorms = () => {
                                         ? 'Comma or newline separated. e.g. Casting, Jhumka Wala, Machine Cut'
                                         : 'Comma or newline separated. e.g. Baby Bangle, Bangle Gents'}
                                     rows={3}
-                                    style={{
-                                        width: '100%',
-                                        fontFamily: 'var(--font)', fontSize: 13,
-                                        padding: '10px 12px', borderRadius: 8,
-                                        border: '1px solid rgba(54, 69, 79, 0.18)',
-                                        background: '#fff', color: 'var(--text)',
-                                        resize: 'vertical', outline: 'none',
-                                    }}
                                 />
                                 {productErr.selected && <em>{productErr.selected}</em>}
                             </div>
@@ -2340,23 +2385,23 @@ export const StockNorms = () => {
                 onClose={closeSlabDrawer}
                 footer={
                     <>
-                        <button className="btn btn-ghost" onClick={closeSlabDrawer}
+                        <AppButton variant="ghost" size="sm" type="submit" className="btn btn-ghost" onClick={closeSlabDrawer}
                                 disabled={savingSlabs}
                                 style={{ padding: '11px 22px', fontSize: 12 }}>
                             <IconX size={13}/> Cancel
-                        </button>
-                        <button className="btn btn-primary" onClick={submitSlab}
+                        </AppButton>
+                        <AppButton variant="primary" size="sm" type="submit" className="btn btn-primary" onClick={submitSlab}
                                 disabled={savingSlabs}
                                 style={{ padding: '11px 22px', fontSize: 12 }}>
                             <IconCheck size={13}/>
                             {savingSlabs
                                 ? 'Saving...'
                                 : (slabDrawer.editing ? 'Save' : `Save ${slabRows.length} Slab${slabRows.length === 1 ? '' : 's'}`)}
-                        </button>
+                        </AppButton>
                     </>
                 }
             >
-                <form onSubmit={submitSlab} className="drawer-form">
+                <form onSubmit={submitSlab} className="drawer-form" noValidate>
                     {slabDrawer.editing ? (
                         <>
                             {/* Edit mode reuses the Add-mode horizontal row
@@ -2367,11 +2412,11 @@ export const StockNorms = () => {
                                 <div className="slab-row slab-row-edit">
                                     <div className={`slab-row-field ${slabErr.min_weight ? 'is-err' : ''}`}>
                                         <span>Min ({meta.unit})</span>
-                                        <input type="number" step="0.001" min="0"
+                                        <AppInput layout="inline" aria-label="Minimum weight" type="number" step="0.001" min="0"
                                                inputMode="decimal"
                                                autoFocus
                                                value={slabForm.min_weight}
-                                               onChange={(e) => {
+                                               onChange={(_value, e) => {
                                                    setSlabForm({ ...slabForm, min_weight: e.target.value });
                                                    if (slabErr.min_weight) setSlabErr({ ...slabErr, min_weight: null });
                                                }}
@@ -2380,10 +2425,10 @@ export const StockNorms = () => {
                                     <div className="slab-row-sep">to</div>
                                     <div className={`slab-row-field ${slabErr.max_weight ? 'is-err' : ''}`}>
                                         <span>Max ({meta.unit})</span>
-                                        <input type="number" step="0.001" min="0"
+                                        <AppInput layout="inline" aria-label="Maximum weight" type="number" step="0.001" min="0"
                                                inputMode="decimal"
                                                value={slabForm.max_weight}
-                                               onChange={(e) => {
+                                               onChange={(_value, e) => {
                                                    setSlabForm({ ...slabForm, max_weight: e.target.value });
                                                    if (slabErr.max_weight) setSlabErr({ ...slabErr, max_weight: null });
                                                }}
@@ -2391,10 +2436,10 @@ export const StockNorms = () => {
                                     </div>
                                     <div className={`slab-row-field ${slabErr.avg_weight ? 'is-err' : ''}`}>
                                         <span>Avg ({meta.unit})</span>
-                                        <input type="number" step="0.001" min="0"
+                                        <AppInput layout="inline" aria-label="Average weight" type="number" step="0.001" min="0"
                                                inputMode="decimal"
                                                value={slabForm.avg_weight}
-                                               onChange={(e) => {
+                                               onChange={(_value, e) => {
                                                    setSlabForm({ ...slabForm, avg_weight: e.target.value });
                                                    if (slabErr.avg_weight) setSlabErr({ ...slabErr, avg_weight: null });
                                                }}
@@ -2428,49 +2473,49 @@ export const StockNorms = () => {
                                             <div className="slab-row-idx">{idx + 1}</div>
                                             <div className={`slab-row-field ${err.min_weight ? 'is-err' : ''}`}>
                                                 <span>Min ({meta.unit})</span>
-                                                <input type="number" step="0.001" min="0"
+                                                <AppInput layout="inline" aria-label={`Slab ${idx + 1} minimum weight`} type="number" step="0.001" min="0"
                                                        inputMode="decimal"
                                                        autoFocus={idx === slabRows.length - 1}
                                                        value={r.min_weight}
-                                                       onChange={(e) => updateSlabRow(idx, 'min_weight', e.target.value)}
+                                                       onChange={(_value, e) => updateSlabRow(idx, 'min_weight', e.target.value)}
                                                        placeholder="0" />
                                             </div>
                                             <div className="slab-row-sep">to</div>
                                             <div className={`slab-row-field ${err.max_weight ? 'is-err' : ''}`}>
                                                 <span>Max ({meta.unit})</span>
-                                                <input type="number" step="0.001" min="0"
+                                                <AppInput layout="inline" aria-label={`Slab ${idx + 1} maximum weight`} type="number" step="0.001" min="0"
                                                        inputMode="decimal"
                                                        value={r.max_weight}
-                                                       onChange={(e) => updateSlabRow(idx, 'max_weight', e.target.value)}
+                                                       onChange={(_value, e) => updateSlabRow(idx, 'max_weight', e.target.value)}
                                                        placeholder={String((idx + 1) * 5)} />
                                             </div>
                                             <div className={`slab-row-field ${err.avg_weight ? 'is-err' : ''}`}>
                                                 <span>Avg ({meta.unit})</span>
-                                                <input type="number" step="0.001" min="0"
+                                                <AppInput layout="inline" aria-label={`Slab ${idx + 1} average weight`} type="number" step="0.001" min="0"
                                                        inputMode="decimal"
                                                        value={r.avg_weight}
-                                                       onChange={(e) => updateSlabRow(idx, 'avg_weight', e.target.value)}
+                                                       onChange={(_value, e) => updateSlabRow(idx, 'avg_weight', e.target.value)}
                                                        placeholder="4" />
                                             </div>
-                                            <button type="button"
+                                            <AppButton variant="ghost" size="sm" type="button"
                                                     className="slab-row-x"
                                                     onClick={() => removeSlabRow(idx)}
                                                     disabled={slabRows.length <= 1}
                                                     aria-label="Remove this row"
                                                     title="Remove">
                                                 <IconX size={12}/>
-                                            </button>
+                                            </AppButton>
                                         </div>
                                     );
                                 })}
                             </div>
 
-                            <button type="button" className="btn btn-ghost slab-add-row"
+                            <AppButton variant="ghost" size="sm" type="button" className="btn btn-ghost slab-add-row"
                                     onClick={addSlabRow}
                                     disabled={savingSlabs}
                                     style={{ padding: '10px 16px', fontSize: 11, marginTop: 10 }}>
                                 <IconPlus size={12}/> Add another row
-                            </button>
+                            </AppButton>
 
                             <p style={{
                                 marginTop: 10,
@@ -2509,19 +2554,19 @@ export const StockNorms = () => {
                 onClose={closeAddMfg}
                 footer={
                     <>
-                        <button className="btn btn-ghost" onClick={closeAddMfg}
+                        <AppButton variant="ghost" size="sm" type="submit" className="btn btn-ghost" onClick={closeAddMfg}
                                 style={{ padding: '11px 22px', fontSize: 12 }}>
                             <IconX size={13}/> Cancel
-                        </button>
-                        <button className="btn btn-primary" onClick={submitMfgAdd}
+                        </AppButton>
+                        <AppButton variant="primary" size="sm" type="submit" className="btn btn-primary" onClick={submitMfgAdd}
                                 style={{ padding: '11px 22px', fontSize: 12 }}>
                             <IconCheck size={13}/> Add {(mfgForm.selected?.length || 0)
                                 + (mfgForm.manual || '').split(/[,\n]/).map((s) => s.trim()).filter(Boolean).length}
-                        </button>
+                        </AppButton>
                     </>
                 }
             >
-                <form onSubmit={submitMfgAdd} className="drawer-form">
+                <form onSubmit={submitMfgAdd} className="drawer-form" noValidate>
                     <div className="d-field">
                         <span>Pick MFG Types from stock data</span>
                         <SearchableSelect
@@ -2551,19 +2596,11 @@ export const StockNorms = () => {
 
                     <div className="d-field" style={{ marginTop: 12 }}>
                         <span>OR type MFG Type names manually</span>
-                        <textarea
+                        <AppTextarea aria-label="OR type MFG Type names manually"
                             value={mfgForm.manual}
-                            onChange={(e) => setMfgForm({ ...mfgForm, manual: e.target.value })}
+                            onChange={(_value, e) => setMfgForm({ ...mfgForm, manual: e.target.value })}
                             placeholder="Comma or newline separated. e.g. Casting, Jhumka Wala, Machine Cut"
                             rows={3}
-                            style={{
-                                width: '100%',
-                                fontFamily: 'var(--font)', fontSize: 13,
-                                padding: '10px 12px', borderRadius: 8,
-                                border: '1px solid rgba(54, 69, 79, 0.18)',
-                                background: '#fff', color: 'var(--text)',
-                                resize: 'vertical', outline: 'none',
-                            }}
                         />
                     </div>
                 </form>

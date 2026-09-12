@@ -447,9 +447,13 @@
     align-items: center;
     gap: 5px;
     /* Generous hit area for touch (≥44px effective) without moving the
-       visual position — padding bleeds outward, margin pulls it back. */
+       visual position — padding bleeds outward, margin pulls it back.
+       The padding alone left it at 41px measured (17px text + 24px), so pin
+       the effective height to the touch-target token rather than guessing. */
     padding: 12px 8px;
     margin: -12px -8px;
+    min-height: var(--touch-target);
+    box-sizing: border-box;
     font-size: var(--fs-xs);
     font-weight: 500;
     letter-spacing: 0.03em;
@@ -622,4 +626,12 @@
     }
     .auth2-hero  { max-width: 1080px; }
     .auth2-panel { max-width: 920px; box-shadow: 0 0 80px rgba(8, 6, 24, 0.45); }
+}
+
+/* Secondary action under the auth CTA (e.g. Sign out on the access-denied
+   page, so a role whose home page is also blocked is not trapped). */
+.auth2 .auth2-secondary {
+    display: flex;
+    justify-content: center;
+    margin-top: var(--space-3);
 }

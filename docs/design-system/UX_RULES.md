@@ -257,3 +257,94 @@ When you find yourself wanting to do something "differently here," the
 correct answer is almost always: **don't**. Match the existing pattern.
 If the existing pattern is bad, fix it *everywhere* (separate task,
 phased).
+
+## Canonical UI map — authenticated ERP forms
+
+These are maintained equivalents of a standalone UX contract and design
+file: this document, COMPONENT_RULES.md and DESIGN_SYSTEM.md. The existing
+business/API rules take precedence over visual migration defaults.
+
+| Capability | Canonical owner | Source of truth | Allowed variants | Verification |
+|---|---|---|---|---|
+| Table Selection | AppDataTable and shared table selection helpers | COMPONENT_RULES.md and existing list scope | Current page and explicitly supported all-results | Selection/action contracts; no real test mutations |
+| Select/Listbox | AppDropdown / SearchableSelect | COMPONENT_RULES.md and shared implementation | Single, multiple, searchable, finite choice | Keyboard, typeahead, popup, value/option and locked-state checks |
+| Date | AppDatePicker / DateDisplayField; inline AppInput for existing month/correction editors | Native date constraints and page period contract | Native date picker; native month; clear-to-revert correction | Bounds, locale, focus and unchanged callback checks |
+| Form | AppInput, AppTextarea, FormDrawer and existing page submit validators | STATE_PATTERNS.md and domain form handlers | Create, edit, inline editor, upload | Descriptions, validation, focus, busy/cancel and callback checks |
+| Modal | useModalFocus with FormDrawer/ConfirmDialog/ConfirmWithReasonDialog/BulkUploadDialog | ACCESSIBILITY.md and shared implementation | Nested, reason-required, upload, read-only detail | Tab/Escape, inert, focus restoration, disabled-submit transition |
+| Scrollbar | Global/responsive styles; scoped table and drawer overflow | RESPONSIVE_RULES.md and LAYOUT_ENGINE.md | Document flow, bounded table, scrollable drawer | Seven-width geometry and visible scroll ownership |
+| Toast | Existing react-hot-toast provider and errorText helpers | STATE_PATTERNS.md and existing action handlers | Existing success/error notifications | Existing handler and failure-path contracts |
+| CRUD | Existing page/API service and permission guards | Domain API and current validation/lifecycle rules | Existing per-page return/stay and cancel behavior | Static handler/payload contracts; isolated shared save/error fixtures |
+
+The UI rollout preserves native validation where it carries a business
+constraint not duplicated in a submit handler. In particular StockNorms
+slab step precision and SchemeCalling follow-up date bounds are not removed
+by adding noValidate. Their eventual validation unification must preserve
+those rules across both Enter and footer actions. Do not change these
+constraints solely to satisfy a static audit. Browser form QA opens and
+cancels actual forms; mutation success/failure tests use isolated sample
+fixtures and do not alter customer, vendor, branch or financial records.
+
+### Catalogue order item removal — 11 September 2026
+
+Inventory, Admin and Super Admin can remove complete item lines from catalogue
+orders in Draft Cart, Pending Approval or Sent to Vendor. Existing branch
+access still applies. Vendor confirmation locks item removal; completed,
+rejected, cancelled and replacement orders are not editable through this flow.
+The server returns `can_remove_items`; the UI does not infer permission from
+the presence of a catalogue item alone.
+
+Each item supports a single removal action and a labelled checkbox. Selection
+persists across the canonical 15-item pages, with explicit "Select this page"
+and "Select all N items" actions. A single removal preserves any other selected
+items. Route or user-role changes reset selection. The shared BulkActionBar
+and ConfirmWithReasonDialog own bulk actions and confirmation; confirmation
+lists the actual items and requires a reason. Errors retain the reason and
+selection so the operator can recover.
+
+Removing all items cancels the order and retains its history. Item snapshots,
+quantity, reason and actor are archived before removal in one locked database
+transaction. The timeline presents readable business details. Counts, weight
+summaries, catalogue active-order indicators and exports reflect the remaining
+lines. Catalogue availability/stock is not changed by this operation. Downloads
+and item removal cannot run together in the detail page because item PDF line
+positions can change after removal.
+Item PDF requests also include the stable item ID; a concurrent line change
+returns a refresh message instead of a different product's PDF. A refreshed
+order that no longer permits removal disables confirmation while retaining the
+reason and error. After a removed trigger disappears, keyboard focus returns
+to the Items heading through the shared dialog's fallback focus support.
+
+### Catalogue corrections and full card rows — 11 September 2026
+
+Vendors can delete their own eligible catalogue products; staff deletion keeps
+the existing Admin/Super Admin scope. Both single and bulk deletion require a
+reason, archive history and retain the product/photos. Active order links block
+deletion. The UI requires an explicit server `can_delete: true`; old or missing
+capabilities never authorize deletion. Errors preserve confirmation, reason and
+selection. Selecting across pages is supported; changing filters clears selection.
+Bulk import submits only the IDs returned by that import, never unrelated drafts.
+
+The owner's request to fill catalogue card rows is a narrow exception to the
+fixed-15 operational list rule. My Products and the company catalogue use
+`useCatalogueGridPagination` and explicit `layout=grid` requests. Their page size
+is the smallest complete row multiple of 15, bounded at 30 (two/four columns:16;
+six columns:18). A column-count change resets to page1. Actual total records remain
+unchanged. The final dataset page can have fewer cards. Other operational lists
+and their canonical attached pagination remain fixed at15; no size selector.
+
+### Founder customer business — 11 September 2026
+
+Home mounts Customer business for Super Admin, matching Customer MIS permissions.
+The section has its own visible period/showroom scope and links into the existing
+Customer MIS with those filters. Buyer share divides observed group buyers by
+observed total buyers; gross share divides group gross purchases by report gross.
+An absent or zero denominator produces no percentage. Partial coverage remains
+labelled; registered/non-trading showroom rows remain visible without invented zero.
+
+First-time buyer means first observed positive bill in retained history. Identity
+is showroom plus customer ID, not a globally deduplicated person. Return amounts
+are attributed to the original bill date; they are not a count of customers who
+returned today. New Kitty accounts remain separate from jewellery sales. Reception
+register/Excel holds actual visits but is not connected: registration counts are
+never used as walk-ins or a visit-conversion denominator. Today's Kitty requests
+today only and renders confirmed zero as₹0; unavailable reports stay Awaiting data.

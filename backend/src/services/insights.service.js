@@ -21,6 +21,53 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import { pool } from '../config/db.js';
+import { coveredOn, coverageFor, rosterFor } from './branchRoster.service.js';
+import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
+
+const eligibleRosterIds = (roster, date) => roster.filter((branch) => coveredOn(branch, date)).map((branch) => Number(branch.id));
+const maskMissingMetrics = (value, key = '') => {
+    if (typeof value === 'number') return ['branchId', 'loDays', 'hiDays'].includes(key) ? value : null;
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([name, metric]) => [name, maskMissingMetrics(metric, name)]));
+    return value;
+};
+
+/* Aggregate facts first, then merge the small canonical roster. Joining
+ * its active_since view to every tag repeats expensive opening probes. */
+const mergeRosterMetrics = (roster, aggregates, date, render, presentIds = null) => {
+    const facts = new Map(aggregates.map((row) => [Number(row.branch_id), row]));
+    const present = new Set(presentIds ?? facts.keys());
+    return roster.map((branch) => {
+        const eligible = coveredOn(branch, date);
+        const coverage = eligible && present.has(Number(branch.id));
+        const metrics = render({ ...(facts.get(Number(branch.id)) || {}), branch_id: branch.id, code: branch.code, name: branch.name });
+        return {
+            ...(coverage ? metrics : maskMissingMetrics(metrics)),
+            active_since: branch.activeSince,
+            coverage,
+            coverage_state: !branch.activeSince ? 'not_trading' : !eligible ? 'pre_opening' : coverage ? 'covered' : 'missing',
+        };
+    });
+};
+
+const paginateRoster = (rows, { page, perPage, q, metric }) => {
+    const search = String(q || '').trim().toLocaleLowerCase();
+    const filtered = rows.filter((row) => !search || `${row.code} ${row.name}`.toLocaleLowerCase().includes(search));
+    filtered.sort((left, right) => Number(right.coverage) - Number(left.coverage)
+        || Number(right[metric]) - Number(left[metric]) || String(left.code).localeCompare(String(right.code)));
+    const total = filtered.length;
+    const pageNumber = Math.max(1, Number(page) || 1);
+    const size = Math.max(1, Number(perPage) || PAGINATION_PAGE_SIZE);
+    return { page: pageNumber, perPage: size, total, pages: Math.max(1, Math.ceil(total / size)),
+        rows: filtered.slice((pageNumber - 1) * size, pageNumber * size) };
+};
+
+const snapshotBranchIds = async (date, ids) => {
+    const { rows } = await pool.query(
+        'SELECT DISTINCT _branch_id AS branch_id FROM inventory.stock_snapshots WHERE snapshot_date = $1 AND _branch_id = ANY($2::int[])',
+        [date, ids],
+    );
+    return rows.map((row) => Number(row.branch_id));
+};
 
 const BUCKET_TO_MAIN = {
     'gold-plain': 'gold-plain',
@@ -153,7 +200,11 @@ export const categoryInsights = async ({ user, cat, date }) => {
     const wCol = weightColFor(mainBucket);
     const unit = unitFor(mainBucket);
 
-    const { sql: whereSql, params, nextIdx } = buildWhere(date, cat, user);
+    const roster = await rosterFor(user);
+    const eligibleIds = eligibleRosterIds(roster, date);
+    const base = buildWhere(date, cat, user);
+    const whereSql = `${base.sql} AND ss._branch_id = ANY($${base.nextIdx}::int[])`;
+    const params = [...base.params, eligibleIds];
     const w = numExpr(wCol);
     const a = ageExpr('AGE');
     const aHo = ageExpr('AGE_HO');
@@ -225,7 +276,7 @@ export const categoryInsights = async ({ user, cat, date }) => {
     const branchSql = `
         SELECT
             ss._branch_id                                              AS branch_id,
-            COALESCE(b.code, ss._branch_code, '—')                     AS code,
+            COALESCE(b.code, MAX(ss._branch_code), '—')                AS code,
             COALESCE(b.name, '')                                       AS name,
             COUNT(*)::int                                              AS pieces,
             COALESCE(SUM(${w}), 0)::float                              AS weight,
@@ -236,13 +287,14 @@ export const categoryInsights = async ({ user, cat, date }) => {
           FROM stock_snapshots ss
      LEFT JOIN branches b ON b.id = ss._branch_id
          ${whereSql}
-         GROUP BY ss._branch_id, b.code, ss._branch_code, b.name
+         GROUP BY ss._branch_id, b.code, b.name
          ORDER BY weight DESC`;
 
-    const [totals, vendors, branches] = await Promise.all([
+    const [totals, vendors, branches, presentIds] = await Promise.all([
         pool.query(totalsSql,  params),
         pool.query(vendorSql,  params),
         pool.query(branchSql,  params),
+        snapshotBranchIds(date, eligibleIds),
     ]);
 
     const t = totals.rows[0] || {};
@@ -284,7 +336,7 @@ export const categoryInsights = async ({ user, cat, date }) => {
         avgAge:      Number(v.avg_age)      || 0,
     }));
 
-    const branchRows = branches.rows.map((b) => {
+    const branchRows = mergeRosterMetrics(roster, branches.rows, date, (b) => {
         const row = {
             branchId:    Number(b.branch_id) || null,
             code:        b.code,
@@ -315,7 +367,7 @@ export const categoryInsights = async ({ user, cat, date }) => {
            dashboards that read branchRow.deadPct don't break. */
         row.deadPct = row.buckets.dead.pct;
         return row;
-    });
+    }, presentIds);
 
     /* ─── Smart alerts ────────────────────────────────────────────── */
     const alerts = [];
@@ -358,20 +410,23 @@ export const categoryInsights = async ({ user, cat, date }) => {
         });
     }
 
+    const coverage = coverageFor(roster, presentIds, date);
+    const hasSnapshot = coverage.coveredShowrooms > 0;
     return {
         date,
         category: cat,
         unit,
+        coverage,
         totals: {
-            weight:      weightTotal,
-            value:       valueTotal,
-            pieces:      piecesTotal,
-            branches:    Number(t.branches) || 0,
-            vendors:     Number(t.vendors)  || 0,
-            avgAge:      Number(t.avg_age)  || 0,
-            avgTransit:  Number(t.avg_transit) || 0,
+            weight:      hasSnapshot ? weightTotal : null,
+            value:       hasSnapshot ? valueTotal : null,
+            pieces:      hasSnapshot ? piecesTotal : null,
+            branches:    roster.length,
+            vendors:     hasSnapshot ? Number(t.vendors) || 0 : null,
+            avgAge:      hasSnapshot ? Number(t.avg_age) || 0 : null,
+            avgTransit:  hasSnapshot ? Number(t.avg_transit) || 0 : null,
         },
-        age:      ageBuckets,
+        age:      hasSnapshot ? ageBuckets : maskMissingMetrics(ageBuckets),
         vendors:  vendorRows,
         branches: branchRows,
         alerts,
@@ -385,7 +440,8 @@ export const categoryInsights = async ({ user, cat, date }) => {
    Unit-aware: gold-plain/pjws/other use NW (grams), diamond uses Carat.
    ═══════════════════════════════════════════════════════════════════════ */
 export const overviewInsights = async ({ user, date }) => {
-    const branchScopeRes = branchScope(user, 2);
+    const roster = await rosterFor(user);
+    const branchScopeRes = { sql: 'AND ss._branch_id = ANY($2::int[])', params: [eligibleRosterIds(roster, date)] };
     const branchSql = branchScopeRes.sql;
     const branchParams = branchScopeRes.params;
 
@@ -451,10 +507,10 @@ export const overviewInsights = async ({ user, date }) => {
           FROM stock_snapshots ss
           ${whereBase}`;
 
-    /* ─── 3) Branch comparison (top 50, sortable by pieces) ───────── */
+    /* ─── 3) Branch comparison (all roster members) ──────────────── */
     const branchListSql = `
         SELECT ss._branch_id                                         AS branch_id,
-               COALESCE(b.code, ss._branch_code, '—')                AS code,
+               COALESCE(b.code, MAX(ss._branch_code), '—')           AS code,
                COALESCE(b.name, '')                                  AS name,
                COUNT(*)::int                                         AS pieces,
                COALESCE(AVG(${ageD}), 0)::float                      AS avg_age,
@@ -462,9 +518,8 @@ export const overviewInsights = async ({ user, date }) => {
           FROM stock_snapshots ss
      LEFT JOIN branches b ON b.id = ss._branch_id
           ${whereBase}
-          GROUP BY ss._branch_id, b.code, ss._branch_code, b.name
-          ORDER BY pieces DESC
-          LIMIT 50`;
+          GROUP BY ss._branch_id, b.code, b.name
+          ORDER BY pieces DESC`;
 
     /* ─── 4) Top vendors company-wide (by pieces) ─────────────────── */
     const vendorTopSql = `
@@ -534,7 +589,7 @@ export const overviewInsights = async ({ user, date }) => {
         return out;
     });
 
-    const branches = branchRes.rows.map((b) => {
+    const branches = mergeRosterMetrics(roster, branchRes.rows, date, (b) => {
         const pieces = Number(b.pieces) || 0;
         const row = {
             branchId: Number(b.branch_id) || null,
@@ -607,18 +662,21 @@ export const overviewInsights = async ({ user, date }) => {
         };
     }
 
+    const coverage = coverageFor(roster, branchRes.rows.map(row => Number(row.branch_id)), date);
+    const hasSnapshot = coverage.coveredShowrooms > 0;
     return {
         date,
+        coverage,
         totals: {
-            pieces:    totalPieces,
-            value:     totalValue,
-            branches:  Number(o.branches) || 0,
-            vendors:   Number(o.vendors)  || 0,
-            avgAge:    Number(o.avg_age)  || 0,
-            categories: categories.filter((c) => c.pieces > 0).length,
+            pieces:    hasSnapshot ? totalPieces : null,
+            value:     hasSnapshot ? totalValue : null,
+            branches:  roster.length,
+            vendors:   hasSnapshot ? Number(o.vendors) || 0 : null,
+            avgAge:    hasSnapshot ? Number(o.avg_age) || 0 : null,
+            categories: hasSnapshot ? categories.filter((c) => c.pieces > 0).length : null,
         },
-        age: ageOverall,
-        categories,
+        age: hasSnapshot ? ageOverall : maskMissingMetrics(ageOverall),
+        categories: hasSnapshot ? categories : categories.map(category => maskMissingMetrics(category)),
         branches,
         vendors,
         alerts,
@@ -632,24 +690,13 @@ export const overviewInsights = async ({ user, date }) => {
    ═══════════════════════════════════════════════════════════════════════ */
 export const overviewBranchList = async ({
     user, date,
-    page = 1, perPage = 20,
+    page = 1, perPage = PAGINATION_PAGE_SIZE,
     q = '',
     sortBy = 'pieces',     // 'pieces' | 'age' | 'age_ho' | 'dead'
 } = {}) => {
-    const branchScopeRes = branchScope(user, 2);
-    const baseParams = [date, ...branchScopeRes.params];
-    let where = `WHERE ss.snapshot_date = $1 ${branchScopeRes.sql}`;
-    let idx = 2 + branchScopeRes.params.length;
-    const args = [...baseParams];
-
-    if (q && q.trim()) {
-        where += ` AND (
-            COALESCE(b.code, ss._branch_code, '') ILIKE $${idx}
-            OR COALESCE(b.name, '')               ILIKE $${idx}
-        )`;
-        args.push(`%${q.trim()}%`);
-        idx += 1;
-    }
+    const roster = await rosterFor(user);
+    const args = [date, eligibleRosterIds(roster, date)];
+    const where = 'WHERE ss.snapshot_date = $1 AND ss._branch_id = ANY($2::int[])';
 
     const a    = ageExpr('AGE');
     const aHo  = ageExpr('AGE_HO');
@@ -665,28 +712,9 @@ export const overviewBranchList = async ({
     /* For sort by 'dead' we use total dead WEIGHT — but weight units differ
      * across categories.  Practical CEO sort = total dead pieces (cross-unit
      * proxy).  Truly weight-based ranking has to be done per category. */
-    const orderClause = sortBy === 'age'
-        ? `AVG(${a}) DESC`
-        : sortBy === 'age_ho'
-            ? `AVG(${aHo}) DESC`
-            : sortBy === 'dead'
-                ? `COUNT(*) FILTER (WHERE ${isDead}) DESC`
-                : `COUNT(*) DESC`;
-
-    const offset = Math.max(0, (Number(page) - 1) * Number(perPage));
-
-    const totalRes = await pool.query(
-        `SELECT COUNT(DISTINCT ss._branch_id)::int AS total
-           FROM stock_snapshots ss
-      LEFT JOIN branches b ON b.id = ss._branch_id
-          ${where}`,
-        args,
-    );
-    const total = totalRes.rows[0]?.total || 0;
-
     const rowsRes = await pool.query(
         `SELECT ss._branch_id                                          AS branch_id,
-                COALESCE(b.code, ss._branch_code, '—')                 AS code,
+                COALESCE(b.code, MAX(ss._branch_code), '—')            AS code,
                 COALESCE(b.name, '')                                   AS name,
                 COUNT(*)::int                                          AS pieces,
                 COALESCE(SUM(${stkVal}), 0)::float                     AS value,
@@ -705,28 +733,14 @@ export const overviewBranchList = async ({
            FROM stock_snapshots ss
       LEFT JOIN branches b ON b.id = ss._branch_id
           ${where}
-          GROUP BY ss._branch_id, b.code, ss._branch_code, b.name
-          ORDER BY ${orderClause}
-          LIMIT $${idx} OFFSET $${idx + 1}`,
-        [...args, perPage, offset],
+          GROUP BY ss._branch_id, b.code, b.name`,
+        args,
     );
-
-    const grandRes = await pool.query(
-        `SELECT COUNT(*)::int AS total FROM stock_snapshots ss WHERE snapshot_date = $1 ${branchScopeRes.sql}`,
-        baseParams,
-    );
-    const grandPieces = Number(grandRes.rows[0]?.total) || 0;
+    const grandPieces = rowsRes.rows.reduce((sum, row) => sum + Number(row.pieces || 0), 0);
     const pctOf = (val) => grandPieces > 0 ? Number(((val / grandPieces) * 100).toFixed(1)) : 0;
     const pctW  = (val, of) => of > 0 ? Number(((val / of) * 100).toFixed(1)) : 0;
 
-    return {
-        date,
-        page: Number(page),
-        perPage: Number(perPage),
-        total,
-        pages: Math.max(1, Math.ceil(total / Number(perPage))),
-        sortBy,
-        rows: rowsRes.rows.map((b) => {
+    const rows = mergeRosterMetrics(roster, rowsRes.rows, date, (b) => {
             const p = Number(b.pieces) || 0;
             const goldWt   = Number(b.gold_wt)        || 0;
             const goldDead = Number(b.gold_dead_wt)   || 0;
@@ -752,8 +766,9 @@ export const overviewBranchList = async ({
                 pjws:    { weight: pjwsWt,  dead: pjwsDead,  pct: pctW(pjwsDead,  pjwsWt),  unit: 'g'  },
                 other:   { weight: otherWt, dead: otherDead, pct: pctW(otherDead, otherWt), unit: 'g'  },
             };
-        }),
-    };
+        });
+    const metric = sortBy === 'age' ? 'avgAge' : sortBy === 'age_ho' ? 'avgAgeHo' : sortBy === 'dead' ? 'deadPieces' : 'pieces';
+    return { date, ...paginateRoster(rows, { page, perPage, q, metric }), sortBy };
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -1156,7 +1171,7 @@ export const vendorList = async ({
    ═══════════════════════════════════════════════════════════════════════ */
 export const showroomList = async ({
     user, cat, date,
-    page = 1, perPage = 20,
+    page = 1, perPage = PAGINATION_PAGE_SIZE,
     q = '',
     sortBy = 'weight',
 } = {}) => {
@@ -1164,45 +1179,19 @@ export const showroomList = async ({
     const wCol = weightColFor(mainBucket);
     const unit = unitFor(mainBucket);
 
-    const { sql: whereSql, params, nextIdx } = buildWhere(date, cat, user);
+    const roster = await rosterFor(user);
+    const eligibleIds = eligibleRosterIds(roster, date);
+    const base = buildWhere(date, cat, user);
+    const where = `${base.sql} AND ss._branch_id = ANY($${base.nextIdx}::int[])`;
+    const args = [...base.params, eligibleIds];
     const w   = numExpr(wCol);
     const a   = ageExpr('AGE');
     const aHo = ageExpr('AGE_HO');
     const stkVal = await stockValueExpr();
 
-    let where = whereSql;
-    let idx = nextIdx;
-    const args = [...params];
-
-    if (q && q.trim()) {
-        where += ` AND (
-            COALESCE(b.code, ss._branch_code, '') ILIKE $${idx}
-            OR COALESCE(b.name, '')               ILIKE $${idx}
-        )`;
-        args.push(`%${q.trim()}%`);
-        idx += 1;
-    }
-
-    const orderClause = sortBy === 'age'
-        ? `AVG(${a}) DESC`
-        : sortBy === 'age_ho'
-            ? `AVG(${aHo}) DESC`
-            : `SUM(${w}) DESC`;
-
-    const offset = Math.max(0, (Number(page) - 1) * Number(perPage));
-
-    const totalRes = await pool.query(
-        `SELECT COUNT(DISTINCT ss._branch_id)::int AS total
-           FROM stock_snapshots ss
-      LEFT JOIN branches b ON b.id = ss._branch_id
-          ${where}`,
-        args,
-    );
-    const total = totalRes.rows[0]?.total || 0;
-
-    const rowsRes = await pool.query(
+    const [rowsRes, presentIds] = await Promise.all([pool.query(
         `SELECT ss._branch_id                                          AS branch_id,
-                COALESCE(b.code, ss._branch_code, '—')                 AS code,
+                COALESCE(b.code, MAX(ss._branch_code), '—')            AS code,
                 COALESCE(b.name, '')                                   AS name,
                 COUNT(*)::int                                          AS pieces,
                 COALESCE(SUM(${w}), 0)::float                          AS weight,
@@ -1231,31 +1220,13 @@ export const showroomList = async ({
            FROM stock_snapshots ss
       LEFT JOIN branches b ON b.id = ss._branch_id
           ${where}
-          GROUP BY ss._branch_id, b.code, ss._branch_code, b.name
-          ORDER BY ${orderClause}
-          LIMIT $${idx} OFFSET $${idx + 1}`,
-        [...args, perPage, offset],
-    );
+          GROUP BY ss._branch_id, b.code, b.name`,
+        args,
+    ), snapshotBranchIds(date, eligibleIds)]);
+    const grandTotal = rowsRes.rows.reduce((sum, row) => sum + Number(row.weight || 0), 0);
+    const grandValue = rowsRes.rows.reduce((sum, row) => sum + Number(row.value || 0), 0);
 
-    const grandRes = await pool.query(
-        `SELECT COALESCE(SUM(${w}), 0)::float AS total,
-                COALESCE(SUM(${stkVal}), 0)::float AS value
-           FROM stock_snapshots ss ${whereSql}`,
-        params,
-    );
-    const grandTotal = Number(grandRes.rows[0]?.total) || 0;
-    const grandValue = Number(grandRes.rows[0]?.value) || 0;
-
-    return {
-        date, category: cat, unit,
-        page: Number(page),
-        perPage: Number(perPage),
-        total,
-        pages: Math.max(1, Math.ceil(total / Number(perPage))),
-        sortBy,
-        grandTotal,
-        grandValue,
-        rows: rowsRes.rows.map((b) => ({
+    const rows = mergeRosterMetrics(roster, rowsRes.rows, date, (b) => ({
             branchId:    Number(b.branch_id) || null,
             code:        b.code,
             name:        b.name,
@@ -1263,7 +1234,7 @@ export const showroomList = async ({
             weight:      Number(b.weight)        || 0,
             value:       Number(b.value)         || 0,
             pct:         grandTotal > 0
-                ? Number(((b.weight / grandTotal) * 100).toFixed(1)) : 0,
+                ? Number((((Number(b.weight) || 0) / grandTotal) * 100).toFixed(1)) : 0,
             freshValue:  Number(b.fresh_value)   || 0,
             agingValue:  Number(b.aging_value)   || 0,
             deadValue:   Number(b.dead_value)    || 0,
@@ -1273,8 +1244,9 @@ export const showroomList = async ({
             avgAge:      Number(b.avg_age)       || 0,
             avgAgeHo:    Number(b.avg_age_ho)    || 0,
             avgTransit:  Number(b.avg_transit)   || 0,
-        })),
-    };
+        }), presentIds);
+    const metric = sortBy === 'age' ? 'avgAge' : sortBy === 'age_ho' ? 'avgAgeHo' : 'weight';
+    return { date, category: cat, unit, ...paginateRoster(rows, { page, perPage, q, metric }), sortBy, grandTotal, grandValue };
 };
 
 /* ═══════════════════════════════════════════════════════════════════════

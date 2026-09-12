@@ -151,19 +151,21 @@ const DETECTORS = [
          WHERE s._branch_id IS NULL OR COALESCE(s.cats_count,0)=0 GROUP BY 1 ORDER BY 1`,
     },
     {
-        name: 'stock', args: [30, 14, 2],
+        name: 'stock', args: [30, 14, 2, new Intl.DateTimeFormat('en-CA', {
+            timeZone: process.env.STOCK_CRON_TZ || 'Asia/Kolkata',
+        }).format(new Date())],
         sql: `
         WITH active_branches AS (
             SELECT v.id AS _branch_id, v.active_since
               FROM core.v_active_branches v
              WHERE v.is_active AND v.active_since IS NOT NULL
                AND (EXISTS (SELECT 1 FROM inventory.branch_day_sync s WHERE s._branch_id=v.id AND s.rows_count>0
-                             AND s.snapshot_date >= CURRENT_DATE - ($2||' days')::interval)
+                             AND s.snapshot_date >= $4::date - ($2||' days')::interval)
                  OR EXISTS (SELECT 1 FROM sales.transactions t WHERE t._branch_id=v.id
-                             AND t.sale_date >= CURRENT_DATE - ($2||' days')::interval))),
+                             AND t.sale_date >= $4::date - ($2||' days')::interval))),
         peer_dates AS (
             SELECT snapshot_date FROM inventory.branch_day_sync
-             WHERE snapshot_date BETWEEN CURRENT_DATE - ($1||' days')::interval AND CURRENT_DATE - INTERVAL '1 day'
+             WHERE snapshot_date BETWEEN $4::date - ($1||' days')::interval AND $4::date
                AND rows_count > 0 GROUP BY snapshot_date HAVING COUNT(DISTINCT _branch_id) >= $3),
         expected AS (
             SELECT pd.snapshot_date AS d, ab._branch_id AS b FROM peer_dates pd CROSS JOIN active_branches ab

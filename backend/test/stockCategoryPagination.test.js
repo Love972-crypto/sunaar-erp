@@ -6,7 +6,6 @@ import {
     byCategory,
     deadStock,
     products,
-    showrooms,
     vendors,
 } from '../src/controllers/stock.controller.js';
 
@@ -32,7 +31,7 @@ const fixedPageCases = [
     { page: 4, perPage: 200, offset: 45 },
 ];
 
-test('stock category product, vendor, showroom, and dead-stock registers use fixed-15 metadata and offsets', async () => {
+test('stock category product, vendor, and dead-stock registers use fixed-15 metadata and offsets', async () => {
     const originalQuery = pool.query;
     const calls = [];
     const date = '2026-07-22';
@@ -75,15 +74,6 @@ test('stock category product, vendor, showroom, and dead-stock registers use fix
                 expectedSearch: '%VENDOR ONE%',
                 sortBy: 'age_ho',
                 countPattern: /SELECT COUNT\(DISTINCT[\s\S]+\)::int AS total/i,
-                hasGrandTotal: true,
-            },
-            {
-                name: 'showrooms',
-                handler: showrooms,
-                q: ' BR01 ',
-                expectedSearch: '%BR01%',
-                sortBy: 'age_ho',
-                countPattern: /SELECT COUNT\(DISTINCT ss\._branch_id\)::int AS total/i,
                 hasGrandTotal: true,
             },
             {

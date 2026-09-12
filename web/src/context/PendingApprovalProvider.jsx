@@ -100,16 +100,20 @@ const StaffPendingProvider = ({ children }) => {
         if (n > 0) setCount((c) => c + n);
     });
     useRealTimeEvents(
-        ['product.approved', 'product.rejected', 'product.deleted_by_staff'],
+        ['product.approved', 'product.rejected'],
         () => setCount((c) => Math.max(0, c - 1)),
     );
     useRealTimeEvents(
-        ['product.bulk.approved', 'product.bulk.rejected', 'product.bulk.deleted'],
+        ['product.bulk.approved', 'product.bulk.rejected'],
         (env) => {
             const n = Number(env?.payload?.count) || 0;
             if (n > 0) setCount((c) => Math.max(0, c - n));
         },
     );
+
+    /* Deletion/unpublish may start from a draft or an approved product,
+       so subtracting every deleted line would corrupt the pending count. */
+    useRealTimeEvents(['product.deleted_by_staff', 'product.deleted_by_vendor', 'product.bulk.deleted', 'product.unpublished'], fetchCount);
 
     const value = useMemo(
         () => ({ count, loading, refetch: fetchCount }),
@@ -180,6 +184,7 @@ const VendorCountsProvider = ({ children }) => {
             'product.approved',
             'product.rejected',
             'product.deleted_by_staff',
+            'product.deleted_by_vendor',
             'product.unpublished',
             'product.bulk.submitted',
             'product.bulk.approved',
@@ -212,6 +217,7 @@ const PendingVendorOrdersContext = createContext({
 /* The set of order events that could shift the "needs vendor action"
    count. We refetch counts on any of them (it's a single cheap GET). */
 const VENDOR_ORDER_EVENT_TYPES = [
+    'order.items_removed',
     'order.pending_approval',
     'order.approved',
     'order.rejected_by_approver',

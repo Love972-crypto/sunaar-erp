@@ -1,5 +1,6 @@
 import { motion, AnimatePresence } from 'framer-motion';
 
+import { AppButton } from '../../../components/shared/AppButton.jsx';
 import { IconChevD } from '../../../components/ui/Icons.jsx';
 import { fullN } from '../../../utils/numberFormat.js';
 
@@ -21,7 +22,12 @@ const fmtN = (n) => fullN(n, 0);
  * than 0.000 g (which would imply we measured and got zero). */
 const fmtWt = (g, places = 3) => {
     const num = Number(g);
-    if (!Number.isFinite(num) || num === 0) return '0';
+    /* Missing and zero are DIFFERENT: null/undefined/NaN means the source did
+       not report a weight, while 0 means we measured and got zero. Returning
+       '0' for both (the previous behaviour) contradicted this function's own
+       contract above and fabricated a measurement. Callers render null as
+       "No data". */
+    if (g == null || g === '' || !Number.isFinite(num)) return null;
     return fullN(num, places);
 };
 
@@ -77,7 +83,14 @@ const pickWeight = (cat, slug, suffix) => {
     const key  = `${suffix}_${meta.weightKey}`;
     const val  = cat?.[key];
     if (val != null) return Number(val);
-    return Number(cat?.[`${suffix}_net_weight`] || 0);
+    /* CROSS-UNIT GUARD: the fallback is only legitimate when the category is
+       already measured in net grams. Diamond is labelled 'ct', so falling back
+       to `close_net_weight` used to print a GRAM figure under a carat label —
+       a fabricated measurement in the wrong unit. Return null instead and let
+       the cell say "No data". */
+    if (meta.weightKey !== 'net_weight') return null;
+    const net = cat?.[`${suffix}_net_weight`];
+    return net == null ? null : Number(net);
 };
 
 /* Per-category breakdown grid — 4 cells (gold-plain, diamond, pjws,
@@ -162,7 +175,9 @@ export const LedgerCategoryGrid = ({ byCategory = [], branchCode }) => {
                     </div>
                     <div className="ledger-cat-cell__weight">
                         <span>Close {c.meta.weightLabel === 'ct' ? 'carat' : 'wt'}</span>
-                        <strong>{fmtWt(c.closeWt)} {c.meta.weightLabel}</strong>
+                        <strong>{fmtWt(c.closeWt) == null
+                            ? 'No data'
+                            : `${fmtWt(c.closeWt)} ${c.meta.weightLabel}`}</strong>
                     </div>
                 </div>
             ))}
@@ -217,7 +232,7 @@ const LedgerBranchRow = ({ row, isOpen, onToggle }) => {
             variants={STAGGER_ITEM_VARIANTS}
             role="listitem"
         >
-            <button
+            <AppButton variant="ghost" size="sm" contentLayout="grid"
                 type="button"
                 className="ledger-row__head"
                 onClick={onToggle}
@@ -228,7 +243,9 @@ const LedgerBranchRow = ({ row, isOpen, onToggle }) => {
                 <span className="ledger-row__main">
                     <strong title={name}>{name}</strong>
                     <span>
-                        Open {fmtN(openPcs)} → Close {fmtN(closePcs)} pcs · {fmtWt(closeWt)} g
+                        Open {fmtN(openPcs)} → Close {fmtN(closePcs)} pcs · {fmtWt(closeWt) == null
+                            ? 'weight not reported'
+                            : `${fmtWt(closeWt)} g`}
                     </span>
                 </span>
                 <span className="ledger-row__recon">
@@ -237,7 +254,7 @@ const LedgerBranchRow = ({ row, isOpen, onToggle }) => {
                 <span className="ledger-row__chev" aria-hidden>
                     <IconChevD size={16} />
                 </span>
-            </button>
+            </AppButton>
 
             <AnimatePresence initial={false}>
                 {isOpen && (

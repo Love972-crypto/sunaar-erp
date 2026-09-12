@@ -1,0 +1,68 @@
+{
+  "findings": [
+    {
+      "category": "violation",
+      "file": "DESIGN.md",
+      "line": null,
+      "message": "A product/admin project has no maintained DESIGN.md.",
+      "remediation": "Create DESIGN.md or document the maintained equivalent in project policy.",
+      "ruleId": "contract.design-missing",
+      "severity": "error"
+    },
+    {
+      "category": "violation",
+      "file": "web/src/pages/crm/SchemeCalling.jsx",
+      "line": 502,
+      "message": "Application-owned form does not declare its validation owner.",
+      "remediation": "Add noValidate/novalidate and implement the canonical validation contract.",
+      "ruleId": "form.novalidate-missing",
+      "severity": "error"
+    },
+    {
+      "category": "violation",
+      "file": "web/src/components/shared/AppTextarea.jsx",
+      "line": 77,
+      "message": "Literal product textarea does not show evidence of the canonical resize-none rule.",
+      "remediation": "Use the shared Textarea owner or apply resize-none/resize: none with adequate height or auto-grow behavior.",
+      "ruleId": "form.textarea-resize-missing",
+      "severity": "error"
+    },
+    {
+      "category": "violation",
+      "file": "web/src/components/shared/shared.css",
+      "line": 1964,
+      "message": "Scrollbar theme does not provide both standards-based scrollbar properties.",
+      "remediation": "Add global scrollbar-color and scrollbar-width standards properties plus fallbacks.",
+      "ruleId": "scrollbar.webkit-only",
+      "severity": "error"
+    },
+    {
+      "category": "violation",
+      "file": "web/src/styles/advance-orders.css",
+      "line": 796,
+      "message": "Scrollbar theme does not provide both standards-based scrollbar properties.",
+      "remediation": "Add global scrollbar-color and scrollbar-width standards properties plus fallbacks.",
+      "ruleId": "scrollbar.webkit-only",
+      "severity": "error"
+    },
+    {
+      "category": "violation",
+      "file": "web/src/styles/globals.css",
+      "line": 107,
+      "message": "Scrollbar theme does not provide both standards-based scrollbar properties.",
+      "remediation": "Add global scrollbar-color and scrollbar-width standards properties plus fallbacks.",
+      "ruleId": "scrollbar.webkit-only",
+      "severity": "error"
+    }
+  ],
+  "mode": "strict",
+  "projectRoot": "D:\\Apps\\Sunaar The Jeweller ERP",
+  "schemaVersion": 1,
+  "summary": {
+    "errors": 6,
+    "total": 6,
+    "unresolved": 0,
+    "violations": 6,
+    "warnings": 0
+  }
+}

@@ -22,7 +22,7 @@ import { vendorApi } from '../../api/vendor.api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
-    AppButton, AppDropdown, AppPagination, BrandLoader, KpiCard, SectionCard,
+    AppDatePicker, AppButton, AppDropdown, AppPagination, BrandLoader, KpiCard, SectionCard,
 } from '../../components/shared/index.js';
 import {
     IconBox, IconCheck, IconClock, IconDownload, IconLayers,
@@ -248,7 +248,7 @@ export const VendorOrdersDashboard = () => {
                     {!isVendor && (
                         <div style={{ minWidth: 190 }}>
                             <AppDropdown
-                                value={vendorF}
+                              value={vendorF}
                                 onChange={setVendorF}
                                 options={[{ value: '', label: 'All vendors' },
                                           ...vendors.map((v) => ({ value: String(v.id), label: v.vendor_name }))]}
@@ -259,23 +259,23 @@ export const VendorOrdersDashboard = () => {
                     )}
                     <div style={{ minWidth: 150 }}>
                         <AppDropdown
-                            value={days}
+                          value={days}
                             onChange={onPickPreset}
                             options={WINDOW_PRESETS}
                             allowClear={false}
                         />
                     </div>
                     <div className="vnx-toolbar__group" role="group" aria-label="Date range">
-                        <input type="date" value={dateFrom} onChange={(e) => onDateFrom(e.target.value)}
-                               aria-label="From date" className="vnx-date" />
+                        <AppDatePicker value={dateFrom} onChange={(value) => onDateFrom(value)}
+                               label="From date" />
                         <span className="vnx-toolbar__arrow" aria-hidden>→</span>
-                        <input type="date" value={dateTo} onChange={(e) => onDateTo(e.target.value)}
-                               aria-label="To date" className="vnx-date" />
+                        <AppDatePicker value={dateTo} onChange={(value) => onDateTo(value)}
+                               label="To date" />
                         {(dateFrom || dateTo) && (
-                            <button type="button" onClick={clearRange} className="vnx-iconbtn"
+                            <AppButton variant="ghost" contentLayout="grid" type="button" onClick={clearRange} className="vnx-iconbtn"
                                     aria-label="Clear date range" title="Clear range">
                                 <IconX size={12} />
-                            </button>
+                            </AppButton>
                         )}
                     </div>
                 </div>
@@ -288,7 +288,7 @@ export const VendorOrdersDashboard = () => {
                                onClick={downloadOrdersCsv}>
                         Orders CSV
                     </AppButton>
-                    <button
+                    <AppButton variant="ghost" contentLayout="grid"
                         type="button"
                         className={`vnx-iconbtn ${busy ? 'is-busy' : ''}`}
                         onClick={load}
@@ -297,14 +297,35 @@ export const VendorOrdersDashboard = () => {
                         title="Refresh"
                     >
                         <IconRefresh size={15} />
-                    </button>
+                    </AppButton>
                 </div>
             </div>
 
             {/* ONE Brand loader, gated on data EXISTENCE — the tiles/charts
                below would otherwise show 0 KPIs and false empty states on
-               the first paint (RULEBOOK §5). */}
-            {!data ? (
+               the first paint (RULEBOOK §5).
+               The error branch comes FIRST: gating only on `!data` left a
+               failed analytics read showing this loader forever, because the
+               toast that reported it auto-dismisses after a few seconds
+               (STATE_PATTERNS: a failed request must show a message + Retry,
+               never an infinite spinner). */}
+            {analyticsQ.error && !data ? (
+                <div className="vnx-empty vnx-load-error" role="alert">
+                    <strong>Could not load orders analytics</strong>
+                    {getApiErrorMessage(analyticsQ.error, 'Try again, or contact your administrator if this continues.')}
+                    <div className="vnx-load-error__action">
+                        <AppButton
+                            variant="secondary"
+                            size="sm"
+                            icon={<IconRefresh size={13} />}
+                            loading={analyticsQ.isFetching}
+                            onClick={load}
+                        >
+                            Retry
+                        </AppButton>
+                    </div>
+                </div>
+            ) : !data ? (
                 <BrandLoader label="Loading orders analytics…" className="vnx-pageloader" />
             ) : (
             <>
@@ -320,7 +341,7 @@ export const VendorOrdersDashboard = () => {
                 {tiles.map((t) => {
                     const v = Number(counts[t.key] || 0);
                     return (
-                        <button
+                        <AppButton variant="ghost" contentLayout="grid"
                             key={t.key}
                             type="button"
                             className="vnx-kpibtn"
@@ -331,11 +352,11 @@ export const VendorOrdersDashboard = () => {
                                 accent={t.accent}
                                 icon={<t.Icon size={16} />}
                                 label={t.label}
-                                value={compactN(v)}
+                              value={compactN(v)}
                                 title={fullN(v)}
                                 sub={t.hint}
                             />
-                        </button>
+                        </AppButton>
                     );
                 })}
             </div>

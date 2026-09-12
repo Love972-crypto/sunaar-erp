@@ -7,7 +7,7 @@
  * ONE BrandLoader gated on `!order`, states null-reset on :id change.
  * Action visibility gates and the remarks ConfirmDialog are unchanged.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
@@ -15,16 +15,18 @@ import { vendorOrderApi } from '../../api/vendorOrder.api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useApiQueries } from '../../hooks/useApiQuery.js';
 import { queryClient } from '../../api/queryClient.js';
-import { AppButton, AppPagination, BrandLoader } from '../../components/shared/index.js';
+import { AppTextarea, AppButton, AppPagination, BrandLoader, BulkActionBar } from '../../components/shared/index.js';
 import { useClientPager } from '../../components/shared/useClientPager.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
-import { IconRefresh, IconCheck, IconX, IconArrowL, IconDownload } from '../../components/ui/Icons.jsx';
+import { OrderStockReconciliation } from '../../components/vendor/OrderStockReconciliation.jsx';
+import { IconRefresh, IconCheck, IconX, IconArrowL, IconDownload, IconTrash } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { canApproveVendorOrders, isShowroomOrderRole } from '../../utils/permissions.js';
 import { ConfirmWithReasonDialog } from '../../components/ui/ConfirmWithReasonDialog.jsx';
+import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
 
 import '../../styles/vendors-pages.css';
 
@@ -46,6 +48,10 @@ const ORDER_REJECT_PRESETS = [
     'Wrong vendor for these items — raise with the assigned vendor.',
     'This month\u2019s buying budget is already committed.',
 ];
+
+const ORDER_EDIT_EVENTS = ['order.items_removed', 'order.approved', 'order.rejected_by_approver',
+    'order.sent_to_vendor', 'order.confirmed_by_vendor', 'order.rejected_by_vendor',
+    'order.cancelled_by_manager', 'order.completed'];
 
 const CAT_SLUG_ALIAS = { diamond: 'diamond-jewellery', antique: 'pjws' };
 const catLabel = (v) => v === 'gold-plain' ? 'Gold Plain'
@@ -104,6 +110,15 @@ export const VendorOrderDetail = () => {
        buttons mutually exclusive without four pieces of state. */
     const [busyDownload, setBusyDownload] = useState(null);
     const [lightboxIdx, setLightboxIdx] = useState(null);
+    const selectionKey = `${user?.role}:${id}`;
+    const currentSelectionKey = useRef(selectionKey);
+    currentSelectionKey.current = selectionKey;
+    const [itemSelection, setItemSelection] = useState({ key: selectionKey, ids: new Set() });
+    const [removeModal, setRemoveModal] = useState(null);
+    const [removeBusy, setRemoveBusy] = useState(false);
+    const [removeError, setRemoveError] = useState('');
+    const removalInFlight = useRef(false);
+    const itemsHeadingRef = useRef(null);
 
     /* Order + timeline read (React Query). Keyed by :id + role so a route
        param change refetches and the single BrandLoader fires again — no
@@ -118,6 +133,65 @@ export const VendorOrderDetail = () => {
     const [order, timelineData] = coreQ.results;
     const timeline = timelineData || [];
     const itemPager = useClientPager(order?.items || []);
+    const canRemoveItems = !isVendor && canApproveVendorOrders(user) && order?.can_remove_items === true;
+    const selectedItems = canRemoveItems && itemSelection.key === selectionKey
+        ? (order?.items || []).filter((item) => itemSelection.ids.has(item.id)) : [];
+    const selectedItemIds = new Set(selectedItems.map((item) => item.id));
+    const removalOpen = removeModal?.key === selectionKey;
+
+    const clearItemSelection = () => setItemSelection({ key: selectionKey, ids: new Set() });
+    const toggleItem = (itemId, checked) => setItemSelection((previous) => {
+        const ids = new Set(previous.key === selectionKey ? previous.ids : []);
+        if (checked) ids.add(itemId); else ids.delete(itemId);
+        return { key: selectionKey, ids };
+    });
+    const openRemoval = (items) => {
+        if (!canRemoveItems || !items.length || removeBusy || actionBusy || busyDownload) return;
+        setRemoveError('');
+        setRemoveModal({ key: selectionKey, items });
+    };
+    const confirmRemoval = async (reason) => {
+        if (!removalOpen || removalInFlight.current) return;
+        if (busyDownload) return;
+        if (!canRemoveItems) {
+            setRemoveError('This order can no longer be edited. Close this dialog and refresh the order.');
+            return;
+        }
+        const requestId = id;
+        const requestKey = selectionKey;
+        const items = removeModal.items;
+        removalInFlight.current = true;
+        setRemoveBusy(true);
+        setRemoveError('');
+        try {
+            const response = await vendorOrderApi.removeItems(requestId, items.map((item) => item.id), reason);
+            /* Cancel any older read before publishing the committed server result. */
+            await queryClient.cancelQueries({ queryKey: ['vendors', 'order', { id: requestId, mine: false }] });
+            queryClient.setQueryData(['vendors', 'order', { id: requestId, mine: false }], response.data);
+            for (const key of ['order', 'order-timeline', 'orders', 'order-stats', 'order-analytics', 'products', 'my-products']) {
+                queryClient.invalidateQueries({ queryKey: ['vendors', key] });
+            }
+            if (currentSelectionKey.current === requestKey) {
+                setRemoveModal(null);
+                const removedIds = new Set(items.map((item) => item.id));
+                setItemSelection((previous) => previous.key === requestKey
+                    ? { key: requestKey, ids: new Set([...previous.ids].filter((itemId) => !removedIds.has(itemId))) }
+                    : previous);
+                setLightboxIdx(null);
+                toast.success(response.data?.status === 'cancelled_by_manager'
+                    ? 'All items removed. Order cancelled; history retained.'
+                    : `${items.length} item${items.length === 1 ? '' : 's'} removed from the order.`);
+            }
+        } catch (err) {
+            if (currentSelectionKey.current === requestKey) {
+                setRemoveError(getApiErrorMessage(err, 'Could not remove items. Your selection and reason are kept; try again.'));
+                if ([403, 404, 409].includes(err.response?.status)) load();
+            }
+        } finally {
+            removalInFlight.current = false;
+            setRemoveBusy(false);
+        }
+    };
 
     usePageHeaderSet({
         label: isVendor ? 'Vendor Portal' : 'Vendors',
@@ -129,6 +203,9 @@ export const VendorOrderDetail = () => {
 
     /* refetch both order + timeline (mutations + Retry button). */
     const load = () => coreQ.refetchAll();
+    useRealTimeEvents(ORDER_EDIT_EVENTS, (event) => {
+        if (String(event?.payload?.order_id) === String(id)) load();
+    });
 
     /* Surface load failures as a toast the way the old loader did. */
     useEffect(() => { if (coreQ.error) { setLoadError(coreQ.error); toast.error(coreQ.error); } }, [coreQ.error]);
@@ -143,6 +220,12 @@ export const VendorOrderDetail = () => {
     // itemPager.setPage is stable React state dispatch; route id is the reset key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [id]);
+
+    useEffect(() => {
+        setItemSelection({ key: selectionKey, ids: new Set() });
+        setRemoveModal(null);
+        setRemoveError('');
+    }, [selectionKey]);
 
     const openAction = (kind) => {
         setActionModal({ open: true, kind });
@@ -188,7 +271,7 @@ export const VendorOrderDetail = () => {
        and its ZIP is ~9 MB — hence the explicit busy labels rather than an
        optimistic "Saved!". */
     const runDownload = async ({ key, fetcher, filename, success, failure }) => {
-        if (busyDownload) return;
+        if (busyDownload || removalInFlight.current) return;
         setBusyDownload(key);
         try {
             const blob = await fetcher();
@@ -243,8 +326,8 @@ export const VendorOrderDetail = () => {
     const downloadItemPdf = (item, line) => runDownload({
         key: `item-${line}`,
         fetcher: () => (isVendor
-            ? vendorOrderApi.exportMineItemPdf(id, line)
-            : vendorOrderApi.exportItemPdf(id, line)),
+            ? vendorOrderApi.exportMineItemPdf(id, line, item.id)
+            : vendorOrderApi.exportItemPdf(id, line, item.id)),
         filename: `${order.order_no}-item-${String(line).padStart(3, '0')}.pdf`,
         success: `Item ${line} PDF downloaded.`,
         failure: 'Could not download that item. Try again.',
@@ -328,7 +411,7 @@ export const VendorOrderDetail = () => {
                                 size="sm"
                                 icon={<IconDownload size="var(--icon-sm)" />}
                                 loading={busyDownload === 'xlsx'}
-                                disabled={!!busyDownload && busyDownload !== 'xlsx'}
+                                disabled={removeBusy || (!!busyDownload && busyDownload !== 'xlsx')}
                                 onClick={downloadExcel}
                             >
                                 {busyDownload === 'xlsx' ? 'Downloading…' : 'Excel'}
@@ -341,7 +424,7 @@ export const VendorOrderDetail = () => {
                             size="sm"
                             icon={<IconDownload size="var(--icon-sm)" />}
                             loading={busyDownload === 'pdf'}
-                            disabled={!!busyDownload && busyDownload !== 'pdf'}
+                            disabled={removeBusy || (!!busyDownload && busyDownload !== 'pdf')}
                             onClick={downloadOrderPdf}
                         >
                             {busyDownload === 'pdf' ? 'Building…' : 'Order PDF'}
@@ -352,7 +435,7 @@ export const VendorOrderDetail = () => {
                                 size="sm"
                                 icon={<IconDownload size="var(--icon-sm)" />}
                                 loading={busyDownload === 'zip'}
-                                disabled={!!busyDownload && busyDownload !== 'zip'}
+                                disabled={removeBusy || (!!busyDownload && busyDownload !== 'zip')}
                                 onClick={downloadItemsZip}
                                 title={`One PDF per item (${order.items.length}), zipped together`}
                             >
@@ -375,6 +458,14 @@ export const VendorOrderDetail = () => {
                         {canCancel   && <AppButton variant="secondary" size="sm" icon={<IconX size={13} />} className="is-danger-subtle" onClick={() => openAction('cancel')}>Cancel order</AppButton>}
                     </div>
                 </div>
+
+                <OrderStockReconciliation order={order} onSaved={(updated) => {
+                    if (updated) queryClient.setQueryData(['vendors', 'order', { id, mine: isVendor }], updated);
+                    for (const key of ['order', 'order-timeline', 'orders', 'order-stats', 'products']) {
+                        queryClient.invalidateQueries({ queryKey: ['vendors', key] });
+                    }
+                    queryClient.invalidateQueries({ queryKey: ['stock'] });
+                }} />
 
                 {/* 2-column body: items grid + sidebar */}
                 <div className="order-detail-body">
@@ -436,14 +527,50 @@ export const VendorOrderDetail = () => {
 
                         <div className="order-side-card">
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                                <div className="order-side-card__eyebrow">Items</div>
+                                <div className="order-side-card__eyebrow" ref={itemsHeadingRef} tabIndex={-1} role="heading" aria-level={2}>Items</div>
                                 <span className="vnx-pill vnx-pill--indigo">
                                     {order.items?.length || 0} item{order.items?.length === 1 ? '' : 's'} · {totalPcs} pcs
                                 </span>
                             </div>
+                            {canRemoveItems && (
+                                <div className="order-items-selection" role="group" aria-label="Select order items">
+                                    <span>Remove items individually or select several. Selection stays across pages.</span>
+                                    <div className="order-items-selection__actions">
+                                        <AppButton variant="secondary" size="sm" disabled={removeBusy || actionBusy || !!busyDownload || !itemPager.pageRows.length}
+                                            onClick={() => setItemSelection({ key: selectionKey, ids: new Set([...selectedItemIds, ...itemPager.pageRows.map((item) => item.id)]) })}>
+                                            Select this page
+                                        </AppButton>
+                                        <AppButton variant="ghost" size="sm" disabled={removeBusy || actionBusy || !!busyDownload || !order.items?.length}
+                                            onClick={() => setItemSelection({ key: selectionKey, ids: new Set(order.items.map((item) => item.id)) })}>
+                                            Select all {order.items?.length} items
+                                        </AppButton>
+                                    </div>
+                                </div>
+                            )}
+                            {!order.items?.length && (
+                                <div className="order-items-empty" role="status">
+                                    <strong>No items in this order</strong>
+                                    <span>{order.status === 'cancelled_by_manager' ? 'This order is cancelled. Item removal details are retained in the timeline.' : 'This order has no item lines.'}</span>
+                                </div>
+                            )}
                             <div className="order-item-grid" style={{ marginTop: 12 }}>
                                 {itemPager.pageRows.map((item) => (
-                                    <div key={item.id} className="order-item-card">
+                                    <div key={item.id} className={`order-item-card${selectedItemIds.has(item.id) ? ' is-selected' : ''}`}>
+                                        {canRemoveItems && (
+                                            <div className="order-item-card__selection">
+                                                <label className="order-item-select">
+                                                    <input type="checkbox" checked={selectedItemIds.has(item.id)}
+                                                        disabled={removeBusy || actionBusy || !!busyDownload}
+                                                        onChange={(e) => toggleItem(item.id, e.target.checked)}
+                                                        aria-label={`Select item ${lineByItemId.get(item.id)}: ${item.snapshot_name}`} />
+                                                    <span>Select item {lineByItemId.get(item.id)}</span>
+                                                </label>
+                                                <AppButton variant="ghost" size="sm" icon={<IconTrash size={14} />}
+                                                    disabled={removeBusy || actionBusy || !!busyDownload}
+                                                    aria-label={`Remove item ${lineByItemId.get(item.id)}: ${item.snapshot_name}`}
+                                                    onClick={() => openRemoval([item])}>Remove</AppButton>
+                                            </div>
+                                        )}
                                         <div className="order-item-card__photo"
                                              onClick={() => {
                                                  if (!item.primary_photo_url) return;
@@ -460,18 +587,18 @@ export const VendorOrderDetail = () => {
                                                     {item.snapshot_name}
                                                 </div>
                                                 <span className="vnx-code">× {itemQuantity(item.quantity)}</span>
-                                                <button
+                                                <AppButton variant="ghost" contentLayout="grid"
                                                     type="button"
                                                     className="order-item-card__pdf"
                                                     title={`Download item ${lineByItemId.get(item.id)} as PDF`}
                                                     aria-label={`Download ${item.snapshot_name} as PDF`}
-                                                    disabled={!!busyDownload}
+                                                    disabled={!!busyDownload || removeBusy}
                                                     onClick={() => downloadItemPdf(item, lineByItemId.get(item.id))}
                                                 >
                                                     {busyDownload === `item-${lineByItemId.get(item.id)}`
                                                         ? '…'
                                                         : <IconDownload size={12} />}
-                                                </button>
+                                                </AppButton>
                                             </div>
                                             <div className="order-item-card__meta">
                                                 <span className="vnx-code vnx-code--soft" title="Vendor Product Code">
@@ -503,6 +630,15 @@ export const VendorOrderDetail = () => {
                                 totalRecords={itemPager.filteredTotal}
                                 onChange={itemPager.setPage}
                                 ariaLabel="Order items pagination"
+                            />
+                            <BulkActionBar
+                                selected={selectedItemIds}
+                                totalAvailable={order.items?.length || 0}
+                                onClear={removeBusy ? undefined : clearItemSelection}
+                                className="order-items-bulk"
+                                actions={[{ key: 'remove', label: 'Remove selected', icon: <IconTrash size={14} />,
+                                    variant: 'danger', disabled: actionBusy || removeBusy || !!busyDownload, loading: removeBusy,
+                                    onClick: () => openRemoval(selectedItems) }]}
                             />
                         </div>
                     </div>
@@ -626,6 +762,33 @@ export const VendorOrderDetail = () => {
                 onIndexChange={setLightboxIdx}
             />
 
+            <ConfirmWithReasonDialog
+                open={removalOpen}
+                title={`Remove ${removeModal?.items.length || 0} item${removeModal?.items.length === 1 ? '' : 's'} from ${order.order_no}?`}
+                message={<>
+                    <span className="order-removal-preview" tabIndex={0} role="region" aria-label="Items to remove">
+                        {removeModal?.items.map((item) => (
+                            <span key={item.id}>{item.snapshot_name} · {item.snapshot_vendor_tag_id || 'No product code'} · {itemQuantity(item.quantity)} pcs</span>
+                        ))}
+                    </span>
+                    <span className="order-removal-note">
+                        {removeModal?.items.length === order.items?.length
+                            ? 'This removes every item and cancels the order. The removed items and your reason stay in its history.'
+                            : 'The selected items will be removed from this order. The removed items and your reason stay in its history.'}
+                    </span>
+                    {removeError && <span className="order-removal-error" role="alert">{removeError}</span>}
+                </>}
+                reasonLabel="Reason for removal"
+                fallbackFocusRef={itemsHeadingRef}
+                confirmDisabled={!canRemoveItems}
+                placeholder="Explain why these items are no longer needed…"
+                confirmLabel={removeModal?.items.length === order.items?.length ? 'Remove all & cancel order' : 'Remove items'}
+                tone="danger"
+                busy={removeBusy}
+                onCancel={() => !removeBusy && setRemoveModal(null)}
+                onConfirm={confirmRemoval}
+            />
+
             <ConfirmDialog
                 open={actionModal.open}
                 busy={actionBusy}
@@ -639,7 +802,7 @@ export const VendorOrderDetail = () => {
                     actionModal.kind === 'reject'   ? 'Reject this order?'    : ''
                 }
                 message={(
-                    <span style={{ display: 'block' }}>
+                    <div style={{ display: 'block' }}>
                         <span style={{ display: 'block', marginBottom: 8 }}>
                             {actionModal.kind === 'reject'
                                 ? 'Tell the manager why you are rejecting. They will see this reason.'
@@ -647,19 +810,14 @@ export const VendorOrderDetail = () => {
                                     ? `This sends it to ${order.vendor_name || 'the vendor'} right away${order.branch_code ? ` on behalf of ${order.branch_code}` : ''}. Remarks are optional and visible to the vendor.`
                                     : 'Add optional remarks (visible to the other side).'}
                         </span>
-                        <textarea
+                        <AppTextarea autoGrow={false}
                             value={actionRemarks}
-                            onChange={(e) => setActionRemarks(e.target.value)}
+                            onChange={(_value, e) => setActionRemarks(e.target.value)}
                             rows={3}
                             placeholder={actionModal.kind === 'reject' ? 'Reason (required)' : 'Optional remarks'}
-                            style={{
-                                width: '100%', padding: '10px 12px',
-                                fontFamily: 'inherit', fontSize: 13,
-                                border: '1px solid rgba(18, 28, 60, 0.12)', borderRadius: 9,
-                                background: '#fbfcfe', resize: 'vertical', minHeight: 70,
-                            }}
+                            style={{ resize: 'vertical' }}
                         />
-                    </span>
+                    </div>
                 )}
                 confirmLabel={
                     actionModal.kind === 'reject'   ? 'Reject' :

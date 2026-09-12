@@ -21,6 +21,7 @@ import * as XLSX from 'xlsx';
 import { pool } from '../config/db.js';
 import { runLedgerNow } from '../cron/ledgerDaily.js';
 import { operationalPagination } from '../utils/pagination.js';
+import { rosterFor, coverageFor } from '../services/branchRoster.service.js';
 
 /* The 4 canonical main_category slugs match the CHECK constraint on
  * analytics.daily_stock_ledger.main_category — kept in lock-step with
@@ -308,6 +309,30 @@ export const getLedger = async (req, res) => {
         });
         anomalies.recon_failures_count = reconFailures;
 
+        /* Roster coverage envelope. Without it the page headlines house
+           Opening/Inflow/Outflow/Closing totals and "N showrooms" with no
+           hint that a registered showroom produced no ledger row at all —
+           the same "the screen printed 7 showrooms" failure the ledger
+           preflight was written to stop. Only meaningful for the house
+           view: when the caller filters to one branch there is no house
+           coverage to report. */
+        let coverage = null;
+        if (!branchFilter) {
+            try {
+                coverage = coverageFor(
+                    await rosterFor(req.user),
+                    branches.map((b) => Number(b._branch_id)),
+                    date,
+                );
+            } catch (err) {
+                /* The roster is an enrichment, not the report. If it cannot be
+                   read the ledger must still render — but as coverage UNKNOWN,
+                   never as coverage complete. */
+                console.warn('ledger coverage lookup failed:', err.message);
+                coverage = null;
+            }
+        }
+
         return res.json({
             date,
             page,
@@ -315,6 +340,7 @@ export const getLedger = async (req, res) => {
             total: branchTotal,
             pages: Math.max(1, Math.ceil(branchTotal / perPage)),
             branch_total: branches.length,
+            coverage,
             totals: {
                 ...grandTotals,
                 recon_status:          grandWorst,

@@ -1,5 +1,6 @@
 import { operationalPagination } from '../utils/pagination.js';
 import * as svc from '../services/vendorOrder.service.js';
+import { assignLegacyOrderBranch, verifyOrderStockReceipt } from '../services/vendorStockReceipt.service.js';
 import {
     buildOrderPdf, buildOrderItemPdf, streamOrderItemsZip, zipFilenameFor, ZIP_CONTENT_TYPE,
 } from '../services/vendorOrderPdf.service.js';
@@ -12,7 +13,10 @@ const fail = (res, err) => {
     let message = err.message || 'Server error.';
     if (!isDev && ![422, 400, 404, 409, 403, 401].includes(status))
         message = 'An unexpected error occurred. Please contact support.';
-    res.status(status).json({ message });
+    res.status(status).json({ message,
+        ...(status < 500 && err.code ? { code: err.code } : {}),
+        ...(status < 500 && err.capacity ? { capacity: err.capacity } : {}),
+    });
 };
 
 const requireVendor = (req) => {
@@ -21,6 +25,37 @@ const requireVendor = (req) => {
 };
 
 // ─── MANAGER ──────────────────────────────────────────────────────────
+export const capacity = async (req, res) => {
+    try {
+        const { items, product_ids, branch_id } = req.body || {};
+        const data = await svc.previewCartCapacity({
+            items, productIds: product_ids, branchId: branch_id, actor: req.user,
+        });
+        ok(res, { data });
+    } catch (err) { fail(res, err); }
+};
+
+export const currentCommitments = async (req, res) => {
+    try { ok(res, await svc.currentOrderCommitments({ actor: req.user })); }
+    catch (err) { fail(res, err); }
+};
+
+export const verifyStockReceipt = async (req, res) => {
+    try {
+        const id = Number(req.params.id);
+        await verifyOrderStockReceipt(id, { actor: req.user, items: req.body?.items, remarks: req.body?.remarks });
+        ok(res, { data: await svc.getOrder(id, { actor: req.user }) });
+    } catch (err) { fail(res, err); }
+};
+
+export const assignBranch = async (req, res) => {
+    try {
+        const id = Number(req.params.id);
+        await assignLegacyOrderBranch(id, { actor: req.user, branchId: req.body?.branch_id, reason: req.body?.reason });
+        ok(res, { data: await svc.getOrder(id, { actor: req.user }) });
+    } catch (err) { fail(res, err); }
+};
+
 export const create = async (req, res) => {
     try {
         const { vendor_id, product_ids, items, branch_id, remarks } = req.body || {};
@@ -132,6 +167,15 @@ export const rejectApproval = async (req, res) => {
 export const cancel = async (req, res) => {
     try {
         const row = await svc.cancelOrder(Number(req.params.id), { actor: req.user, remarks: req.body?.remarks });
+        ok(res, { data: row });
+    } catch (err) { fail(res, err); }
+};
+
+export const removeItems = async (req, res) => {
+    try {
+        const row = await svc.removeOrderItems(Number(req.params.id), {
+            actor: req.user, itemIds: req.body?.item_ids, reason: req.body?.reason,
+        });
         ok(res, { data: row });
     } catch (err) { fail(res, err); }
 };
@@ -249,14 +293,25 @@ const exportOrderItemPdfFor = (scopeFor) => async (req, res) => {
         const id = orderIdFrom(req, res);
         if (id === null) return undefined;
 
+        const rawItemId = req.query?.item_id;
+        const expectedItemId = rawItemId === undefined ? null : Number(rawItemId);
+        if (rawItemId !== undefined && (typeof rawItemId !== 'string' || !/^[1-9]\d*$/.test(rawItemId)
+            || !Number.isInteger(expectedItemId) || expectedItemId > 2147483647))
+            return res.status(400).json({ message: 'Invalid item_id.' });
+
         const order = await svc.getOrder(id, scopeFor(req));
         if (!order) return res.status(404).json({ message: 'Order not found.' });
 
-        /* Addressed by line number, not item id — that is what the sheet,
-           the archive entry and the UI's "Item N" label all agree on. */
+        /* Keep line-number URLs compatible with existing sheets/archives.
+           New callers also send the stable id so a concurrent removal cannot
+           silently turn their old Item N link into a different product. */
         const line = Number(req.params.line);
         const items = order.items || [];
-        if (!Number.isInteger(line) || line < 1 || line > items.length)
+        if (!Number.isInteger(line) || line < 1)
+            return res.status(404).json({ message: 'Item not found on this order.' });
+        if (expectedItemId !== null && Number(items[line - 1]?.id) !== expectedItemId)
+            return res.status(409).json({ message: 'Order items changed. Refresh the order and download this item again.' });
+        if (line > items.length)
             return res.status(404).json({ message: 'Item not found on this order.' });
 
         return sendFile(res, await buildOrderItemPdf(order, items[line - 1], null, line));

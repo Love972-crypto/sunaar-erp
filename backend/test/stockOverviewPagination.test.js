@@ -2,10 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pool } from '../src/config/db.js';
-import {
-    overviewBranches,
-    overviewVendors,
-} from '../src/controllers/stock.controller.js';
+import { overviewVendors } from '../src/controllers/stock.controller.js';
 
 const responseHarness = () => {
     const state = { status: 200, body: null };
@@ -100,16 +97,6 @@ const verifyOverviewPagination = async ({
         pool.query = originalQuery;
     }
 };
-
-test('stock overview branches fix omitted, 10, 50, and 200 requests at 15 with stable metadata and offsets', async () => {
-    await verifyOverviewPagination({
-        handler: overviewBranches,
-        q: ' BR01 ',
-        expectedSearch: '%BR01%',
-        sortBy: 'age',
-        countPattern: /SELECT COUNT\(DISTINCT ss\._branch_id\)::int AS total/i,
-    });
-});
 
 test('stock overview vendors fix omitted, 10, 50, and 200 requests at 15 with stable metadata and offsets', async () => {
     await verifyOverviewPagination({

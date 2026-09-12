@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pool } from '../src/config/db.js';
+import { capacityQueryFixture } from './helpers/normCapacityFixture.js';
 import {
     sendOrderToVendor, approveOrder, rejectOrder, listOrders,
 } from '../src/services/vendorOrder.service.js';
@@ -18,6 +19,11 @@ const installStubs = ({ row, onUpdate = () => {}, updateRowCount = 1 }) => {
     const calls = [];
     const handle = async (sql, params = []) => {
         calls.push({ sql, params });
+        const capacity = capacityQueryFixture(sql, params);
+        if (capacity) return capacity;
+        if (/SELECT product_id, quantity,/.test(sql)) return { rows: [{
+            product_id: 1, quantity: 1, name: 'BANGLE', master_category: 'gold-plain', net_weight: 2,
+        }], rowCount: 1 };
         if (/FOR UPDATE/i.test(sql))                 return { rows: [row], rowCount: 1 };
         if (/^\s*UPDATE vendors\.orders/i.test(sql)) { onUpdate(sql, params); return { rows: [{ id: row.id }], rowCount: updateRowCount }; }
         if (/order_status_history/i.test(sql))       return { rows: [], rowCount: 1 };

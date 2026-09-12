@@ -10,7 +10,8 @@
     "cap:sync": "vite build && cap sync",
     "cap:open:android": "vite build && cap sync && cap open android",
     "cap:run:android": "vite build && cap sync && cap run android",
-    "cap:build:apk": "vite build && cap sync android && cd android && gradlew.bat assembleDebug"
+    "cap:build:apk": "vite build && cap sync android && cd android && gradlew.bat assembleDebug",
+    "test:ai-browser": "node test/aiAssistant.browser.cjs"
   },
   "dependencies": {
     "@capacitor/android": "^6.1.2",

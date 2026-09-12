@@ -27,6 +27,34 @@ so loading → loaded doesn't snap.
 
 ## Loading state
 
+### Page entry versus actions (approved 2026-09-11)
+
+- `AppShell` keys `PageLoadBoundary` by **pathname**, never search parameters.
+  The large page loader covers only initial data readiness and leaves navigation
+  usable. The existing fullscreen loader remains for session and lazy route chunks.
+  Its surface fills the viewport below `--shell-header-height`, with the indicator
+  centred in that area. Never cap it to a fixed-height card or leave a second
+  canvas below it; filter and drawer loading remains local.
+- `useApiQuery` / `useApiQueries` report active initial requests. Their `loading`
+  flag is `isPending && isFetching`; raw pending alone is not visual loading.
+  Cached, disabled and offline/paused queries do not hold the page gate. Success
+  or failure settles it; no minimum delay or timer reopens it.
+- After initial readiness, filters, pagination, tabs, refresh and mutations use
+  the affected table/card/drawer or the submitting `AppButton loading` state.
+  They must not replay page branding or hide other usable page regions.
+- Explicit `AsyncContentRegion`, `AsyncTableRegion` and `AppDataTable` initial
+  reads also participate, including manual-fetch work alongside query observers.
+  Registration settles after the current effect commit, so a dependent query
+  starting when its prerequisite resolves does not briefly reveal the page.
+- Legacy inline `BrandLoader` renders a neutral local skeleton and status. Its
+  presence can report initial readiness on manual-fetch pages; explicit query
+  observer state takes precedence so `isPending` alone cannot trap the page.
+- Keep cached/placeholder data and existing local skeleton/error/empty geometry.
+  This boundary does not change query keys, response data, cache or API calls.
+  A background failure stays visible as a local stale-data warning where supported.
+- The route boundary keeps content mounted while initially hidden and inert.
+  Its loading illustration does not register itself as pending work.
+
 ### When to use what
 
 | Expected delay | Indicator |

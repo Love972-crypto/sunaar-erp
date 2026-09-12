@@ -461,7 +461,8 @@ test('portal send groups by resolved vendor and branch, commits, then notifies',
     assert.equal(harness.calls.insertRequest.note, 'Daily queue');
     assert.equal(harness.calls.notify, 1);
     assert.equal(harness.commands[0], 'BEGIN');
-    assert.equal(harness.commands[1], 'LOCK TABLE');
+    assert.match(harness.commands[1], /INVENTORY\.NORM_ORDER_ADMISSION/);
+    assert.equal(harness.commands[2], 'LOCK TABLE');
     assert.ok(harness.commands.includes('COMMIT'));
     assert.equal(harness.commands.includes('ROLLBACK'), false);
 });

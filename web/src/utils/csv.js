@@ -46,9 +46,10 @@ export const toCsv = (rows, columns) => {
     return head + '\n' + body;
 };
 
-/** Trigger browser file-download of a CSV string. */
-export const downloadCsv = (filename, csvString) => {
-    const blob = new Blob(['﻿' + csvString], { type: 'text/csv;charset=utf-8;' });
+/** Download CSV text or an already encoded server CSV Blob without changing it. */
+export const downloadCsv = (filename, csvContent) => {
+    const blob = csvContent instanceof Blob ? csvContent
+        : new Blob(['﻿' + csvContent], { type: 'text/csv;charset=utf-8;' });
     const url  = URL.createObjectURL(blob);
     const a    = document.createElement('a');
     a.href     = url;

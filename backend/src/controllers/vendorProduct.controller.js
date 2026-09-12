@@ -9,7 +9,7 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import multer from 'multer';
-import { operationalPagination } from '../utils/pagination.js';
+import { catalogueProductPagination } from '../utils/pagination.js';
 import { isAcceptedImageUpload, photoUploader } from '../utils/imagePipeline.js';
 import { parseSheet } from '../services/bulkImport.service.js';
 import * as svc from '../services/vendorProduct.service.js';
@@ -71,7 +71,7 @@ const vendorIdFromReq = (req) => {
 export const listMine = async (req, res) => {
     try {
         const vendorId = vendorIdFromReq(req);
-        const { page, perPage, limit, offset } = operationalPagination(req.query);
+        const { page, perPage, limit, offset } = catalogueProductPagination(req.query);
         const { q = '', status = '', master_category = '' } = req.query;
         const { rows, total, counts } = await svc.listVendorProducts({
             vendorId, q, status, master_category, limit, offset,
@@ -168,7 +168,7 @@ export const cancelMine = async (req, res) => {
         const id = Number(req.params.id);
         if (!Number.isFinite(id) || id <= 0)
             return res.status(400).json({ message: 'Invalid product id.' });
-        const out = await svc.cancelVendorProduct(id, { vendorId });
+        const out = await svc.cancelVendorProduct(id, { vendorId, reason: req.body?.reason, actor: req.user });
         ok(res, out);
     } catch (err) { fail(res, err); }
 };
@@ -183,6 +183,16 @@ export const uploadMyPhotos = async (req, res) => {
             return res.status(422).json({ message: 'At least one image file is required.' });
         const photos = await svc.addVendorProductPhotos(id, req.files, { vendorId });
         ok(res, { data: photos });
+    } catch (err) { fail(res, err); }
+};
+
+export const deleteBulkMine = async (req, res) => {
+    try {
+        const vendorId = vendorIdFromReq(req);
+        const out = await svc.bulkDeleteVendorProducts(req.body?.productIds, {
+            vendorId, reason: req.body?.reason, actor: req.user,
+        });
+        ok(res, out);
     } catch (err) { fail(res, err); }
 };
 
@@ -243,6 +253,7 @@ export const bulkUpload = async (req, res) => {
             vendorId,
             fileName: req.file.originalname,
             dryRun,
+            actor: req.user,
         });
         ok(res, out);
     } catch (err) { fail(res, err); }
@@ -265,13 +276,15 @@ export const deleteMyPhoto = async (req, res) => {
 
 export const listAll = async (req, res) => {
     try {
-        const { page, perPage, limit, offset } = operationalPagination(req.query);
+        const { page, perPage, limit, offset } = catalogueProductPagination(req.query);
         const {
-            q = '', vendor_id = '', status = '', master_category = '',
+            q = '', vendor_id = '', status = '', master_category = '', sort = '',
+            product_name = '', range_max_exclusive = false,
             net_weight_min = '', net_weight_max = '', carat_min = '', carat_max = '',
         } = req.query;
         const { rows, total, applied_statuses } = await svc.listAllVendorProducts({
-            q, vendor_id, status, master_category,
+            q, vendor_id, status, master_category, sort,
+            product_name, range_max_exclusive,
             net_weight_min, net_weight_max, carat_min, carat_max,
             limit, offset,
             actorRole: req.user?.role,
@@ -296,7 +309,7 @@ export const getOne = async (req, res) => {
         const id = Number(req.params.id);
         if (!Number.isFinite(id) || id <= 0)
             return res.status(400).json({ message: 'Invalid product id.' });
-        const row = await svc.getVendorProduct(id);
+        const row = await svc.getVendorProduct(id, { actorRole: req.user?.role });
         if (!row) return res.status(404).json({ message: 'Product not found.' });
         ok(res, { data: row });
     } catch (err) { fail(res, err); }

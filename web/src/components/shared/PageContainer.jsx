@@ -1,5 +1,5 @@
 export const PageContainer = ({
-    as: Component = 'main',
+    as: Component = 'section',
     title,
     subtitle,
     actions,

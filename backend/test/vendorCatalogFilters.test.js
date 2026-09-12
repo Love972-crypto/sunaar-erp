@@ -97,3 +97,51 @@ test('ranges compose with the existing search, vendor and category filters', () 
     const highest = Math.max(...[...whereSql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1])));
     assert.equal(highest, params.length, 'placeholder count must match params length');
 });
+
+test('norm product names match exactly after case and whitespace normalization', () => {
+    const { whereSql, params } = buildStaffProductFilter({
+        ...base, productName: '  Finger Ring Ladies  ', masterCategories: ['gold-plain'],
+    });
+    assert.match(whereSql, /UPPER\(TRIM\(p\.name\)\) = \$\d+/);
+    assert.doesNotMatch(whereSql, /ILIKE|vendor_tag_id|vendor_name/);
+    assert.ok(params.includes('FINGER RING LADIES'));
+    assert.doesNotMatch(whereSql, /FINGER RING LADIES/);
+});
+
+test('norm exact names cannot broaden into SQL wildcards or malformed array queries', () => {
+    const { params } = buildStaffProductFilter({ ...base, productName: "RING_%' OR TRUE --" });
+    assert.ok(params.includes("RING_%' OR TRUE --"));
+    for (const productName of [[], ['RING'], {}, null]) {
+        assert.throws(() => buildStaffProductFilter({ ...base, productName }), (err) => err.status === 400);
+    }
+});
+
+test('adjacent norm slabs use an exclusive max; top and point slabs keep inclusive max', () => {
+    for (const rangeMaxExclusive of [true, 'true']) {
+        const { whereSql, params } = buildStaffProductFilter({
+            ...base, productName: 'RING', netWeightMin: 5, netWeightMax: 10, rangeMaxExclusive,
+        });
+        assert.match(whereSql, /p\.net_weight >= \$\d+/);
+        assert.match(whereSql, /p\.net_weight < \$\d+/);
+        assert.doesNotMatch(whereSql, /p\.net_weight <= /);
+        assert.ok(params.includes(5));
+        assert.ok(params.includes(10));
+    }
+    for (const rangeMaxExclusive of [false, 'false', undefined]) {
+        const { whereSql } = buildStaffProductFilter({
+            ...base, netWeightMin: 10, netWeightMax: 10, rangeMaxExclusive,
+        });
+        assert.match(whereSql, /p\.net_weight >= \$\d+/);
+        assert.match(whereSql, /p\.net_weight <= \$\d+/);
+    }
+});
+
+test('diamond norm slab uses carat bounds without filtering gross or net grams', () => {
+    const { whereSql } = buildStaffProductFilter({
+        ...base, productName: 'RING', masterCategories: ['diamond-jewellery'],
+        caratMin: 0.5, caratMax: 1, rangeMaxExclusive: true,
+    });
+    assert.match(whereSql, /p\.diamond_carat >= \$\d+/);
+    assert.match(whereSql, /p\.diamond_carat < \$\d+/);
+    assert.doesNotMatch(whereSql, /net_weight|gross_weight/);
+});

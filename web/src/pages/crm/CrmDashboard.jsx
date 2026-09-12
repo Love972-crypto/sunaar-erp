@@ -1,8 +1,16 @@
-/* CRM Overview — the walk-in console.
+/* CRM Overview — the new-customer console.
  *
- * Answers, in order: kitne customer AAYE (walked-in), kitne CONVERT hue
+ * Answers, in order: kitne NAYE customer ID bane, kitne CONVERT hue
  * (bill / kitty), kitne THANDE pade hain (non-conversion), aur paisa
  * (net purchase after returns) — phir showroom-wise & RSO-wise pulse.
+ *
+ * SOURCE NOTE (owner rule, do not regress): the API field `walked_in` counts
+ * rows created in crm.v_customers for the window — i.e. CUSTOMER
+ * REGISTRATIONS, not reception visits. Actual walk-ins live in the Reception
+ * register / Excel, which is not connected. So every label here says
+ * "registered" / "new customer IDs", and the conversion ratio is stated as a
+ * share of new IDs — never as a visit-conversion rate. API field names and all
+ * arithmetic are unchanged; only the display strings carry the real meaning.
  *
  * Data: /crm/dashboard (kpis + branches + rsos), branch-scoped
  * server-side for non-admin roles. ADMIN counter login is filtered out
@@ -28,7 +36,7 @@ import {
     IconUsers, IconUserCheck, IconUserX, IconCoins, IconRupee, IconReturn,
 } from '../../components/ui/Icons.jsx';
 import {
-    CrmToolbar, CrmKpiCard, CrmErrorBanner, CrmEmptyState,
+    CrmToolbar, CrmKpiCard, CrmErrorBanner, CrmStaleNotice, CrmEmptyState,
     CrmMetrics, CrmBars, ShareBar, RsoCell, ChevCell,
     TONES, firstOfMonthYMD, todayYMD,
     fmtN, fmtRs, fmtRsFull, fmtRsLoss, safePct, pctStr, formatDate,
@@ -41,7 +49,7 @@ export default function CrmDashboard() {
     usePageHeaderSet({
         label: 'CRM',
         title: 'CRM Overview',
-        tag: 'Customer walk-ins, conversion, returns and showroom follow-up pulse.',
+        tag: 'New customer registrations, conversion, returns and showroom follow-up pulse.',
     });
 
     const navigate = useNavigate();
@@ -64,11 +72,20 @@ export default function CrmDashboard() {
     const q = useApiQuery(
         ['crm', 'dashboard', { from, to }],
         () => crmApi.dashboard({ from, to }),
-        { refetchInterval: 60_000 },   // auto-refresh while viewing
+        {
+            refetchInterval: 60_000,   // auto-refresh while viewing
+            /* The key carries only the date window, so the previous window is a
+               safe placeholder while the new one loads — `busy` already drives
+               the refreshing hint. Without this a date change blanked the whole
+               Overview to the page loader (STATE_PATTERNS: the page loader is
+               for initial readiness only). */
+            placeholderData: (previous) => previous,
+        },
     );
     const data = q.data;
     const busy = q.isFetching;
     const err  = q.error;
+    const stale = q.backgroundError;
     const load = q.refetch;
 
     /* Surface load failures the way the old loader did (toast on error). */
@@ -130,6 +147,7 @@ export default function CrmDashboard() {
             />
 
             {err && <CrmErrorBanner message={err} onRetry={load} />}
+            {stale && !err && <CrmStaleNotice message={stale} onRetry={load} busy={busy} />}
 
             {/* ONE Brand loader until data EXISTS — gating on `busy` would
                flash zero-value KPIs on the first paint. */}
@@ -137,21 +155,21 @@ export default function CrmDashboard() {
                 !err && <BrandLoader label="Loading CRM overview…" className="sov-pageloader" />
             ) : (
             <>
-            {/* ── KPI row — the walk-in story in six numbers ── */}
+            {/* ── KPI row — the new-customer story in six numbers ── */}
             <div className="sov-kpis">
                 <CrmKpiCard
                     accent="indigo"
                     icon={<IconUsers size={16} />}
-                    label="Walked-in"
+                    label="New Customer IDs"
                     value={fmtN(kpis.walked_in)}
-                    sub="new customer IDs created"
+                    sub="registered in this period"
                 />
                 <CrmKpiCard
                     accent="emerald"
                     icon={<IconUserCheck size={16} />}
                     label="Converted"
                     value={fmtN(kpis.converted)}
-                    sub={`${Number(kpis.conversion_pct || 0).toFixed(1)}% · ${fmtN(kpis.bill_total)} bill · ${fmtN(kpis.kitty_total)} kitty`}
+                    sub={`${Number(kpis.conversion_pct || 0).toFixed(1)}% of new IDs · ${fmtN(kpis.bill_total)} bill · ${fmtN(kpis.kitty_total)} kitty`}
                 />
                 <CrmKpiCard
                     accent="cyan"
@@ -185,10 +203,18 @@ export default function CrmDashboard() {
                 />
             </div>
 
-            {/* ── Walk-in funnel — read it in 3 seconds ── */}
+            {/* Source disclosure (owner rule): these counts are customer IDs
+                created in the period, not counted reception visits. */}
+            <p className="crx-source-note" role="note">
+                Counts are new customer IDs registered in this period, not reception walk-ins.
+                Conversion is stated as a share of those new IDs. Actual visit counts live in the
+                Reception register and are not connected to this report.
+            </p>
+
+            {/* ── Registration → purchase funnel — read it in 3 seconds ── */}
             <Section
                 id="crx-funnel"
-                title="Walk-in Funnel"
+                title="Registration → Purchase Funnel"
                 sub={rangeLabel}
                 right={
                     <AppButton
@@ -201,7 +227,7 @@ export default function CrmDashboard() {
                 }
             >
                 <div className="crx-funnel">
-                    <div className="crx-funnel__bar" role="img" aria-label="Walk-in conversion split">
+                    <div className="crx-funnel__bar" role="img" aria-label="Registration to purchase split">
                         {funnel.segs.filter((s) => s.n > 0).map((s) => (
                             <span
                                 key={s.key}
@@ -214,7 +240,7 @@ export default function CrmDashboard() {
                     <div className="crx-funnel__legend">
                         <span className="crx-funnel__item">
                             <span className="crx-funnel__dot" style={{ background: TONES.indigo }} />
-                            Walked-in <strong>{fmtN(kpis.walked_in)}</strong>
+                            Registered <strong>{fmtN(kpis.walked_in)}</strong>
                         </span>
                         {funnel.segs.map((s) => (
                             <span key={s.key} className="crx-funnel__item">
@@ -256,9 +282,9 @@ export default function CrmDashboard() {
                 <div id="crx-showrooms-table" className={`sov-table sov-table--exp sov-table--crmshowrooms ${busy ? 'is-busy' : ''}`} role="table" aria-label="Showroom CRM pulse">
                     <div className="sov-tr sov-tr--head" role="row">
                         <span role="columnheader">Showroom</span>
-                        <span role="columnheader" className="num">Walked</span>
+                        <span role="columnheader" className="num">New IDs</span>
                         <span role="columnheader" className="num hide-sm">Conv</span>
-                        <span role="columnheader" className="num">Conv %</span>
+                        <span role="columnheader" className="num">Conv % of new IDs</span>
                         <span role="columnheader" className="num hide-md">Kitty</span>
                         <span role="columnheader" className="num hide-md">Cold</span>
                         <span role="columnheader" className="num hide-md">Bills</span>
@@ -281,7 +307,7 @@ export default function CrmDashboard() {
                         const open = !!openBranches[key];
                         return (
                             <Fragment key={key}>
-                                <button
+                                <AppButton variant="ghost" size="sm" contentLayout="grid"
                                     type="button"
                                     className={`sov-tr sov-tr--click ${open ? 'is-open' : ''}`}
                                     role="row"
@@ -305,7 +331,7 @@ export default function CrmDashboard() {
                                     <span className="num strong" role="cell" title={fmtRsFull(net)}>{fmtRs(net)}</span>
                                     <span className="num hide-sm" role="cell">{retPct.toFixed(1)}%</span>
                                     <ChevCell />
-                                </button>
+                                </AppButton>
                                 {open && (
                                     <div className="crx-exp" role="row">
                                         <CrmMetrics
@@ -410,7 +436,7 @@ export default function CrmDashboard() {
                         const open = !!openRsos[key];
                         return (
                             <Fragment key={key}>
-                                <button
+                                <AppButton variant="ghost" size="sm" contentLayout="grid"
                                     type="button"
                                     className={`sov-tr sov-tr--click ${open ? 'is-open' : ''}`}
                                     role="row"
@@ -428,7 +454,7 @@ export default function CrmDashboard() {
                                     <span className="num hide-sm" role="cell">{bills > 0 ? fmtRs(net / bills) : '—'}</span>
                                     <span className="num hide-md" role="cell">{gross > 0 ? pctStr(returns, gross) : '—'}</span>
                                     <ChevCell />
-                                </button>
+                                </AppButton>
                                 {open && (
                                     <div className="crx-exp" role="row">
                                         <CrmMetrics

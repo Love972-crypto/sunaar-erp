@@ -1,4 +1,6 @@
 import { TableSkeleton } from './TableSkeleton.jsx';
+import { useInitialPageLoad } from '../../context/PageLoadingContext.jsx';
+import { AppButton } from '../shared/AppButton.jsx';
 
 /**
  * Stable-height wrapper for paginated tables.
@@ -8,6 +10,10 @@ import { TableSkeleton } from './TableSkeleton.jsx';
 export const AsyncTableRegion = ({
     busy = false,
     ready = false,
+    error = null,
+    onRetry,
+    retryLabel = 'Try again',
+    errorTitle = 'Could Not Load Records',
     skeletonColumns = 5,
     skeletonRows = 8,
     skeletonHeaders = null,
@@ -20,7 +26,13 @@ export const AsyncTableRegion = ({
     renderTable,
     children,
 }) => {
-    const showSkeleton = busy && !ready;
+    /* A failed read used to leave busy=false and ready=false, which rendered an
+       EMPTY .table-wrap box: no skeleton, no message, no retry, and the `empty`
+       slot was gated on `ready` so it never showed either. Surface the failure
+       inside the same wrapper instead, matching AppDataTable's error state. */
+    const failed = Boolean(error) && !ready;
+    useInitialPageLoad(busy && !ready && !failed, 'region');
+    const showSkeleton = busy && !ready && !failed;
     const showTable = ready;
 
     const tableBody = () => {
@@ -33,14 +45,15 @@ export const AsyncTableRegion = ({
     const wrapClass = [
         'table-wrap',
         'async-table-region',
-        busy ? 'is-busy' : '',
+        busy && !failed ? 'is-busy' : '',
+        failed ? 'is-error' : '',
         className,
     ].filter(Boolean).join(' ');
 
     return (
         <>
             {meta}
-            <div className={wrapClass} aria-busy={busy || undefined}>
+            <div className={wrapClass} aria-busy={(busy && !failed) || undefined}>
                 {showSkeleton && (
                     <TableSkeleton
                         columns={skeletonColumns}
@@ -48,6 +61,23 @@ export const AsyncTableRegion = ({
                         headers={skeletonHeaders}
                         className={tableClassName}
                     />
+                )}
+                {failed && (
+                    <div className="app-table-state" role="alert">
+                        <div>
+                            <h3>{errorTitle}</h3>
+                            <p>
+                                {typeof error === 'string'
+                                    ? error
+                                    : 'Try again, or contact your administrator if this continues.'}
+                            </p>
+                        </div>
+                        {onRetry && (
+                            <AppButton variant="secondary" size="sm" onClick={onRetry}>
+                                {retryLabel}
+                            </AppButton>
+                        )}
+                    </div>
                 )}
                 {tableBody()}
             </div>

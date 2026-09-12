@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { IconX, IconTrash, IconCheck } from './Icons.jsx';
 import AppButton from '../shared/AppButton.jsx';
+import AppTextarea from '../shared/AppTextarea.jsx';
+import { useModalFocus } from '../../hooks/useModalFocus.js';
+import './form-overlays.css';
 
 const MIN_REASON = 3;
 const MAX_REASON = 1000;
@@ -39,12 +42,17 @@ export const ConfirmWithReasonDialog = ({
     cancelLabel = 'Cancel',
     tone = 'primary',
     busy = false,
+    confirmDisabled = false,
+    fallbackFocusRef,
     onConfirm,
     onCancel,
 }) => {
     const [reason, setReason] = useState(initialReason);
     const [activePreset, setActivePreset] = useState(null);
     const textareaRef = useRef(null);
+    const dialogRef = useRef(null);
+    const id = useId();
+    useModalFocus({ open, surfaceRef: dialogRef, onClose: onCancel, busy, initialFocusRef: textareaRef, fallbackFocusRef });
 
     /* Reset state every time the dialog opens. We deliberately do NOT
        persist the previous reason — each invocation is its own act. */
@@ -52,18 +60,9 @@ export const ConfirmWithReasonDialog = ({
         if (open) {
             setReason(initialReason || '');
             setActivePreset(null);
-            const t = setTimeout(() => textareaRef.current?.focus(), 80);
-            return () => clearTimeout(t);
         }
         return undefined;
     }, [open, initialReason]);
-
-    useEffect(() => {
-        if (!open) return undefined;
-        const onKey = (e) => { if (e.key === 'Escape' && !busy) onCancel?.(); };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [open, busy, onCancel]);
 
     if (!open) return null;
 
@@ -71,7 +70,7 @@ export const ConfirmWithReasonDialog = ({
     const charCount = (reason || '').length;
     const tooShort = trimmed.length < MIN_REASON;
     const tooLong = charCount > MAX_REASON;
-    const canSubmit = !tooShort && !tooLong && !busy;
+    const canSubmit = !tooShort && !tooLong && !busy && !confirmDisabled;
 
     const handleConfirm = () => {
         if (!canSubmit) return;
@@ -94,33 +93,38 @@ export const ConfirmWithReasonDialog = ({
 
     return createPortal(
         <div
-            className="modal-scrim"
+            className="modal-scrim modal-scrim--confirm"
             onClick={() => !busy && onCancel?.()}
         >
             <div
+                ref={dialogRef}
                 className="modal-card glass confirm-reason-card"
                 onClick={(e) => e.stopPropagation()}
                 role="alertdialog"
                 aria-modal="true"
-                aria-labelledby="confirm-reason-title"
+                aria-labelledby={`${id}-title`}
+                aria-describedby={message ? `${id}-message` : undefined}
+                aria-busy={busy || undefined}
+                tabIndex={-1}
             >
-                <button
+                <AppButton variant="ghost"
                     className="modal-x"
                     onClick={() => !busy && onCancel?.()}
                     aria-label="Close"
                     type="button"
+                    disabled={busy}
                 >
                     <IconX size={16} />
-                </button>
-                <h3 className="modal-title" id="confirm-reason-title">{title}</h3>
-                {message && <p className="modal-body">{message}</p>}
+                </AppButton>
+                <h3 className="modal-title" id={`${id}-title`}>{title}</h3>
+                {message && <p className="modal-body" id={`${id}-message`}>{message}</p>}
 
                 {presets.length > 0 && (
                     <div className="confirm-reason-presets" role="group" aria-label="Common reasons">
                         {presets.map((p) => {
                             const active = activePreset === p;
                             return (
-                                <button
+                                <AppButton variant="secondary" size="sm"
                                     key={p}
                                     type="button"
                                     className={`confirm-reason-chip${active ? ' is-active' : ''}`}
@@ -129,23 +133,20 @@ export const ConfirmWithReasonDialog = ({
                                     disabled={busy}
                                 >
                                     {p}
-                                </button>
+                                </AppButton>
                             );
                         })}
                     </div>
                 )}
 
-                <label className="confirm-reason-label" htmlFor="confirm-reason-text">
-                    {reasonLabel}
-                </label>
-                <textarea
+                <AppTextarea
                     ref={textareaRef}
-                    id="confirm-reason-text"
-                    className={`confirm-reason-textarea${tooLong ? ' is-error' : ''}`}
+                    id={`${id}-text`}
+                    label={reasonLabel}
                     value={reason}
-                    onChange={(e) => {
-                        setReason(e.target.value);
-                        if (activePreset && e.target.value !== activePreset) {
+                    onChange={(value) => {
+                        setReason(value);
+                        if (activePreset && value !== activePreset) {
                             setActivePreset(null);
                         }
                     }}
@@ -154,11 +155,11 @@ export const ConfirmWithReasonDialog = ({
                     maxLength={MAX_REASON}
                     disabled={busy}
                     aria-invalid={tooLong || undefined}
-                    aria-describedby="confirm-reason-counter"
+                    aria-describedby={`${id}-counter`}
                 />
                 <div
                     className={`confirm-reason-counter${tooLong ? ' is-error' : ''}`}
-                    id="confirm-reason-counter"
+                    id={`${id}-counter`}
                 >
                     <span>
                         {tooShort && trimmed.length > 0 && `Min ${MIN_REASON} characters · `}

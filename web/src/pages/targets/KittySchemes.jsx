@@ -1,5 +1,6 @@
+import { useTargetOperation } from './useTargetOperation.js';
 import { useEffect, useState } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { kittyApi } from '../../api/kitty.js';
@@ -11,6 +12,7 @@ import { prettyMonth } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import '../../styles/targets.css';
 import '../../styles/targets-pages.css';
+import { AppInput } from '../../components/shared/AppInput.jsx';
 
 const currentMonth = () =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
@@ -25,6 +27,7 @@ const fmtTs = (v) => {
 const clampNo = (v) => (v === '' ? '' : Math.max(1, parseInt(v, 10) || 1));
 
 export default function KittySchemes() {
+    const operation = useTargetOperation();
     const [params, setParams] = useSearchParams();
     const month = params.get('month') || currentMonth();
 
@@ -66,7 +69,7 @@ export default function KittySchemes() {
     /* Seed during render whenever fresh config arrives (first load — incl. a
        cached revisit, so no loader frame — or a save/sync refetch). Lands back
        in read-only, same as before. */
-    if (cfg && cfg !== seededFrom) {
+    if (!editing && cfg && cfg !== seededFrom) {
         setSeededFrom(cfg);
         seedCutoffs(cfg);
         setEditing(false);
@@ -81,65 +84,82 @@ export default function KittySchemes() {
     const lastSync = status?.syncLog?.find((r) => r.month_key === month && r.status === 'success');
 
     /* Cancel an edit → drop unsaved changes by re-seeding from current config. */
-    const cancelEdit = () => { setEditing(false); if (cfg) seedCutoffs(cfg); };
+    const cancelEdit = () => { if (operation.busy) return; setEditing(false); if (cfg) seedCutoffs(cfg); };
 
     const onSave = async () => {
+        if (!operation.start()) return;
+        try {
         setSaving(true);
         try {
             const perScheme = {};
             for (const [s, v] of Object.entries(overrides)) if (v !== '' && v != null) perScheme[s] = Number(v);
             await kittyApi.saveConfig(month, Math.max(1, parseInt(same, 10) || 6), perScheme);
             toast.success('Cutoffs saved — next sync will use them.');
+            setEditing(false);
             reload();
-        } catch (e) {
+        } catch (e) { operation.fail(getApiErrorMessage(e));
             toast.error(getApiErrorMessage(e, 'Could not save cutoffs.'));
         } finally {
             setSaving(false);
         }
+    
+        } finally { operation.finish(); }
     };
 
     const runSync = async (fn, label) => {
+        if (!operation.start()) return;
+        try {
         setSyncing(true);
         const t = toast.loading(`${label}…`);
         try {
             const r = await fn();
             toast.success(`${label} done — ${fmtNum(r.inserted ?? 0)} rows synced.`, { id: t });
             reload();
-        } catch (e) {
+        } catch (e) { operation.fail(getApiErrorMessage(e));
             toast.error(getApiErrorMessage(e, `${label} failed.`), { id: t });
         } finally {
             setSyncing(false);
         }
+    
+        } finally { operation.finish(); }
     };
 
     const onBackfill = async () => {
+        if (!operation.start()) return;
+        try {
         if (!isMonth(bfFrom) || !isMonth(bfTo)) { toast.error('Pick a valid From and To month.'); return; }
         try {
             const r = await kittyApi.backfill(bfFrom, bfTo, false);
             toast.success(r.message || 'Backfill started.');
             setTimeout(reload, 1500);
-        } catch (e) {
+        } catch (e) { operation.fail(getApiErrorMessage(e));
             toast.error(getApiErrorMessage(e, 'Backfill failed to start.'));
         }
+    
+        } finally { operation.finish(); }
     };
 
     const schemes = cfg?.schemes || [];
 
     return (
-        <PageContainer className="tgx">
+        <PageContainer as="section" className="tgx">
+            {editing && <p className="tva-note" role="status">Save or cancel your edits before changing the month or record page. Background refreshes keep your changes.</p>}
+            {operation.error && <p className="tva-note" role="alert">{operation.error}</p>}
+            {cfgQ.error && <div className="tva-note" role="alert"><span>Could not load this configuration. {cfgQ.error}</span><AppButton variant="secondary" onClick={cfgQ.refetchAll}>Retry</AppButton></div>}
+
             <div className="tva-toolbar">
-                <input type="month" className="sov-date" value={month} max={currentMonth()}
-                    onChange={(e) => setParams({ month: e.target.value || currentMonth() })} aria-label="Select month" />
+                <AppInput disabled={operation.busy || editing} layout="inline" type="month" className="sov-date" value={month} max={currentMonth()}
+                    onChange={(_value, e) => setParams({ month: e.target.value || currentMonth() })} aria-label="Select month" />
                 {lastSync && <span className="tva-status tva-status--locked">Synced · {fmtTs(lastSync.started_at)}</span>}
                 <span className="tva-toolbar__spacer" />
-                <Link to={`/targets?month=${month}`}><AppButton variant="ghost" size="sm">Dashboard</AppButton></Link>
-                <AppButton variant="ghost" size="sm" disabled={syncing}
+                <AppButton disabled={operation.busy || editing} to={`/targets?month=${month}`} variant="ghost" size="sm">Dashboard</AppButton>
+                <AppButton variant="ghost" size="sm" disabled={(syncing) || operation.busy}
                     onClick={() => runSync(kittyApi.syncCurrent, 'Sync current month')}>Sync current</AppButton>
-                <AppButton variant="secondary" size="sm" loading={syncing}
+                <AppButton disabled={operation.busy} variant="secondary" size="sm" loading={syncing}
                     onClick={() => runSync(() => kittyApi.syncMonth(month), `Sync ${prettyMonth(month)}`)}>Sync this month</AppButton>
             </div>
 
-            {loading ? <BrandLoader label="Loading Kitty config…" className="tgx-loader" /> : (
+            {cfgQ.error ? null : loading ? <BrandLoader label="Loading Kitty config…" className="tgx-loader" /> : (
                 <>
                     {/* ── Pre-matured cutoffs ── */}
                     <SectionCard
@@ -149,11 +169,11 @@ export default function KittySchemes() {
                         right={
                             <div className="tgx-tools">
                                 {!editing
-                                    ? <AppButton variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>
+                                    ? <AppButton disabled={operation.busy || loading || Boolean(cfgQ.error)} variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>
                                     : (
                                         <>
-                                            <AppButton variant="ghost" size="sm" onClick={cancelEdit}>Cancel</AppButton>
-                                            <AppButton variant="primary" size="sm" loading={saving} onClick={onSave}>Save cutoffs</AppButton>
+                                            <AppButton disabled={operation.busy} variant="ghost" size="sm" onClick={cancelEdit}>Cancel</AppButton>
+                                            <AppButton disabled={operation.busy} variant="primary" size="sm" loading={saving} onClick={onSave}>Save cutoffs</AppButton>
                                         </>
                                     )}
                             </div>
@@ -162,15 +182,15 @@ export default function KittySchemes() {
                         <div className="tva-store-grid">
                             <div className="tva-head-box">
                                 <div className="tva-head-box__title">Same for all</div>
-                                <input type="number" min={1} className="tva-input" value={same} disabled={!editing}
-                                    onChange={(e) => setSame(clampNo(e.target.value))} aria-label="Same for all schemes" />
+                                <AppInput layout="inline" type="number" min={1} className="tva-input" value={same} disabled={(!editing) || operation.busy}
+                                    onChange={(_value, e) => setSame(clampNo(e.target.value))} aria-label="Same for all schemes" />
                             </div>
                             {schemes.map((s) => (
                                 <div className="tva-head-box" key={s}>
                                     <div className="tva-head-box__title">{s}</div>
-                                    <input type="number" min={1} className="tva-input" disabled={!editing}
+                                    <AppInput layout="inline" type="number" min={1} className="tva-input" disabled={(!editing) || operation.busy}
                                         value={overrides[s] ?? ''} placeholder={`${same} (same)`}
-                                        onChange={(e) => setOverrides((o) => ({ ...o, [s]: clampNo(e.target.value) }))}
+                                        onChange={(_value, e) => setOverrides((o) => ({ ...o, [s]: clampNo(e.target.value) }))}
                                         aria-label={`${s} pre-matured instalment no`} />
                                 </div>
                             ))}
@@ -195,12 +215,12 @@ export default function KittySchemes() {
                         sub={`${status?.syncLog?.length || 0} runs`}
                         right={
                             <div className="tgx-tools">
-                                <input type="month" className="sov-date" value={bfFrom} max={currentMonth()}
-                                    onChange={(e) => setBfFrom(e.target.value)} aria-label="Backfill from" />
+                                <AppInput disabled={operation.busy || editing} layout="inline" type="month" className="sov-date" value={bfFrom} max={currentMonth()}
+                                    onChange={(_value, e) => setBfFrom(e.target.value)} aria-label="Backfill from" />
                                 <span className="tva-resolved">→</span>
-                                <input type="month" className="sov-date" value={bfTo} max={currentMonth()}
-                                    onChange={(e) => setBfTo(e.target.value)} aria-label="Backfill to" />
-                                <AppButton variant="ghost" size="sm" onClick={onBackfill}>Run backfill</AppButton>
+                                <AppInput disabled={operation.busy || editing} layout="inline" type="month" className="sov-date" value={bfTo} max={currentMonth()}
+                                    onChange={(_value, e) => setBfTo(e.target.value)} aria-label="Backfill to" />
+                                <AppButton disabled={operation.busy} variant="ghost" size="sm" onClick={onBackfill}>Run backfill</AppButton>
                             </div>
                         }
                     >

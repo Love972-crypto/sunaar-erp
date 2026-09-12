@@ -21,11 +21,12 @@ import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { IconDownload, IconRefresh, IconBox, IconTruck, IconTrendUp, IconLayers, IconReports } from '../../components/ui/Icons.jsx';
 import {
     AppButton,
+    AppDropdown,
+    AppFilterBar,
     AppPagination,
     AppSearchBar,
     BrandLoader,
     EntityEmptyState,
-    EntityFilterPopover,
     KpiCard,
     SectionCard as Section,
 } from '../../components/shared/index.js';
@@ -35,6 +36,7 @@ import { fullN } from '../../utils/numberFormat.js';
 import { LedgerBranchRow, ReconPill } from './ledger/LedgerBranchRow.jsx';
 import { LedgerAnomaliesCard } from './ledger/LedgerAnomaliesCard.jsx';
 import '../../styles/stock-pages.css';
+import { AppDatePicker } from '../../components/shared/AppDatePicker.jsx';
 
 /* ─── Local helpers ───────────────────────────────────────────────────── */
 
@@ -220,79 +222,57 @@ export const DailyLedgerDashboard = () => {
         <div className="page stx daily-ledger-page">
 
             {/* ── Toolbar — date · category chips · branch · refresh · export ── */}
-            <div className="sov-toolbar" role="group" aria-label="Ledger filters">
+            <AppFilterBar className="daily-ledger-filters" mobileTitle="Ledger filters" applyLabel="Show results"
+                activeCount={Number(branchFilter !== 'all') + Number(mainCatFilter !== 'all')}
+                actions={<div className="sov-toolbar__end">
+                    <AppButton variant="ghost" size="sm" type="button" className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
+                        onClick={() => load(date)} disabled={busy} aria-label="Refresh" title="Refresh"><IconRefresh size={15} /></AppButton>
+                    <AppButton variant="ghost" size="sm" type="button" className="sov-iconbtn"
+                        onClick={handleExport} disabled={!data} aria-label="Export XLSX" title="Export XLSX"><IconDownload size={15} /></AppButton>
+                </div>}>
                 <div className="sov-toolbar__dates">
-                    <input
-                        type="date" className="sov-date" value={date} max={yesterdayIST_YMD()}
-                        onChange={(e) => e.target.value && setDate(e.target.value)}
-                        aria-label="Ledger date"
+                    <AppDatePicker
+                          value={date} max={yesterdayIST_YMD()}
+                        onChange={(nextValue) => nextValue && setDate(nextValue)}
+                        label="Ledger date"
                     />
                 </div>
-                <div className="sov-toolbar__presets" role="group" aria-label="Main category">
-                    {MAIN_CATEGORY_OPTIONS.map((o) => (
-                        <button
-                            key={o.value}
-                            type="button"
-                            className={`sov-chip ${mainCatFilter === o.value ? 'is-on' : ''}`}
-                            onClick={() => setMainCatFilter(o.value)}
-                        >
-                            {o.value === 'all' ? 'All' : o.label}
-                        </button>
-                    ))}
+                <AppDropdown label="Category" value={mainCatFilter} options={MAIN_CATEGORY_OPTIONS}
+                    allowClear={false} searchable={false} onChange={setMainCatFilter} />
+                <AppDropdown label="Branch" value={branchFilter} options={branchOptions}
+                    allowClear={false} onChange={(value) => { if (value) setBranchFilter(value); }} />
+            </AppFilterBar>
+            {ledgerQ.backgroundError && <div className="stock-notice" role="status">Ledger refresh failed. Showing the last loaded report; use Refresh to retry.</div>}
+            {/* House totals below are the sum of the showrooms that produced a
+                ledger row. Say which showrooms did not, or the headline reads
+                as the whole house when it is not. */}
+            {data && !data.coverage && branchFilter === 'all' && (
+                <div className="stock-notice" role="status">
+                    <strong>Showroom coverage unknown</strong>
+                    <span>The showroom register could not be read, so these totals cannot be confirmed complete.</span>
                 </div>
-                <EntityFilterPopover
-                    title="Filter branch"
-                    triggerLabel={
-                        branchFilter === 'all'
-                            ? 'Branch: All'
-                            : `Branch: ${branchOptions.find((o) => o.value === branchFilter)?.label || branchFilter}`
-                    }
-                    sections={[{
-                        key: 'branch',
-                        label: 'Branch',
-                        selected: [branchFilter],
-                        options: branchOptions,
-                        onChange: (next) => {
-                            const picked = next[next.length - 1];
-                            if (picked) setBranchFilter(picked);
-                        },
-                    }]}
-                />
-                <div className="sov-toolbar__end">
-                    <button
-                        type="button"
-                        className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
-                        onClick={() => load(date)}
-                        disabled={busy}
-                        aria-label="Refresh"
-                        title="Refresh"
-                    >
-                        <IconRefresh size={15} />
-                    </button>
-                    <button
-                        type="button"
-                        className="sov-iconbtn"
-                        onClick={handleExport}
-                        disabled={!data}
-                        aria-label="Export XLSX"
-                        title="Export XLSX"
-                    >
-                        <IconDownload size={15} />
-                    </button>
+            )}
+            {data?.coverage && !data.coverage.complete && (
+                <div className="stock-notice" role="status">
+                    <strong>Showroom coverage {data.coverage.coveredShowrooms} of {data.coverage.eligibleShowrooms}</strong>
+                    <span>
+                        No ledger row for {data.coverage.missingShowrooms.map((b) => b.code).join(', ')}.
+                        {' '}House totals below exclude {data.coverage.missingShowrooms.length === 1 ? 'it' : 'them'} — they are not zero.
+                    </span>
                 </div>
-            </div>
+            )}
 
-            {!data && !error && !pipelineMissing ? (
+            {!data && ledgerQ.loading && !pipelineMissing ? (
                 <BrandLoader label="Loading daily ledger…" className="stx-pageloader" />
             ) : pipelineMissing ? (
                 <EntityEmptyState
                     title="Pipeline not yet running"
                     hint="The first daily ledger will appear after tonight's 00:35 IST cron run."
                 />
-            ) : error && !data ? (
+            ) : !data ? (
                 <EntityEmptyState
                     title="Could not load ledger"
-                    hint={error}
+                    hint={error || 'Check your connection, then try again.'}
                     action={(
                         <AppButton
                             variant="secondary"
@@ -370,7 +350,7 @@ export const DailyLedgerDashboard = () => {
                             <span role="cell">
                                 <span
                                     className="stx-bdot"
-                                    style={{ background: f.risk ? '#f43f5e' : f.dir === 'in' ? '#10b981' : '#f59e0b' }}
+                                    style={{ background: f.risk ? 'var(--color-danger)' : f.dir === 'in' ? 'var(--color-success)' : 'var(--color-warning)' }}
                                     aria-hidden
                                 />
                             </span>
@@ -383,7 +363,7 @@ export const DailyLedgerDashboard = () => {
                                         className="sov-sharebar__fill"
                                         style={{
                                             width: `${(Math.abs(f.pcs) / maxFlow) * 100}%`,
-                                            background: f.risk ? '#f43f5e' : f.dir === 'in' ? '#10b981' : '#f59e0b',
+                                            background: f.risk ? 'var(--color-danger)' : f.dir === 'in' ? 'var(--color-success)' : 'var(--color-warning)',
                                         }}
                                     />
                                 </span>
@@ -391,7 +371,7 @@ export const DailyLedgerDashboard = () => {
                             <span
                                 className="num strong"
                                 role="cell"
-                                style={{ color: f.pcs === 0 ? undefined : f.risk ? '#be123c' : f.dir === 'in' ? '#047857' : '#92400e' }}
+                                style={{ color: f.pcs === 0 ? undefined : f.risk ? 'var(--color-danger)' : f.dir === 'in' ? 'var(--color-success)' : 'var(--color-warning)' }}
                             >
                                 {f.dir === 'in' ? '+' : '−'}{fmtN(Math.abs(f.pcs))}
                             </span>
@@ -405,7 +385,9 @@ export const DailyLedgerDashboard = () => {
             <Section
                 id="stx-ledger-branches"
                 title="Showroom Movement"
-                sub={`${fmtN(data?.branch_total ?? data?.branches?.length ?? 0)} showrooms · open → close per category`}
+                sub={`${data?.coverage
+                    ? `${fmtN(data.coverage.coveredShowrooms)} of ${fmtN(data.coverage.eligibleShowrooms)} showrooms`
+                    : `${fmtN(data?.branch_total ?? data?.branches?.length ?? 0)} showrooms`} · open → close per category`}
                 right={
                     <div className="stx-tools">
                         <AppSearchBar value={branchSearch} onChange={setBranchSearch} placeholder="Search showroom…" ariaLabel="Search showroom" />

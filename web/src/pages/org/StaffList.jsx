@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
@@ -92,7 +92,7 @@ const StaffRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, tog
                 aria-expanded={isOpen}
                 aria-controls={detailId}
                 onClick={onToggle}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); } }}
+                onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onToggle(); } }}
             >
                 <span role="cell" className="orgx-who">
                     <span className="orgx-ava" aria-hidden>{initialsOf(row.full_name)}</span>
@@ -116,7 +116,7 @@ const StaffRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, tog
                     </span>
                 </span>
                 <span role="cell" className="orgx-acts" onClick={(e) => e.stopPropagation()}>
-                    <button
+                    <AppButton variant="ghost" contentLayout="grid"
                         type="button"
                         className="orgx-act"
                         disabled={toggleBusy}
@@ -125,13 +125,13 @@ const StaffRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, tog
                         onClick={() => onToggleActive(row)}
                     >
                         {row.is_active ? <IconUserX size={13} /> : <IconCheck size={13} />}
-                    </button>
-                    <button type="button" className="orgx-act" title="Edit staff" aria-label={`Edit ${row.full_name}`} onClick={() => onEdit(row)}>
+                    </AppButton>
+                    <AppButton variant="ghost" contentLayout="grid" type="button" className="orgx-act" title="Edit staff" aria-label={`Edit ${row.full_name}`} onClick={() => onEdit(row)}>
                         <IconEdit size={13} />
-                    </button>
-                    <button type="button" className="orgx-act orgx-act--danger" title="Delete staff" aria-label={`Delete ${row.full_name}`} onClick={() => onDelete(row)}>
+                    </AppButton>
+                    <AppButton variant="ghost" contentLayout="grid" type="button" className="orgx-act orgx-act--danger" title="Delete staff" aria-label={`Delete ${row.full_name}`} onClick={() => onDelete(row)}>
                         <IconTrash size={13} />
-                    </button>
+                    </AppButton>
                 </span>
             </div>
             <AnimatePresence initial={false}>
@@ -172,9 +172,15 @@ export const StaffList = () => {
     const [roleFilter, setRoleF]  = useState([]);
     const [branchFilter, setBrF]  = useState([]);
     const [page, setPage]         = useState(1);
-    const [branches, setBranches] = useState([]);
     const [drawer, setDrawer]     = useState({ open: false, editing: null });
     const [form, setForm]         = useState(EMPTY);
+    /* Snapshot the form AS SEEDED when the drawer opens (setForm and
+       setDrawer are batched in the same handler, so this render already
+       holds the seeded values). Dirty then means the operator actually
+       typed — closing a drawer they only looked at does not nag them. */
+    const [formBase, setFormBase] = useState(EMPTY);
+    useEffect(() => { if (drawer.open) setFormBase(form); }, [drawer.open]);
+    const formDirty = JSON.stringify(form) !== JSON.stringify(formBase);
     const [touched, setTouched]   = useState({});
     const [submitAttempted, setSubmitAttempted] = useState(false);
     const [saving, setSaving]     = useState(false);
@@ -183,12 +189,24 @@ export const StaffList = () => {
     const [toggleKey, setToggleKey] = useState(null);   // row currently being (de)activated
     const [bulkOpen, setBulkOpen] = useState(false);
     const [openIds, setOpenIds]   = useState(() => new Set());
+    const mutationRef = useRef(false);
+    const [saveError, setSaveError] = useState('');
+    const [deleteError, setDeleteError] = useState('');
+    const [actionError, setActionError] = useState('');
 
     const errors = useMemo(() => validate(form), [form]);
     const showErr = (key) => (touched[key] || submitAttempted) ? errors[key] : undefined;
     const isValid = Object.keys(errors).length === 0;
 
-    useEffect(() => { orgApi.branchesLookup().then(setBranches).catch(() => {}); }, []);
+    const branchQ = useApiQuery(['org', 'branches', 'lookup'], () => orgApi.branchesLookup());
+    const branches = branchQ.data || [];
+    const branchError = branchQ.error || branchQ.backgroundError;
+    const branchNotice = branchError ? (
+        <div className="app-field__error" role="alert">
+            Could not load showrooms. {branchError}{' '}
+            <AppButton variant="secondary" size="sm" onClick={() => branchQ.refetch()} loading={branchQ.isFetching}>Retry showrooms</AppButton>
+        </div>
+    ) : null;
     useEffect(() => { if (!drawer.open) { setTouched({}); setSubmitAttempted(false); } }, [drawer.open]);
 
     const branchOptions = useMemo(
@@ -244,8 +262,10 @@ export const StaffList = () => {
     };
     const touchField = (key) => () => setTouched((current) => (current[key] ? current : { ...current, [key]: true }));
 
-    const openAdd = () => { setDrawer({ open: true, editing: null }); setForm(EMPTY); setTouched({}); setSubmitAttempted(false); };
+    const openAdd = () => { if (mutationRef.current) return; setSaveError(''); setDrawer({ open: true, editing: null }); setForm(EMPTY); setTouched({}); setSubmitAttempted(false); };
     const openEdit = (row) => {
+        if (mutationRef.current) return;
+        setSaveError('');
         setDrawer({ open: true, editing: row });
         setForm({
             emp_code: row.emp_code || '',
@@ -256,10 +276,11 @@ export const StaffList = () => {
         });
         setTouched({}); setSubmitAttempted(false);
     };
-    const close = () => { if (!saving) setDrawer({ open: false, editing: null }); };
+    const close = () => { if (!mutationRef.current) setDrawer({ open: false, editing: null }); };
 
     const onSubmit = async (event) => {
         event?.preventDefault?.();
+        if (mutationRef.current || !drawer.open) return;
         setSubmitAttempted(true);
         if (Object.keys(validate(form)).length) return;
         const body = {
@@ -269,21 +290,28 @@ export const StaffList = () => {
             branch_id: Number(form.branch_id),
             is_active: !!form.is_active,
         };
+        mutationRef.current = true;
+        setSaveError('');
         setSaving(true);
         try {
             if (drawer.editing) { await orgApi.staffUpdate(drawer.editing.id, body); toast.success('Staff updated.'); }
             else                { await orgApi.staffCreate(body); toast.success('Staff added.'); }
             setDrawer({ open: false, editing: null });
             queryClient.invalidateQueries({ queryKey: ['org', 'staff'] });
-        } catch (err) { toast.error(getApiErrorMessage(err, 'Save failed.')); }
-        finally { setSaving(false); }
+        } catch (err) {
+            const message = getApiErrorMessage(err, 'Save failed.');
+            setSaveError(message);
+            toast.error(message);
+        } finally { mutationRef.current = false; setSaving(false); }
     };
 
     /* One-click Activate/Deactivate from the row (reversible — no confirm).
        Full-row PUT (no PATCH); inactive staff drop out of the incentive &
        scoring rosters (computeStaffPayout filters is_active). */
     const onToggleActive = async (row) => {
-        if (toggleKey) return;
+        if (mutationRef.current) return;
+        mutationRef.current = true;
+        setActionError('');
         setToggleKey(row.id);
         try {
             await orgApi.staffUpdate(row.id, {
@@ -298,22 +326,30 @@ export const StaffList = () => {
                 : `${row.full_name} marked active.`);
             queryClient.invalidateQueries({ queryKey: ['org', 'staff'] });
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Status change failed.'));
+            const message = getApiErrorMessage(err, 'Status change failed.');
+            setActionError(`${row.full_name}: ${message}`);
+            toast.error(message);
         } finally {
+            mutationRef.current = false;
             setToggleKey(null);
         }
     };
 
     const onDelete = async () => {
-        if (!confirm.row) return;
+        if (mutationRef.current || !confirm.open || !confirm.row) return;
+        mutationRef.current = true;
+        setDeleteError('');
         setDelBusy(true);
         try {
             await orgApi.staffDelete(confirm.row.id);
             toast.success('Staff deleted.');
             setConfirm({ open: false, row: null });
             queryClient.invalidateQueries({ queryKey: ['org', 'staff'] });
-        } catch (err) { toast.error(getApiErrorMessage(err, 'Delete failed.')); }
-        finally { setDelBusy(false); }
+        } catch (err) {
+            const message = getApiErrorMessage(err, 'Delete failed.');
+            setDeleteError(message);
+            toast.error(message);
+        } finally { mutationRef.current = false; setDelBusy(false); }
     };
 
     const onBulkUpload = async (file) => {
@@ -321,18 +357,10 @@ export const StaffList = () => {
             const result = await orgApi.staffBulk(file);
             const errs = result.errors || [];
             if (result.inserted > 0) toast.success(`Inserted ${result.inserted} staff member(s).`);
-            if (errs.length) {
-                const preview = errs.slice(0, 5).map((e) => `Row ${e.row}: ${e.message}`).join('\n');
-                toast.error(
-                    <span style={{ whiteSpace: 'pre-line' }}>
-                        {`${errs.length} row(s) not added:\n${preview}${errs.length > 5 ? '\n…' : ''}`}
-                    </span>,
-                    { duration: 10000 },
-                );
-            }
-            if (result.inserted > 0) setBulkOpen(false);
+            if (result.inserted > 0 && !errs.length) setBulkOpen(false);
             queryClient.invalidateQueries({ queryKey: ['org', 'staff'] });
-        } catch (err) { toast.error(getApiErrorMessage(err, 'Upload failed.')); }
+            return { summary: `Inserted ${result.inserted || 0} staff member(s). ${errs.length} row(s) not added.`, errors: errs };
+        } catch (err) { toast.error(getApiErrorMessage(err, 'Upload failed.')); throw err; }
     };
 
     const rows = data.data || [];
@@ -371,6 +399,8 @@ export const StaffList = () => {
             />
 
             <EntityActiveFilters groups={filterGroups} />
+            {branchNotice}
+            {actionError && <p className="app-field__error" role="alert">{actionError}</p>}
 
             <SectionCard
                 id="orgx-staff-list"
@@ -426,7 +456,7 @@ export const StaffList = () => {
                                 isOpen={openIds.has(row.id)}
                                 onToggle={() => toggleOpen(row.id)}
                                 onEdit={openEdit}
-                                onDelete={(r) => setConfirm({ open: true, row: r })}
+                                onDelete={(r) => { if (!mutationRef.current) { setDeleteError(''); setConfirm({ open: true, row: r }); } }}
                                 onToggleActive={onToggleActive}
                                 toggleBusy={toggleKey === row.id}
                             />
@@ -440,6 +470,8 @@ export const StaffList = () => {
                 title={drawer.editing ? 'Edit staff' : 'Add staff'}
                 sub={drawer.editing ? `Editing ${drawer.editing.full_name}` : 'Other Staff (no login account).'}
                 onClose={close}
+                isDirty={drawer.open && formDirty && !mutationRef.current}
+                discardMessage="This staff form has unsaved changes. Closing now will lose them."
                 width={500}
                 footer={(
                     <div className="entity-form-foot">
@@ -455,7 +487,9 @@ export const StaffList = () => {
                     </div>
                 )}
             >
-                <form onSubmit={onSubmit} className="drawer-form" noValidate>
+                {saveError && <p className="app-field__error" role="alert">{saveError}</p>}
+                {branchNotice}
+                <form onSubmit={onSubmit} className="drawer-form" noValidate aria-busy={saving || undefined} inert={saving ? '' : undefined}>
                     <AppDropdown
                         label="Role"
                         required
@@ -518,9 +552,9 @@ export const StaffList = () => {
                 open={confirm.open}
                 busy={delBusy}
                 title="Delete staff?"
-                message={confirm.row ? `"${confirm.row.full_name}" (${confirm.row.emp_code}) will be permanently deleted.` : ''}
+                message={<>{confirm.row ? `"${confirm.row.full_name}" (${confirm.row.emp_code}) will be permanently deleted.` : ''}{deleteError && <p className="app-field__error" role="alert">{deleteError}</p>}</>}
                 confirmLabel="Delete"
-                onCancel={() => !delBusy && setConfirm({ open: false, row: null })}
+                onCancel={() => !mutationRef.current && setConfirm({ open: false, row: null })}
                 onConfirm={onDelete}
             />
         </div>

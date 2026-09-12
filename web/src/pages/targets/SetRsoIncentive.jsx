@@ -1,17 +1,19 @@
+import { useTargetOperation } from './useTargetOperation.js';
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { targetsApi, downloadBlob } from '../../api/targets.js';
 import { queryClient } from '../../api/queryClient.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
-import { PageContainer, AppButton, SectionCard, BrandLoader } from '../../components/shared/index.js';
+import { PageContainer, AppButton, AppDropdown, SectionCard, BrandLoader } from '../../components/shared/index.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { prettyMonth } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import '../../styles/targets.css';
 import '../../styles/targets-pages.css';
+import { AppInput } from '../../components/shared/AppInput.jsx';
 
 const ADMIN_ROLES = ['super_admin', 'admin'];
 const currentMonth = () =>
@@ -62,6 +64,7 @@ const NEG_BASIS = [
 ];
 
 export default function SetRsoIncentive() {
+    const operation = useTargetOperation();
     const { user } = useAuth();
     const isAdmin = ADMIN_ROLES.includes(user?.role);
     const [params, setParams] = useSearchParams();
@@ -116,14 +119,14 @@ export default function SetRsoIncentive() {
     /* Seed during render whenever fresh config arrives (first load — incl. a
        cached revisit, so no loader frame — or a save/lock refetch). Lands back
        in read-only, exactly as the old load() did. */
-    if (cfgQ.data && cfgQ.data !== seededFrom) {
+    if (!editing && cfgQ.data && cfgQ.data !== seededFrom) {
         setSeededFrom(cfgQ.data);
         setCfg(seedCfg(cfgQ.data));
         setEditing(false);
     }
 
     /* Cancel an edit → drop unsaved changes by re-seeding from current config. */
-    const cancelEdit = () => { setEditing(false); if (cfgQ.data) setCfg(seedCfg(cfgQ.data)); };
+    const cancelEdit = () => { if (operation.busy) return; setEditing(false); if (cfgQ.data) setCfg(seedCfg(cfgQ.data)); };
 
     /* Post-mutation refresh: this config + the RSO payout it feeds. */
     const invalidate = () => {
@@ -157,6 +160,8 @@ export default function SetRsoIncentive() {
         downloadBlob(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }), `special-tags-${month}.csv`);
     };
     const onUploadSpecial = async (e) => {
+        if (!operation.start()) return;
+        try {
         const file = e.target.files?.[0]; e.target.value = '';
         if (!file) return;
         const tid = toast.loading('Parsing CSV…');
@@ -164,25 +169,36 @@ export default function SetRsoIncentive() {
             const r = await targetsApi.incentiveSpecialImport(file);
             upd((n) => { n.specialTags = (r.rows || []).map((t) => ({ ...t, main_category: t.main_category || '' })); });
             toast.success(`${r.count} special tag(s) loaded — review & Save`, { id: tid });
-        } catch (err) { toast.error(getApiErrorMessage(err), { id: tid }); }
+        } catch (err) { operation.fail(getApiErrorMessage(err)); toast.error(getApiErrorMessage(err), { id: tid }); }
+    
+        } finally { operation.finish(); }
     };
 
     const onSave = async () => {
+        if (!operation.start()) return;
+        try {
         setSaving(true);
         try {
             await targetsApi.saveIncentive(month, cfg);
             toast.success('Incentive config saved');
+            setEditing(false);
             invalidate();
-        } catch (e) { toast.error(getApiErrorMessage(e, 'Could not save incentive.')); }
+        } catch (e) { operation.fail(getApiErrorMessage(e)); toast.error(getApiErrorMessage(e, 'Could not save incentive.')); }
         finally { setSaving(false); }
+    
+        } finally { operation.finish(); }
     };
     const toggleLock = async () => {
+        if (!operation.start()) return;
+        try {
         try {
             if (isLocked) { await targetsApi.unlock(month); toast.success('Unlocked'); }
             else          { await targetsApi.lock(month);   toast.success('Locked'); }
             invalidate();
             queryClient.invalidateQueries({ queryKey: ['targets', 'dashboard'] });
-        } catch (e) { toast.error(getApiErrorMessage(e)); }
+        } catch (e) { operation.fail(getApiErrorMessage(e)); toast.error(getApiErrorMessage(e)); }
+    
+        } finally { operation.finish(); }
     };
 
     const ro = !editing;   // read-only unless editing
@@ -192,23 +208,27 @@ export default function SetRsoIncentive() {
             : 'Default template (owner spec) — review & Save';
 
     return (
-        <PageContainer className="tgx">
+        <PageContainer as="section" className="tgx">
+            {editing && <p className="tva-note" role="status">Save or cancel your edits before changing the month or record page. Background refreshes keep your changes.</p>}
+            {operation.error && <p className="tva-note" role="alert">{operation.error}</p>}
+            {cfgQ.error && <div className="tva-note" role="alert"><span>Could not load this configuration. {cfgQ.error}</span><AppButton variant="secondary" onClick={cfgQ.refetch}>Retry</AppButton></div>}
+
             <div className="tva-toolbar">
-                <input type="month" className="sov-date" value={month} max={currentMonth()}
-                    onChange={(e) => setParams({ month: e.target.value || currentMonth() })} aria-label="Select month" />
+                <AppInput disabled={operation.busy || editing} layout="inline" type="month" className="sov-date" value={month} max={currentMonth()}
+                    onChange={(_value, e) => setParams({ month: e.target.value || currentMonth() })} aria-label="Select month" />
                 {scheme && <span className={`tva-status tva-status--${scheme.status}`}>{isLocked ? 'Locked' : 'Draft'} · {prettyMonth(month)}</span>}
                 {source !== 'saved' && <span className="tva-status tva-status--draft">{source === 'last_month' ? 'from last month' : 'template'}</span>}
                 <span className="tva-toolbar__spacer" />
-                <Link to={`/targets?month=${month}`}><AppButton variant="ghost" size="sm">Dashboard</AppButton></Link>
-                <Link to={`/targets/set/rso?month=${month}`}><AppButton variant="ghost" size="sm">RSO targets</AppButton></Link>
-                {isAdmin && !editing && <AppButton variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>}
+                <AppButton disabled={operation.busy || editing} to={`/targets?month=${month}`} variant="ghost" size="sm">Dashboard</AppButton>
+                <AppButton disabled={operation.busy || editing} to={`/targets/set/rso?month=${month}`} variant="ghost" size="sm">RSO targets</AppButton>
+                {isAdmin && !editing && <AppButton disabled={operation.busy || loading || Boolean(cfgQ.error)} variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>}
                 {isAdmin && editing && (
                     <>
-                        <AppButton variant="ghost" size="sm" onClick={cancelEdit}>Cancel</AppButton>
-                        <AppButton variant="primary" size="sm" loading={saving} onClick={onSave}>Save incentive</AppButton>
+                        <AppButton disabled={operation.busy} variant="ghost" size="sm" onClick={cancelEdit}>Cancel</AppButton>
+                        <AppButton disabled={operation.busy} variant="primary" size="sm" loading={saving} onClick={onSave}>Save incentive</AppButton>
                     </>
                 )}
-                {isAdmin && !editing && <AppButton variant={isLocked ? 'secondary' : 'ghost'} size="sm" onClick={toggleLock}>{isLocked ? 'Unlock' : 'Lock month'}</AppButton>}
+                {isAdmin && !editing && <AppButton disabled={operation.busy} variant={isLocked ? 'secondary' : 'ghost'} size="sm" onClick={toggleLock}>{isLocked ? 'Unlock' : 'Lock month'}</AppButton>}
             </div>
 
             {sourceLabel && !loading && (
@@ -220,29 +240,29 @@ export default function SetRsoIncentive() {
                 </div>
             )}
 
-            {loading || !cfg ? <BrandLoader label="Loading incentive config…" className="tgx-loader" /> : (
+            {cfgQ.error ? null : loading || !cfg ? <BrandLoader label="Loading incentive config…" className="tgx-loader" /> : (
                 <>
                     {/* Kitty settings — negative-value cut + dynamic periods */}
                     <SectionCard id="tgx-inc-negcut" title="Kitty — negative cut & periods" sub={prettyMonth(month)}>
                         <div className="tva-store-grid">
-                            <label className="tva-head-box">
+                            <div className="tva-head-box">
                                 <div className="tva-head-box__title">Negative cut basis</div>
-                                <select className="tva-input" value={cfg.settings.kitty_negative_basis || 'fixed_pct'} disabled={ro}
-                                    onChange={(e) => setSetting({ kitty_negative_basis: e.target.value })}>
-                                    {NEG_BASIS.map((b) => <option key={b.v} value={b.v}>{b.label}</option>)}
-                                </select>
-                            </label>
+                                <AppDropdown className="tva-dropdown" value={cfg.settings.kitty_negative_basis || 'fixed_pct'} disabled={(ro) || operation.busy}
+                                    onChange={(nextValue) => setSetting({ kitty_negative_basis: nextValue })}
+                                    options={NEG_BASIS.map((basis) => ({ value: basis.v, label: basis.label }))}
+                                    searchable={false} allowClear={false} aria-label="Negative cut basis" />
+                            </div>
                             <label className="tva-head-box">
                                 <div className="tva-head-box__title">
                                     Deduct % of negative (new − pre-matured){isPrevSlabBasis ? ' · fallback only' : ''}
                                 </div>
-                                <input type="number" step="any" min={0} className="tva-input" value={cfg.settings.kitty_negative_deduct_pct ?? 0} disabled={ro}
-                                    onChange={(e) => setSetting({ kitty_negative_deduct_pct: e.target.value })} />
+                                <AppInput layout="inline" type="number" step="any" min={0} className="tva-input" value={cfg.settings.kitty_negative_deduct_pct ?? 0} disabled={(ro) || operation.busy}
+                                    onChange={(_value, e) => setSetting({ kitty_negative_deduct_pct: e.target.value })} />
                             </label>
                             <label className="tva-head-box">
                                 <div className="tva-head-box__title">Kitty periods this month (1 = whole month)</div>
-                                <input type="number" step="1" min={1} max={10} className="tva-input" value={cfg.settings.kitty_periods_count ?? 1} disabled={ro}
-                                    onChange={(e) => setSetting({ kitty_periods_count: e.target.value })} />
+                                <AppInput layout="inline" type="number" step="1" min={1} max={10} className="tva-input" value={cfg.settings.kitty_periods_count ?? 1} disabled={(ro) || operation.busy}
+                                    onChange={(_value, e) => setSetting({ kitty_periods_count: e.target.value })} />
                             </label>
                         </div>
                         <p className="tva-card__hint" style={{ marginTop: 'var(--space-3)' }}>
@@ -268,23 +288,23 @@ export default function SetRsoIncentive() {
                                 <div className="tva-head-box" key={h.slug}>
                                     <div className="tva-head-box__title">
                                         {h.label}
-                                        {!ro && <button type="button" className="tva-linkbtn" onClick={() => addSlab(h.slug)}>+ slab</button>}
+                                        {!ro && <AppButton disabled={operation.busy} variant="ghost" size="sm" type="button" className="tva-linkbtn" onClick={() => addSlab(h.slug)}>+ slab</AppButton>}
                                     </div>
                                     {(cfg.slabs[h.slug] || []).length === 0 && <div className="tva-resolved">No slabs</div>}
                                     {(cfg.slabs[h.slug] || []).map((r, i) => (
                                         <div className="tva-tier-row" key={i}>
                                             <span className="tva-resolved" style={{ minWidth: '1.6rem' }}>≥</span>
-                                            <input type="number" step="any" className="tva-input tva-input--sm" placeholder="%" value={r.threshold_pct} disabled={ro}
-                                                onChange={(e) => setSlab(h.slug, i, { threshold_pct: e.target.value })} title="Achievement % threshold" />
+                                            <AppInput layout="inline" aria-label={`${h.label} slab ${i + 1} achievement threshold`} type="number" step="any" className="tva-input tva-input--sm" placeholder="%" value={r.threshold_pct} disabled={(ro) || operation.busy}
+                                                onChange={(_value, e) => setSlab(h.slug, i, { threshold_pct: e.target.value })} title="Achievement % threshold" />
                                             <span className="tva-resolved">→</span>
-                                            <input type="number" step="any" className="tva-input tva-input--sm" placeholder={r.rate_type === 'flat' ? '₹' : '%'} value={r.rate} disabled={ro}
-                                                onChange={(e) => setSlab(h.slug, i, { rate: e.target.value })} title="Incentive rate" />
-                                            <select className="tva-input tva-input--sm" value={r.rate_type} disabled={ro}
-                                                onChange={(e) => setSlab(h.slug, i, { rate_type: e.target.value })}>
-                                                <option value="pct">%</option>
-                                                <option value="flat">₹</option>
-                                            </select>
-                                            {!ro && <button type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmSlab(h.slug, i)} aria-label="Remove">✕</button>}
+                                            <AppInput layout="inline" aria-label={`${h.label} slab ${i + 1} incentive rate`} type="number" step="any" className="tva-input tva-input--sm" placeholder={r.rate_type === 'flat' ? '₹' : '%'} value={r.rate} disabled={(ro) || operation.busy}
+                                                onChange={(_value, e) => setSlab(h.slug, i, { rate: e.target.value })} title="Incentive rate" />
+                                            <AppDropdown className="tva-dropdown tva-dropdown--sm" value={r.rate_type} disabled={(ro) || operation.busy}
+                                                onChange={(nextValue) => setSlab(h.slug, i, { rate_type: nextValue })}
+                                                options={[{ value: 'pct', label: '%' }, { value: 'flat', label: '₹' }]}
+                                                searchable={false} allowClear={false}
+                                                aria-label={`${h.label} slab ${i + 1} rate type`} />
+                                            {!ro && <AppButton disabled={operation.busy} variant="ghost" size="sm" type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmSlab(h.slug, i)} aria-label="Remove">✕</AppButton>}
                                         </div>
                                     ))}
                                 </div>
@@ -300,7 +320,7 @@ export default function SetRsoIncentive() {
                         id="tgx-inc-bonus"
                         title="Tag-value bonus"
                         sub={`${cfg.tagBonuses.length} rule${cfg.tagBonuses.length === 1 ? '' : 's'}`}
-                        right={!ro && <AppButton variant="ghost" size="sm" onClick={addBonus}>+ bonus</AppButton>}
+                        right={!ro && <AppButton disabled={operation.busy} variant="ghost" size="sm" onClick={addBonus}>+ bonus</AppButton>}
                     >
                         {cfg.tagBonuses.length === 0 ? <div className="tva-empty">No tag bonuses.</div> : (
                             <div className="tva-table-wrap">
@@ -308,12 +328,18 @@ export default function SetRsoIncentive() {
                                     <thead><tr><th>Head</th><th>Main category</th><th>Tag &lt; ₹</th><th>Bonus %</th><th>From slab #</th><th aria-label="action" /></tr></thead>
                                     <tbody>{cfg.tagBonuses.map((b, i) => (
                                         <tr key={i}>
-                                            <td><select className="tva-input" value={b.head_slug} disabled={ro} onChange={(e) => setBonus(i, { head_slug: e.target.value })}>{BONUS_HEADS.map((h) => <option key={h} value={h}>{HEAD_LABEL[h]}</option>)}</select></td>
-                                            <td><select className="tva-input" value={b.main_category || ''} disabled={ro} onChange={(e) => setBonus(i, { main_category: e.target.value })}>{MAIN_CATS.map((c) => <option key={c.v} value={c.v}>{c.label}</option>)}</select></td>
-                                            <td><input type="number" className="tva-input tva-input--sm" value={b.tag_threshold} disabled={ro} onChange={(e) => setBonus(i, { tag_threshold: e.target.value })} /></td>
-                                            <td><input type="number" step="any" className="tva-input tva-input--sm" value={b.bonus_pct} disabled={ro} onChange={(e) => setBonus(i, { bonus_pct: e.target.value })} /></td>
-                                            <td><input type="number" className="tva-input tva-input--sm" value={b.min_tier} disabled={ro} onChange={(e) => setBonus(i, { min_tier: e.target.value })} /></td>
-                                            <td>{!ro && <button type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmBonus(i)}>✕</button>}</td>
+                                            <td><AppDropdown className="tva-dropdown" value={b.head_slug} disabled={(ro) || operation.busy}
+                                                onChange={(nextValue) => setBonus(i, { head_slug: nextValue })}
+                                                options={BONUS_HEADS.map((head) => ({ value: head, label: HEAD_LABEL[head] }))}
+                                                searchable={false} allowClear={false} aria-label={`Bonus ${i + 1} head`} /></td>
+                                            <td><AppDropdown className="tva-dropdown" value={b.main_category || ''} disabled={(ro) || operation.busy}
+                                                onChange={(nextValue) => setBonus(i, { main_category: nextValue })}
+                                                options={MAIN_CATS.map((category) => ({ value: category.v, label: category.label }))}
+                                                searchable={false} allowClear={false} aria-label={`Bonus ${i + 1} category`} /></td>
+                                            <td><AppInput layout="inline" aria-label={`Bonus ${i + 1} tag threshold`} type="number" className="tva-input tva-input--sm" value={b.tag_threshold} disabled={(ro) || operation.busy} onChange={(_value, e) => setBonus(i, { tag_threshold: e.target.value })} /></td>
+                                            <td><AppInput layout="inline" aria-label={`Bonus ${i + 1} percentage`} type="number" step="any" className="tva-input tva-input--sm" value={b.bonus_pct} disabled={(ro) || operation.busy} onChange={(_value, e) => setBonus(i, { bonus_pct: e.target.value })} /></td>
+                                            <td><AppInput layout="inline" aria-label={`Bonus ${i + 1} minimum tier`} type="number" className="tva-input tva-input--sm" value={b.min_tier} disabled={(ro) || operation.busy} onChange={(_value, e) => setBonus(i, { min_tier: e.target.value })} /></td>
+                                            <td>{!ro && <AppButton disabled={operation.busy} variant="ghost" size="sm" type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmBonus(i)}>✕</AppButton>}</td>
                                         </tr>
                                     ))}</tbody>
                                 </table>
@@ -327,7 +353,7 @@ export default function SetRsoIncentive() {
                         id="tgx-inc-gates"
                         title="Gates (slab-down rules)"
                         sub={`${cfg.gates.length} rule${cfg.gates.length === 1 ? '' : 's'}`}
-                        right={!ro && <AppButton variant="ghost" size="sm" onClick={addGate}>+ gate</AppButton>}
+                        right={!ro && <AppButton disabled={operation.busy} variant="ghost" size="sm" onClick={addGate}>+ gate</AppButton>}
                     >
                         {cfg.gates.length === 0 ? <div className="tva-empty">No gates.</div> : (
                             <div className="tva-table-wrap">
@@ -335,13 +361,25 @@ export default function SetRsoIncentive() {
                                     <thead><tr><th>Head</th><th>If metric</th><th>Category</th><th>Direction</th><th>% threshold</th><th>Slabs</th><th aria-label="action" /></tr></thead>
                                     <tbody>{cfg.gates.map((g, i) => (
                                         <tr key={i}>
-                                            <td><select className="tva-input" value={g.head_slug} disabled={ro} onChange={(e) => setGate(i, { head_slug: e.target.value })}>{GATE_HEADS.map((h) => <option key={h} value={h}>{HEAD_LABEL[h]}</option>)}</select></td>
-                                            <td><select className="tva-input" value={g.gate_metric} disabled={ro} onChange={(e) => setGate(i, { gate_metric: e.target.value })}>{GATE_METRICS.map((m) => <option key={m.v} value={m.v}>{m.label}</option>)}</select></td>
-                                            <td><select className="tva-input" value={g.gate_category || ''} disabled={ro || g.gate_metric !== 'store_category_sale'} onChange={(e) => setGate(i, { gate_category: e.target.value })}>{MAIN_CATS.map((c) => <option key={c.v} value={c.v}>{c.label}</option>)}</select></td>
-                                            <td><select className="tva-input" value={g.direction || 'down'} disabled={ro} onChange={(e) => setGate(i, { direction: e.target.value })}>{GATE_DIRECTIONS.map((d) => <option key={d.v} value={d.v}>{d.label}</option>)}</select></td>
-                                            <td><input type="number" step="any" className="tva-input tva-input--sm" value={g.threshold_pct} disabled={ro} onChange={(e) => setGate(i, { threshold_pct: e.target.value })} /></td>
-                                            <td><input type="number" min={1} className="tva-input tva-input--sm" value={g.slabs_down} disabled={ro} onChange={(e) => setGate(i, { slabs_down: e.target.value })} /></td>
-                                            <td>{!ro && <button type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmGate(i)}>✕</button>}</td>
+                                            <td><AppDropdown className="tva-dropdown" value={g.head_slug} disabled={(ro) || operation.busy}
+                                                onChange={(nextValue) => setGate(i, { head_slug: nextValue })}
+                                                options={GATE_HEADS.map((head) => ({ value: head, label: HEAD_LABEL[head] }))}
+                                                searchable={false} allowClear={false} aria-label={`Gate ${i + 1} head`} /></td>
+                                            <td><AppDropdown className="tva-dropdown" value={g.gate_metric} disabled={(ro) || operation.busy}
+                                                onChange={(nextValue) => setGate(i, { gate_metric: nextValue })}
+                                                options={GATE_METRICS.map((metric) => ({ value: metric.v, label: metric.label }))}
+                                                searchable={false} allowClear={false} aria-label={`Gate ${i + 1} metric`} /></td>
+                                            <td><AppDropdown className="tva-dropdown" value={g.gate_category || ''} disabled={(ro || g.gate_metric !== 'store_category_sale') || operation.busy}
+                                                onChange={(nextValue) => setGate(i, { gate_category: nextValue })}
+                                                options={MAIN_CATS.map((category) => ({ value: category.v, label: category.label }))}
+                                                searchable={false} allowClear={false} aria-label={`Gate ${i + 1} category`} /></td>
+                                            <td><AppDropdown className="tva-dropdown" value={g.direction || 'down'} disabled={(ro) || operation.busy}
+                                                onChange={(nextValue) => setGate(i, { direction: nextValue })}
+                                                options={GATE_DIRECTIONS.map((direction) => ({ value: direction.v, label: direction.label }))}
+                                                searchable={false} allowClear={false} aria-label={`Gate ${i + 1} direction`} /></td>
+                                            <td><AppInput layout="inline" aria-label={`Gate ${i + 1} threshold percentage`} type="number" step="any" className="tva-input tva-input--sm" value={g.threshold_pct} disabled={(ro) || operation.busy} onChange={(_value, e) => setGate(i, { threshold_pct: e.target.value })} /></td>
+                                            <td><AppInput layout="inline" aria-label={`Gate ${i + 1} slabs down`} type="number" min={1} className="tva-input tva-input--sm" value={g.slabs_down} disabled={(ro) || operation.busy} onChange={(_value, e) => setGate(i, { slabs_down: e.target.value })} /></td>
+                                            <td>{!ro && <AppButton disabled={operation.busy} variant="ghost" size="sm" type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmGate(i)}>✕</AppButton>}</td>
                                         </tr>
                                     ))}</tbody>
                                 </table>
@@ -362,14 +400,14 @@ export default function SetRsoIncentive() {
                         sub={`${cfg.specialTags.length} tag${cfg.specialTags.length === 1 ? '' : 's'}`}
                         right={
                             <div className="tgx-tools">
-                                <AppButton variant="ghost" size="sm" onClick={dlTemplate}>CSV template</AppButton>
-                                {cfg.specialTags.length > 0 && <AppButton variant="ghost" size="sm" onClick={dlCurrent}>Download current</AppButton>}
+                                <AppButton disabled={operation.busy} variant="ghost" size="sm" onClick={dlTemplate}>CSV template</AppButton>
+                                {cfg.specialTags.length > 0 && <AppButton disabled={operation.busy} variant="ghost" size="sm" onClick={dlCurrent}>Download current</AppButton>}
                                 {!ro && (
                                     <>
                                         <input ref={fileRef} type="file" accept=".csv,.xlsx,.xls" hidden onChange={onUploadSpecial} />
-                                        <AppButton variant="ghost" size="sm" onClick={() => fileRef.current?.click()}>Upload CSV</AppButton>
-                                        <AppButton variant="ghost" size="sm" onClick={addSpecial}>+ row</AppButton>
-                                        {cfg.specialTags.length > 0 && <AppButton variant="ghost" size="sm" className="tgx-btn-danger" onClick={() => upd((n) => { n.specialTags = []; })}>Clear all</AppButton>}
+                                        <AppButton disabled={operation.busy} variant="ghost" size="sm" onClick={() => fileRef.current?.click()}>Upload CSV</AppButton>
+                                        <AppButton disabled={operation.busy} variant="ghost" size="sm" onClick={addSpecial}>+ row</AppButton>
+                                        {cfg.specialTags.length > 0 && <AppButton disabled={operation.busy} variant="ghost" size="sm" className="tgx-btn-danger" onClick={() => upd((n) => { n.specialTags = []; })}>Clear all</AppButton>}
                                     </>
                                 )}
                             </div>
@@ -383,11 +421,17 @@ export default function SetRsoIncentive() {
                                     <thead><tr><th>Main category</th><th>Tag ID</th><th>Rate</th><th>Type</th><th aria-label="action" /></tr></thead>
                                     <tbody>{cfg.specialTags.map((t, i) => (
                                         <tr key={i}>
-                                            <td><select className="tva-input" value={t.main_category || ''} disabled={ro} onChange={(e) => setSpecial(i, { main_category: e.target.value })}>{MAIN_CATS.map((c) => <option key={c.v} value={c.v}>{c.label}</option>)}</select></td>
-                                            <td><input className="tva-input" value={t.tag_id} disabled={ro} onChange={(e) => setSpecial(i, { tag_id: e.target.value })} /></td>
-                                            <td><input type="number" step="any" className="tva-input tva-input--sm" value={t.rate} disabled={ro} onChange={(e) => setSpecial(i, { rate: e.target.value })} /></td>
-                                            <td><select className="tva-input tva-input--sm" value={t.rate_type} disabled={ro} onChange={(e) => setSpecial(i, { rate_type: e.target.value })}><option value="pct">%</option><option value="flat">₹</option></select></td>
-                                            <td>{!ro && <button type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmSpecial(i)}>✕</button>}</td>
+                                            <td><AppDropdown className="tva-dropdown" value={t.main_category || ''} disabled={(ro) || operation.busy}
+                                                onChange={(nextValue) => setSpecial(i, { main_category: nextValue })}
+                                                options={MAIN_CATS.map((category) => ({ value: category.v, label: category.label }))}
+                                                searchable={false} allowClear={false} aria-label={`Special tag ${i + 1} category`} /></td>
+                                            <td><AppInput layout="inline" aria-label={`Special tag ${i + 1} ID`} className="tva-input" value={t.tag_id} disabled={(ro) || operation.busy} onChange={(_value, e) => setSpecial(i, { tag_id: e.target.value })} /></td>
+                                            <td><AppInput layout="inline" aria-label={`Special tag ${i + 1} incentive rate`} type="number" step="any" className="tva-input tva-input--sm" value={t.rate} disabled={(ro) || operation.busy} onChange={(_value, e) => setSpecial(i, { rate: e.target.value })} /></td>
+                                            <td><AppDropdown className="tva-dropdown tva-dropdown--sm" value={t.rate_type} disabled={(ro) || operation.busy}
+                                                onChange={(nextValue) => setSpecial(i, { rate_type: nextValue })}
+                                                options={[{ value: 'pct', label: '%' }, { value: 'flat', label: '₹' }]}
+                                                searchable={false} allowClear={false} aria-label={`Special tag ${i + 1} rate type`} /></td>
+                                            <td>{!ro && <AppButton disabled={operation.busy} variant="ghost" size="sm" type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmSpecial(i)}>✕</AppButton>}</td>
                                         </tr>
                                     ))}</tbody>
                                 </table>

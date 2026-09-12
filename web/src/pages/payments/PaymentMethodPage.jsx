@@ -36,7 +36,7 @@ import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { rsoDisplay, withoutAdminRso } from '../../utils/rso.js';
 import {
-    AppButton, AppPagination, AppSearchBar, BrandLoader, KpiCard, SectionCard as Section,
+    AppDatePicker, AppDropdown, AppFilterBar, AppButton, AppPagination, AppSearchBar, BrandLoader, EntityEmptyState, KpiCard, SectionCard as Section,
 } from '../../components/shared/index.js';
 import { useClientPager } from '../../components/shared/useClientPager.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
@@ -290,7 +290,7 @@ const RsoCell = ({ raw, fallback = 'Unassigned' }) => {
 
 /* Compact CSV action used by the dense reconciliation sections. */
 const CsvButton = ({ onClick, busy = false, label = 'Download CSV' }) => (
-    <button
+    <AppButton variant="ghost" contentLayout="grid"
         type="button"
         className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
         onClick={onClick}
@@ -299,7 +299,7 @@ const CsvButton = ({ onClick, busy = false, label = 'Download CSV' }) => (
         aria-label={label}
     >
         <IconDownload size={15} />
-    </button>
+    </AppButton>
 );
 
 /* ─── Reconciliation severity + plain-English explanations (kept) ───── */
@@ -365,7 +365,7 @@ const BillRow = ({ bill, type = 'diff' }) => {
 
     return (
         <article className="pmx-billrow" style={{ '--pmx-sev': sev.hex }}>
-            <button
+            <AppButton variant="ghost" contentLayout="grid"
                 type="button"
                 className="pmx-billrow__head"
                 onClick={() => setOpen((o) => !o)}
@@ -402,7 +402,7 @@ const BillRow = ({ bill, type = 'diff' }) => {
                 <span className="pmx-chev" style={open ? { transform: 'rotate(180deg)' } : undefined} aria-hidden>
                     <IconChevD size={14} />
                 </span>
-            </button>
+            </AppButton>
 
             {open && (
                 <div className="pmx-billrow__body">
@@ -512,11 +512,13 @@ const HealthBillList = ({
                 {subtitle && <span className="pmx-billhead__sub">{subtitle}</span>}
             </div>
             <div id={regionId} aria-busy={listQ.isFetching || undefined}>
-                {listQ.error ? (
+                {listQ.backgroundError && <div className="pmx-note" role="status">Bill details could not refresh. Showing the last loaded page.
+                    <AppButton variant="text" size="sm" loading={listQ.isFetching} onClick={() => listQ.refetch()}>Retry bill details</AppButton></div>}
+                {listQ.error || (!data && !listQ.loading) ? (
                     <section className="pmx-error" role="alert">
                         <div>
                             <strong>Could not load {title.toLowerCase()}</strong>
-                            <span>{listQ.error}</span>
+                            <span>{listQ.error || 'Check your connection, then try again.'}</span>
                         </div>
                         <AppButton variant="secondary" size="sm" onClick={() => listQ.refetch()}>
                             Try again
@@ -629,7 +631,7 @@ const MethodShowroomList = ({ rows = [], mode, busy = false }) => {
                             <span className="pmx-subhead__label">Showrooms using this method · {fullN(rows.length)}</span>
                             <div className="sov-rso-tools">
                                 <AppSearchBar
-                                    value={q}
+                                  value={q}
                                     onChange={(v) => { setQ(v); setPage(1); }}
                                     placeholder="Search showroom…"
                                     ariaLabel="Search showrooms using this method"
@@ -716,7 +718,7 @@ const MethodsSection = ({ modes, branches, totals, methodTotal, rangeLabel, busy
                             const avgPerBranch = rows.length ? m.value / rows.length : 0;
                             return (
                                 <div key={m.mode} className={`pmx-rowwrap ${isOpen ? 'is-open' : ''}`}>
-                                    <button
+                                    <AppButton variant="ghost" contentLayout="grid"
                                         type="button"
                                         className="sov-tr sov-tr--click"
                                         role="row"
@@ -736,7 +738,7 @@ const MethodsSection = ({ modes, branches, totals, methodTotal, rangeLabel, busy
                                         </span>
                                         <span className="num hide-md" role="cell">{fullN(rows.length)}</span>
                                         <span className="pmx-chev" role="cell" aria-hidden><IconChevD size={14} /></span>
-                                    </button>
+                                    </AppButton>
                                     {isOpen && (
                                         <div className="pmx-expand" style={{ borderLeftColor: color }}>
                                             <Stats
@@ -903,7 +905,7 @@ const ShowroomSection = ({
                               : opt.value === 'issues' ? counts.issues
                               : counts[opt.value] || 0;
                     return (
-                        <button
+                        <AppButton variant="ghost" contentLayout="grid"
                             key={opt.value}
                             type="button"
                             className={`sov-chip ${isOn ? 'is-on' : ''}`}
@@ -911,7 +913,7 @@ const ShowroomSection = ({
                         >
                             {opt.label}
                             <span className="pmx-fchip-count">{fullN(cnt)}</span>
-                        </button>
+                        </AppButton>
                     );
                 })}
             </div>
@@ -941,7 +943,7 @@ const ShowroomSection = ({
                     const share      = totalCollection > 0 ? (val / totalCollection) * 100 : 0;
                     return (
                         <div key={row.code} className={`pmx-rowwrap ${isOpen ? 'is-open' : ''}`}>
-                            <button
+                            <AppButton variant="ghost" contentLayout="grid"
                                 type="button"
                                 className="sov-tr sov-tr--click"
                                 role="row"
@@ -971,7 +973,7 @@ const ShowroomSection = ({
                                     <span className={`pmx-pill pmx-pill--${status.pill}`}>{status.label}</span>
                                 </span>
                                 <span className="pmx-chev" role="cell" aria-hidden><IconChevD size={14} /></span>
-                            </button>
+                            </AppButton>
                             {isOpen && (
                                 <div className="pmx-expand">
                                     <Stats
@@ -1087,7 +1089,7 @@ const RsoSection = ({
                     const share = total > 0 ? (val / total) * 100 : 0;
                     return (
                         <div key={key} className={`pmx-rowwrap ${isOpen ? 'is-open' : ''}`}>
-                            <button
+                            <AppButton variant="ghost" contentLayout="grid"
                                 type="button"
                                 className="sov-tr sov-tr--click"
                                 role="row"
@@ -1111,7 +1113,7 @@ const RsoSection = ({
                                     />
                                 </span>
                                 <span className="pmx-chev" role="cell" aria-hidden><IconChevD size={14} /></span>
-                            </button>
+                            </AppButton>
                             {isOpen && (
                                 <div className="pmx-expand">
                                     <Stats
@@ -1280,6 +1282,8 @@ const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) 
             )}
         >
             <div id="pmx-mode-bills-region" aria-busy={busy || undefined}>
+            {billsQ.backgroundError && <div className="pmx-note" role="status">Bills could not refresh. Showing the last loaded page.
+                <AppButton variant="text" size="sm" loading={busy} onClick={() => billsQ.refetch()}>Retry bills</AppButton></div>}
             {/* What this list measures vs the legacy Revenue Report. */}
             <div className="pmx-note">
                 <span className="pmx-note__icon" aria-hidden>i</span>
@@ -1294,9 +1298,9 @@ const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) 
             </div>
 
             {!ready ? (
-                billsQ.error ? (
+                billsQ.error || !billsQ.loading ? (
                     <div className="sov-empty" role="alert">
-                        <p>{getApiErrorMessage(billsQ.error, `Could not load ${label.toLowerCase()} bills.`)}</p>
+                        <p>{billsQ.error || `Check your connection to load ${label.toLowerCase()} bills.`}</p>
                         <AppButton variant="secondary" size="sm" onClick={() => billsQ.refetch()}>
                             Try again
                         </AppButton>
@@ -1442,9 +1446,12 @@ const GepIssuedPanel = ({ from, to, byBranchApplied = [], rangeLabel }) => {
                 </p>
             </div>
 
-            {error && <div className="pmx-health-note" style={{ color: '#be123c' }}>{error}</div>}
+            {gepQ.backgroundError && <div className="pmx-note" role="status">GEP issued data could not refresh. Showing the last loaded report.
+                <AppButton variant="text" size="sm" loading={busy} onClick={() => gepQ.refetch()}>Retry GEP issued</AppButton></div>}
+            {!ready && !gepQ.loading && <EntityEmptyState title="GEP issued data unavailable" hint={error || 'Check your connection, then try again.'}
+                action={<AppButton variant="secondary" onClick={() => gepQ.refetch()}>Retry GEP issued</AppButton>} />}
 
-            {!error && !ready && (
+            {!ready && gepQ.loading && (
                 <div className="pmx-skel" aria-hidden>
                     <span className="sk-cell" /><span className="sk-cell" /><span className="sk-cell" />
                     <span className="sk-cell" /><span className="sk-cell" />
@@ -1522,7 +1529,8 @@ export const PaymentMethodPage = () => {
 
     const [from, setFrom] = useState(firstOfMonth());
     const [to, setTo]     = useState(todayYMD());
-    const preset = presetFor(from, to);
+    const [customPeriod, setCustomPeriod] = useState(false);
+    const preset = customPeriod ? 'custom' : presetFor(from, to);
 
     const [lastSyncAt, setLastSyncAt] = useState(null);
 
@@ -1543,7 +1551,20 @@ export const PaymentMethodPage = () => {
     const insightsQ = useApiQuery(
         ['payments', 'insights', { view, from, to }],
         () => paymentsApi.insights({ view, from, to }),
-        { refetchInterval: 60_000 },   // auto-refresh while viewing
+        {
+            refetchInterval: 60_000,   // auto-refresh while viewing
+            /* Carry the previous result forward ONLY while the view is
+               unchanged. Without this, a date change minted a new key, `data`
+               went null and the whole page was replaced by the BrandLoader —
+               contradicting the "Date changes refresh in place" contract in
+               the comment above and STATE_PATTERNS (the page loader is for
+               initial readiness only). A VIEW switch still hard-gates on
+               purpose, because the other view's payload has a different shape
+               and would render wrong against this view's sections. */
+            placeholderData: (previous, previousQuery) => (
+                previousQuery?.queryKey?.[2]?.view === view ? previous : undefined
+            ),
+        },
     );
     const data  = insightsQ.data;
     const busy  = insightsQ.isFetching;
@@ -1714,69 +1735,67 @@ export const PaymentMethodPage = () => {
         downloadCsv(`payments-rsos-${from}-to-${to}.csv`, toCsv(rows, cols));
     };
 
-    const applyPreset = (p) => { const r = p.range(); setFrom(r.from); setTo(r.to); };
+    const applyPreset = (p) => { const r = p.range(); setCustomPeriod(false); setFrom(r.from); setTo(r.to); };
     const rangeLabel = `${prettyDate(from)} → ${prettyDate(to)}`;
 
     return (
         <div className="page pmx">
 
-            {/* ── Toolbar — presets · custom dates · refresh (sov pattern) ── */}
-            <div className="sov-toolbar" role="group" aria-label="Date range">
-                <div className="sov-toolbar__presets">
-                    {PRESETS.map((p) => (
-                        <button
-                            key={p.key}
-                            type="button"
-                            className={`sov-chip ${preset === p.key ? 'is-on' : ''}`}
-                            onClick={() => applyPreset(p)}
-                        >
-                            {p.label}
-                        </button>
-                    ))}
-                </div>
-
-                <div className="sov-toolbar__dates">
-                    <input
-                        type="date" className="sov-date" value={from} max={to}
-                        onChange={(e) => e.target.value && setFrom(e.target.value)}
-                        aria-label="From date"
-                    />
-                    <span className="sov-toolbar__arrow" aria-hidden>→</span>
-                    <input
-                        type="date" className="sov-date" value={to} min={from} max={todayYMD()}
-                        onChange={(e) => e.target.value && setTo(e.target.value)}
-                        aria-label="To date"
-                    />
-                </div>
-
-                <div className="sov-toolbar__end">
-                    {lastSyncAt && (
-                        <span className="sov-toolbar__sync" title="Last refreshed">
-                            {lastSyncAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
-                        </span>
-                    )}
-                    <button
-                        type="button"
-                        className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
-                        onClick={() => insightsQ.refetch()}
-                        disabled={busy}
-                        aria-label="Refresh"
-                        title="Refresh"
-                    >
-                        <IconRefresh size={15} />
-                    </button>
-                </div>
+            {/* Period filters update immediately; the mobile drawer only changes their presentation. */}
+            <div className="sov-toolbar">
+                <AppFilterBar mobileTitle="Payment filters" applyLabel="Show results"
+                    actions={(
+                        <div className="sov-toolbar__end">
+                            {lastSyncAt && (
+                                <span className="sov-toolbar__sync" title="Last refreshed">
+                                    {lastSyncAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+                                </span>
+                            )}
+                            <AppButton variant="ghost" contentLayout="grid"
+                                type="button"
+                                className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
+                                onClick={() => insightsQ.refetch()}
+                                disabled={busy}
+                                aria-label="Refresh"
+                                title="Refresh"
+                            >
+                                <IconRefresh size={15} />
+                            </AppButton>
+                        </div>
+                    )}>
+                    <AppDropdown label="Period" value={preset}
+                        options={[...PRESETS.map((p) => ({ value: p.key, label: p.label })), { value: 'custom', label: 'Custom' }]}
+                        allowClear={false} searchable={false}
+                        onChange={(key) => {
+                            if (key === 'custom') { setCustomPeriod(true); return; }
+                            const selected = PRESETS.find((p) => p.key === key);
+                            if (selected) applyPreset(selected);
+                        }} />
+                    <div className="sov-toolbar__dates">
+                        <AppDatePicker
+                            value={from} max={to}
+                            onChange={(value) => { if (value) { setCustomPeriod(true); setFrom(value); } }}
+                            label="From date"
+                        />
+                        <span className="sov-toolbar__arrow" aria-hidden>→</span>
+                        <AppDatePicker
+                            value={to} min={from} max={todayYMD()}
+                            onChange={(value) => { if (value) { setCustomPeriod(true); setTo(value); } }}
+                            label="To date"
+                        />
+                    </div>
+                </AppFilterBar>
             </div>
 
             {/* ONE BrandLoader for the page, gated on data EXISTENCE — the
                :view param switches in place and data is nulled above, so
                the previous view never flashes under the new heading. */}
             {!data ? (
-                error ? (
+                error || !insightsQ.loading ? (
                     <section className="pmx-error" role="alert">
                         <div>
                             <strong>Could not load payments</strong>
-                            <span>{error}</span>
+                            <span>{error || 'Check your connection, then try again.'}</span>
                         </div>
                         <AppButton variant="secondary" size="sm" onClick={() => insightsQ.refetch()}>
                             Try again
@@ -1788,6 +1807,7 @@ export const PaymentMethodPage = () => {
             ) : (
             <>
             {/* ── KPI row — decision numbers first ── */}
+            {insightsQ.backgroundError && <div className="pmx-note" role="status">Payment refresh failed. Showing the last loaded report; use Refresh to retry.</div>}
             <div className="sov-kpis">
                 <KpiCard
                     accent={meta.accent}

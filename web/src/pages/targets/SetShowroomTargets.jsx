@@ -1,12 +1,13 @@
+import { useTargetOperation } from './useTargetOperation.js';
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { targetsApi, downloadBlob } from '../../api/targets.js';
 import { queryClient } from '../../api/queryClient.js';
 import { useApiQueries } from '../../hooks/useApiQuery.js';
-import { PageContainer, AppButton, AppPagination, SectionCard, BrandLoader } from '../../components/shared/index.js';
+import { PageContainer, AppButton, AppDropdown, AppPagination, SectionCard, BrandLoader } from '../../components/shared/index.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { IconChevR, IconChevD } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
@@ -16,6 +17,7 @@ import { getApiErrorMessage } from '../../utils/errorText.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import '../../styles/targets.css';
 import '../../styles/targets-pages.css';
+import { AppInput } from '../../components/shared/AppInput.jsx';
 
 const ADMIN_ROLES = ['super_admin', 'admin'];
 /* Sale = ₹ only. Diamond / Antique-PJWS / Kitty: multiple ₹-or-% tiers. */
@@ -41,6 +43,7 @@ const numClean = (v) => {
 };
 
 export default function SetShowroomTargets() {
+    const operation = useTargetOperation();
     const { user } = useAuth();
     const isAdmin = ADMIN_ROLES.includes(user?.role);
     const [params, setParams] = useSearchParams();
@@ -98,14 +101,14 @@ export default function SetShowroomTargets() {
        cached revisit, so no loader frame — or a mutation refetch). Lands in
        read-only after a (re)load, exactly as the old load() did. Keyed on the
        store object identity (branches is reference data that rarely changes). */
-    if (branches.length && store && store !== seededFrom) {
+    if (!editing && branches.length && store && store !== seededFrom) {
         setSeededFrom(store);
         seedStore(branches, store);
         setEditing(false);
     }
 
     /* Cancel an edit → drop unsaved changes by re-seeding from current data. */
-    const cancelEdit = () => { setEditing(false); if (branches.length && store) seedStore(branches, store); };
+    const cancelEdit = () => { if (operation.busy) return; setEditing(false); if (branches.length && store) seedStore(branches, store); };
 
     /* Post-mutation refresh: re-pull this month's store targets + the
        achievement dashboard that reads them. */
@@ -131,6 +134,8 @@ export default function SetShowroomTargets() {
     };
 
     const saveStore = async () => {
+        if (!operation.start()) return;
+        try {
         setSaving(true);
         try {
             const rows = [];
@@ -142,40 +147,59 @@ export default function SetShowroomTargets() {
             }
             await targetsApi.saveStore(month, rows);
             toast.success('Showroom targets saved');
+            setEditing(false);
             invalidate();
-        } catch (e) { toast.error(getApiErrorMessage(e)); }
+        } catch (e) { operation.fail(getApiErrorMessage(e)); toast.error(getApiErrorMessage(e)); }
         finally { setSaving(false); }
+    
+        } finally { operation.finish(); }
     };
 
     const copyLastMonth = async () => {
+        if (!operation.start()) return;
+        try {
         try { await targetsApi.copy(prevMonth(month), month); toast.success(`Copied from ${prettyMonth(prevMonth(month))}`); invalidate(); }
-        catch (e) { toast.error(getApiErrorMessage(e)); }
+        catch (e) { operation.fail(getApiErrorMessage(e)); toast.error(getApiErrorMessage(e)); }
+    
+        } finally { operation.finish(); }
     };
     const toggleLock = async () => {
+        if (!operation.start()) return;
+        try {
         try {
             if (isLocked) { await targetsApi.unlock(month); toast.success('Unlocked'); }
             else          { await targetsApi.lock(month);   toast.success('Locked'); }
             invalidate();
-        } catch (e) { toast.error(getApiErrorMessage(e)); }
+        } catch (e) { operation.fail(getApiErrorMessage(e)); toast.error(getApiErrorMessage(e)); }
+    
+        } finally { operation.finish(); }
     };
     const doClear = async () => {
+        if (!operation.start()) return;
+        try {
         setClearing(true);
         try { const r = await targetsApi.clearStore(month); toast.success(`Cleared ${r.cleared} row(s)`); setConfirmClear(false); invalidate(); }
-        catch (e) { toast.error(getApiErrorMessage(e)); }
+        catch (e) { operation.fail(getApiErrorMessage(e)); toast.error(getApiErrorMessage(e)); }
         finally { setClearing(false); }
+    
+        } finally { operation.finish(); }
     };
     const downloadTemplate = async () => {
         try { downloadBlob(await targetsApi.storeTemplate(), 'showroom-targets-template.xlsx'); }
         catch (e) { toast.error(getApiErrorMessage(e)); }
     };
     const onImportFile = async (e) => {
+        if (!operation.start()) return;
+        try {
         const file = e.target.files?.[0]; e.target.value = '';
         if (!file) return;
         setImporting(true);
         const tid = toast.loading('Uploading & importing…');
         try { const r = await targetsApi.storeImport(month, file); toast.success(`Imported ${r.imported} row(s)`, { id: tid }); invalidate(); }
-        catch (err) { toast.error(getApiErrorMessage(err), { id: tid }); }
+        catch (err) { operation.fail(getApiErrorMessage(err)); toast.error(getApiErrorMessage(err), { id: tid }); }
         finally { setImporting(false); }
+    
+        } finally { operation.finish(); }
     };
 
     const branchName = (b) => b.name || b.code;
@@ -196,16 +220,20 @@ export default function SetShowroomTargets() {
     }, [page, totalPages]);
 
     return (
-        <PageContainer className="tgx">
+        <PageContainer as="section" className="tgx">
+            {editing && <p className="tva-note" role="status">Save or cancel your edits before changing the month or record page. Background refreshes keep your changes.</p>}
+            {operation.error && <p className="tva-note" role="alert">{operation.error}</p>}
+            {loadQ.error && <div className="tva-note" role="alert"><span>Could not load this configuration. {loadQ.error}</span><AppButton variant="secondary" onClick={loadQ.refetchAll}>Retry</AppButton></div>}
+
             <div className="tva-toolbar">
-                <input type="month" className="sov-date"
-                    value={month} onChange={(e) => setParams({ month: e.target.value })} aria-label="Select month" />
+                <AppInput disabled={operation.busy || editing} layout="inline" type="month" className="sov-date"
+                    value={month} onChange={(_value, e) => setParams({ month: e.target.value })} aria-label="Select month" />
                 {scheme && <span className={`tva-status tva-status--${scheme.status}`}>{isLocked ? 'Locked' : 'Draft'} · {prettyMonth(month)}</span>}
                 <span className="tva-toolbar__spacer" />
-                <Link to={`/targets?month=${month}`}><AppButton variant="ghost" size="sm">Dashboard</AppButton></Link>
-                <Link to={`/targets/set/rso?month=${month}`}><AppButton variant="ghost" size="sm">RSO targets</AppButton></Link>
-                {isAdmin && <AppButton variant="secondary" size="sm" onClick={copyLastMonth}>Copy {prettyMonth(prevMonth(month))}</AppButton>}
-                {isAdmin && <AppButton variant={isLocked ? 'secondary' : 'primary'} size="sm" onClick={toggleLock}>{isLocked ? 'Unlock' : 'Lock month'}</AppButton>}
+                <AppButton disabled={operation.busy || editing} to={`/targets?month=${month}`} variant="ghost" size="sm">Dashboard</AppButton>
+                <AppButton disabled={operation.busy || editing} to={`/targets/set/rso?month=${month}`} variant="ghost" size="sm">RSO targets</AppButton>
+                {isAdmin && <AppButton disabled={operation.busy} variant="secondary" size="sm" onClick={copyLastMonth}>Copy {prettyMonth(prevMonth(month))}</AppButton>}
+                {isAdmin && <AppButton disabled={operation.busy} variant={isLocked ? 'secondary' : 'primary'} size="sm" onClick={toggleLock}>{isLocked ? 'Unlock' : 'Lock month'}</AppButton>}
             </div>
 
             {isLocked && (
@@ -214,24 +242,24 @@ export default function SetShowroomTargets() {
                 </div>
             )}
 
-            {loading ? <BrandLoader label="Loading showroom targets…" className="tgx-loader" /> : (
+            {loadQ.error ? null : loading ? <BrandLoader label="Loading showroom targets…" className="tgx-loader" /> : (
                 <SectionCard
                     id="tgx-store-targets"
                     title="Showroom targets"
                     sub={`${filtered.length} showrooms · ${prettyMonth(month)}`}
                     right={
                         <div className="tgx-tools">
-                            <input type="search" className="tva-input tva-search" placeholder="Search showroom…"
-                                value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search showroom" />
-                            <AppButton variant="ghost" size="sm" onClick={downloadTemplate}>Excel template</AppButton>
+                            <AppInput disabled={operation.busy} layout="inline" type="search" className="tva-input tva-search" placeholder="Search showroom…"
+                                value={q} onChange={(_value, e) => setQ(e.target.value)} aria-label="Search showroom" />
+                            <AppButton disabled={operation.busy} variant="ghost" size="sm" onClick={downloadTemplate}>Excel template</AppButton>
                             <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={onImportFile} />
-                            {!editing && canEdit && <AppButton variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>}
+                            {!editing && canEdit && <AppButton disabled={operation.busy || loading || Boolean(loadQ.error)} variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>}
                             {editing && (
                                 <>
-                                    {isAdmin && <AppButton variant="ghost" size="sm" className="tgx-btn-danger" onClick={() => setConfirmClear(true)}>Clear all</AppButton>}
-                                    <AppButton variant="ghost" size="sm" loading={importing} onClick={() => fileRef.current?.click()} disabled={importing}>Import Excel</AppButton>
-                                    <AppButton variant="ghost" size="sm" onClick={cancelEdit}>Cancel</AppButton>
-                                    <AppButton variant="primary" size="sm" loading={saving} onClick={saveStore}>Save showrooms</AppButton>
+                                    {isAdmin && <AppButton disabled={operation.busy} variant="ghost" size="sm" className="tgx-btn-danger" onClick={() => setConfirmClear(true)}>Clear all</AppButton>}
+                                    <AppButton variant="ghost" size="sm" loading={importing} onClick={() => fileRef.current?.click()} disabled={(importing) || operation.busy}>Import Excel</AppButton>
+                                    <AppButton disabled={operation.busy} variant="ghost" size="sm" onClick={cancelEdit}>Cancel</AppButton>
+                                    <AppButton disabled={operation.busy} variant="primary" size="sm" loading={saving} onClick={saveStore}>Save showrooms</AppButton>
                                 </>
                             )}
                         </div>
@@ -256,14 +284,14 @@ export default function SetShowroomTargets() {
                             const cc = catCount(b.id);
                             return (
                                 <div className={`tva-rso-card ${open ? 'is-open' : ''}`} key={b.id}>
-                                    <button type="button" className="tva-store-head" onClick={() => toggle(b.id)} aria-expanded={open}>
+                                    <AppButton disabled={operation.busy} variant="ghost" size="sm" contentLayout="grid" type="button" className="tva-store-head" onClick={() => toggle(b.id)} aria-expanded={open}>
                                         <span className="tva-rso-emp tgx-code">{b.code}</span>
                                         <span className="tva-rso-name"><span className="tva-rso-name__text">{branchName(b)}</span></span>
                                         <span className="tva-rso-sum">
                                             {st.sale !== '' && st.sale != null ? `Sale ${compactRs(Number(st.sale))}` : 'Sale —'} · {cc} cat target{cc === 1 ? '' : 's'}
                                         </span>
                                         <span className="tva-rso-chev">{open ? <IconChevD size={16} /> : <IconChevR size={16} />}</span>
-                                    </button>
+                                    </AppButton>
                                     <AnimatePresence initial={false}>
                                         {open && (
                                             <motion.div key="body" className="tva-rso-body"
@@ -272,32 +300,32 @@ export default function SetShowroomTargets() {
                                                 <div className="tva-store-grid" style={{ paddingTop: 'var(--space-4)', paddingBottom: 'var(--space-4)' }}>
                                                     <div className="tva-head-box">
                                                         <div className="tva-head-box__title">Sale (Total) — ₹</div>
-                                                        <input type="number" className="tva-input" value={st.sale} disabled={locked}
-                                                            placeholder="₹ target" onChange={(e) => setSale(b.id, e.target.value)} />
+                                                        <AppInput layout="inline" aria-label={`${b.code || b.name} sale target`} type="number" className="tva-input" value={st.sale} disabled={(locked) || operation.busy}
+                                                            placeholder="₹ target" onChange={(_value, e) => setSale(b.id, e.target.value)} />
                                                     </div>
                                                     {CAT_HEADS.map((h) => (
                                                         <div className="tva-head-box" key={h.slug}>
                                                             <div className="tva-head-box__title">
                                                                 {h.label}
-                                                                {!locked && <button type="button" className="tva-linkbtn" onClick={() => addTier(b.id, h.slug, h.defMethod)}>+ add</button>}
+                                                                {!locked && <AppButton disabled={operation.busy} variant="ghost" size="sm" type="button" className="tva-linkbtn" onClick={() => addTier(b.id, h.slug, h.defMethod)}>+ add</AppButton>}
                                                             </div>
                                                             {st[h.slug].map((t, idx) => {
                                                                 const res = tierResolved(b.id, t);
                                                                 return (
                                                                     <div className="tva-tier-row" key={idx}>
-                                                                        <select className="tva-input tva-input--sm" value={t.method} disabled={locked}
-                                                                            onChange={(e) => setTier(b.id, h.slug, idx, { method: e.target.value })}>
-                                                                            <option value="ratio_of_total_sale">%</option>
-                                                                            <option value="absolute">₹</option>
-                                                                        </select>
-                                                                        <input type="number" className="tva-input tva-input--sm" value={t.param} disabled={locked}
+                                                                        <AppDropdown className="tva-dropdown tva-dropdown--sm" value={t.method} disabled={(locked) || operation.busy}
+                                                                            onChange={(nextValue) => setTier(b.id, h.slug, idx, { method: nextValue })}
+                                                                            options={[{ value: 'ratio_of_total_sale', label: '%' }, { value: 'absolute', label: '₹' }]}
+                                                                            searchable={false} allowClear={false}
+                                                                            aria-label={`${h.label} tier ${idx + 1} method`} />
+                                                                        <AppInput layout="inline" aria-label={`${h.label} tier ${idx + 1} target`} type="number" className="tva-input tva-input--sm" value={t.param} disabled={(locked) || operation.busy}
                                                                             placeholder={t.method === 'ratio_of_total_sale' ? '%' : '₹'}
-                                                                            onChange={(e) => setTier(b.id, h.slug, idx, { param: e.target.value })} />
+                                                                            onChange={(_value, e) => setTier(b.id, h.slug, idx, { param: e.target.value })} />
                                                                         <span className="tva-resolved" style={{ minWidth: '4.5rem' }}>
                                                                             {t.method === 'ratio_of_total_sale' && res != null ? `= ${compactRs(res)}` : ''}
                                                                         </span>
                                                                         {!locked && st[h.slug].length > 1 && (
-                                                                            <button type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => removeTier(b.id, h.slug, idx)} aria-label="Remove">✕</button>
+                                                                            <AppButton disabled={operation.busy} variant="ghost" size="sm" type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => removeTier(b.id, h.slug, idx)} aria-label="Remove">✕</AppButton>
                                                                         )}
                                                                     </div>
                                                                 );

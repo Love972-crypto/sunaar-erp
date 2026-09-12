@@ -1,0 +1,58 @@
+/* Optional navigation and foundation-brand variants; existing buttons retain
+   their shared.css appearance and native button behavior. */
+.app-button.app-button--link {
+    text-decoration: none;
+}
+
+/* Direct icon/text children share the same gap as the canonical icon props. */
+.app-button__label:where(:has(> svg)) {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+/* Expandable report headers retain their existing grid cell layout. */
+.app-button--content-grid > .app-button__label { display: contents; }
+.app-button__label > svg { flex-shrink: 0; }
+
+.app-button.app-button--brand {
+    border-radius: var(--radius-md);
+    border-color: var(--color-primary);
+    background: var(--color-primary);
+    color: var(--color-neutral-0);
+    box-shadow: var(--elevation-0);
+}
+
+.app-button.app-button--brand:not(:disabled):not([aria-disabled="true"]):hover,
+.app-button.app-button--brand:not(:disabled):not([aria-disabled="true"]):active {
+    border-color: var(--color-primary-hover);
+    background: var(--color-primary-hover);
+    color: var(--color-neutral-0);
+    transform: none;
+}
+.app-button.app-button--brand:not(:disabled):not([aria-disabled="true"]):active {
+    border-color: var(--color-primary-active);
+    background: var(--color-primary-active);
+}
+
+.app-button.app-button--brand:focus-visible,
+.app-button.app-button--link:focus-visible {
+    outline: calc(var(--app-border-width) * 2) solid var(--color-focus);
+    outline-offset: calc(var(--app-border-width) * 2);
+    box-shadow: 0 0 0 var(--space-1) var(--color-focus-ring);
+}
+
+.app-button.app-button--link[aria-disabled="true"],
+.app-button.app-button--link[aria-disabled="true"]:hover,
+.app-button.app-button--link[aria-disabled="true"]:active {
+    border-color: var(--color-border);
+    background: var(--color-surface-inset);
+    color: var(--color-text-muted);
+    box-shadow: var(--elevation-0);
+    transform: none;
+    cursor: not-allowed;
+}
+
+.app-button.app-button--link[aria-disabled="true"].is-loading {
+    cursor: wait;
+}

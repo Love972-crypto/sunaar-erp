@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 
-import { AnimatedRupee, MetricSplit } from '../shared/index.js';
+import { AnimatedRupee, AppButton, MetricSplit } from '../shared/index.js';
 import { IconChevD } from '../ui/Icons.jsx';
 import {
     compactRs, fullRs, fullN, formatPct,
@@ -476,7 +476,9 @@ export const SalesPeriodRow = ({
             variants={STAGGER_ITEM_VARIANTS}
             role="listitem"
         >
-            <button
+            <AppButton
+                variant="ghost"
+                contentLayout="grid"
                 type="button"
                 className="sales-daily-row__head"
                 onClick={hasBody ? onToggle : undefined}
@@ -502,7 +504,7 @@ export const SalesPeriodRow = ({
                         <IconChevD size={16} />
                     </span>
                 )}
-            </button>
+            </AppButton>
             <AnimatePresence initial={false}>
                 {isOpen && hasBody && (
                     <motion.div
@@ -575,7 +577,9 @@ export const SalesEntityRow = ({
             variants={STAGGER_ITEM_VARIANTS}
             role="listitem"
         >
-            <button
+            <AppButton
+                variant="ghost"
+                contentLayout="grid"
                 type="button"
                 className="sales-daily-row__head"
                 onClick={headOnClick}
@@ -606,7 +610,7 @@ export const SalesEntityRow = ({
                         <IconChevD size={16} />
                     </span>
                 )}
-            </button>
+            </AppButton>
             <AnimatePresence initial={false}>
                 {expandable && isOpen && (
                     <motion.div
@@ -671,7 +675,9 @@ export const SalesSummaryCard = ({
 
 /* ─── Toggle bar (chevron rotates on expand) ──────────────────────── */
 export const SalesCadenceToggle = ({ open, onToggle, label, count, unit, id }) => (
-    <button
+    <AppButton
+        variant="ghost"
+        contentLayout="grid"
         type="button"
         className="sales-trend-toggle"
         onClick={onToggle}
@@ -687,5 +693,5 @@ export const SalesCadenceToggle = ({ open, onToggle, label, count, unit, id }) =
         <span className="sales-trend-toggle__chev" aria-hidden>
             <IconChevD size={14} />
         </span>
-    </button>
+    </AppButton>
 );

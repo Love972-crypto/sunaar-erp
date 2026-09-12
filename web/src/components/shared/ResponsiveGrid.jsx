@@ -1,5 +1,5 @@
-const columnClass = (prefix, columns) => {
-    const safe = Math.min(Math.max(Number(columns) || 1, 1), 4);
+const columnClass = (prefix, columns, max = 4) => {
+    const safe = Math.min(Math.max(Number(columns) || 1, 1), max);
     return `${prefix}-${safe}`;
 };
 
@@ -15,7 +15,7 @@ export const ResponsiveGrid = ({
         'app-responsive-grid',
         columnClass('app-responsive-grid', mobile),
         columnClass('app-responsive-grid--tablet', tablet),
-        columnClass('app-responsive-grid--desktop', desktop),
+        columnClass('app-responsive-grid--desktop', desktop, 5),
         className,
     ].filter(Boolean).join(' ')} {...rest}>
         {children}

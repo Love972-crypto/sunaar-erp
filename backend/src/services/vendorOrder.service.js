@@ -18,6 +18,11 @@ import { uploadUrlFor } from '../utils/imagePipeline.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { broadcastEvent } from '../realtime/eventBus.js';
 import { CATEGORY_DISPLAY, buildOrderSummary } from './vendorOrderSummary.service.js';
+import { rosterFor } from './branchRoster.service.js';
+import {
+    assertNormOrderCapacity, evaluateNormOrderCapacity, lockNormOrderCapacity,
+    RECEIPT_ENFORCED_FROM,
+} from './normOrderCapacity.service.js';
 
 /* Wrap broadcastEvent so SSE plumbing failures (rare) never bubble up
    and abort an API call that has already committed. The event is a
@@ -134,6 +139,10 @@ const isInventoryActor = (actor) => actor?.role === 'inventory';
    which is why self-approval cannot happen and needs no separate guard. */
 const APPROVAL_ROLES  = new Set(['super_admin', 'admin', 'inventory']);
 const SUBMITTER_ROLES = new Set(['manager', 'branch_manager', 'floor_manager']);
+const ITEM_REMOVAL_STATUSES = new Set(['draft_cart', 'pending_approval', 'sent_to_vendor']);
+
+const canRemoveOrderItems = (order, actor) => APPROVAL_ROLES.has(actor?.role)
+    && order?.order_type === 'catalog' && ITEM_REMOVAL_STATUSES.has(order?.status);
 
 /* Keyed on the actor who SENDS, not who created: an admin pushing a
    showroom's draft along is an implicit approval, and a showroom user can
@@ -160,7 +169,10 @@ const resolveOrderBranchId = ({ requestedBranchId, actor }) => {
     const requested = Number(requestedBranchId);
     const hasRequested = Number.isFinite(requested) && requested > 0;
 
-    if (isAdminActor(actor)) return hasRequested ? requested : null;
+    if (isAdminActor(actor)) {
+        if (!hasRequested || !Number.isInteger(requested)) throw fail(422, 'Select a branch for this order.');
+        return requested;
+    }
 
     const allowed = branchIdsForActor(actor);
     if (!allowed.length) throw fail(403, 'No branch access is assigned to this account.');
@@ -257,6 +269,83 @@ const decorate = (row, items = []) => row && ({
     summary: buildOrderSummary(items),
 });
 
+const normalizeCartLines = ({ items, productIds }) => {
+    const input = Array.isArray(items) && items.length ? items
+        : Array.isArray(productIds) ? productIds.map((product_id) => ({ product_id, quantity: 1 })) : [];
+    if (!input.length) throw fail(422, 'At least one product is required.');
+    if (input.length > 500) throw fail(422, 'A maximum of 500 products is allowed per cart.');
+    const quantities = new Map();
+    for (const item of input) {
+        const id = Number(item?.product_id);
+        const quantity = Number(item?.quantity ?? 1);
+        if (!Number.isInteger(id) || id <= 0) throw fail(422, 'Every cart product must have a valid product_id.');
+        if (!Number.isSafeInteger(quantity) || quantity <= 0 || quantity > 2_147_483_647) {
+            throw fail(422, 'Every order quantity must be a positive whole number.');
+        }
+        const combined = (quantities.get(id) || 0) + quantity;
+        if (combined > 2_147_483_647) throw fail(422, 'Order quantity is too large.');
+        quantities.set(id, combined);
+    }
+    return [...quantities].map(([product_id, quantity]) => ({ product_id, quantity }));
+};
+
+const capacityLinesFor = (lines, productById) => lines.map((line) => ({
+    ...productById.get(line.product_id),
+    product_id: line.product_id,
+    quantity: line.quantity,
+}));
+
+const assertStoredOrderCapacity = async (client, order) => {
+    if (!Number.isInteger(Number(order.branch_id)) || Number(order.branch_id) <= 0) {
+        throw fail(409, 'This order has no showroom. Create a new cart with a selected showroom.');
+    }
+    const { rows } = await client.query(
+        `SELECT product_id, quantity,
+                snapshot_name AS name, snapshot_master_category AS master_category,
+                snapshot_net_weight AS net_weight, snapshot_diamond_carat AS diamond_carat
+           FROM vendors.order_items WHERE order_id = $1 ORDER BY id`,
+        [order.id],
+    );
+    if (!rows.length) throw fail(409, 'An empty order cannot be sent.');
+    return assertNormOrderCapacity(client, {
+        branchId: Number(order.branch_id), lines: rows, excludeOrderId: order.id,
+    });
+};
+
+/** Read-only preview of the same full-basket limits enforced at admission. */
+export const previewCartCapacity = async ({ items, productIds, branchId, actor }) => {
+    const orderBranchId = resolveOrderBranchId({ requestedBranchId: branchId, actor });
+    const lines = normalizeCartLines({ items, productIds });
+    const { rows: products } = await pool.query(
+        `SELECT id, name, master_category, net_weight, diamond_carat, stock_pcs, status
+           FROM vendors.products WHERE id = ANY($1::int[]) ORDER BY id`,
+        [lines.map((line) => line.product_id)],
+    );
+    if (products.length !== lines.length) throw fail(404, 'One or more products were not found.');
+    const productById = new Map(products.map((product) => [Number(product.id), product]));
+    const capacity = await evaluateNormOrderCapacity(pool, {
+        branchId: orderBranchId, lines: capacityLinesFor(lines, productById),
+    });
+    const itemsWithStock = capacity.items.map((item) => {
+        const product = productById.get(Number(item.product_id));
+        const available = product.status === 'approved' ? Number(product.stock_pcs) || 0 : 0;
+        const maxQuantity = Math.min(item.maxQuantity, available);
+        const allowed = item.allowed && item.requestedQuantity <= maxQuantity;
+        return {
+            ...item, maxQuantity, vendorStockPcs: available, allowed,
+            reasonCode: item.reasonCode || (product.status !== 'approved' ? 'PRODUCT_UNAVAILABLE'
+                : item.requestedQuantity > available ? 'VENDOR_STOCK_EXCEEDED' : null),
+            reason: item.reason || (product.status !== 'approved' ? 'This product is no longer available.'
+                : item.requestedQuantity > available ? `The vendor has only ${available} pcs available.` : null),
+        };
+    });
+    return {
+        ...capacity,
+        allowed: capacity.allowed && itemsWithStock.every((item) => item.requestedQuantity <= item.maxQuantity),
+        items: itemsWithStock,
+    };
+};
+
 /* ─── MANAGER SIDE ──────────────────────────────────────────────────── */
 
 /**
@@ -271,43 +360,38 @@ export const createCartForVendor = async ({ vendorId, productIds, items, branchI
     if (!vendorId) throw fail(422, 'vendor_id is required.');
     const orderBranchId = resolveOrderBranchId({ requestedBranchId: branchId, actor });
 
-    /* Normalise to a single list of { product_id, quantity }. */
-    let lines = [];
-    if (Array.isArray(items) && items.length) {
-        lines = items
-            .map((it) => ({ product_id: Number(it.product_id), quantity: Math.max(1, Number(it.quantity || 1)) }))
-            .filter((it) => Number.isFinite(it.product_id) && it.product_id > 0);
-    } else if (Array.isArray(productIds) && productIds.length) {
-        lines = productIds.map(Number).filter(Boolean).map((id) => ({ product_id: id, quantity: 1 }));
-    }
-    if (!lines.length) throw fail(422, 'At least one product is required.');
+    const lines = normalizeCartLines({ items, productIds });
 
     const ids = [...new Set(lines.map((l) => l.product_id))];
-    const products = await pool.query(
-        `SELECT p.*, (SELECT file_path FROM vendors.product_photos
-                       WHERE product_id = p.id ORDER BY sort_order, id LIMIT 1) AS primary_photo
-           FROM vendors.products p
-          WHERE p.id = ANY($1::int[])`,
-        [ids],
-    );
-    if (products.rows.length !== ids.length)
-        throw fail(404, 'One or more products were not found.');
-    const productById = new Map(products.rows.map((p) => [p.id, p]));
-
-    for (const line of lines) {
-        const p = productById.get(line.product_id);
-        if (p.vendor_id !== Number(vendorId))
-            throw fail(422, `Product "${p.name}" does not belong to this vendor.`);
-        if (p.status !== 'approved')
-            throw fail(409, `Product "${p.name}" is "${p.status}" — only available products can be ordered.`);
-        const stock = Number(p.stock_pcs || 0);
-        if (line.quantity > stock)
-            throw fail(409, `Product "${p.name}" has only ${stock} pcs in stock — you asked for ${line.quantity}.`);
-    }
-
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
+        await lockNormOrderCapacity(client, [orderBranchId]);
+        // Serialize against catalogue deletion/withdrawal before reading snapshots.
+        const products = await client.query(
+            `SELECT p.*, (SELECT file_path FROM vendors.product_photos
+                           WHERE product_id = p.id ORDER BY sort_order, id LIMIT 1) AS primary_photo
+               FROM vendors.products p
+              WHERE p.id = ANY($1::int[]) ORDER BY p.id FOR UPDATE OF p`,
+            [ids],
+        );
+        if (products.rows.length !== ids.length)
+            throw fail(404, 'One or more products were not found.');
+        const productById = new Map(products.rows.map((p) => [p.id, p]));
+
+        for (const line of lines) {
+            const p = productById.get(line.product_id);
+            if (p.vendor_id !== Number(vendorId))
+                throw fail(422, `Product "${p.name}" does not belong to this vendor.`);
+            if (p.status !== 'approved')
+                throw fail(409, `Product "${p.name}" is "${p.status}" — only available products can be ordered.`);
+            const stock = Number(p.stock_pcs || 0);
+            if (line.quantity > stock)
+                throw fail(409, `Product "${p.name}" has only ${stock} pcs in stock — you asked for ${line.quantity}.`);
+        }
+        await assertNormOrderCapacity(client, {
+            branchId: orderBranchId, lines: capacityLinesFor(lines, productById),
+        });
         const orderNo = await nextOrderNo(client);
         const orderInsert = await client.query(
             `INSERT INTO vendors.orders
@@ -483,6 +567,7 @@ const withoutInternalOrderFields = (order) => {
         approved_by_name: _approvedByName,
         approval_reason: _approvalReason,
         submitted_at: _submittedAt,
+        stock_receipt_evidence: _stockReceiptEvidence,
         ...safeOrder
     } = order;
     return safeOrder;
@@ -539,6 +624,7 @@ export const createAndSendReplacementOrderTx = async (client, {
     const normalizedLines = normalizeReplacementLines(lines);
     const instructions = replacementInstructions(vendorInstructions);
     const groupKey = `${batchId}:${resolvedVendorId}:${resolvedBranchId}`;
+    await lockNormOrderCapacity(client, [resolvedBranchId]);
 
     /* Serialise retries of the same source batch group so the second caller
        observes the first row instead of losing its transaction to a unique
@@ -591,6 +677,15 @@ export const createAndSendReplacementOrderTx = async (client, {
     );
     if (!vendor.rowCount) throw fail(404, 'Portal vendor account not found.');
     if (vendor.rows[0].is_active === false) throw fail(409, 'That portal vendor account is inactive.');
+
+    await assertNormOrderCapacity(client, {
+        branchId: resolvedBranchId,
+        lines: normalizedLines.map((line) => ({
+            name: line.productName, master_category: line.category,
+            net_weight: line.netWeight, diamond_carat: line.diamondCarat,
+            quantity: line.quantity,
+        })),
+    });
 
     const orderNo = await nextOrderNo(client);
     const actorType = ['admin', 'employee'].includes(actor?.account_type)
@@ -678,6 +773,7 @@ export const sendOrderToVendor = async (id, { actor, remarks }) => {
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
+        await lockNormOrderCapacity(client, []);
         const cur = await client.query(`SELECT * FROM vendors.orders WHERE id = $1 FOR UPDATE`, [id]);
         if (!cur.rowCount) throw fail(404, 'Order not found.');
         const row = cur.rows[0];
@@ -688,6 +784,7 @@ export const sendOrderToVendor = async (id, { actor, remarks }) => {
         /* Showroom staff submit for approval; approvers go straight out —
            they ARE the approval, so routing their own order into the queue
            would just make them approve themselves. */
+        await assertStoredOrderCapacity(client, row);
         const needsApproval = requiresApproval(actor);
         const nextStatus = needsApproval ? 'pending_approval' : 'sent_to_vendor';
 
@@ -775,6 +872,7 @@ export const approveOrder = async (id, { actor, remarks } = {}) => {
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
+        await lockNormOrderCapacity(client, []);
         const cur = await client.query(`SELECT * FROM vendors.orders WHERE id = $1 FOR UPDATE`, [id]);
         if (!cur.rowCount) throw fail(404, 'Order not found.');
         const row = cur.rows[0];
@@ -785,6 +883,7 @@ export const approveOrder = async (id, { actor, remarks } = {}) => {
         /* FOR UPDATE already serialises two approvers; repeating the status
            predicate here keeps that guarantee if anyone later refactors the
            lock away. The rowCount check is what turns it into an error. */
+        await assertStoredOrderCapacity(client, row);
         const upd = await client.query(
             `UPDATE vendors.orders SET
                  status = 'sent_to_vendor',
@@ -908,6 +1007,104 @@ export const cancelOrder = async (id, { actor, remarks }) => {
         return fresh;
     } catch (err) {
         await client.query('ROLLBACK');
+        throw err;
+    } finally { client.release(); }
+};
+
+const REMOVAL_AUDIT_MARKER = '\n\n[order-items-removed:v1]\n';
+
+/* The existing remarks column retains the lossless archive. Only validated
+ * events written by this feature receive a readable timeline projection. */
+const removalHistoryForDisplay = (remarks) => {
+    if (typeof remarks !== 'string' || !/^Removed \d+ item\(s\), \d+ pcs\./.test(remarks)) return null;
+    const markerAt = remarks.lastIndexOf(REMOVAL_AUDIT_MARKER);
+    if (markerAt < 0) return null;
+    try {
+        const archive = JSON.parse(remarks.slice(markerAt + REMOVAL_AUDIT_MARKER.length));
+        if (archive?.version !== 1 || !Array.isArray(archive.items) || !archive.items.length
+            || archive.items.some((item) => !Number.isInteger(item?.id) || item.id <= 0
+                || typeof item.snapshot_name !== 'string' || !Number.isInteger(item.quantity) || item.quantity <= 0)) return null;
+        return { remarks: remarks.slice(0, markerAt), event_type: 'items_removed', event_display: 'Items removed' };
+    } catch { return null; }
+};
+
+/** Remove whole catalogue lines before the vendor confirms. Parent locking
+ * serialises this edit with send/approve/confirm/cancel and another removal.
+ * A retry containing an already removed id is a conflict, never another edit.
+ * Full snapshots are archived before deletion using the existing audit trail. */
+export const removeOrderItems = async (id, { actor, itemIds, reason } = {}) => {
+    if (!APPROVAL_ROLES.has(actor?.role))
+        throw fail(403, 'Only inventory or admin users can remove order items.');
+    if (!Number.isInteger(id) || id <= 0 || id > 2147483647)
+        throw fail(400, 'Invalid order id.');
+    if (!Array.isArray(itemIds) || !itemIds.length
+        || itemIds.some((itemId) => !Number.isInteger(itemId) || itemId <= 0 || itemId > 2147483647)
+        || new Set(itemIds).size !== itemIds.length)
+        throw fail(400, 'item_ids must contain unique positive order item ids.');
+    if (typeof reason !== 'string') throw fail(400, 'Removal reason must be text.');
+    const note = validateReason(reason, 'Removal reason');
+    const client = await pool.connect();
+    let committed = false;
+    try {
+        await client.query('BEGIN');
+        const current = await client.query('SELECT * FROM vendors.orders WHERE id = $1 FOR UPDATE', [id]);
+        if (!current.rowCount) throw fail(404, 'Order not found.');
+        const row = current.rows[0];
+        assertOrderBranchAccess(row, actor);
+        if (row.order_type !== 'catalog')
+            throw fail(409, 'Items can only be removed from catalogue orders.');
+        if (!ITEM_REMOVAL_STATUSES.has(row.status))
+            throw fail(409, `Cannot remove items: order is "${STATUS_DISPLAY[row.status] || row.status}".`);
+
+        const currentItems = await client.query(
+            'SELECT * FROM vendors.order_items WHERE order_id = $1 ORDER BY id FOR UPDATE', [id],
+        );
+        const selected = new Set(itemIds);
+        const removed = currentItems.rows.filter((item) => selected.has(item.id));
+        if (removed.length !== itemIds.length)
+            throw fail(409, 'One or more items are no longer on this order. Refresh and select them again.');
+        const cancel = removed.length === currentItems.rows.length;
+        const nextStatus = cancel ? 'cancelled_by_manager' : row.status;
+        const pieces = removed.reduce((total, item) => total + itemQuantity(item.quantity), 0);
+        const readableItems = removed.map((item) => (
+            `${item.snapshot_name} · ${item.snapshot_vendor_tag_id} · ${item.quantity} pcs`
+            + ` · Net ${item.snapshot_net_weight ?? '—'} g/pc · Gross ${item.snapshot_gross_weight ?? '—'} g/pc`
+            + ` · Diamond ${item.snapshot_diamond_carat ?? '—'} ct/pc`
+        )).join('\n\n');
+        await insertHistory(client, {
+            orderId: id, fromStatus: row.status, toStatus: nextStatus, actor,
+            remarks: `Removed ${removed.length} item(s), ${pieces} pcs.${cancel ? ' All items removed; order cancelled.' : ''}`
+                + `\nReason: ${note}\n\n${readableItems}`
+                + REMOVAL_AUDIT_MARKER + JSON.stringify({ version: 1, items: removed }),
+        });
+        const deleted = await client.query(
+            'DELETE FROM vendors.order_items WHERE order_id = $1 AND id = ANY($2::int[]) RETURNING id',
+            [id, itemIds],
+        );
+        if (deleted.rowCount !== itemIds.length)
+            throw fail(409, 'Order items changed. Refresh and try again.');
+        await client.query(
+            `UPDATE vendors.orders SET status = $2::text,
+                 cancelled_at = CASE WHEN $3::boolean THEN NOW() ELSE cancelled_at END,
+                 updated_at = NOW()
+              WHERE id = $1`,
+            [id, nextStatus, cancel],
+        );
+        // Catalogue availability is unchanged: orders never reserve product stock.
+        await client.query('COMMIT');
+        committed = true;
+        const fresh = await getOrder(id, { actor });
+        const channels = row.sent_at ? [`vendor:${row.vendor_id}`, 'staff:orders'] : ['staff:orders'];
+        safeBroadcast(channels, {
+            type: 'order.items_removed',
+            payload: { ...buildOrderEventPayload(fresh || { ...row, status: nextStatus }), removed_item_ids: itemIds, cancelled: cancel },
+        });
+        if (cancel) safeBroadcast(channels, {
+            type: 'order.cancelled_by_manager', payload: buildOrderEventPayload(fresh || { ...row, status: nextStatus }),
+        });
+        return fresh;
+    } catch (err) {
+        if (!committed) await client.query('ROLLBACK').catch(() => {});
         throw err;
     } finally { client.release(); }
 };
@@ -1114,7 +1311,10 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
         }
     }
 
-    const order = decorate(o.rows[0], items.rows);
+    const order = {
+        ...decorate(o.rows[0], items.rows),
+        can_remove_items: items.rows.length > 0 && canRemoveOrderItems(o.rows[0], actor),
+    };
     if (vendorId) return withoutInternalOrderFields(order);
 
     /* Catalog drift, for the approver only and only while the decision is
@@ -1575,6 +1775,50 @@ export const statsOrders = async ({ vendorId = null, branchId = null, actor = nu
     return { counts, total };
 };
 
+/** Current commitments are deliberately separate from historical stock
+ * movement. Completed orders stay here until physical receipt is verified. */
+export const currentOrderCommitments = async ({ actor }) => {
+    const roster = await rosterFor(actor);
+    const ids = roster.map((branch) => Number(branch.id));
+    const showUnassigned = isAdminActor(actor);
+    const result = ids.length || showUnassigned ? await pool.query(
+        `SELECT o.branch_id,
+                CASE WHEN o.status = 'completed' THEN 'completed_unverified' ELSE o.status END AS status,
+                COUNT(DISTINCT o.id)::int AS orders, COALESCE(SUM(oi.quantity), 0)::bigint AS pcs
+           FROM vendors.orders o LEFT JOIN vendors.order_items oi ON oi.order_id = o.id
+          WHERE (o.branch_id = ANY($1::int[]) OR ($2::boolean AND o.branch_id IS NULL))
+            AND (o.status IN ('pending_approval', 'sent_to_vendor', 'confirmed_by_vendor')
+                 OR (o.status = 'completed'
+                     AND (to_jsonb(o)->>'stock_receipt_verified_at') IS NULL
+                     AND ($3::date IS NULL
+                          OR COALESCE(o.completed_at, o.created_at) >= $3::date)))
+          GROUP BY o.branch_id, o.status`,
+        /* Same cutover as evaluateNormOrderCapacity, so what this report
+           calls a commitment is exactly what capacity actually reserves. */
+        [ids, showUnassigned, RECEIPT_ENFORCED_FROM],
+    ) : { rows: [] };
+    const empty = () => ({ pending_approval: { orders: 0, pcs: 0 }, sent_to_vendor: { orders: 0, pcs: 0 },
+        confirmed_by_vendor: { orders: 0, pcs: 0 }, completed_unverified: { orders: 0, pcs: 0 } });
+    const counts = empty();
+    const unassigned = empty();
+    const branches = roster.map((branch) => ({ id: branch.id, code: branch.code, name: branch.name, counts: empty() }));
+    const byId = new Map(branches.map((branch) => [Number(branch.id), branch]));
+    for (const row of result.rows) {
+        if (!counts[row.status]) continue;
+        const destination = row.branch_id == null ? (showUnassigned ? unassigned : null) : byId.get(Number(row.branch_id))?.counts;
+        if (!destination) continue;
+        const value = { orders: Number(row.orders) || 0, pcs: Number(row.pcs) || 0 };
+        destination[row.status] = value;
+        counts[row.status].orders += value.orders;
+        counts[row.status].pcs += value.pcs;
+    }
+    return { asOf: new Date().toISOString(), period: 'current', counts, branches,
+        totalOrders: Object.values(counts).reduce((sum, count) => sum + count.orders, 0),
+        totalPcs: Object.values(counts).reduce((sum, count) => sum + count.pcs, 0),
+        ...(showUnassigned ? { unassigned } : {}),
+    };
+};
+
 export const getOrderTimeline = async (id, { vendorId, actor } = {}) => {
     /* Scope check first — vendor sees only their orders. */
     if (vendorId) {
@@ -1598,14 +1842,23 @@ export const getOrderTimeline = async (id, { vendorId, actor } = {}) => {
            FROM vendors.order_status_history
           WHERE order_id = $1
             AND ($2::boolean IS NOT TRUE OR to_status <> ALL($3::text[]))
+            AND ($2::boolean IS NOT TRUE OR (
+                COALESCE(remarks, '') NOT LIKE 'Stock receipt verified%'
+                AND COALESCE(remarks, '') NOT LIKE 'Legacy order assigned%'
+            ))
           ORDER BY created_at ASC, id ASC`,
         [id, !!vendorId, INTERNAL_STATUSES],
     );
-    return r.rows.map((row) => ({
-        ...row,
-        from_status_display: row.from_status ? (STATUS_DISPLAY[row.from_status] || row.from_status) : null,
-        to_status_display:   STATUS_DISPLAY[row.to_status] || row.to_status,
-    }));
+    return r.rows.map((row) => {
+        const removal = removalHistoryForDisplay(row.remarks);
+        return {
+            ...row,
+            ...removal,
+            from_status_display: row.from_status ? (STATUS_DISPLAY[row.from_status] || row.from_status) : null,
+            to_status_display: removal && row.from_status === row.to_status
+                ? removal.event_display : STATUS_DISPLAY[row.to_status] || row.to_status,
+        };
+    });
 };
 
 export { STATUS_DISPLAY };

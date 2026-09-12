@@ -1,6 +1,11 @@
 /* CRM Non-Conversion — the cold-lead call list.
  *
- * Walked-in customers with NO bill and NO kitty in the window: naam,
+ * Registered customers with NO bill and NO kitty in the window: naam,
+ *
+ * SOURCE NOTE (owner rule): `created_date` / `days_since_walkin` are
+ * REGISTRATION facts — the date the customer ID was created. They are not
+ * reception visits; the Reception register is not connected. Labels say
+ * "Registered" for that reason. API field names are unchanged.
  * mobile, branch, RSO, kitne din se thande. Row click = Customer 360.
  *
  * Data: /crm/non-conversion (paged + searchable q), branch-scoped
@@ -24,7 +29,7 @@ import { BrandLoader, SectionCard as Section, AppPagination, AppSearchBar, AppBu
 import { IconDownload } from '../../components/ui/Icons.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
-    CrmToolbar, CrmErrorBanner, CrmEmptyState,
+    CrmToolbar, CrmErrorBanner, CrmStaleNotice, CrmEmptyState,
     RsoCell, SoftChip,
     firstOfMonthYMD, todayYMD,
     fmtN, formatDate,
@@ -35,7 +40,7 @@ export default function CrmNonConversion() {
     usePageHeaderSet({
         label: 'CRM',
         title: 'Non-Conversion',
-        tag: 'Cold leads: walked-in customers with no bill and no kitty scheme.',
+        tag: 'Cold leads: registered customers with no bill and no kitty scheme.',
     });
 
     const navigate = useNavigate();
@@ -78,6 +83,7 @@ export default function CrmNonConversion() {
     const data = listQ.data;
     const busy = listQ.isFetching;
     const err  = listQ.error;
+    const stale = listQ.backgroundError;
     const load = listQ.refetch;
 
     /* Surface load failures the way the old loader did (toast on error). */
@@ -105,8 +111,8 @@ export default function CrmNonConversion() {
             { key: 'email', label: 'Email' },
             { key: 'branch_code', label: 'Branch' },
             { key: 'rso_name', label: 'RSO' },
-            { key: 'created_date', label: 'Walked-in Date', format: formatDate },
-            { key: 'days_since_walkin', label: 'Days Since' },
+            { key: 'created_date', label: 'Registered Date', format: formatDate },
+            { key: 'days_since_walkin', label: 'Days Since Registration' },
         ];
         downloadCsv(`non-conversion-${from}-to-${to}-p${page}.csv`, toCsv(rows, cols));
         toast.success(`${rows.length} rows downloaded.`);
@@ -164,6 +170,7 @@ export default function CrmNonConversion() {
             >
                 <div id="crx-coldleads-list">
                 {err && <CrmErrorBanner message={err} onRetry={load} />}
+                {stale && !err && <CrmStaleNotice message={stale} onRetry={load} busy={busy} />}
 
                 {/* ONE Brand loader until data EXISTS. */}
                 {!data ? (
@@ -176,12 +183,12 @@ export default function CrmNonConversion() {
                         <span role="columnheader" className="hide-md">Email</span>
                         <span role="columnheader" className="hide-sm">Branch</span>
                         <span role="columnheader" className="hide-sm">RSO</span>
-                        <span role="columnheader" className="hide-md">Walked-in</span>
-                        <span role="columnheader" className="num">Days</span>
+                        <span role="columnheader" className="hide-md">Registered</span>
+                        <span role="columnheader" className="num" title="Days since the customer ID was registered">Days</span>
                     </div>
 
                     {rows.map((row) => (
-                        <button
+                        <AppButton variant="ghost" size="sm" contentLayout="grid"
                             type="button"
                             key={row.unique_customer_id}
                             className="sov-tr sov-tr--click"
@@ -205,7 +212,7 @@ export default function CrmNonConversion() {
                             </span>
                             <span className="crx-plain hide-md" role="cell">{formatDate(row.created_date)}</span>
                             <span className="num strong crx-neg" role="cell">{fmtN(row.days_since_walkin)}d</span>
-                        </button>
+                        </AppButton>
                     ))}
 
                     {!rows.length && <CrmEmptyState>No non-converters in this window.</CrmEmptyState>}

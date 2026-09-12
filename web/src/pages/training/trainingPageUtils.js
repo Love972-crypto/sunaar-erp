@@ -50,8 +50,14 @@ export const statusLabel = (status) => ({
     archived: 'Archived',
 }[status] || status || 'Draft');
 
+/* Missing and zero are different: an absent metric must read "No data", while
+   a real 0 is a measurement we made (STATE_PATTERNS: missing is not zero). */
+const isAbsent = (value) => value === null || value === undefined || value === ''
+    || !Number.isFinite(Number(value));
+
 export const formatDuration = (seconds) => {
-    const value = Math.max(0, Math.round(Number(seconds) || 0));
+    if (isAbsent(seconds)) return 'No data';
+    const value = Math.max(0, Math.round(Number(seconds)));
     if (value < 60) return `${value} sec`;
     const hours = Math.floor(value / 3600);
     const minutes = Math.floor((value % 3600) / 60);
@@ -75,7 +81,9 @@ export const formatDateTime = (value) => {
     }).format(date);
 };
 
-export const formatCount = (value) => new Intl.NumberFormat('en-IN').format(Number(value) || 0);
+export const formatCount = (value) => (isAbsent(value)
+    ? 'No data'
+    : new Intl.NumberFormat('en-IN').format(Number(value)));
 
 export const friendlyError = (error, fallback = 'Something went wrong. Try again.', { context } = {}) => {
     const status = error?.response?.status;

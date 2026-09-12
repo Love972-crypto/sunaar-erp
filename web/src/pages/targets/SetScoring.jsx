@@ -1,11 +1,13 @@
+import { useTargetOperation } from './useTargetOperation.js';
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
+import { AppInput } from '../../components/shared/AppInput.jsx';
 import { targetsApi } from '../../api/targets.js';
 import { queryClient } from '../../api/queryClient.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
-import { PageContainer, AppButton, SectionCard, BrandLoader } from '../../components/shared/index.js';
+import { PageContainer, AppButton, AppDropdown, SectionCard, BrandLoader } from '../../components/shared/index.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { prettyMonth } from '../../utils/numberFormat.js';
@@ -39,6 +41,7 @@ const blankParam = (section) => ({
 });
 
 export default function SetScoring() {
+    const operation = useTargetOperation();
     const { user } = useAuth();
     const isAdmin = ADMIN_ROLES.includes(user?.role);
     const [params, setParams] = useSearchParams();
@@ -79,14 +82,14 @@ export default function SetScoring() {
     /* Seed during render whenever fresh config arrives (first load — incl. a
        cached revisit, so no loader frame — or a save/lock refetch). Lands back
        in read-only, exactly as the old load() did. */
-    if (cfgQ.data && cfgQ.data !== seededFrom) {
+    if (!editing && cfgQ.data && cfgQ.data !== seededFrom) {
         setSeededFrom(cfgQ.data);
         setCfg(seedCfg(cfgQ.data));
         setEditing(false);
     }
 
     /* Cancel an edit → drop unsaved changes by re-seeding from current config. */
-    const cancelEdit = () => { setEditing(false); if (cfgQ.data) setCfg(seedCfg(cfgQ.data)); };
+    const cancelEdit = () => { if (operation.busy) return; setEditing(false); if (cfgQ.data) setCfg(seedCfg(cfgQ.data)); };
 
     /* Post-mutation refresh: this config + the payout whose scoring it drives. */
     const invalidate = () => {
@@ -122,21 +125,30 @@ export default function SetScoring() {
     );
 
     const onSave = async () => {
+        if (!operation.start()) return;
+        try {
         setSaving(true);
         try {
             await targetsApi.saveScoring(month, staffClass, cfg);
             toast.success('Scoring saved');
+            setEditing(false);
             invalidate();
-        } catch (e) { toast.error(getApiErrorMessage(e, 'Could not save scoring.')); }
+        } catch (e) { operation.fail(getApiErrorMessage(e)); toast.error(getApiErrorMessage(e, 'Could not save scoring.')); }
         finally { setSaving(false); }
+    
+        } finally { operation.finish(); }
     };
     const toggleLock = async () => {
+        if (!operation.start()) return;
+        try {
         try {
             if (isLocked) { await targetsApi.unlock(month); toast.success('Unlocked'); }
             else          { await targetsApi.lock(month);   toast.success('Locked'); }
             invalidate();
             queryClient.invalidateQueries({ queryKey: ['targets', 'dashboard'] });
-        } catch (e) { toast.error(getApiErrorMessage(e)); }
+        } catch (e) { operation.fail(getApiErrorMessage(e)); toast.error(getApiErrorMessage(e)); }
+    
+        } finally { operation.finish(); }
     };
 
     const activeLabel = CLASSES.find((c) => c.v === staffClass)?.label || '';
@@ -151,7 +163,7 @@ export default function SetScoring() {
                 id={`tgx-score-s${section}`}
                 title={title}
                 sub={`${idxRows.length} parameter${idxRows.length === 1 ? '' : 's'}`}
-                right={!ro && <AppButton variant="ghost" size="sm" onClick={() => addP(section)}>+ parameter</AppButton>}
+                right={!ro && <AppButton disabled={operation.busy} variant="ghost" size="sm" onClick={() => addP(section)}>+ parameter</AppButton>}
             >
                 {idxRows.length === 0 ? <div className="tva-empty">No parameters.</div> : (
                     <div className="tva-table-wrap">
@@ -170,32 +182,32 @@ export default function SetScoring() {
                                 {idxRows.map(({ p, i }) => (
                                     <tr key={p.param_key || i} className={p.is_active ? '' : 'tgx-row-off'}>
                                         <td>
-                                            <input className="tva-input" value={p.label} disabled={ro}
-                                                onChange={(e) => setP(i, { label: e.target.value })} placeholder="Parameter name" />
+                                            <AppInput layout="inline" aria-label={`Parameter ${i + 1} name`} className="tva-input" value={p.label} disabled={(ro) || operation.busy}
+                                                onChange={(_value, e) => setP(i, { label: e.target.value })} placeholder="Parameter name" />
                                         </td>
                                         <td>
                                             <span className="tva-tier-row" style={{ gap: '.3rem' }}>
-                                                <input type="number" step="any" className="tva-input tva-input--sm" value={p.target_value} disabled={ro}
-                                                    onChange={(e) => setP(i, { target_value: e.target.value })} />
+                                                <AppInput layout="inline" aria-label={`${p.label || "Parameter"} target`} type="number" step="any" className="tva-input tva-input--sm" value={p.target_value} disabled={(ro) || operation.busy}
+                                                    onChange={(_value, e) => setP(i, { target_value: e.target.value })} />
                                                 <span className="tva-resolved">{targetSuffix(p)}</span>
                                             </span>
                                         </td>
                                         <td>
-                                            <input type="number" step="any" className="tva-input tva-input--sm" value={p.weightage} disabled={ro}
-                                                onChange={(e) => setP(i, { weightage: e.target.value })} />
+                                            <AppInput layout="inline" aria-label={`${p.label || "Parameter"} weightage`} type="number" step="any" className="tva-input tva-input--sm" value={p.weightage} disabled={(ro) || operation.busy}
+                                                onChange={(_value, e) => setP(i, { weightage: e.target.value })} />
                                         </td>
                                         <td>
-                                            <select className="tva-input tva-input--sm" value={p.source} disabled={ro}
-                                                onChange={(e) => setP(i, { source: e.target.value })}>
-                                                <option value="auto">Auto</option>
-                                                <option value="manual">Manual</option>
-                                            </select>
+                                            <AppDropdown className="tva-dropdown tva-dropdown--sm" value={p.source} disabled={(ro) || operation.busy}
+                                                onChange={(nextValue) => setP(i, { source: nextValue })}
+                                                options={[{ value: 'auto', label: 'Auto' }, { value: 'manual', label: 'Manual' }]}
+                                                searchable={false} allowClear={false}
+                                                aria-label={`Parameter ${i + 1} source`} />
                                         </td>
                                         <td>
                                             <input type="checkbox" checked={!!p.is_active} disabled={ro}
                                                 onChange={(e) => setP(i, { is_active: e.target.checked })} aria-label="Active" />
                                         </td>
-                                        {!ro && <td><button type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmP(i)} aria-label="Remove">✕</button></td>}
+                                        {!ro && <td><AppButton disabled={operation.busy} variant="ghost" size="sm" type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmP(i)} aria-label="Remove">✕</AppButton></td>}
                                     </tr>
                                 ))}
                             </tbody>
@@ -207,30 +219,34 @@ export default function SetScoring() {
     };
 
     return (
-        <PageContainer className="tgx">
+        <PageContainer as="section" className="tgx">
+            {editing && <p className="tva-note" role="status">Save or cancel your edits before changing the month or record page. Background refreshes keep your changes.</p>}
+            {operation.error && <p className="tva-note" role="alert">{operation.error}</p>}
+            {cfgQ.error && <div className="tva-note" role="alert"><span>Could not load this configuration. {cfgQ.error}</span><AppButton variant="secondary" onClick={cfgQ.refetch}>Retry</AppButton></div>}
+
             <div className="tva-toolbar">
-                <input type="month" className="sov-date" value={month} max={currentMonth()}
-                    onChange={(e) => setParams({ month: e.target.value || currentMonth() })} aria-label="Select month" />
+                <AppInput disabled={operation.busy || editing} layout="inline" type="month" className="sov-date" value={month} max={currentMonth()}
+                    onChange={(_value, e) => setParams({ month: e.target.value || currentMonth() })} aria-label="Select month" />
                 {scheme && <span className={`tva-status tva-status--${scheme.status}`}>{isLocked ? 'Locked' : 'Draft'} · {prettyMonth(month)}</span>}
                 {source !== 'saved' && <span className="tva-status tva-status--draft">{source === 'last_month' ? 'from last month' : 'template'}</span>}
                 <span className={`tva-status ${activeWeight === 100 ? 'tva-status--locked' : 'tva-status--draft'}`}>Σ weightage {activeWeight} / 100</span>
                 <span className="tva-toolbar__spacer" />
-                <Link to={`/targets/incentive?month=${month}`}><AppButton variant="ghost" size="sm">Incentive</AppButton></Link>
-                {isAdmin && !editing && <AppButton variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>}
+                <AppButton disabled={operation.busy || editing} to={`/targets/incentive?month=${month}`} variant="ghost" size="sm">Incentive</AppButton>
+                {isAdmin && !editing && <AppButton disabled={operation.busy || loading || Boolean(cfgQ.error)} variant="primary" size="sm" onClick={() => setEditing(true)}>Edit</AppButton>}
                 {isAdmin && editing && (
                     <>
-                        <AppButton variant="ghost" size="sm" onClick={cancelEdit}>Cancel</AppButton>
-                        <AppButton variant="primary" size="sm" loading={saving} onClick={onSave}>Save {activeLabel}</AppButton>
+                        <AppButton disabled={operation.busy} variant="ghost" size="sm" onClick={cancelEdit}>Cancel</AppButton>
+                        <AppButton disabled={operation.busy} variant="primary" size="sm" loading={saving} onClick={onSave}>Save {activeLabel}</AppButton>
                     </>
                 )}
-                {isAdmin && !editing && <AppButton variant={isLocked ? 'secondary' : 'ghost'} size="sm" onClick={toggleLock}>{isLocked ? 'Unlock' : 'Lock month'}</AppButton>}
+                {isAdmin && !editing && <AppButton disabled={operation.busy} variant={isLocked ? 'secondary' : 'ghost'} size="sm" onClick={toggleLock}>{isLocked ? 'Unlock' : 'Lock month'}</AppButton>}
             </div>
 
             {/* staff-class tabs */}
             <div className="tva-tabs" role="tablist"
                  style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap', margin: 'var(--space-2) 0 var(--space-3)' }}>
                 {CLASSES.map((c) => (
-                    <AppButton key={c.v} role="tab" aria-selected={staffClass === c.v}
+                    <AppButton disabled={operation.busy || editing} key={c.v} role="tab" aria-selected={staffClass === c.v}
                         variant={staffClass === c.v ? 'primary' : 'ghost'} size="sm"
                         onClick={() => { if (staffClass !== c.v) setStaffClass(c.v); }}>
                         {c.label}
@@ -243,7 +259,7 @@ export default function SetScoring() {
                 <div className="tva-note">This month is <strong>locked</strong>. {isAdmin ? 'You can still amend as an admin (Edit).' : 'Ask an admin to unlock.'}</div>
             )}
 
-            {loading || !cfg ? <BrandLoader label="Loading scoring config…" className="tgx-loader" /> : (
+            {cfgQ.error ? null : loading || !cfg ? <BrandLoader label="Loading scoring config…" className="tgx-loader" /> : (
                 <>
                     <SectionCard
                         id="tgx-score-showrooms"
@@ -286,8 +302,8 @@ export default function SetScoring() {
                                             {onBranches.map((b) => (
                                                 <label key={b.id} className="tva-head-box" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
                                                     <span className="tva-head-box__title" style={{ margin: 0, minWidth: '3.2rem' }}>{b.code}</span>
-                                                    <input type="number" step="any" className="tva-input tva-input--sm" value={manualVal(p.param_key, b.id)} disabled={ro}
-                                                        onChange={(e) => setManual(p.param_key, b.id, e.target.value)} placeholder="—" />
+                                                    <AppInput layout="inline" type="number" step="any" className="tva-input tva-input--sm" value={manualVal(p.param_key, b.id)} disabled={(ro) || operation.busy}
+                                                        onChange={(_value, e) => setManual(p.param_key, b.id, e.target.value)} placeholder="—" />
                                                 </label>
                                             ))}
                                         </div>
@@ -304,7 +320,7 @@ export default function SetScoring() {
                         id="tgx-score-slabs"
                         title="Incentive slab (Total Score % → payout %)"
                         sub={`${(cfg.slabs || []).length} tier${(cfg.slabs || []).length === 1 ? '' : 's'}`}
-                        right={!ro && <AppButton variant="ghost" size="sm" onClick={addSl}>+ tier</AppButton>}
+                        right={!ro && <AppButton disabled={operation.busy} variant="ghost" size="sm" onClick={addSl}>+ tier</AppButton>}
                     >
                         {(cfg.slabs || []).length === 0 ? <div className="tva-empty">No slabs.</div> : (
                             <div className="tva-table-wrap">
@@ -314,14 +330,14 @@ export default function SetScoring() {
                                         {(cfg.slabs || []).map((s, i) => (
                                             <tr key={i}>
                                                 <td>
-                                                    <input type="number" step="any" className="tva-input tva-input--sm" value={s.up_to_pct ?? ''} disabled={ro}
-                                                        onChange={(e) => setSl(i, { up_to_pct: e.target.value })} placeholder="∞ (top)" />
+                                                    <AppInput layout="inline" aria-label={`Slab ${i + 1} upper score percentage`} type="number" step="any" className="tva-input tva-input--sm" value={s.up_to_pct ?? ''} disabled={(ro) || operation.busy}
+                                                        onChange={(_value, e) => setSl(i, { up_to_pct: e.target.value })} placeholder="∞ (top)" />
                                                 </td>
                                                 <td>
-                                                    <input type="number" step="any" className="tva-input tva-input--sm" value={s.payout_pct} disabled={ro}
-                                                        onChange={(e) => setSl(i, { payout_pct: e.target.value })} />
+                                                    <AppInput layout="inline" aria-label={`Slab ${i + 1} payout percentage`} type="number" step="any" className="tva-input tva-input--sm" value={s.payout_pct} disabled={(ro) || operation.busy}
+                                                        onChange={(_value, e) => setSl(i, { payout_pct: e.target.value })} />
                                                 </td>
-                                                {!ro && <td><button type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmSl(i)} aria-label="Remove">✕</button></td>}
+                                                {!ro && <td><AppButton disabled={operation.busy} variant="ghost" size="sm" type="button" className="tva-linkbtn tva-linkbtn--danger" onClick={() => rmSl(i)} aria-label="Remove">✕</AppButton></td>}
                                             </tr>
                                         ))}
                                     </tbody>

@@ -1,7 +1,8 @@
 import { api } from './client.js';
 
 export const stockApi = {
-    summary:    (date)              => api.get(`/stock/summary${date ? `?date=${date}` : ''}`).then(r => r.data),
+    operationsSummary: (date) => api.get('/stock/operations-summary', { params: { date }, timeout: 60_000 }).then(r => r.data),
+    summary:    (date)              => api.get(`/stock/summary${date ? `?date=${date}` : ''}`, { timeout: 60_000 }).then(r => r.data),
     overview:   (date)              => api.get(`/stock/overview-insights${date ? `?date=${date}` : ''}`,
                                               { timeout: 60_000 }).then(r => r.data),
     overviewBranches: ({ date, page, perPage, q, sortBy } = {}) =>

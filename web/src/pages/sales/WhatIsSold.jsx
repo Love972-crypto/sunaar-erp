@@ -1059,7 +1059,7 @@ export const WhatIsSold = () => {
                         </div>
                     </div>
                 ) : (
-                    <form className="wis-action-form" onSubmit={(event) => { event.preventDefault(); submitAction(); }}>
+                    <form className="wis-action-form" noValidate onSubmit={(event) => { event.preventDefault(); submitAction(); }}>
                         <div className="wis-action-summary">
                             <span>{actionDrawer.action === 'send' ? 'VENDOR PORTAL' : 'INTERNAL WORKFLOW'}</span>
                             <strong>{actionDrawer.items.length} replacement piece{actionDrawer.items.length === 1 ? '' : 's'}</strong>
@@ -1180,7 +1180,7 @@ export const WhatIsSold = () => {
                 )}
             >
                 {mappingRow && (
-                    <form className="wis-action-form" onSubmit={(event) => { event.preventDefault(); submitMapping(); }}>
+                    <form className="wis-action-form" noValidate onSubmit={(event) => { event.preventDefault(); submitMapping(); }}>
                         <div className="wis-action-summary">
                             <span>SOURCE SALES RECORD</span>
                             <strong>{mappingRow.vendorName || 'Vendor name not available'}</strong>

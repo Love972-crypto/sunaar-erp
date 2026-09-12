@@ -12,6 +12,7 @@ import * as XLSX from 'xlsx';
 import { pool } from '../config/db.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { ensureSchema } from './salesStorage.service.js';
+import { lockNormOrderCapacity } from './normOrderCapacity.service.js';
 import {
     createAndSendReplacementOrderTx,
     notifyReplacementOrderSent,
@@ -1467,6 +1468,7 @@ export const setWhatIsSoldVendorMapping = async (body, actor) => {
 const defaultSendDependencies = Object.freeze({
     ensureSchema,
     connect: () => pool.connect(),
+    lockCapacity: (client) => lockNormOrderCapacity(client, []),
     getSyncFreshness,
     lockSalesTransactionsForDecision,
     lockRequestedItems,
@@ -1491,6 +1493,7 @@ export const sendWhatIsSoldToVendors = async (body, actor, overrides = {}) => {
     try {
         await client.query('BEGIN');
         const from = request.items.reduce((value, item) => item.saleDate < value ? item.saleDate : value, request.items[0].saleDate);
+        await dependencies.lockCapacity(client);
         const to = request.items.reduce((value, item) => item.saleDate > value ? item.saleDate : value, request.items[0].saleDate);
         const freshness = await dependencies.getSyncFreshness(from, to, client);
         if (!freshness.ready) {
