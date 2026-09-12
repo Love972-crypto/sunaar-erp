@@ -322,7 +322,12 @@
 
 /* Failed options fetch — distinct from "no matches" so an operator can tell a
    broken request from a genuinely empty list, with a way back. */
-.ss-empty--error {
+/* Specificity note: the muted colour comes from
+   `.ss.ss--foundation .ss-panel .ss-empty` (0,4,0) here and from a later
+   `.ss-empty` in shell.css, both of which outrank a bare `.ss-empty--error`.
+   Match them so the failure actually reads as a failure. */
+.ss-list .ss-empty--error,
+.ss.ss--foundation .ss-panel .ss-empty--error {
     display: flex;
     flex-wrap: wrap;
     align-items: center;

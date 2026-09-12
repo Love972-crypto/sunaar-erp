@@ -351,16 +351,23 @@ const ApprovalCard = ({
 const ExpandedDetails = ({ row, onOpenPhoto }) => {
     const [detail, setDetail] = useState(null);
     const [loading, setLoading] = useState(true);
+    /* The catch used to be silent, so a FAILED detail fetch rendered
+       "No photos uploaded" — telling the approver this product has no photos
+       when the request simply failed. That is a decision-changing difference on
+       an approval screen. `nonce` re-runs the effect for Retry. */
+    const [failed, setFailed] = useState(false);
+    const [nonce, setNonce] = useState(0);
 
     useEffect(() => {
         let alive = true;
         setLoading(true);
+        setFailed(false);
         vendorProductApi.getOne(row.id)
             .then((res) => { if (alive) setDetail(res?.data || res); })
-            .catch(() => { /* fall back to list row */ })
+            .catch(() => { if (alive) setFailed(true); })
             .finally(() => { if (alive) setLoading(false); });
         return () => { alive = false; };
-    }, [row.id]);
+    }, [row.id, nonce]);
 
     const photos = detail?.photos || (row.primary_photo_url ? [{ id: 'p', url: row.primary_photo_url }] : []);
     const visiblePhotos = photos.slice(0, 6);
@@ -369,9 +376,18 @@ const ExpandedDetails = ({ row, onOpenPhoto }) => {
         <div className="vaq-card__details">
             <div className="vaq-card__photos">
                 {visiblePhotos.length === 0 && (
-                    <div className="vaq-card__photos-empty">
-                        {loading ? 'Loading photos…' : 'No photos uploaded'}
-                    </div>
+                    loading ? (
+                        <div className="vaq-card__photos-empty">Loading photos…</div>
+                    ) : failed ? (
+                        <div className="vaq-card__photos-empty vaq-card__photos-error" role="alert">
+                            <span>Photos could not be loaded.</span>
+                            <AppButton variant="secondary" size="sm" onClick={() => setNonce((n) => n + 1)}>
+                                Retry
+                            </AppButton>
+                        </div>
+                    ) : (
+                        <div className="vaq-card__photos-empty">No photos uploaded</div>
+                    )
                 )}
                 {visiblePhotos.map((p) => (
                     <AppButton variant="ghost" contentLayout="grid"

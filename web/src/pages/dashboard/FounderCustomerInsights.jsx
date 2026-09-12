@@ -264,7 +264,17 @@ export default function FounderCustomerInsights() {
             </div>
             {report.backgroundError && data && <div className="founder-insights__notice" role="alert"><span>Refresh failed. The last received report for these filters is still shown.</span>
                 <AppButton variant="text" onClick={report.refetch} disabled={report.isFetching}>Retry</AppButton></div>}
-            {error && <p className="founder-insights__notice" role="alert">{error}</p>}
+            {error && (
+                /* The copy said "Retry to load this period" but shipped no
+                   control, and on failure the four KPI cards each render
+                   count(undefined) = "No data" — indistinguishable from a real
+                   empty period. Give the failure an actual way out. */
+                <div className="founder-insights__notice" role="alert">
+                    <span>{error}</span>
+                    <AppButton variant="secondary" size="sm"
+                        loading={report.isFetching} onClick={report.refetch}>Retry</AppButton>
+                </div>
+            )}
             {data?.coverage?.complete === false && <p className="founder-insights__notice" role="status">
                 Some showroom sources are incomplete. {founderNumber(data.coverage.coveredShowrooms) !== null && founderNumber(data.coverage.eligibleShowrooms) !== null
                     ? `${count(data.coverage.coveredShowrooms)} of ${count(data.coverage.eligibleShowrooms)} eligible showrooms have complete source coverage. ` : ''}

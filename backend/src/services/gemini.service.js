@@ -179,11 +179,20 @@ export const projectGeminiContext = (context) => {
         return projected;
     });
     return {
-        ...pick(context, ['page', 'filters', 'period', 'generatedAt', 'guidance', 'limitations']),
+        /* Field order is a billing decision, not cosmetics. Gemini 2.5 discounts a
+           request that repeats a long identical PREFIX, and a follow-up question
+           on an unchanged page repeats this whole block. `generatedAt` changes
+           every request, so keeping it near the front truncated the shared
+           prefix to a few dozen bytes and every turn was billed in full. Every
+           volatile field now goes last, leaving the bulk of the payload stable
+           across turns. */
+        ...pick(context, ['page', 'filters', 'guidance', 'limitations']),
         entities: [...entities.values()], evidence, calculations,
         calculationAssumptions: [...assumptions.values()],
         numericFacts: (context.numericFacts || []).map((fact) =>
             pick(fact, ['id', 'label', 'formattedValue', 'unit', 'evidenceId'])),
+        // Volatile last: these two move on every request or every day.
+        ...pick(context, ['period', 'generatedAt']),
     };
 };
 
@@ -270,7 +279,7 @@ ${correction}` : SYSTEM_INSTRUCTION }] },
                         if (typeof failure?.error?.status === 'string') providerStatus = failure.error.status.slice(0, 40);
                     } catch { /* A non-JSON error body is discarded unread. */ }
                     console.warn(`[ai] provider rejected request: http=${response.status} status=${providerStatus}`);
-                    if (response.status === 429) throw aiError(429, 'AI_PROVIDER_RATE_LIMITED', 'The assistant is busy. Wait a moment and try again.');
+                    if (response.status === 429) throw aiError(429, 'AI_PROVIDER_RATE_LIMITED', 'The AI service is out of quota. An administrator may need to check the provider billing.');
                     throw aiError(503, 'AI_PROVIDER_UNAVAILABLE', 'The assistant could not connect. Try again shortly.');
                 }
                 const result = await readJson(response);

@@ -79,7 +79,7 @@ test('chat without a provider key returns configuration error before reading evi
 test('chat throttling isolates different accounts sharing the same network', async () => {
     const server = await fixture();
     try {
-        for (let i = 0; i < 12; i++) {
+        for (let i = 0; i < 30; i++) {
             const response = await server.request('/chat', { method: 'POST', body: JSON.stringify(chatBody) });
             assert.equal(response.status, 200);
             await response.json();
@@ -138,4 +138,43 @@ test('fresh team scope hides previous conversation titles and denies history aft
         assert.equal(detail.status, 404);
         assert.doesNotMatch(JSON.stringify(await detail.json()), /Old RSO/);
     } finally { await server.close(); }
+});
+
+/* A provider outage must not spend the user's question budget. Failed attempts
+   previously counted, so a handful of 5xx responses locked a user out for ten
+   minutes without ever producing an answer. */
+test('server failures do not consume the question budget, client errors still do', async () => {
+    let mode = 'fail';
+    const assistant = { chat: async () => {
+        if (mode === 'fail') throw Object.assign(new Error('Provider down.'), { status: 503, code: 'AI_PROVIDER_UNAVAILABLE', expose: true });
+        return { conversation: { id: 'c1' }, messages: [], contextRevision: 'r1' };
+    } };
+    const server = await fixture({ router: { assistant } });
+    try {
+        // Far more 5xx responses than the window allows: none may be counted.
+        for (let i = 0; i < 40; i++) {
+            const response = await server.request('/chat', { method: 'POST', body: JSON.stringify(chatBody) });
+            assert.equal(response.status, 503);
+            await response.json();
+        }
+        mode = 'ok';
+        const recovered = await server.request('/chat', { method: 'POST', body: JSON.stringify(chatBody) });
+        assert.equal(recovered.status, 200, 'the user is not locked out by provider failures');
+        await recovered.json();
+    } finally { await server.close(); }
+
+    // A client error is still counted, so malformed spam cannot bypass the cap.
+    const rejecting = { chat: async () => {
+        throw Object.assign(new Error('Enter a question.'), { status: 422, code: 'AI_INVALID_MESSAGE', expose: true });
+    } };
+    const spam = await fixture({ router: { assistant: rejecting } });
+    try {
+        let denied = null;
+        for (let i = 0; i < 40 && !denied; i++) {
+            const response = await spam.request('/chat', { method: 'POST', body: JSON.stringify(chatBody) });
+            if (response.status === 429) denied = response; else assert.equal(response.status, 422);
+            await response.json();
+        }
+        assert.ok(denied, 'rejected client requests still consume the budget');
+    } finally { await spam.close(); }
 });

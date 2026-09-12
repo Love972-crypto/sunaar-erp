@@ -143,6 +143,12 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
     const [timeline, setTimeline] = useState([]);
     const [loading, setLoading]   = useState(false);
     const [loadError, setLoadError] = useState('');
+    /* Which order the data in `order`/`timeline` actually belongs to. The state
+       deliberately survives a close (so the slide-out does not flash empty), so
+       without this a FAILED load for a new id left the PREVIOUS order's items
+       and amounts on screen under the new order's identity — the operator would
+       act on the wrong order. */
+    const [loadedId, setLoadedId] = useState(null);
 
     const [actionModal, setActionModal] = useState({ open: false, kind: null });
     const [actionRemarks, setActionRemarks] = useState('');
@@ -165,10 +171,19 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
             const [o, t] = await Promise.all([getFn(orderId), tFn(orderId)]);
             setOrder(o?.data || null);
             setTimeline(t?.data || []);
+            setLoadedId(orderId);
         } catch (err) {
             const m = getApiErrorMessage(err, 'Could not load order.');
             setLoadError(m);
-            if (!silent) toast.error(m);
+            /* An explicit open / id change that fails must NOT keep showing the
+               previous order. A SILENT background refresh may keep it — that is
+               still the same order, just a failed revalidation. */
+            if (!silent) {
+                setOrder(null);
+                setTimeline([]);
+                setLoadedId(null);
+                toast.error(m);
+            }
         } finally {
             if (!silent) setLoading(false);
         }
@@ -359,7 +374,7 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                     </div>
                 )}
 
-                {!loading && loadError && !order && (
+                {!loading && loadError && !(order && String(loadedId) === String(orderId)) && (
                     <EntityEmptyState
                         title="Could not load order"
                         hint={loadError}
@@ -373,7 +388,7 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                     />
                 )}
 
-                {order && (
+                {order && String(loadedId) === String(orderId) && (
                     <div className="opd-body">
                         {/* ── Status banner ─────────────────────────────── */}
                         <div className="opd-banner">

@@ -223,12 +223,12 @@ export function CallEditor({
         }
     }, [covered, form, hasNext, onClose, onNext, onSaved, reasons, task, taskId]);
 
-    const requestClose = () => {
-        if (saving) return;
-        // The draft is already stored, so closing loses nothing — say so.
-        if (dirty && !window.confirm('Keep this unsaved call note as a draft and close?')) return;
-        onClose?.();
-    };
+    /* Native window.confirm is forbidden (ANTI_PATTERNS / owner rule): it is
+       unstyled, inconsistently focus-trapped and browsers can suppress it.
+       FormDrawer's shared `isDirty` guard raises the app ConfirmDialog on all
+       three dismissal paths (scrim, X, Escape) instead. The copy is tailored
+       because the draft IS already stored — closing loses nothing here. */
+    const closeIfIdle = () => { if (!saving) onClose?.(); };
 
     if (!task) return null;
     const reasonName = task.reason_label || REASON_LABELS[task.reason_code] || task.reason_code;
@@ -238,10 +238,15 @@ export function CallEditor({
             open={open}
             title="Record call"
             sub={`${reasonName}${customerLabel ? ` · ${customerLabel}` : ''}`}
-            onClose={requestClose}
+            onClose={closeIfIdle}
+            isDirty={open && dirty && !saving}
+            discardTitle="Close and keep the draft?"
+            discardMessage="This call note is already saved as a draft, so closing will not lose it. Reopen the task whenever you want to finish."
+            discardConfirmLabel="Close and keep draft"
+            discardCancelLabel="Keep editing"
             initialFocusRef={outcomeRef}
             className="crm-call-editor"
-            footer={(
+            footer={({ requestClose }) => (
                 <div className="crm-call-editor__foot">
                     <AppButton variant="ghost" onClick={requestClose} disabled={saving}>Cancel</AppButton>
                     {hasNext && (

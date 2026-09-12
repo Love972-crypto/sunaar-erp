@@ -50,10 +50,25 @@ function friendlyError(error, operation) {
         kind: 'context', operation, retryable: true,
         message: 'The chat context changed. Start a new chat for the current report filters.',
     };
-    if (status === 429) return {
-        kind: 'rate', operation, retryable: true,
-        message: 'AI has reached its request limit. Wait a moment, then try again.',
-    };
+    if (status === 429) {
+        // A provider quota failure is NOT this workspace's own request budget.
+        // Telling the user to "wait a moment" sends them into an endless retry
+        // loop when the real fix is an administrator topping up Gemini billing.
+        if (error?.response?.data?.code === 'AI_PROVIDER_RATE_LIMITED') return {
+            kind: 'rate', operation, retryable: true,
+            message: 'The AI service is out of quota. If this keeps happening, an administrator needs to check the Gemini API billing.',
+        };
+        // The server already tells us how long to wait; a vague "wait a moment"
+        // leaves the user guessing between ten seconds and ten minutes.
+        const seconds = Number(error?.response?.data?.retry_after_seconds);
+        const wait = !Number.isFinite(seconds) || seconds < 1 ? ''
+            : seconds < 60 ? ` Try again in ${Math.ceil(seconds)} seconds.`
+                : ` Try again in about ${Math.ceil(seconds / 60)} minute${Math.ceil(seconds / 60) === 1 ? '' : 's'}.`;
+        return {
+            kind: 'rate', operation, retryable: true,
+            message: `AI has reached its request limit.${wait || ' Wait a moment, then try again.'}`,
+        };
+    }
     if (typeof navigator !== 'undefined' && !navigator.onLine) return {
         kind: 'offline', operation, retryable: true,
         message: 'You are offline. Reconnect, then try again. Your question is still here.',

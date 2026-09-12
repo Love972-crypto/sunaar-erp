@@ -376,7 +376,31 @@ export default function TargetDashboard() {
             </div>
 
             {loading && <BrandLoader label="Loading targets…" className="tgx-loader" />}
-            {!loading && error && <div className="tva-empty">{error}</div>}
+            {!loading && error && (
+                /* `error` is the raw axios message — never show that to an
+                   operator (STATE_PATTERNS). Blame-free copy + a real Retry. */
+                <div className="tva-card">
+                    <div className="tva-empty tva-load-error" role="alert">
+                        <strong>Could not load achievement for {prettyMonth(month)}.</strong>
+                        <span>Try again, or contact your administrator if this continues.</span>
+                        <AppButton variant="secondary" size="sm"
+                            loading={dashQ.isFetching} onClick={dashQ.refetch}>
+                            Retry
+                        </AppButton>
+                    </div>
+                </div>
+            )}
+
+            {!loading && !error && dashQ.backgroundError && (
+                /* A failed refresh keeps the last good figures on screen — say so
+                   rather than presenting them as current. */
+                <div className="tva-stale" role="status">
+                    <span>Could not refresh. Showing the last successful load for {prettyMonth(month)}.</span>
+                    <AppButton variant="ghost" size="sm" loading={dashQ.isFetching} onClick={dashQ.refetch}>
+                        Refresh now
+                    </AppButton>
+                </div>
+            )}
 
             {!loading && !error && !scheme && (
                 <div className="tva-card">

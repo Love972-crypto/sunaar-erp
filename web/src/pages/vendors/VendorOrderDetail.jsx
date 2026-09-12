@@ -132,6 +132,11 @@ export const VendorOrderDetail = () => {
     ]);
     const [order, timelineData] = coreQ.results;
     const timeline = timelineData || [];
+    /* useApiQueries returns `data ?? null` per query, so a FAILED timeline read
+       arrived as null and rendered "No events yet." — telling the operator this
+       order has no history when the request simply failed. An order that loaded
+       while its timeline did not is the tell. */
+    const timelineFailed = Boolean(order) && timelineData == null;
     const itemPager = useClientPager(order?.items || []);
     const canRemoveItems = !isVendor && canApproveVendorOrders(user) && order?.can_remove_items === true;
     const selectedItems = canRemoveItems && itemSelection.key === selectionKey
@@ -719,9 +724,18 @@ export const VendorOrderDetail = () => {
                         )}
 
                         <div className="order-side-card">
-                            <div className="order-side-card__eyebrow">Timeline ({timeline.length})</div>
-                            {timeline.length === 0 ? (
-                                <div className="order-side-card__meta" style={{ marginTop: 6 }}>
+                            <div className="order-side-card__eyebrow">
+                                Timeline{timelineFailed ? '' : ` (${timeline.length})`}
+                            </div>
+                            {timelineFailed ? (
+                                <div className="order-side-card__meta order-timeline-error" role="alert">
+                                    <span>Timeline unavailable. This order&apos;s history could not be loaded.</span>
+                                    <AppButton variant="secondary" size="sm" onClick={load} loading={coreQ.isFetching}>
+                                        Retry
+                                    </AppButton>
+                                </div>
+                            ) : timeline.length === 0 ? (
+                                <div className="order-side-card__meta order-timeline-empty">
                                     No events yet.
                                 </div>
                             ) : (
