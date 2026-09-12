@@ -721,7 +721,13 @@ export const Dashboard = () => {
                         }} />
                     <AppDropdown label="Showrooms" multiple searchable value={selectedShowrooms}
                         options={showroomOptions} loading={tvaQ.loading}
-                        disabled={!tva || !showroomOptions.length}
+                        /* Keep the control enabled on failure so the operator can
+                           read the reason and retry, instead of a dead control that
+                           looks like "this house has no showrooms". */
+                        disabled={!tva && !tvaQ.error}
+                        optionsError={tvaQ.error || (!tvaQ.loading && !tva)
+                            ? 'Showrooms could not be loaded.' : null}
+                        onRetryOptions={tvaQ.refetch}
                         placeholder={selectedShowrooms.length ? `${selectedShowrooms.length} selected` : 'All showrooms'}
                         searchPlaceholder="Find name or code" emptyLabel="No matching showrooms"
                         onChange={(selected) => updateShowroomFilters(showroomQuery, selected)} />

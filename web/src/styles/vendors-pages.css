@@ -668,7 +668,7 @@
 .vnx-paged-region { min-height: calc(var(--control-h) * 6); }
 
 .vnx-table { display: flex; flex-direction: column; }
-.vnx-table.is-busy { opacity: 0.55; pointer-events: none; }
+.vnx-table.is-busy { opacity: 0.88; }
 
 .vnx-tr {
     display: grid;
@@ -1151,7 +1151,7 @@
 }
 
 .vnx .vaq-list { contain: layout; display: flex; flex-direction: column; gap: 10px; }
-.vnx .vaq-list.is-busy { opacity: 0.55; pointer-events: none; }
+.vnx .vaq-list.is-busy { opacity: 0.88; }
 
 .vnx .vaq-card {
     display: flex;
@@ -1443,7 +1443,7 @@
     gap: var(--space-4);
 }
 
-.vnx .vp-grid.is-busy { opacity: 0.55; pointer-events: none; }
+.vnx .vp-grid.is-busy { opacity: 0.88; }
 
 .vnx .vp-card {
     display: flex;

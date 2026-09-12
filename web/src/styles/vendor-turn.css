@@ -163,7 +163,7 @@
 }
 
 .vtx .vtx-table { display: flex; flex-direction: column; }
-.vtx .vtx-table.is-busy { opacity: 0.55; pointer-events: none; }
+.vtx .vtx-table.is-busy { opacity: 0.88; }
 
 .vtx .vtx-table .sov-tr { grid-template-columns: var(--vtx-cols); }
 

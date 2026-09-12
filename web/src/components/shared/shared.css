@@ -1542,9 +1542,15 @@
     gap: var(--space-3);
 }
 
+/* BACKGROUND REFRESH MUST STAY USABLE. These classes are bound to
+   `isFetching`, not `loading` — so on pages with a 60s refetchInterval
+   (PaymentMethodPage, CrmDashboard) `pointer-events: none` killed every
+   click, link, row expansion and pagination control once a minute, and
+   dimmed readable data to ~55%. STATE_PATTERNS: on a background refresh
+   "content stays usable if it was previously loaded". Keep a faint tint as
+   the hint; never block input. */
 .entity-list.is-busy {
-    opacity: 0.65;
-    pointer-events: none;
+    opacity: 0.88;
 }
 
 .entity-card {
@@ -1621,8 +1627,7 @@
 }
 
 .vp-grid.is-busy {
-    opacity: 0.6;
-    pointer-events: none;
+    opacity: 0.88;
 }
 
 .vp-card {
