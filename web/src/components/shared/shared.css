@@ -1874,7 +1874,7 @@
 }
 
 .vp-card__icon-btn:focus-visible {
-    outline: 2px solid var(--color-focus, #2d66c3);
+    outline: 2px solid var(--color-focus, var(--color-blue-500));
     outline-offset: 2px;
 }
 
@@ -1961,15 +1961,15 @@
    Active state then deepens the tint. */
 .vp-tab[data-tone="muted"]   .vp-tab__count { background: color-mix(in srgb, var(--text-muted) 14%, var(--surface)); color: var(--text-soft); }
 .vp-tab[data-tone="gold"]    .vp-tab__count { background: color-mix(in srgb, var(--gold, #c8a15a) 16%, var(--surface)); color: var(--gold-deep, #94681e); }
-.vp-tab[data-tone="info"]    .vp-tab__count { background: color-mix(in srgb, var(--color-info, #234f9d) 14%, var(--surface)); color: var(--color-info, #234f9d); }
-.vp-tab[data-tone="success"] .vp-tab__count { background: color-mix(in srgb, var(--color-success, #176344) 14%, var(--surface)); color: var(--color-success, #176344); }
-.vp-tab[data-tone="danger"]  .vp-tab__count { background: color-mix(in srgb, var(--color-danger, #a63229) 14%, var(--surface)); color: var(--color-danger, #a63229); }
+.vp-tab[data-tone="info"]    .vp-tab__count { background: color-mix(in srgb, var(--color-info, var(--color-blue-600)) 14%, var(--surface)); color: var(--color-info, var(--color-blue-600)); }
+.vp-tab[data-tone="success"] .vp-tab__count { background: color-mix(in srgb, var(--color-success, var(--color-green-600)) 14%, var(--surface)); color: var(--color-success, var(--color-green-600)); }
+.vp-tab[data-tone="danger"]  .vp-tab__count { background: color-mix(in srgb, var(--color-danger, var(--color-red-600)) 14%, var(--surface)); color: var(--color-danger, var(--color-red-600)); }
 
 .vp-tab.is-active[data-tone="muted"]   .vp-tab__count { background: color-mix(in srgb, var(--text-muted) 24%, var(--surface)); }
 .vp-tab.is-active[data-tone="gold"]    .vp-tab__count { background: color-mix(in srgb, var(--gold, #c8a15a) 28%, var(--surface)); color: var(--text); }
-.vp-tab.is-active[data-tone="info"]    .vp-tab__count { background: color-mix(in srgb, var(--color-info, #234f9d) 22%, var(--surface)); }
-.vp-tab.is-active[data-tone="success"] .vp-tab__count { background: color-mix(in srgb, var(--color-success, #176344) 22%, var(--surface)); }
-.vp-tab.is-active[data-tone="danger"]  .vp-tab__count { background: color-mix(in srgb, var(--color-danger, #a63229) 22%, var(--surface)); }
+.vp-tab.is-active[data-tone="info"]    .vp-tab__count { background: color-mix(in srgb, var(--color-info, var(--color-blue-600)) 22%, var(--surface)); }
+.vp-tab.is-active[data-tone="success"] .vp-tab__count { background: color-mix(in srgb, var(--color-success, var(--color-green-600)) 22%, var(--surface)); }
+.vp-tab.is-active[data-tone="danger"]  .vp-tab__count { background: color-mix(in srgb, var(--color-danger, var(--color-red-600)) 22%, var(--surface)); }
 
 .vp-tab.is-active .vp-tab__count {
     color: var(--text);
@@ -6256,7 +6256,7 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
         overflow: hidden;
         /* Anvatrix sheet skin — white surface + neutral indigo-grey border;
            the old --glass-border-hi resolved to the legacy teal primary. */
-        background: #ffffff !important;
+        background: var(--color-surface) !important;
         border: 1px solid rgba(18, 28, 60, 0.10) !important;
         border-radius: var(--r-modal) var(--r-modal) var(--r-card) var(--r-card) !important;
         box-shadow: 0 -20px 56px -18px rgba(18, 28, 60, 0.45) !important;

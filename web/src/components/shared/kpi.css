@@ -144,9 +144,9 @@
 .kpi__sk {
     border-radius: 0.5rem;
     background: linear-gradient(90deg,
-        var(--color-surface-inset, #eef2f0) 25%,
-        var(--color-canvas-subtle, #f6f8f7) 37%,
-        var(--color-surface-inset, #eef2f0) 63%);
+        var(--color-surface-inset, var(--color-neutral-100)) 25%,
+        var(--color-canvas-subtle, var(--color-neutral-50)) 37%,
+        var(--color-surface-inset, var(--color-neutral-100)) 63%);
     background-size: 960px 100%;
     animation: kpi-sk 1.4s linear infinite;
 }

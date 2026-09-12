@@ -27,7 +27,7 @@
     padding-bottom: 28px;
     /* --accent IS defined app-wide: theme.css :root sets it, and the active
        jewellery-house theme (:root:has(.shell)) re-points it to
-       var(--color-primary) — Pearl platinum #304d60. Pinning indigo here
+       var(--color-primary) — Pearl platinum var(--color-primary). Pinning indigo here
        shadowed that for every descendant, so charts stayed indigo in a
        Pearl workspace. theme.css is the canonical token owner. */
 }
