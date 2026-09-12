@@ -55,10 +55,12 @@ const CrmNonConversion = lazy(() => import('./pages/crm/CrmNonConversion.jsx'));
 const CrmReturns       = lazy(() => import('./pages/crm/CrmReturns.jsx'));
 const CrmDataFillRate  = lazy(() => import('./pages/crm/CrmDataFillRate.jsx'));
 const Customer360      = lazy(() => import('./pages/crm/Customer360.jsx'));
+const CustomerMis      = lazy(() => import('./pages/crm/CustomerMis.jsx'));
 const CustomerReferences = lazy(() => import('./pages/crm/CustomerReferences.jsx'));
 const GoogleReviews      = lazy(() => import('./pages/crm/GoogleReviews.jsx'));
 const Celebrations       = lazy(() => import('./pages/crm/Celebrations.jsx'));
 const SchemeCalling      = lazy(() => import('./pages/crm/SchemeCalling.jsx'));
+const CrmCalling         = lazy(() => import('./pages/crm/CrmCalling.jsx'));
 
 const VendorsList            = lazy(() => import('./pages/vendors/VendorsList.jsx'));
 const VendorDashboard        = lazy(() => import('./pages/vendors/VendorDashboard.jsx'));
@@ -271,6 +273,9 @@ export default function App() {
                 <Route path="/crm/dashboard"        element={
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><CrmDashboard /></ProtectedRoute>
                 }/>
+                <Route path="/crm/customer-mis" element={
+                    <ProtectedRoute roles={SUPER_ADMIN_ONLY}><CustomerMis /></ProtectedRoute>
+                }/>
                 <Route path="/crm/conversion"       element={
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><CrmConversion /></ProtectedRoute>
                 }/>
@@ -283,6 +288,13 @@ export default function App() {
                 <Route path="/crm/scheme-calling"   element={
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><SchemeCalling /></ProtectedRoute>
                 }/>
+                {/* General calling queue — every reason that does not already own a
+                   register. Same staff roles as Scheme Calling; the server scopes
+                   each row to the caller's showroom, and an RSO to their own tasks.
+                   Hiding a route is not authorization — /api/crm/calling enforces it. */}
+                <Route path="/crm/calling"          element={
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><CrmCalling /></ProtectedRoute>
+                }/>
                 {/* Data Fill Rate — aggregate customer-data completeness per RSO /
                    showroom. Broader than CEO-only analytics (managers see own branch). */}
                 <Route path="/crm/data-fill"        element={
@@ -290,7 +302,7 @@ export default function App() {
                 }/>
                 {/* Splat (`/*`) because uniqueCustomerId contains a slash, e.g. "25/2215". */}
                 <Route path="/crm/customer/*" element={
-                    <ProtectedRoute roles={CORE_STAFF_ROLES}><Customer360 /></ProtectedRoute>
+                    <ProtectedRoute roles={SUPER_ADMIN_ONLY}><Customer360 /></ProtectedRoute>
                 }/>
 
                 {/* Customer References — showroom referral register (n8n / Excel fed).

@@ -1,0 +1,172 @@
+/* General CRM calling queue + shared call editor.
+   Tokens only — no literal colours, no new type families. Oswald comes from
+   the app shell, so nothing here sets a font-family. */
+
+.crm-calling__cell {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+}
+.crm-calling__cell strong {
+    font-weight: 500;
+    color: var(--color-text-strong);
+    /* Long customer and reason names wrap instead of stretching the column. */
+    overflow-wrap: anywhere;
+}
+.crm-calling__cell small {
+    font-size: var(--fs-2xs);
+    color: var(--color-text-muted);
+    overflow-wrap: anywhere;
+}
+
+.crm-calling__state {
+    font-size: var(--fs-3xs);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+.crm-calling__state.is-overdue { color: var(--color-red-600); }
+.crm-calling__state.is-due     { color: var(--color-amber-600); }
+.crm-calling__state.is-upcoming,
+.crm-calling__state.is-closed  { color: var(--color-text-muted); }
+
+.crm-calling__status {
+    display: inline-block;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface-muted);
+    color: var(--color-text-soft);
+    font-size: var(--fs-2xs);
+    white-space: nowrap;
+}
+.crm-calling__status.is-follow_up_scheduled {
+    background: var(--color-blue-50);
+    border-color: var(--color-blue-500);
+    color: var(--color-blue-600);
+}
+.crm-calling__status.is-completed {
+    background: var(--color-green-50);
+    border-color: var(--color-green-500);
+    color: var(--color-green-600);
+}
+.crm-calling__status.is-suppressed {
+    background: var(--color-neutral-100);
+    color: var(--color-text-muted);
+}
+
+.crm-calling__flag {
+    color: var(--color-red-600);
+    font-size: var(--fs-2xs);
+}
+.crm-calling__flag.is-soft { color: var(--color-amber-600); }
+
+.crm-calling__readonly {
+    color: var(--color-text-muted);
+    font-size: var(--fs-2xs);
+    white-space: nowrap;
+}
+
+.crm-calling__notice {
+    margin: 0 0 var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface-muted);
+    color: var(--color-text-soft);
+    font-size: var(--fs-xs);
+}
+.crm-calling__notice.is-stale {
+    background: var(--color-amber-50);
+    border-color: var(--color-amber-500);
+    color: var(--color-amber-600);
+}
+
+/* ── Shared call editor ─────────────────────────────────────────────── */
+
+.crm-call-editor__body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+}
+
+.crm-call-editor__row {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--space-3);
+}
+@media (min-width: 30rem) {
+    .crm-call-editor__row { grid-template-columns: 1fr 1fr; }
+}
+
+.crm-call-editor__note {
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border-left: 2px solid var(--color-border-strong);
+    background: var(--color-surface-muted);
+    color: var(--color-text-soft);
+    font-size: var(--fs-xs);
+}
+.crm-call-editor__note.is-warning {
+    border-left-color: var(--color-amber-500);
+    background: var(--color-amber-50);
+    color: var(--color-amber-600);
+}
+
+.crm-call-editor__alert {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--color-red-500);
+    border-radius: var(--radius-sm);
+    background: var(--color-red-50);
+    color: var(--color-red-600);
+    font-size: var(--fs-xs);
+}
+.crm-call-editor__alert.is-stale {
+    border-color: var(--color-amber-500);
+    background: var(--color-amber-50);
+    color: var(--color-amber-600);
+}
+.crm-call-editor__alert strong { font-weight: 600; }
+
+.crm-call-editor__meta {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2) var(--space-3);
+    margin: 0;
+    padding: var(--space-3);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface-muted);
+}
+.crm-call-editor__meta dt {
+    font-size: var(--fs-3xs);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+}
+.crm-call-editor__meta dd {
+    margin: 0;
+    font-size: var(--fs-xs);
+    color: var(--color-text-strong);
+    overflow-wrap: anywhere;
+}
+
+.crm-call-editor__foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+}
+/* Every footer control stays a comfortable touch target on a phone. */
+@media (max-width: 47.9375rem) {
+    .crm-call-editor__foot { justify-content: stretch; }
+    .crm-call-editor__foot > * { flex: 1 1 8rem; min-height: 2.75rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .crm-calling__table * { transition: none !important; animation: none !important; }
+}

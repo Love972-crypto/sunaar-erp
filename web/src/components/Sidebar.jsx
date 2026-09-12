@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 
 import {
@@ -13,6 +13,7 @@ import {
     IconSend, IconStar, IconCake, IconPlay, IconPhone, IconMessage,
 } from './ui/Icons.jsx';
 import { SidebarNavBadge } from './shared/SidebarNavBadge.jsx';
+import { AppButton } from './shared/AppButton.jsx';
 import {
     usePendingApprovalCount,
     useMyProductCounts,
@@ -158,6 +159,9 @@ const NAV = [
         rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'],
         children: [
             { type: 'item', to: '/crm/dashboard',      label: 'CRM Dashboard',     icon: IconChartBars, rolesOnly: ['super_admin'] },
+            { type: 'item', to: '/crm/customer-mis',   label: 'Customer MIS',      icon: IconUsers, rolesOnly: ['super_admin'] },
+            { type: 'item', to: '/crm/calling',        label: 'Calling Queue',     icon: IconPhone,
+              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'] },
             { type: 'item', to: '/crm/scheme-calling', label: 'Scheme Calling',    icon: IconPhone,
               rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'] },
             { type: 'item', to: '/crm/conversion',     label: 'Conversion Funnel', icon: IconFunnel,    rolesOnly: ['super_admin'] },
@@ -406,8 +410,85 @@ const withBadges = (nav, badgeMap) => {
     });
 };
 
-export const Sidebar = ({ open, onClose, onToggle, user }) => {
+const NAV_FOCUSABLE = 'a[href], button:not([disabled]), [tabindex="0"]';
+
+export const Sidebar = ({ open, compact = false, onClose, onToggle, triggerRef, backgroundRef, user }) => {
     const loc = useLocation();
+    const navigationRef = useRef(null);
+    const toggleRef = useRef(null);
+    const initialFocusTimerRef = useRef(null);
+    const returnFocusTimerRef = useRef(null);
+    const groupRefs = useRef(new Map());
+    const navigationId = useId().replace(/:/g, '');
+    const [flyoutTop, setFlyoutTop] = useState(0);
+
+    useLayoutEffect(() => {
+        const navigation = navigationRef.current;
+        if (navigation) navigation.inert = compact && !open;
+        if (!compact || !open) return undefined;
+        clearTimeout(returnFocusTimerRef.current);
+        returnFocusTimerRef.current = null;
+
+        const previousFocus = document.activeElement;
+        const background = backgroundRef?.current;
+        const previousInert = background?.inert;
+        const previousOverflow = document.body.style.overflow;
+        if (background) background.inert = true;
+        document.body.style.overflow = 'hidden';
+        const focusNavigation = () => {
+            if (navigationRef.current === navigation && !navigation.inert) {
+                toggleRef.current?.focus({ preventScroll: true });
+            }
+        };
+        focusNavigation();
+        initialFocusTimerRef.current = setTimeout(() => {
+            initialFocusTimerRef.current = null;
+            focusNavigation();
+        }, 0);
+
+        const onKeyDown = (event) => {
+            if (event.defaultPrevented) return;
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                onClose?.();
+                return;
+            }
+            if (event.key !== 'Tab') return;
+            const targets = [...navigation.querySelectorAll(NAV_FOCUSABLE)]
+                .filter((target) => target.getClientRects().length > 0);
+            const first = targets[0];
+            const last = targets[targets.length - 1];
+            if (!first) { event.preventDefault(); return; }
+            if (!navigation.contains(document.activeElement)
+                || (event.shiftKey && document.activeElement === first)
+                || (!event.shiftKey && document.activeElement === last)) {
+                event.preventDefault();
+                (event.shiftKey ? last : first).focus();
+            }
+        };
+        document.addEventListener('keydown', onKeyDown);
+        return () => {
+            clearTimeout(initialFocusTimerRef.current);
+            initialFocusTimerRef.current = null;
+            document.removeEventListener('keydown', onKeyDown);
+            document.body.style.overflow = previousOverflow;
+            if (background) background.inert = previousInert;
+            returnFocusTimerRef.current = setTimeout(() => {
+                returnFocusTimerRef.current = null;
+                const target = [triggerRef?.current, previousFocus].find((candidate) =>
+                    candidate instanceof HTMLElement
+                    && candidate !== document.body && candidate !== document.documentElement
+                    && candidate.isConnected && candidate.getClientRects().length > 0
+                    && !candidate.closest('[inert]')
+                    && candidate.matches('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]'));
+                target?.focus({ preventScroll: true });
+            }, 0);
+        };
+    }, [compact, open, onClose, triggerRef, backgroundRef]);
+    useLayoutEffect(() => () => {
+        clearTimeout(initialFocusTimerRef.current);
+        clearTimeout(returnFocusTimerRef.current);
+    }, []);
     const baseNav = user?.role === 'vendor'
         ? VENDOR_NAV
         : user?.role === 'inventory' ? INVENTORY_NAV : NAV;
@@ -529,14 +610,20 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
     /* Hide the flyout on Escape. */
     useEffect(() => {
         if (!flyoutFor) return;
-        const onKey = (e) => { if (e.key === 'Escape') setFlyoutFor(null); };
+        const onKey = (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                groupRefs.current.get(flyoutFor)?.focus({ preventScroll: true });
+                setFlyoutFor(null);
+            }
+        };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
     }, [flyoutFor]);
 
     const toggle = (label) => setOpenGroups((s) => ({ ...s, [label]: !s[label] }));
     const closeOnMobile = () => {
-        if (typeof window !== 'undefined' && window.innerWidth <= 1024) onClose?.();
+        if (compact) onClose?.();
     };
 
     const isAllowed = (n) => !n.rolesOnly || n.rolesOnly.includes(user?.role);
@@ -549,11 +636,18 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
             clearTimeout(flyoutTimerRef.current);
             flyoutTimerRef.current = null;
         }
-        if (!open) setFlyoutFor(label);
+        if (!open && !compact) {
+            const rect = groupRefs.current.get(label)?.getBoundingClientRect();
+            setFlyoutTop(Math.min(rect?.top || 0, window.innerHeight / 2));
+            setFlyoutFor(label);
+        }
     };
     const scheduleCloseFlyout = () => {
         if (flyoutTimerRef.current) clearTimeout(flyoutTimerRef.current);
-        flyoutTimerRef.current = setTimeout(() => setFlyoutFor(null), FLYOUT_GRACE_MS);
+        flyoutTimerRef.current = setTimeout(() => {
+            const group = navigationRef.current?.querySelector('.sb-group.has-flyout');
+            if (!group?.contains(document.activeElement)) setFlyoutFor(null);
+        }, FLYOUT_GRACE_MS);
     };
     const cancelCloseFlyout = () => {
         if (flyoutTimerRef.current) {
@@ -561,6 +655,7 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
             flyoutTimerRef.current = null;
         }
     };
+    useEffect(() => () => clearTimeout(flyoutTimerRef.current), []);
 
     /** Render any nav node — item OR group — possibly nested. */
     const renderNode = (n, depth = 0, inFlyout = false) => {
@@ -576,12 +671,13 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
                     end
                     onClick={() => { closeOnMobile(); setFlyoutFor(null); }}
                     title={n.label}
+                    aria-label={!open && depth === 0 ? n.label : undefined}
                     className={({ isActive }) =>
                         `${depth > 0 ? 'sb-sublink' : 'sb-link'} ${isActive ? 'is-active' : ''}`
                     }
                 >
                     {Icon && <Icon size={depth > 0 ? 14 : 16} />}
-                    <span>{n.label}</span>
+                    <span className="sb-item-label">{n.label}</span>
                     {badge && (
                         <SidebarNavBadge
                             count={badge.count}
@@ -598,26 +694,38 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
         const expanded = !!openGroups[n.label];
         const groupActive = matchesGroup(loc.pathname, n.match);
         const isTopLevel = depth === 0 && !inFlyout;
-        const hasFlyout = isTopLevel && !open && flyoutFor === n.label;
+        const hasFlyout = isTopLevel && !compact && !open && flyoutFor === n.label;
+        const showChildren = expanded && (!isTopLevel || open);
+        const panelId = `nav-${navigationId}-${depth}-${n.label.replace(/\W+/g, '-')}${inFlyout ? '-flyout' : ''}`;
 
         return (
             <div key={n.label}
                  className={`sb-group ${expanded ? 'is-open' : ''} ${groupActive ? 'is-route-active' : ''} ${depth > 0 ? 'sb-group-nested' : ''} ${hasFlyout ? 'has-flyout' : ''}`}
                  onMouseEnter={isTopLevel ? () => openFlyout(n.label) : undefined}
-                 onMouseLeave={isTopLevel ? scheduleCloseFlyout : undefined}>
-                <button type="button"
+                 onMouseLeave={isTopLevel ? scheduleCloseFlyout : undefined}
+                 onBlur={isTopLevel ? (event) => {
+                     if (!event.currentTarget.contains(event.relatedTarget)) setFlyoutFor(null);
+                 } : undefined}>
+                <AppButton variant="ghost"
+                        ref={isTopLevel ? (node) => {
+                            if (node) groupRefs.current.set(n.label, node);
+                            else groupRefs.current.delete(n.label);
+                        } : undefined}
                         className={depth > 0 ? 'sb-subgroup-head' : 'sb-group-head'}
                         onClick={() => {
-                            if (!open && isTopLevel) {
-                                setFlyoutFor((cur) => cur === n.label ? null : n.label);
+                            if (!open && !compact && isTopLevel) {
+                                // Hover can open the panel before the click arrives.
+                                openFlyout(n.label);
                                 return;
                             }
                             toggle(n.label);
                         }}
                         title={n.label}
-                        aria-expanded={expanded || hasFlyout}>
+                        aria-label={!open && isTopLevel ? n.label : undefined}
+                        aria-controls={showChildren || hasFlyout ? panelId : undefined}
+                        aria-expanded={showChildren || hasFlyout}>
                     {Icon && <Icon size={depth > 0 ? 14 : 16} />}
-                    <span>{n.label}</span>
+                    <span className="sb-item-label">{n.label}</span>
                     {(() => {
                         const groupBadge = normalizeBadge(n.badge);
                         return groupBadge ? (
@@ -631,21 +739,22 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
                     <span className="sb-chev">
                         {expanded ? <IconChevD size={depth > 0 ? 12 : 14}/> : <IconChevR size={depth > 0 ? 12 : 14}/>}
                     </span>
-                </button>
+                </AppButton>
 
-                {expanded && (
-                    <div className="sb-children">
+                {showChildren && (
+                    <div className="sb-children" id={panelId}>
                         {n.children.map((c) => renderNode(c, depth + 1, inFlyout))}
                     </div>
                 )}
 
-                {/* Collapsed-sidebar flyout — appears next to the rail icon,
-                 *  bridges via padding so mouse travel between icon and
-                 *  panel doesn't close it. */}
+                {/* The fixed flyout stays visible beside the scrolling rail;
+                 * the close timer allows pointer travel across the gap. */}
                 {hasFlyout && (
                     <div
                         className="sb-flyout"
-                        role="menu"
+                        id={panelId}
+                        role="region"
+                        style={{ '--sb-flyout-top': `${flyoutTop}px` }}
                         aria-label={n.label}
                         onMouseEnter={cancelCloseFlyout}
                         onMouseLeave={scheduleCloseFlyout}
@@ -666,26 +775,33 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
     return (
         <>
             {/* Mobile scrim */}
-            <div className={`sb-scrim ${open ? 'is-open' : ''}`} onClick={onClose} aria-hidden />
+            <div className={`sb-scrim ${open && compact ? 'is-open' : ''}`} onClick={onClose} aria-hidden />
 
-            <aside className={`sb ${open ? 'is-open' : ''}`} aria-label="Primary navigation">
+            <aside ref={navigationRef} id="shell-navigation"
+                className={`sb ${open ? 'is-open' : ''}`}
+                role={compact ? 'dialog' : undefined}
+                aria-modal={compact && open ? true : undefined}
+                aria-hidden={compact && !open ? true : undefined}
+                aria-label="Primary navigation">
                 <div className="sb-head">
                     <div className="brand sb-brand">
                         <div className="brand-line">Sunaar The Jeweller</div>
                         <div className="brand-rule" aria-hidden />
                     </div>
-                    <button
-                        type="button"
+                    <AppButton
+                        ref={toggleRef}
+                        variant="ghost"
                         className={`sb-toggle ${open ? 'is-collapse' : 'is-expand'}`}
                         onClick={onToggle || onClose}
-                        aria-label={open ? 'Collapse sidebar' : 'Expand sidebar'}
-                        title={open ? 'Collapse sidebar' : 'Expand sidebar'}
+                        aria-label={compact ? 'Close navigation' : open ? 'Collapse sidebar' : 'Expand sidebar'}
+                        title={compact ? 'Close navigation' : open ? 'Collapse sidebar' : 'Expand sidebar'}
+                        aria-expanded={open}
                     >
                         <IconChevR size={14} />
-                    </button>
+                    </AppButton>
                 </div>
 
-                <nav className="sb-nav">
+                <nav className="sb-nav" aria-label="Sections" onScroll={() => setFlyoutFor(null)}>
                     {activeNav.map((n) => renderNode(n, 0))}
                 </nav>
 
