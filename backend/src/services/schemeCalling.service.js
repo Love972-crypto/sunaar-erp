@@ -459,9 +459,17 @@ export const appendCall = async ({
     status: rawStatus,
     remark: rawRemark,
     followUpDate: rawFollowUpDate,
+    idempotencyKey: rawIdempotencyKey,
 } = {}) => {
     const status = parseCallStatus(rawStatus);
     if (!status) fail('status is required.');
+    /* Optional so an older client keeps working, but validated when sent: the
+       column is indexed, and a junk key would silently defeat the guard. */
+    const idempotencyKey = rawIdempotencyKey == null || rawIdempotencyKey === ''
+        ? null : String(rawIdempotencyKey);
+    if (idempotencyKey !== null && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(idempotencyKey)) {
+        fail('idempotencyKey must be a non-empty token of at most 128 characters.');
+    }
     const remarkText = rawRemark == null ? '' : String(rawRemark).trim();
     if (remarkText.length > 2000) fail('remark must be 2000 characters or fewer.');
     const followUpDate = rawFollowUpDate == null || rawFollowUpDate === ''
@@ -494,19 +502,44 @@ export const appendCall = async ({
         if (current.source_active !== true) {
             fail('This scheme account is no longer active in the source. Refresh the list.', 409);
         }
-        const { rows } = await client.query(`
-            INSERT INTO crm.scheme_call_events (
-                task_id, call_status, remark, follow_up_date,
-                actor_id, actor_name, actor_role, actor_emp_code
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-            RETURNING id AS event_id, task_id, call_status, remark,
+        /* A retry must return the first event, not append a second. The unique
+           index is the real guard — this lookup only avoids relying on an
+           error path for the common case. */
+        const EVENT_COLUMNS = `id AS event_id, task_id, call_status, remark,
                       to_char(follow_up_date,'YYYY-MM-DD') AS follow_up_date,
-                      actor_id, actor_name, actor_role, actor_emp_code, created_at`, [
-            task.task_id, status, remarkText || null, followUpDate,
-            Number.isSafeInteger(actorId) && actorId > 0 ? actorId : null,
-            actorName, user?.role || null,
-            Number.isSafeInteger(actorEmpCode) && actorEmpCode > 0 ? actorEmpCode : null,
-        ]);
+                      actor_id, actor_name, actor_role, actor_emp_code, created_at`;
+        let rows;
+        if (idempotencyKey) {
+            const replay = await client.query(
+                `SELECT ${EVENT_COLUMNS} FROM crm.scheme_call_events
+                  WHERE task_id=$1 AND idempotency_key=$2`, [task.task_id, idempotencyKey]);
+            if (replay.rows[0]) rows = replay.rows;
+        }
+        if (!rows) {
+            try {
+                ({ rows } = await client.query(`
+                    INSERT INTO crm.scheme_call_events (
+                        task_id, call_status, remark, follow_up_date,
+                        actor_id, actor_name, actor_role, actor_emp_code, idempotency_key
+                    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+                    RETURNING ${EVENT_COLUMNS}`, [
+                    task.task_id, status, remarkText || null, followUpDate,
+                    Number.isSafeInteger(actorId) && actorId > 0 ? actorId : null,
+                    actorName, user?.role || null,
+                    Number.isSafeInteger(actorEmpCode) && actorEmpCode > 0 ? actorEmpCode : null,
+                    idempotencyKey,
+                ]));
+            } catch (error) {
+                // Two identical submits raced past the lookup; the loser reads
+                // the winner's row rather than failing the operator.
+                if (error?.code !== '23505' || !idempotencyKey) throw error;
+                const won = await client.query(
+                    `SELECT ${EVENT_COLUMNS} FROM crm.scheme_call_events
+                      WHERE task_id=$1 AND idempotency_key=$2`, [task.task_id, idempotencyKey]);
+                if (!won.rows[0]) throw error;
+                rows = won.rows;
+            }
+        }
         /* Latest-event-wins is the register's contract. Reading it back means a
            concurrent save cannot leave the caller showing a status that is not
            actually current. */

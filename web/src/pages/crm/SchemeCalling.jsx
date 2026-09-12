@@ -289,6 +289,13 @@ const CallHistory = ({ events }) => {
     );
 };
 
+/* One key per save attempt. Renewed only after a save succeeds, so a retry
+   after a timeout replays the first event rather than writing a second. */
+const newCallKey = () => (
+    globalThis.crypto?.randomUUID?.()
+    ?? `scheme-call-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+);
+
 const SchemeCallingProfile = ({ row, onSaved, onDraftStateChange, onNavigate }) => {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
@@ -305,6 +312,7 @@ const SchemeCallingProfile = ({ row, onSaved, onDraftStateChange, onNavigate }) 
     const [dirty, setDirty] = useState(false);
     const dirtyRef = useRef(false);
     const savingRef = useRef(false);
+    const idempotencyRef = useRef(newCallKey());
 
     const data = detailQ.data;
     const task = data?.task || row;
@@ -374,7 +382,12 @@ const SchemeCallingProfile = ({ row, onSaved, onDraftStateChange, onNavigate }) 
                 followUpDate: ['follow_up', 'payment_promised'].includes(status)
                     ? followUpDate || undefined
                     : undefined,
+                /* Stable for this attempt, renewed only after a save succeeds,
+                   so a resend replays the first event instead of appending a
+                   second one for the same conversation. */
+                idempotencyKey: idempotencyRef.current,
             });
+            idempotencyRef.current = newCallKey();
             dirtyRef.current = false;
             setDirty(false);
             setRemark('');

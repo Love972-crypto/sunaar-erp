@@ -133,9 +133,11 @@ test('call update appends an actor-attributed event and never updates an old eve
         assert.equal(result.task.call_status, 'payment_promised');
         const insert = calls.find(({ sql }) => /INSERT INTO crm\.scheme_call_events/i.test(sql));
         assert.ok(insert);
+        // Trailing null: a client that sends no idempotency key still works,
+        // and the partial unique index simply does not constrain that row.
         assert.deepEqual(insert.params, [
             99, 'payment_promised', 'Will pay tomorrow', null,
-            12, 'RSO One', 'user', 158,
+            12, 'RSO One', 'user', 158, null,
         ]);
         assert.equal(calls.some(({ sql }) => /UPDATE crm\.scheme_call_events/i.test(sql)), false);
         /* The guard must be re-checked on the locked row and the write must
@@ -300,5 +302,65 @@ test('invalid calendar follow-up date is rejected before any database call', asy
         assert.equal(queryCount, 0);
     } finally {
         pool.query = originalQuery;
+    }
+});
+
+test('a replayed scheme call returns the first event instead of appending a second', async () => {
+    const originalQuery = pool.query;
+    const originalConnect = pool.connect;
+    const calls = [];
+    const existing = {
+        event_id: 501, task_id: 99, call_status: 'payment_promised', remark: 'Will pay tomorrow',
+        follow_up_date: null, actor_name: 'RSO One', actor_role: 'user', created_at: '2026-08-23T10:00:00.000Z',
+    };
+    try {
+        const respond = async (sql, params = []) => {
+            calls.push({ sql, params });
+            if (/FROM crm\.scheme_call_tasks t/i.test(sql) && /WHERE t\.id=\$1/i.test(sql)) {
+                return { rows: [{ task_id: 99, cycle_month: currentCycleMonth(), branch_id: 7, customer_id: 'C-9', source_active: true }] };
+            }
+            if (/FOR UPDATE/i.test(sql)) return { rows: [{ id: 99, cycle_month: currentCycleMonth(), source_active: true }] };
+            // The key was already used for this task.
+            if (/WHERE task_id=\$1 AND idempotency_key=\$2/i.test(sql)) return { rows: [existing] };
+            if (/ORDER BY created_at DESC/i.test(sql)) {
+                return { rows: [{ call_status: 'payment_promised', remark: 'Will pay tomorrow', follow_up_date: null, created_at: existing.created_at, actor_name: 'RSO One' }] };
+            }
+            if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [] };
+            throw new Error(`Unexpected query: ${sql}`);
+        };
+        pool.query = respond;
+        pool.connect = async () => ({ query: respond, release() {} });
+        const result = await appendCall({
+            user: { sub: 12, role: 'user', emp_code: 158, name: 'RSO One' },
+            taskId: 99, status: 'payment_promised', remark: 'Will pay tomorrow',
+            idempotencyKey: 'retry-abc',
+        });
+        assert.equal(result.event.event_id, 501);
+        assert.equal(calls.some(({ sql }) => /INSERT INTO crm\.scheme_call_events/i.test(sql)), false,
+            'a replay must not append a second event');
+        assert.ok(calls.some(({ sql }) => sql === 'COMMIT'));
+    } finally {
+        pool.query = originalQuery;
+        pool.connect = originalConnect;
+    }
+});
+
+test('a malformed idempotency key is rejected before any database call', async () => {
+    const originalQuery = pool.query;
+    const originalConnect = pool.connect;
+    let touched = 0;
+    try {
+        pool.query = async () => { touched += 1; return { rows: [] }; };
+        pool.connect = async () => { touched += 1; throw new Error('must not connect'); };
+        for (const key of ['has space', 'a'.repeat(129), '-leading-dash', 'semi;colon', "quote'"]) {
+            await assert.rejects(appendCall({
+                user: { sub: 12, role: 'user', emp_code: 158 },
+                taskId: 99, status: 'no_answer', idempotencyKey: key,
+            }), (error) => error.status === 400 || /idempotencyKey/.test(error.message));
+        }
+        assert.equal(touched, 0, 'a junk key must fail before the task is even read');
+    } finally {
+        pool.query = originalQuery;
+        pool.connect = originalConnect;
     }
 });
